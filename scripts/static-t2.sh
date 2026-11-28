@@ -15,6 +15,7 @@
 # Expected: good passes the hand and files_band checks; broken and anchor
 # fail both. It installs and deletes nothing outside the new folders.
 set -u
+export PYTHONDONTWRITEBYTECODE=1        # no bytecode cache in the source tree (the trial's final hash check)
 SRC=${1:?usage: bash static-t2.sh <source folder>}
 cd "$SRC" || { echo "static-t2: cannot enter $SRC" >&2; exit 2; }
 [ -f tests/qemu-part-static.sh ] || { echo "static-t2: $SRC is not a Madire OS source folder" >&2; exit 2; }
