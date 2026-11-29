@@ -160,27 +160,8 @@ expect "$LOG" "^User preemption test: PASS$"          "[0.10] userpreempt: PASS"
 reject "$LOG" "PANIC"                                 "[0.10] userpreempt: no panic"
 expect "$LOG" "System ready\."                        "[0.10] userpreempt: System ready afterwards"
 
-section "[0.10] Process churn: 1000 processes (test=userchurn)"
-thread_diag userchurn 180
-grep -E "^User churn test: " "$LOG" | grep -vE ': (PASS|FAIL)$|started and ended\.\.\.$' | sed 's/^/      /'
-expect "$LOG" "^User churn test: 500 hello processes one after another: 500 exited with status 0: OK$" \
-                                                      "[0.10] userchurn: 500 hello processes in sequence, each status 0"
-expect "$LOG" "^User churn test: 200 nullptr processes one after another: 200 ended by #PF: OK$" \
-                                                      "[0.10] userchurn: 200 nullptr processes in sequence, each ended by #PF"
-expect "$LOG" "^User churn test: 10 batches of 30 at once \(hello and nullptr alternating; at most 30 alive\): 300 of 300 results right: OK$" \
-                                                      "[0.10] userchurn: 10 batches of 30 processes alive at once, every result right"
-TD=$(grep -m1 -E '^User churn test: [0-9]+ address spaces torn down' "$LOG")
-F0=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\1/p' <<< "$TD")
-F1=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\2/p' <<< "$TD")
-if grep -qE '^User churn test: 1000 address spaces torn down by their own threads: [0-9]+ user frames and 6000 lower-half tables freed, 0 wrong; .*processes left 0: OK$' <<< "$TD" &&
-   [ -n "$F0" ] && [ "$F0" = "$F1" ]; then
-    pass "[0.10] userchurn: 1000 address spaces torn down; free pages ($F0 -> $F1), tables, stack slots, threads and process table exactly restored"
-else
-    fail "[0.10] userchurn: teardown or free pages wrong (${TD:-no line})"
-fi
-expect "$LOG" "^User churn test: PASS$"               "[0.10] userchurn: PASS"
-reject "$LOG" "PANIC"                                 "[0.10] userchurn: no panic"
-expect "$LOG" "System ready\."                        "[0.10] userchurn: System ready afterwards"
+# 1.5 stage 15a: the [0.10] process churn (test=userchurn) moved unchanged
+# to part 5.
 
 section "[0.11] ELF checks on the host: the built programs and the malformed fixtures"
 # The kernel's own elf_core.c, built as a host tool (build/elfcheck), on the

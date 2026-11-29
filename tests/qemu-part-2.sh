@@ -445,35 +445,8 @@ expect "$LOG" "^SMEP: enabled"                        "[0.10] userspin with SMEP
 expect "$LOG" "^User-mode test: PASS$"                "[0.10] userspin with SMEP and SMAP on: PASS"
 reject "$LOG" "PANIC"                                 "[0.10] userspin with SMEP and SMAP on: no panic"
 
-section "[0.10] The first process teardown: kill at the next return to ring 3 (test=userkill)"
-thread_diag userkill 60
-grep -E "^User kill test: " "$LOG" | grep -vE ': (PASS|FAIL)$|started and killed\.\.\.$' | sed 's/^/      /'
-expect "$LOG" "^User kill test: 20 rounds of two spin processes: 60 started \(PIDs 4-63, one more each time, none reused\), 40 had returned to ring 3 before the kill; ended at a return to ring 3: 40 results 'killed' \(code 0\), 0 wrong: OK$" \
-                                                      "[0.10] userkill: 40 processes killed after running in ring 3, each ended at a return to ring 3; PIDs 4-63 (after the boot self-test's 1-3) never reused"
-expect "$LOG" "^User kill test: the second process kept running in ring 3 after the first one ended: 20 of 20 rounds: OK$" \
-                                                      "[0.10] userkill: killing one process leaves the other running in ring 3"
-expect "$LOG" "^User kill test: 20 processes killed right after they were started \([0-9]+ before entering ring 3\): 20 results 'killed', 0 wrong: OK$" \
-                                                      "[0.10] userkill: 20 processes killed right after the start (before ring 3) end cleanly"
-TD=$(grep -m1 -E '^User kill test: [0-9]+ address spaces torn down' "$LOG")
-F0=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\1/p' <<< "$TD")
-F1=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\2/p' <<< "$TD")
-if grep -qE '^User kill test: 60 address spaces torn down by their own threads: 540 user frames and 360 lower-half tables freed, 0 wrong; .*processes left 0: OK$' <<< "$TD" &&
-   [ -n "$F0" ] && [ "$F0" = "$F1" ]; then
-    pass "[0.10] userkill: 60 address spaces torn down by their own threads (540 frames, 360 tables); free pages exactly restored ($F0 -> $F1)"
-else
-    fail "[0.10] userkill: teardown or free pages wrong (${TD:-no line})"
-fi
-expect "$LOG" "^User kill test: longest turn [0-6] ticks \(slice 5, at most 6\): OK$" \
-                                                      "[0.10] userkill: longest turn at most 6 ticks"
-LT=$(grep -m1 -E "^User kill test: longest turn [0-9]+ ticks" "$LOG" | sed -nE 's/.*longest turn ([0-9]+) ticks.*/\1/p')
-owner_check "userkill" "User kill test" "$LT"
-expect "$LOG" "^User kill test: PASS$"                "[0.10] userkill: PASS"
-reject "$LOG" "PANIC"                                 "[0.10] userkill: no panic"
-expect "$LOG" "System ready\."                        "[0.10] userkill: System ready afterwards"
-LOG=$OUT/serial-userkill-smap.log
-boot "$LOG" 60 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=userkill"
-expect "$LOG" "^User kill test: PASS$"                "[0.10] userkill with SMEP and SMAP on: PASS"
-reject "$LOG" "PANIC"                                 "[0.10] userkill with SMEP and SMAP on: no panic"
+# 1.5 stage 15a: the [0.10] process teardown (test=userkill) moved unchanged
+# to part 7.
 
 section "[0.10] Fault containment, part 1: programs that make a mistake end alone (test=userfault)"
 # Booted with the console session afterwards: version, then an end marker.

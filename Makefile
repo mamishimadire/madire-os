@@ -513,9 +513,11 @@ test: unit user elfcheck splashdump desktopdump pointerdump toolkit ext2core $(I
 # only with SHARD=static, so a sharded run runs them once; the padded test
 # kernel (1.0) is built only for part 4, which boots it. 1.4 stage 11: the
 # stress part's power cuts need the host tool ext2write (their model).
+# 1.5 stage 15a: part 7 holds the 1.4 storage sections moved from part
+# static, so it needs the ext2 host tools (ext2core) too.
 SHARD ?= static
 test-shard: user elfcheck $(ISO) $(BUILD)/limine.conf $(BUILD)/wallpaper.png $(if $(filter static,$(SHARD)),unit repro isorepro splashdump desktopdump pointerdump toolkit ext2core) \
-            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
+            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter 7,$(SHARD)),ext2core) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
 	bash tests/qemu-tests.sh $(KERNEL) $(ISO) --shard $(SHARD)
 
 run: $(ISO)

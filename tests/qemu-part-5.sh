@@ -17,7 +17,9 @@
 # unchanged from part 2 for its headroom (A3), the SMEP and SMAP enforced
 # boots (0.10), after the menus at 800x600x24. In 1.5 stage 14a the
 # Trash, Cut, Copy and Paste section (1.5 stage 13), the last one, moved
-# unchanged to part 6, the Files part. Each
+# unchanged to part 6, the Files part. In 1.5 stage 15a the process
+# churn (0.10, test=userchurn) moved unchanged from part 3 (A3), at the
+# end (docs/plans/1.5.md note (16)). Each
 # section boots or builds what it reads itself (no file or variable from
 # another part).
 
@@ -1847,3 +1849,27 @@ else
     fail "[1.5] Files: opening a link: $(grep -E "^(Files: 'link|files: panel|Text Viewer)" "$F12_D" | tr '\n' ' ') image ${F12_SUM0:0:12} -> ${F12_SUM1:0:12} $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$F12_DOUT" | tr '\n' ' ')"
 fi
 echo "      [1.5] the Files window (part 5): $(( $(date +%s) - F12_T0 )) s (report only)"
+
+# ---- 1.5 stage 15a: moved unchanged from part 3 (A3) ----
+
+section "[0.10] Process churn: 1000 processes (test=userchurn)"
+thread_diag userchurn 180
+grep -E "^User churn test: " "$LOG" | grep -vE ': (PASS|FAIL)$|started and ended\.\.\.$' | sed 's/^/      /'
+expect "$LOG" "^User churn test: 500 hello processes one after another: 500 exited with status 0: OK$" \
+                                                      "[0.10] userchurn: 500 hello processes in sequence, each status 0"
+expect "$LOG" "^User churn test: 200 nullptr processes one after another: 200 ended by #PF: OK$" \
+                                                      "[0.10] userchurn: 200 nullptr processes in sequence, each ended by #PF"
+expect "$LOG" "^User churn test: 10 batches of 30 at once \(hello and nullptr alternating; at most 30 alive\): 300 of 300 results right: OK$" \
+                                                      "[0.10] userchurn: 10 batches of 30 processes alive at once, every result right"
+TD=$(grep -m1 -E '^User churn test: [0-9]+ address spaces torn down' "$LOG")
+F0=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\1/p' <<< "$TD")
+F1=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\2/p' <<< "$TD")
+if grep -qE '^User churn test: 1000 address spaces torn down by their own threads: [0-9]+ user frames and 6000 lower-half tables freed, 0 wrong; .*processes left 0: OK$' <<< "$TD" &&
+   [ -n "$F0" ] && [ "$F0" = "$F1" ]; then
+    pass "[0.10] userchurn: 1000 address spaces torn down; free pages ($F0 -> $F1), tables, stack slots, threads and process table exactly restored"
+else
+    fail "[0.10] userchurn: teardown or free pages wrong (${TD:-no line})"
+fi
+expect "$LOG" "^User churn test: PASS$"               "[0.10] userchurn: PASS"
+reject "$LOG" "PANIC"                                 "[0.10] userchurn: no panic"
+expect "$LOG" "System ready\."                        "[0.10] userchurn: System ready afterwards"
