@@ -1,6 +1,6 @@
 # Madire OS full regression on GitHub-hosted runners (manual trigger only).
 #
-# mode=sharded (default): seven jobs in parallel, one per part of the QEMU
+# mode=sharded (default): eight jobs in parallel, one per part of the QEMU
 # tests (make test-shard SHARD=<part>; "static" also runs make unit, make
 # repro and the symbol, SSE/x87 and kernel margin checks), then the job
 # "combine" (tests/combine-shards.sh): same commit, files and kernel in
@@ -8,7 +8,10 @@
 # logs, the counts against tests/expected-checks.txt, the helper replay.
 # Since 1.5 stage 2 part 5's job ends successfully with "no part 5 in this
 # commit (skipped)" when the commit under test has no tests/qemu-part-5.sh;
-# since 1.5 stage 14a part 6's job the same with tests/qemu-part-6.sh.
+# since 1.5 stage 14a part 6's job the same with tests/qemu-part-6.sh, and
+# since 1.5 stage 15a part 7's job with tests/qemu-part-7.sh. Since 1.5
+# stage 15a part static's artifact also holds the ISO it built
+# (static-iso/madire-os.iso; identical in every job, the combiner checks).
 # mode=full: `make unit test iso` in one job, as before; since 0.12 stage 4
 # its artifact also holds build/madire-os.iso, for the VirtualBox acceptance.
 # parts=all (default): the regression as above. parts=stress (0.12 stage
@@ -161,7 +164,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [static, "1", "2", "3", "4", "5", "6"]
+        part: [static, "1", "2", "3", "4", "5", "6", "7"]
     steps:
       - name: Refuse anything but a full commit SHA
         env:
@@ -176,14 +179,14 @@ jobs:
 
       # 1.5 stage 2: part 5 runs only on a commit that has it; on any other
       # commit its job builds nothing and leaves skipped.txt for the
-      # combining job. 1.5 stage 14a: part 6 the same. Every other part
-      # always runs.
+      # combining job. 1.5 stage 14a: part 6 the same; 1.5 stage 15a: part
+      # 7 the same. Every other part always runs.
       - name: Does the commit under test have this part?
         id: part
         env:
           PART: ${{ matrix.part }}
         run: |
-          if { [ "$PART" = 5 ] || [ "$PART" = 6 ]; } && [ ! -f "tests/qemu-part-$PART.sh" ]; then
+          if { [ "$PART" = 5 ] || [ "$PART" = 6 ] || [ "$PART" = 7 ]; } && [ ! -f "tests/qemu-part-$PART.sh" ]; then
             echo "no part $PART in this commit (skipped)" | tee skipped.txt
             echo "run=no" >> "$GITHUB_OUTPUT"
           else
@@ -257,6 +260,19 @@ jobs:
           } 2>&1 | tee checks.txt
           sha256sum build/madire.elf build/madire.kernel build/madire-os.iso | tee hashes.txt
 
+      # 1.5 stage 15a: part static's artifact also holds the ISO it built
+      # (copied after the checks, outside the files under test), so a
+      # sharded run carries the ISO for viewing; never evidence by itself.
+      - name: Part static only, the ISO for its artifact
+        if: always() && steps.part.outputs.run == 'yes' && matrix.part == 'static'
+        run: |
+          if [ -f build/madire-os.iso ]; then
+            mkdir -p static-iso && cp build/madire-os.iso static-iso/madire-os.iso
+            sha256sum static-iso/madire-os.iso
+          else
+            echo "no build/madire-os.iso to keep"
+          fi
+
       - name: Upload this job's results for the combining job (kept 1 day)
         if: always() && steps.part.outputs.run == 'yes'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -280,6 +296,7 @@ jobs:
             build/stall/
             build/helper-calls.trace
             build/helper-logs/
+            static-iso/madire-os.iso
 
       - name: Fail the job if its part failed
         if: always() && steps.part.outputs.run == 'yes'
