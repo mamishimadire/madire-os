@@ -453,16 +453,17 @@ void ui_list_draw(const struct ui_canvas *c, const struct ui_list *l, const stru
                     break;
                 const struct ui_list_item *it = &l->items[i];
                 int32_t ty = row.y + (rh - fh) / 2, ip = ui_px(16, s);
+                /* 1.5 stage 14b: text.muted on surface.hover is below rule T (3.87:1): the drop target in text */
+                uint32_t mc = (l->drop >= 0 && (uint32_t)l->drop == i) ? UI_TEXT : UI_TEXT_MUTED;
                 list_marks(&body, l, i, row);
                 if (it->icon != UI_ICON_NONE)
                     ui_icon_draw(&body, it->icon, r.x + ui_px(12, s), row.y + (rh - ip) / 2, ip, UI_TEXT);
                 list_text(&body, fr, r.x + ui_px(36, s), ty, xs - r.x - ui_px(44, s), it->name, UI_TEXT, false);
                 if (!l->wide)
-                    list_text(&body, fr, xs + ui_px(80, s) - d8, ty, ui_px(80, s) - ui_px(16, s), it->size,
-                              UI_TEXT_MUTED, true);
-                list_text(&body, fr, x3 + d8, ty, room3, it->type, UI_TEXT_MUTED, false);
-                list_text(&body, fr, xm + d8, ty, ui_px(144, s) - ui_px(16, s), it->modified, UI_TEXT_MUTED,
-                          false);
+                    list_text(&body, fr, xs + ui_px(80, s) - d8, ty, ui_px(80, s) - ui_px(16, s), it->size, mc,
+                              true);
+                list_text(&body, fr, x3 + d8, ty, room3, it->type, mc, false);
+                list_text(&body, fr, xm + d8, ty, ui_px(144, s) - ui_px(16, s), it->modified, mc, false);
             }
         }
     } else if (!ui_rect_empty(body.clip)) {

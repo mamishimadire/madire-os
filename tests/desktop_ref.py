@@ -94,6 +94,7 @@ TOKEN_TWINS = {
     },
     "kernel/display/pointer_core.h": {
         "POINTER_EDGE": "bg.deep", "POINTER_FILL": "text", "POINTER_SPINE": "accent",
+        "POINTER_DANGER": "danger",     # 1.5 stage 14b: the not-allowed pointer's circle and slash
     },
 }
 
@@ -2296,14 +2297,16 @@ def list_draw(scr, tok, lv):
                     break
                 name, size, typ, mod, ic, _ = lv.items[i]
                 ty, ip = row[1] + (rh - fh) // 2, px(16, s)
+                # 1.5 stage 14b: text.muted on surface.hover is below rule T (3.87:1): the drop target in text
+                mc = tok["text" if lv.drop == i else "text.muted"]
                 list_marks(scr, tok, lv, i, row)
                 if ic is not None:
                     icon(scr, ic, r[0] + px(12, s), row[1] + (rh - ip) // 2, ip, tok["text"])
                 list_text(scr, f, r[0] + px(36, s), ty, xs - r[0] - px(44, s), name, tok["text"], False)
                 if not lv.wide:
-                    list_text(scr, f, xs + px(80, s) - d8, ty, px(80, s) - px(16, s), size, tok["text.muted"], True)
-                list_text(scr, f, x3 + d8, ty, room3, typ, tok["text.muted"], False)
-                list_text(scr, f, xm + d8, ty, px(144, s) - px(16, s), mod, tok["text.muted"], False)
+                    list_text(scr, f, xs + px(80, s) - d8, ty, px(80, s) - px(16, s), size, mc, True)
+                list_text(scr, f, x3 + d8, ty, room3, typ, mc, False)
+                list_text(scr, f, xm + d8, ty, px(144, s) - px(16, s), mod, mc, False)
             scr.clip = keep
     elif body is not None:
         scr.clip = body
