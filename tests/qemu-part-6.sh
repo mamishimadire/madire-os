@@ -906,3 +906,457 @@ else
     fail "[1.5] Files: drops on a read-only disk: $(grep -E '^(files: drag over|Files: drop refused)' "$F14_I" | head -n 4 | tr '\n' ' ') image ${F14_RSUM0:0:12} -> ${F14_RSUM1:0:12}"
 fi
 echo "      [1.5] This PC, pointers, box selection, drag and drop (part 6): $(( $(date +%s) - F14_T0 )) s (report only)"
+
+# ---- [1.5] The desktop's icons, menus and dialog (stage 15b) ----
+# docs/plans/1.5.md, C6b, C7, notes (12)(a), (14), (16) and the S15b
+# decisions D1-D9. Five boots at 1024x768 (desktoplog, mouselog), each
+# screen against tests/desktop_ref.py (the icons and the dialog drawn from
+# the kernel's "files: desk" and "files: dialog" lines, the windows and
+# menus from the model). J1 (livehome): a Desktop folder made in the Console
+# (Projects, b.txt, notes.txt) read when the desktop gains the focus; a
+# click and a Ctrl click; a box selection; Home and Down (the ring); Shift,
+# Ctrl and Alt alone open nothing; F2 renames b.txt to c.txt; a desktop
+# icon's menu and the Trash icon's; the desktop menu's New Folder (renamed
+# Work); Ctrl+C on an icon and Files' Ctrl+V (one clipboard); a double click
+# on a folder icon opens it in Files. J2 (livehome): the M menu's Files row;
+# a desktop icon dragged onto Files' Documents (move); a Files item dragged
+# onto the desktop (move); an icon dragged onto the Trash icon (the Trash
+# full); Shift+Delete: the desktop's dialog, Esc, then Delete; the Trash
+# icon's Empty Trash (its question in the dialog); a double click on the
+# Trash icon opens Files' Trash view. J3 (livehome): Shift click and
+# Ctrl+A; a refused drop; a Ctrl copy by drag; the Menu key; Ctrl+X and
+# Files' Ctrl+V; F5 in Files and on the desktop; Alt+Enter; the desktop's
+# Paste with Files closed; Shift+F10 and the desktop menu's Refresh.
+# K (filesnomem, D1): no memory for
+# Files when the desktop starts: only the Trash icon; the desktop menu's
+# New Folder, New File, Paste and Refresh greyed; Files shows its message.
+# L (Disk mode, a marked read-write disk): New Folder renamed Kept, New
+# File renamed plan.txt, F2,
+# a drag into Files' Documents, Delete to the Trash, Shut down; then
+# debugfs and e2fsck -fn on the disk image.
+# Every value below was worked out from the rules.
+D15_T0=$(date +%s)
+D15_D=/home/user/Desktop
+D15_DOC=/home/user/Documents
+D15_J1=$OUT/serial-desk15-j1.log
+D15_J2=$OUT/serial-desk15-j2.log
+D15_K=$OUT/serial-desk15-k.log
+D15_XY='\(-?[0-9]+, -?[0-9]+\)'
+d15_read() { printf 'Files: desktop: %s read: %s items (%s shown), the Trash %s' "$D15_D" "$1" "$1" "$2"; }
+D15_SET1="type:mkdir $D15_D/Projects{ret}{wait:1}echo alpha > $D15_D/notes.txt{ret}{wait:1}"
+D15_SET1="${D15_SET1}echo beta > $D15_D/b.txt{ret}{wait:1}"
+desktop_iso "desk15" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$D15_J1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$D15_SET1" \
+        to:min@Console click "wait:$(d15_read 3 empty)" fsync to:dspace fsync wshot \
+        to:dicon@2 click "kseq:ctrl:down" to:dicon@3 click "kseq:ctrl:up" fsync wshot \
+        to:dspace press to:dicon@1 fsync wshot release "wait:Files: desktop: box selection done: 3 icons selected" fsync \
+        to:dspace click fsync "kseq:home" "kseq:down" "kseq:down" fsync wshot \
+        "kseq:shift" "kseq:ctrl" "kseq:alt" fsync \
+        "kseq:f2" fsync to:dfield fsync wshot "type:c.txt{ret}" "wait:Files: desktop: 'b.txt' renamed to 'c.txt'" \
+        "wait:$(d15_read 3 empty)" fsync \
+        to:dicon@3 rpress rrelease fmenu:mouse fsync wshot "kseq:esc" fsync \
+        to:dicon@0 rpress rrelease fmenu:mouse fsync "kseq:esc" fsync \
+        to:dspace rpress rrelease fsync wshot "to:row@New Folder" click \
+        "wait:Files: desktop: folder 'New Folder' made in $D15_D" "wait:files: desk field 10 0 1 New Folder" \
+        "type:Work{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Work'" "wait:$(d15_read 4 empty)" fsync \
+        to:dicon@4 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: desktop: 1 items copied from $D15_D" \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
+        to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
+        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into $D15_DOC (copy)" \
+        "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync to:dspace fsync wshot \
+        to:dicon@1 dclick fopen "wait:Files: desktop: 'Projects' opened" \
+        "wait:Files: read $D15_D/Projects: 0 entries in 1 holds of at most 16, 0 shown" fsync to:dspace fsync
+else : > "$D15_J1"; fi
+D15_O1=$DT_OUT
+grep -E "^(Files: desktop|Desktop: |files: desk (items|item|band)|desktop: menu (desktop|Desktop item|Trash icon) opened)" "$D15_J1" |
+    head -n 60 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D15_O1" | sed 's/^/      J1: /'
+if f14_order "$D15_J1" "$(d15_read 3 empty)" "files: desk items 3 3 exists=1 writable=1 trash=0" "files: desk item 1 D Projects" \
+       "files: desk item 2 F b.txt" "files: desk item 3 F notes.txt" &&
+   grep -qE "^Files: desktop: $D15_D read: 0 items \(0 shown\), the Trash empty$" "$D15_J1" && f14_ws 1 "$D15_O1"; then
+    pass "[1.5] Desktop (C7): the Desktop folder is read when the desktop starts (0 items) and again when it gains the focus: the Trash, then Projects, b.txt and notes.txt (folders first, by name) as icons in a column from the top left, each with its edge and its name on a plate (the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: the icons read: $(grep -E '^(Files: desktop: .* read|files: desk items)' "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+if grep -qE '^files: desk state n=4 sel=2 cursor=2 ring=0 ' "$D15_J1" && grep -qE '^files: desk state n=4 sel=2,3 cursor=3 ring=0 ' "$D15_J1" &&
+   f14_ws 2 "$D15_O1"; then
+    pass "[1.5] Desktop (D6): a click selects an icon alone, a Ctrl click adds one (sel=2,3; their fill and accent bar: the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: click and Ctrl click: $(grep -E '^files: desk state ' "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J1" "Files: desktop: box selection done: 3 icons selected" "files: desk band done 3" &&
+   grep -qE '^files: desk state n=4 sel=1,2,3 .* band=[0-9]+,[0-9]+,[1-9][0-9]*,[1-9][0-9]*$' "$D15_J1" && f14_ws 3 "$D15_O1"; then
+    pass "[1.5] Desktop (note 14): a press on the desktop's space and a drag draw the band; the icons it meets are selected (sel=1,2,3, the band drawn: the screen pixel for pixel); the release keeps them"
+else
+    fail "[1.5] Desktop: box selection: $(grep -E '^(Files: desktop: box|files: desk band)' "$D15_J1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$D15_J1" '^files: desk state n=4 sel=0 cursor=0 ring=1 ' '^files: desk state n=4 sel=1 cursor=1 ring=1 ' \
+       '^files: desk state n=4 sel=2 cursor=2 ring=1 ' && f14_ws 4 "$D15_O1"; then
+    pass "[1.5] Desktop (D6): with no window focused Home focuses the Trash and Down moves down the column, each icon selected alone with the focus ring (the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: the keys: $(grep -E '^files: desk state .* ring=1 ' "$D15_J1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+if [ "$(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$D15_J1")" -eq 1 ] &&
+   ! grep -qE '^desktop: (restore|focus) Console' "$D15_J1" && grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$D15_O1"; then
+    pass "[1.5] Desktop (D6): Shift, Ctrl and Alt alone, pressed and released with no window focused, open nothing (the minimised Console window stays minimised; the only key that opened it is the boot's first)"
+else
+    fail "[1.5] Desktop: modifiers alone: $(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$D15_J1") opened lines $(grep -E '^desktop: (restore|focus) Console' "$D15_J1" | head -n 2 | tr '\n' ' ')"
+fi
+if f14_order "$D15_J1" "files: desk field 5 0 1 b.txt" "Files: desktop: 'b.txt' renamed to 'c.txt'" "files: desk item 2 F c.txt" &&
+   f14_rorder "$D15_J1" '^files: desk field 5 0 1 b\.txt$' "^desktop: pointer ibeam at $D15_XY\$" && f14_ws 5 "$D15_O1"; then
+    pass "[1.5] Desktop (D6): F2 opens the rename field at the icon's name (the whole name selected, the I-beam over it: the screen pixel for pixel); typing c.txt and Enter renames b.txt to c.txt"
+else
+    fail "[1.5] Desktop: rename: $(grep -E "^(files: desk field|Files: desktop: '.*' renamed)" "$D15_J1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+if grep -qE "^desktop: menu Desktop item opened by the mouse at \(([0-9]+), ([0-9]+)\) 264x287, greyed 0001000 ticked 0000000$" "$D15_J1" &&
+   grep -qxF "desktop: menu Desktop item closed (Esc)" "$D15_J1" &&
+   grep -qE "^desktop: menu Trash icon opened by the mouse at $D15_XY 264x80, greyed 01 ticked 00$" "$D15_J1" &&
+   grep -qxF "desktop: menu Trash icon closed (Esc)" "$D15_J1" && f14_ws 6 "$D15_O1"; then
+    pass "[1.5] Desktop (C7): a right press on an icon selects it and opens its menu at the pointer (Open, Cut, Copy, Paste, Rename, Move to Trash, Properties; Paste greyed with nothing cut or copied: the screen pixel for pixel); on the Trash icon its own menu (Open; Empty Trash greyed while the Trash is empty); Esc closes each"
+else
+    fail "[1.5] Desktop: the icons' menus: $(grep -E '^desktop: menu (Desktop item|Trash icon) ' "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x242, greyed 001000 ticked 000000$" "$D15_J1" &&
+   f14_order "$D15_J1" "desktop: menu desktop: New Folder chosen" "Files: desktop: folder 'New Folder' made in $D15_D" \
+       "files: desk field 10 0 1 New Folder" "Files: desktop: 'New Folder' renamed to 'Work'" "$(d15_read 4 empty)" \
+       "files: desk item 2 D Work" && f14_ws 7 "$D15_O1"; then
+    pass "[1.5] Desktop (C6b): a right press on the desktop's space opens the desktop menu (New Folder, New File, Paste, Refresh, Open Console, About Madire OS; Paste greyed with nothing cut or copied: the screen pixel for pixel); New Folder makes 'New Folder' in the Desktop folder with its rename field open; Work and Enter rename it"
+else
+    fail "[1.5] Desktop: the desktop menu's New Folder: $(grep -E "^(desktop: menu desktop|Files: desktop: (folder|'New))" "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 7 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J1" "Files: desktop: 1 items copied from $D15_D" "Files: pasted 1 items into $D15_DOC (copy)" \
+       "Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" &&
+   grep -qE '^files: item 0 F 6 [0-9]+ notes\.txt$' "$D15_J1" && f14_ws 8 "$D15_O1"; then
+    pass "[1.5] Desktop (one clipboard): Ctrl+C on a desktop icon copies it; Files' Ctrl+V pastes it into Documents (notes.txt, 6 bytes; the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: the shared clipboard: $(grep -E '^(Files: desktop: .* copied|Files: pasted)' "$D15_J1" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 8 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J1" "Files: desktop: 'Projects' opened" "Files: read $D15_D/Projects: 0 entries in 1 holds of at most 16, 0 shown" &&
+   grep -qE '^files: path [0-9]+ /home/user/Desktop/Projects$' "$D15_J1"; then
+    pass "[1.5] Desktop (C7): a double click on a folder icon opens that folder in Files (Files raised and focused, at /home/user/Desktop/Projects)"
+else
+    fail "[1.5] Desktop: opening a folder icon: $(grep -E "^(Files: desktop: '.*' opened|Files: read $D15_D/)" "$D15_J1" | head -n 2 | tr '\n' ' ')"
+fi
+if f14_health "$D15_J1" "$D15_O1"; then
+    pass "[1.5] Desktop: boot J1's window and menu lines equal the model's (EVENTS, MENUS), every packet exact, no panic"
+else
+    fail "[1.5] Desktop: boot J1's lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+fi
+# J2: drag and drop between the desktop and Files, the Trash icon, the dialog.
+D15_SET2="type:mkdir $D15_D/Box{ret}{wait:1}echo alpha > $D15_D/a.txt{ret}{wait:1}"
+D15_SET2="${D15_SET2}echo beta > $D15_D/b.txt{ret}{wait:1}echo delta > $D15_DOC/d.txt{ret}{wait:1}"
+D15_TF=/home/user/.local/share/Trash/files
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$D15_J2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$D15_SET2" \
+        to:min@Console click "wait:$(d15_read 3 empty)" fsync \
+        to:m click "to:row@Files" click "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
+        to:fplace@2 click "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync to:dspace fsync wshot \
+        to:dicon@2 press to:fplace@2 fsync wshot release "wait:Files: 1 item dropped into $D15_DOC (move)" \
+        "wait:Files: dropped 1 items into $D15_DOC (move)" "wait:Files: read $D15_DOC: 2 entries in 1 holds of at most 16, 2 shown" \
+        "wait:$(d15_read 2 empty)" fsync \
+        to:fitem@1 press to:dspace fsync wshot release "wait:Files: 1 item dropped into $D15_D (move)" \
+        "wait:Files: dropped 1 items into $D15_D (move)" "wait:$(d15_read 3 empty)" fsync \
+        to:dicon@2 press to:dicon@0 fsync wshot release "wait:Files: 1 item dropped on the Trash" \
+        "wait:Files: 'b.txt' moved to the Trash as 'b.txt' (info file first)" "wait:$(d15_read 2 full)" fsync to:dspace fsync wshot \
+        to:dicon@2 click "kseq:shift:down,delete,shift:up" "wait:Desktop: dialog: 'Delete 'd.txt' permanently?' (Cancel, Delete)" \
+        fsync wshot "kseq:esc" "wait:Desktop: dialog closed (Cancel)" fsync \
+        "kseq:shift:down,delete,shift:up" "wait:Desktop: dialog: 'Delete 'd.txt' permanently?' (Cancel, Delete)" fsync \
+        to:dbtn@Delete click "wait:Files: 'd.txt' deleted permanently" "wait:$(d15_read 1 full)" fsync \
+        to:dicon@0 rpress rrelease fmenu:mouse "to:row@Empty Trash" click fsync wshot \
+        "to:dbtn@Empty Trash" click "wait:$(d15_read 1 empty)" fsync \
+        to:dicon@0 dclick fopen "wait:Files: desktop: the Trash opened" \
+        "wait:Files: read $D15_TF: 0 entries in 1 holds of at most 16, 0 shown" fsync to:dspace fsync
+else : > "$D15_J2"; fi
+D15_O2=$DT_OUT
+grep -E "^(Files: |Desktop: |files: (drag start|desk items))" "$D15_J2" | grep -vE '^Files: read /home/user: ' | head -n 60 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D15_O2" | sed 's/^/      J2: /'
+if f14_order "$D15_J2" "desktop: menu M: Files chosen" "desktop: menu M closed (a row chosen)" "Desktop: the M menu opened Files" \
+       "desktop: open Files at (152, 124) 720x480" && ! grep -qxF "desktop: shortcut Super+E" "$D15_J2" && f14_ws 1 "$D15_O2"; then
+    pass "[1.5] Desktop (D9): the M menu's Files row opens the Files window as Super+E does (152, 124) 720x480, the desktop's icons beside it (the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: the M menu's Files row: $(grep -E '^(desktop: menu M|Desktop: the M menu|desktop: open Files)' "$D15_J2" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D15_O2" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J2" "Files: dragging 1 item from $D15_D" "files: drag start 1 a.txt" "Files: 1 item dropped into $D15_DOC (move)" \
+       "Files: dropped 1 items into $D15_DOC (move)" "$(d15_read 2 empty)" &&
+   grep -qE '^files: item 0 F 6 [0-9]+ a\.txt$' "$D15_J2" && f14_ws 2 "$D15_O2"; then
+    pass "[1.5] Desktop (C7): a desktop icon dragged onto Files' Documents (the badge 'a.txt' with its icon, the drop target: the screen pixel for pixel) is moved there; the desktop shows two items"
+else
+    fail "[1.5] Desktop: a drag from the desktop: $(grep -E '^(Files: dragging|files: drag start|Files: (1 item )?dropped)' "$D15_J2" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$D15_O2" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J2" "Files: dragging 1 item from $D15_DOC" "files: drag start 1 d.txt" "Files: 1 item dropped into $D15_D (move)" \
+       "Files: dropped 1 items into $D15_D (move)" "$(d15_read 3 empty)" "files: desk item 3 F d.txt" && f14_ws 3 "$D15_O2"; then
+    pass "[1.5] Desktop (C7): a Files item dragged onto the desktop's space (the screen pixel for pixel) is moved into the Desktop folder and shown as an icon"
+else
+    fail "[1.5] Desktop: a drag onto the desktop: $(grep -E "^(Files: dragging|Files: (1 item )?dropped .*$D15_D)" "$D15_J2" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$D15_O2" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J2" "files: drag start 1 b.txt" "Files: 1 item dropped on the Trash" \
+       "Files: 'b.txt' moved to the Trash as 'b.txt' (info file first)" "$(d15_read 2 full)" &&
+   grep -qE '^files: desk state n=4 sel=2 cursor=[0-9-]+ ring=0 drop=0 ' "$D15_J2" &&
+   grep -qE '^files: desk items 2 2 exists=1 writable=1 trash=1$' "$D15_J2" && f14_ws 4 "$D15_O2" && f14_ws 5 "$D15_O2"; then
+    pass "[1.5] Desktop (C7): an icon dragged onto the Trash icon (its drop mark: the screen pixel for pixel) goes to the Trash; the Trash icon shows it full (the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: a drop on the Trash icon: $(grep -E "^(Files: 1 item dropped on|Files: 'b.txt' moved|files: desk items 2 )" "$D15_J2" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN [45] |qmp_desktop)' <<< "$D15_O2" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J2" "Desktop: dialog: 'Delete 'd.txt' permanently?' (Cancel, Delete)" "files: dialog text Delete 'd.txt' permanently?" \
+       "files: dialog buttons Cancel|Delete" "Desktop: dialog closed (Cancel)" "files: dialog closed" &&
+   grep -qE '^files: dialog state at=332,278,360,172 focus=0 ring=1 st=00 close=0$' "$D15_J2" && f14_ws 6 "$D15_O2"; then
+    pass "[1.5] Desktop (D3): Shift+Delete on an icon asks in the desktop's dialog (360x172 dp, centred above the taskbar, Cancel focused with the ring: the screen pixel for pixel); Esc answers Cancel and closes it, nothing deleted"
+else
+    fail "[1.5] Desktop: the dialog: $(grep -E '^(Desktop: dialog|files: dialog (state|closed))' "$D15_J2" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$D15_O2" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J2" "Desktop: dialog closed (Cancel)" "Desktop: dialog: 'Delete 'd.txt' permanently?' (Cancel, Delete)" \
+       "Desktop: dialog closed (Delete)" "Files: 'd.txt' deleted permanently" "$(d15_read 1 full)" &&
+   [ "$(grep -cxF "Files: 'd.txt' deleted permanently" "$D15_J2")" -eq 1 ]; then
+    pass "[1.5] Desktop (D3): asked again, a click on the dialog's Delete deletes d.txt permanently (once); the desktop shows one item"
+else
+    fail "[1.5] Desktop: Delete in the dialog: $(grep -E "^(Desktop: dialog|Files: 'd.txt' deleted)" "$D15_J2" | head -n 5 | tr '\n' ' ')"
+fi
+if grep -qE "^desktop: menu Trash icon opened by the mouse at $D15_XY 264x80, greyed 00 ticked 00$" "$D15_J2" &&
+   f14_order "$D15_J2" "desktop: menu Trash icon: Empty Trash chosen" "files: dialog buttons Cancel|Empty Trash" \
+       "Desktop: dialog closed (Empty Trash)" "$(d15_read 1 empty)" &&
+   grep -qE "^Desktop: dialog: 'Empty the Trash\? 1 item will be +deleted permanently\.' \(Cancel, Empty Trash\)$" "$D15_J2" &&
+   f14_ws 7 "$D15_O2"; then
+    pass "[1.5] Desktop (C7, D3): the full Trash icon's menu has Empty Trash live; it asks in the desktop's dialog ('Empty the Trash? 1 item will be deleted permanently.' on two lines: the screen pixel for pixel); Empty Trash empties it and the icon shows it empty"
+else
+    fail "[1.5] Desktop: Empty Trash: $(grep -E '^(desktop: menu Trash icon|Desktop: dialog)' "$D15_J2" | tail -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 7 |qmp_desktop)' <<< "$D15_O2" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J2" "$(d15_read 1 empty)" "Files: desktop: the Trash opened" "Files: read $D15_TF: 0 entries in 1 holds of at most 16, 0 shown" &&
+   f14_health "$D15_J2" "$D15_O2"; then
+    pass "[1.5] Desktop (C7): a double click on the Trash icon opens Files' Trash view; boot J2's window and menu lines equal the model's (EVENTS, MENUS), every packet exact, no panic"
+else
+    fail "[1.5] Desktop: the Trash icon opened, or boot J2's lines: $(grep -E '^Files: desktop: the Trash' "$D15_J2" | head -n 1) $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D15_O2" | tr '\n' ' ')"
+fi
+# J3: Shift and Ctrl+A, a refused drop, a Ctrl copy by drag, the Menu key,
+# Ctrl+X with Files' Paste, F5 (Files and the desktop), Alt+Enter, the
+# desktop's Paste with Files closed, Shift+F10 and the desktop menu's Refresh.
+D15_J3=$OUT/serial-desk15-j3.log
+D15_SET3="type:mkdir $D15_D/Box{ret}{wait:1}echo alpha > $D15_D/a.txt{ret}{wait:1}"
+D15_SET3="${D15_SET3}echo beta > $D15_D/b.txt{ret}{wait:1}echo gamma > $D15_D/c.txt{ret}{wait:1}"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$D15_J3" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$D15_SET3" \
+        to:min@Console click "wait:$(d15_read 4 empty)" fsync \
+        to:dicon@2 click "kseq:shift:down" to:dicon@4 click "kseq:shift:up" fsync \
+        "kseq:ctrl:down,a,ctrl:up" fsync to:dspace fsync wshot \
+        to:dicon@2 click to:dicon@2 press to:dicon@3 fsync wshot release \
+        "wait:Files: drop refused (not a folder): nothing changed" fsync \
+        to:dicon@2 press to:dicon@1 "kseq:ctrl:down" fsync wshot release \
+        "wait:Files: 1 item dropped into $D15_D/Box (copy)" "kseq:ctrl:up" "wait:Files: dropped 1 items into $D15_D/Box (copy)" fsync \
+        to:dicon@2 click "kseq:compose" fmenu:key fsync wshot "kseq:esc" fsync \
+        to:dicon@3 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: desktop: 1 items cut from $D15_D" \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
+        to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
+        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into $D15_DOC (move)" \
+        "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" "wait:$(d15_read 3 empty)" fsync \
+        "kseq:f5" "wait:Files: Refresh: $D15_DOC read again" fsync \
+        to:dicon@2 click "kseq:alt:down,ret,alt:up" fopen "wait:Files: desktop: Properties of 'a.txt'" \
+        "wait:Files: read $D15_D: 3 entries in 1 holds of at most 16, 3 shown" fsync to:dspace fsync wshot \
+        to:fplace@2 click "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync \
+        to:fitem@0 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: 1 items copied from $D15_DOC" \
+        to:close@Files click fsync to:dspace click "kseq:ctrl:down,v,ctrl:up" \
+        "wait:Files: pasted 1 items into $D15_D (copy)" "wait:$(d15_read 4 empty)" fsync \
+        to:dspace click "kseq:f5" "wait:Files: desktop: Refresh: $D15_D read again" fsync \
+        "kseq:shift:down,f10,shift:up" fmenu:key fsync wshot "to:row@Refresh" click fsync to:dspace fsync
+else : > "$D15_J3"; fi
+D15_O3=$DT_OUT
+grep -E "^(Files: |files: (drag|drop|panel) |desktop: menu (desktop|Desktop item) opened)" "$D15_J3" |
+    grep -vE '^Files: read /home/user: ' | head -n 60 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D15_O3" | sed 's/^/      J3: /'
+if f14_rorder "$D15_J3" '^files: desk state n=5 sel=2 cursor=2 ' '^files: desk state n=5 sel=2,3,4 cursor=4 ' \
+       '^files: desk state n=5 sel=1,2,3,4 ' && ! grep -qE '^files: desk state n=5 sel=0,' "$D15_J3" && f14_ws 1 "$D15_O3"; then
+    pass "[1.5] Desktop (D6): a Shift click selects the icons from the anchor to it (sel=2,3,4); Ctrl+A selects every item but the Trash (sel=1,2,3,4: the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: Shift click and Ctrl+A: $(grep -E '^files: desk state ' "$D15_J3" | head -n 5 | grep -oE 'sel=[^ ]*' | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J3" "files: drag start 1 a.txt" "files: drag over b.txt no (not a folder)" \
+       "Files: drop refused (not a folder): nothing changed" "files: drop no (not a folder)" &&
+   ! grep -qE '^files: desk state .* drop=3 ' "$D15_J3" && f14_ws 2 "$D15_O3"; then
+    pass "[1.5] Desktop (C7): an icon dragged onto a file icon is refused (not a folder: the not-allowed pointer, no drop mark: the screen pixel for pixel); nothing changes"
+else
+    fail "[1.5] Desktop: a refused drop: $(grep -E '^(files: drag over b\.txt|Files: drop refused|files: drop no)' "$D15_J3" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J3" "files: drag over $D15_D/Box move" "files: drag over $D15_D/Box copy" \
+       "Files: 1 item dropped into $D15_D/Box (copy)" "Files: dropped 1 items into $D15_D/Box (copy)" &&
+   grep -qE '^files: desk state n=5 sel=2 cursor=2 ring=0 drop=1 ' "$D15_J3" && f14_ws 3 "$D15_O3"; then
+    pass "[1.5] Desktop (note 14): Ctrl pressed during a drag onto a folder icon turns the move into a copy (the drop mark on Box, the copy pointer: the screen pixel for pixel); a.txt is copied into Box and stays on the desktop"
+else
+    fail "[1.5] Desktop: a Ctrl copy by drag: $(grep -E "^(files: drag over $D15_D/Box|Files: (1 item )?dropped .*Box)" "$D15_J3" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
+fi
+if grep -qE '^desktop: menu Desktop item opened by the keyboard at \(56, 272\) 264x287, greyed 0001000 ticked 0000000, ' "$D15_J3" &&
+   grep -qxF "desktop: menu Desktop item closed (Esc)" "$D15_J3" && f14_ws 4 "$D15_O3"; then
+    pass "[1.5] Desktop (D6): the Menu key opens the selected icon's menu below its cell (56, 272), its first row selected with the ring (the screen pixel for pixel); Esc closes it"
+else
+    fail "[1.5] Desktop: the Menu key: $(grep -E '^desktop: menu Desktop item ' "$D15_J3" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J3" "Files: desktop: 1 items cut from $D15_D" "Files: pasted 1 items into $D15_DOC (move)" \
+       "Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" "$(d15_read 3 empty)" &&
+   grep -qE '^files: item 0 F 5 [0-9]+ b\.txt$' "$D15_J3"; then
+    pass "[1.5] Desktop (one clipboard): Ctrl+X on a desktop icon cuts it; Files' Ctrl+V moves it into Documents (b.txt, 5 bytes) and the desktop shows one item less"
+else
+    fail "[1.5] Desktop: Ctrl+X and Files' Paste: $(grep -E '^(Files: desktop: .* cut|Files: pasted .*move)' "$D15_J3" | head -n 2 | tr '\n' ' ')"
+fi
+if f14_order "$D15_J3" "Files: Refresh: $D15_DOC read again" "Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" &&
+   [ "$(grep -cxF "Files: desktop: Refresh: $D15_D read again" "$D15_J3")" -eq 2 ] &&
+   f14_order "$D15_J3" "Files: desktop: Refresh: $D15_D read again" "desktop: menu desktop: Refresh chosen" \
+       "Files: desktop: Refresh: $D15_D read again"; then
+    pass "[1.5] Desktop (Refresh): F5 in Files reads its folder again; F5 on the desktop and the desktop menu's Refresh read the Desktop folder again (nothing written)"
+else
+    fail "[1.5] Desktop: Refresh and F5: $(grep -E '^(Files: (desktop: )?Refresh|desktop: menu desktop: Refresh)' "$D15_J3" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J3" "Files: desktop: Properties of 'a.txt'" "Files: read $D15_D: 3 entries in 1 holds of at most 16, 3 shown" &&
+   grep -qE '^files: panel F 6 [0-9]+ a\.txt$' "$D15_J3" && f14_ws 5 "$D15_O3"; then
+    pass "[1.5] Desktop (D4): Alt+Enter on an icon opens Files at the Desktop folder with that item's info panel (a.txt, 6 bytes: the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: Properties: $(grep -E "^(Files: desktop: Properties|files: panel )" "$D15_J3" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
+fi
+if f14_order "$D15_J3" "Files: 1 items copied from $D15_DOC" "Files: pasted 1 items into $D15_D (copy)" "$(d15_read 4 empty)" &&
+   f14_rorder "$D15_J3" "^Files: 1 items copied from $D15_DOC\$" \
+       '^Files: closed: its memory stays mapped for the desktop and the clipboard \([0-9]+ pages at 0xfffffd00c0000000\)$' \
+       "^Files: pasted 1 items into $D15_D \\(copy\\)\$"; then
+    pass "[1.5] Desktop (one clipboard, D1): an item copied in Files is pasted on the desktop by Ctrl+V after Files was closed (the clipboard kept with Files' memory)"
+else
+    fail "[1.5] Desktop: Paste with Files closed: $(grep -E '^(Files: 1 items copied|Files: closed|Files: pasted .*Desktop)' "$D15_J3" | tr '\n' ' ')"
+fi
+if grep -qE '^desktop: menu desktop opened by the keyboard at \(8, 8\) 264x242, greyed 000000 ticked 000000, ' "$D15_J3" &&
+   grep -qxF "desktop: menu desktop: Refresh chosen" "$D15_J3" && f14_ws 6 "$D15_O3"; then
+    pass "[1.5] Desktop (D6): Shift+F10 with no icon selected opens the desktop menu at the area's top left (8, 8), Paste live with an item copied (the screen pixel for pixel); its Refresh row reads the folder again"
+else
+    fail "[1.5] Desktop: Shift+F10: $(grep -E '^desktop: menu desktop ' "$D15_J3" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
+fi
+if f14_health "$D15_J3" "$D15_O3"; then
+    pass "[1.5] Desktop: boot J3's window and menu lines equal the model's (EVENTS, MENUS), every packet exact, no panic"
+else
+    fail "[1.5] Desktop: boot J3's lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
+fi
+# K: no memory for Files when the desktop starts (filesnomem, D1).
+desktop_iso "desk15nomem" "test=desktop livehome filesnomem desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$D15_K" "$DT_ISO" 1024x768 ready rel:-1000,-1000 fsync to:dspace fsync wshot \
+        rpress rrelease fsync wshot "kseq:esc" fsync to:dicon@0 rpress rrelease fmenu:mouse "kseq:esc" fsync \
+        "kseq:meta_l:down,e,meta_l:up" fsync to:dspace fsync wshot --filesnomem
+else : > "$D15_K"; fi
+D15_OK=$DT_OUT
+grep -E "^(Files: |files: desk )" "$D15_K" | head -n 20 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D15_OK" | sed 's/^/      K: /'
+if grep -qxF "Files: not enough memory for Files and the desktop's icons (test option filesnomem): only the Trash icon on the desktop, the Files window shows only its message" "$D15_K" &&
+   ! grep -qE '^files: desk items ' "$D15_K" && f14_ws 1 "$D15_OK"; then
+    pass "[1.5] Desktop (D1): with no memory for Files when the desktop starts (filesnomem), the desktop shows only the Trash icon (no Desktop folder read; the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: no memory: $(grep -E '^(Files: not enough|files: desk )' "$D15_K" | head -n 3 | tr '
+' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D15_OK" | tr '
+' ' ')"
+fi
+if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x242, greyed 111100 ticked 000000$" "$D15_K" &&
+   grep -qE "^desktop: menu Trash icon opened by the mouse at $D15_XY 264x80, greyed 01 ticked 00$" "$D15_K" && f14_ws 2 "$D15_OK"; then
+    pass "[1.5] Desktop (D1): with no memory the desktop menu's New Folder, New File, Paste and Refresh are greyed (Open Console and About Madire OS live: the screen pixel for pixel); the Trash icon's Empty Trash greyed"
+else
+    fail "[1.5] Desktop: the menus with no memory: $(grep -E '^desktop: menu (desktop|Trash icon) opened' "$D15_K" | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$D15_OK" | tr '\n' ' ')"
+fi
+if grep -qxF "Files: not enough memory (test option filesnomem): only the message shown" "$D15_K" && f14_ws 3 "$D15_OK" &&
+   f14_health "$D15_K" "$D15_OK"; then
+    pass "[1.5] Desktop (D1): with no memory Super+E opens Files' message window beside the Trash icon (the screen pixel for pixel); boot K's lines equal the model's, every packet exact, no panic"
+else
+    fail "[1.5] Desktop: Files with no memory: $(grep -E '^Files: not enough memory \(' "$D15_K" | head -n 1) $(grep -E '^(WSCREEN 3 |EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D15_OK" | tr '\n' ' ')"
+fi
+# L: Disk mode (a marked read-write disk): the desktop's New Folder renamed
+# Kept, New File renamed plan.txt, F2 renames note.txt to memo.txt,
+# memo.txt dragged into Files'
+# Documents, Delete moves old.txt to the Trash; Shut down from the power
+# dialog (the save before power-off); then the disk image read with debugfs
+# and checked with e2fsck -fn.
+D15_L=$OUT/serial-desk15-l.log
+D15_W=$OUT/desk15
+rm -rf "${D15_W:?}" && mkdir -p "$D15_W/tree/user/Desktop"
+for d in Documents Downloads Pictures Music Videos; do mkdir -p "$D15_W/tree/user/$d"; done
+printf 'alpha\n' > "$D15_W/tree/user/Desktop/note.txt"
+printf 'beta\n' > "$D15_W/tree/user/Desktop/old.txt"
+D15_LOK=1
+disk_mkfs "$D15_W/fs.img" 24576 1024 256 256 "$D15_W/tree" > "$D15_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$D15_W/fs.img" "$D15_W/disk.img" > /dev/null 2>&1 || D15_LOK=0
+D15_TFP=/home/user/.local/share/Trash/files
+DT_OUT=""; DT_EXITED=no
+if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
+    DT_DISK="$D15_W/disk.img" desktop_boot_end "$D15_L" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:$(d15_read 2 empty)" fsync to:dspace fsync wshot \
+        to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $D15_D" \
+        "wait:files: desk field 10 0 1 New Folder" "type:Kept{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Kept'" \
+        "wait:$(d15_read 3 empty)" fsync \
+        to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File' made in $D15_D" \
+        "wait:files: desk field 8 0 1 New File" "type:plan.txt{ret}" "wait:Files: desktop: 'New File' renamed to 'plan.txt'" \
+        "wait:$(d15_read 4 empty)" fsync \
+        to:dicon@2 click "kseq:f2" fsync "type:memo.txt{ret}" "wait:Files: desktop: 'note.txt' renamed to 'memo.txt'" \
+        "wait:$(d15_read 4 empty)" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
+        to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
+        to:dicon@2 press to:fplace@2 fsync release "wait:Files: 1 item dropped into $D15_DOC (move)" \
+        "wait:Files: dropped 1 items into $D15_DOC (move)" "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" \
+        "wait:$(d15_read 3 empty)" fsync \
+        to:dicon@2 click "kseq:delete" "wait:Files: 'old.txt' moved to the Trash as 'old.txt' (info file first)" \
+        "wait:$(d15_read 2 full)" fsync to:dspace fsync wshot \
+        to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
+else : > "$D15_L"; fi
+D15_OL=$DT_OUT
+grep -E "^(Files: |Desktop: |Power: |ext2: save before power-off|Saving files)" "$D15_L" | grep -vE '^Files: read /home/user: ' |
+    head -n 40 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D15_OL" | sed 's/^/      L: /'
+D15_P=$D15_W/part.img
+disk_image extract "$D15_W/disk.img" "$D15_P" > /dev/null 2>&1 || D15_LOK=0
+# d15_ls <folder>: its names in the partition (debugfs ls -p), a file's with its size.
+d15_ls() {
+    disk_debugfs "$D15_P" "ls -p $1" |
+        awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 ($3 ~ /^10/ ? " " $7 : "") }' | LC_ALL=C sort | tr '\n' ' '
+}
+D15_LDESK=$(d15_ls /user/Desktop)
+D15_LKEPT=$(d15_ls /user/Desktop/Kept)
+D15_LDOCS=$(d15_ls /user/Documents)
+D15_LTF=$(d15_ls /user/.local/share/Trash/files)
+D15_LTI=$(d15_ls /user/.local/share/Trash/info)
+D15_LSTATE=$(disk_debugfs "$D15_P" stats | sed -nE 's/^Filesystem state:[[:space:]]*(.*)$/\1/p')
+D15_LFSCK=$(disk_fsck "$D15_P"); D15_LFRC=$?
+D15_LFX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$D15_LFSCK")
+echo "      L on disk: Desktop [$D15_LDESK] Kept [$D15_LKEPT] Documents [$D15_LDOCS] Trash files [$D15_LTF] info [$D15_LTI]; state ${D15_LSTATE:-?}; e2fsck -fn exit $D15_LFRC${D15_LFX:+: $D15_LFX}"
+if [ "$D15_LOK" -eq 1 ] && f14_order "$D15_L" "$(d15_read 2 empty)" "files: desk items 2 2 exists=1 writable=1 trash=0" \
+       "files: desk item 1 F note.txt" "files: desk item 2 F old.txt" \
+       "Files: desktop: folder 'New Folder' made in $D15_D" "Files: desktop: 'New Folder' renamed to 'Kept'" \
+       "Files: desktop: file 'New File' made in $D15_D" "files: desk field 8 0 1 New File" \
+       "Files: desktop: 'New File' renamed to 'plan.txt'" \
+       "Files: desktop: 'note.txt' renamed to 'memo.txt'" "Files: 1 item dropped into $D15_DOC (move)" \
+       "Files: dropped 1 items into $D15_DOC (move)" "Files: 'old.txt' moved to the Trash as 'old.txt' (info file first)" \
+       "$(d15_read 2 full)" && f14_ws 1 "$D15_OL" && f14_ws 2 "$D15_OL"; then
+    pass "[1.5] Desktop (Disk mode): the Desktop folder on the disk shown as icons (note.txt, old.txt: the screen pixel for pixel); New Folder renamed Kept, New File renamed plan.txt, F2 renames note.txt to memo.txt, memo.txt dragged into Documents, Delete moves old.txt to the Trash (the full Trash icon: the screen pixel for pixel)"
+else
+    fail "[1.5] Desktop: the Disk-mode actions: $(grep -E "^(Files: desktop: |Files: (1 item|dropped) |Files: 'old\.txt')" "$D15_L" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN [12] |qmp_desktop)' <<< "$D15_OL" | tr '\n' ' ')"
+fi
+if [ "$D15_LOK" -eq 1 ] && awk '
+        $0 == "desktop: dialog Power: Shut down chosen" && !c { c = NR }
+        $0 == "Power: shutting down (Disk mode)" && c && !p { p = NR }
+        /^ext2: save before power-off: done in [0-9]+ ms \([0-9]+ saves, [0-9]+ writes; 0 open files with no name left forgotten first\); the volume marked clean$/ { s++; if (p && !sn) sn = NR }
+        $0 == "Saving files... done." && sn && !d { d = NR }
+        END { exit !(c && p && sn && d && s == 1) }' "$D15_L" && [ "$DT_EXITED" = yes ] &&
+   [ "$(grep -c '^boot32: start$' "$D15_L")" -eq 1 ]; then
+    pass "[1.5] Desktop (Disk mode): Shut down in the power dialog saves before the power-off ('the volume marked clean', 'Saving files... done.') and QEMU exits by itself; booted once"
+else
+    fail "[1.5] Desktop: the Disk-mode shutdown: QEMU exited by itself: $DT_EXITED; $(grep -E '^(desktop: dialog Power: Shut down chosen|Power: |ext2: save before power-off|Saving files)' "$D15_L" | tr '\n' ' ')"
+fi
+if [ "$D15_LOK" -eq 1 ] && [ "$D15_LDESK" = "Kept plan.txt 0 " ] && [ -z "$D15_LKEPT" ] && [ "$D15_LDOCS" = "memo.txt 6 " ]; then
+    pass "[1.5] Desktop (Disk mode): after the power-off the disk holds the desktop's changes (debugfs: Desktop holds the empty folder Kept and the empty file plan.txt; Documents holds memo.txt, 6 bytes)"
+else
+    fail "[1.5] Desktop: the disk after the power-off: Desktop [$D15_LDESK] Kept [$D15_LKEPT] Documents [$D15_LDOCS]"
+fi
+if [ "$D15_LOK" -eq 1 ] && [ "$D15_LTF" = "old.txt 5 " ] && [[ "$D15_LTI" =~ ^old\.txt\.trashinfo\ [1-9][0-9]*\ $ ]] &&
+   disk_debugfs "$D15_P" "cat /user/.local/share/Trash/info/old.txt.trashinfo" |
+       grep -qxE "Path=$D15_D/old\.txt"; then
+    pass "[1.5] Desktop (Disk mode): old.txt is in the disk's Trash (files/old.txt, 5 bytes) with its info file (Path=$D15_D/old.txt)"
+else
+    fail "[1.5] Desktop: the Trash on the disk: files [$D15_LTF] info [$D15_LTI]"
+fi
+if [ "$D15_LOK" -eq 1 ] && [ "$D15_LSTATE" = clean ] && [ "$D15_LFRC" -eq 0 ] && [ -z "$D15_LFX" ] && f14_health "$D15_L" "$D15_OL"; then
+    pass "[1.5] Desktop (Disk mode): the volume is marked clean and e2fsck -fn reports nothing; boot L's window and menu lines equal the model's, every packet exact, no panic"
+else
+    fail "[1.5] Desktop: the disk's check or boot L's lines: state ${D15_LSTATE:-?}, e2fsck -fn exit $D15_LFRC${D15_LFX:+ ($D15_LFX)} $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D15_OL" | tr '\n' ' ')"
+fi
+echo "      [1.5] the desktop's icons, menus and dialog (part 6): $(( $(date +%s) - D15_T0 )) s (report only)"

@@ -903,9 +903,9 @@ desktop_menu_case() {
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (menu|dialog|M button|open|focus|raise|close)|^Restart:" "$log" | head -n 60 | sed 's/^/      /'
     if grep -qxF "desktop: M button: hover" "$log" && grep -qxF "desktop: M button: pressed" "$log" &&
-       grep -qE "^desktop: menu M opened by the mouse at \([0-9]+, [0-9]+\) $(( (288 * s + 2) / 4 ))x$(( (182 * s + 2) / 4 ))$" "$log" &&
+       grep -qE "^desktop: menu M opened by the mouse at \([0-9]+, [0-9]+\) $(( (288 * s + 2) / 4 ))x$(( (218 * s + 2) / 4 ))$" "$log" &&
        ws 1 && ws 2 && ws 3; then
-        pass "[1.3] $label: the M button on hover, pressed (a click), then the M menu opened by the mouse (no row selected, the M button open; 288x182 dp, logged); the three screens equal tests/desktop_ref.py's rendering pixel for pixel"
+        pass "[1.3] $label: the M button on hover, pressed (a click), then the M menu opened by the mouse (no row selected, the M button open; 288x218 dp since 1.5 stage 15b's Files row, logged); the three screens equal tests/desktop_ref.py's rendering pixel for pixel"
     else
         fail "[1.3] $label: the M button's states or the M menu opened by a click: $(grep -E '^(WSCREEN [1-3]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
@@ -923,9 +923,9 @@ desktop_menu_case() {
     else
         fail "[1.3] $label: Console from the M menu: $(grep -E '^(WSCREEN 6|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
-    if grep -qE "^desktop: menu desktop opened by the mouse at \([0-9]+, [0-9]+\) $(( (224 * s + 2) / 4 ))x$(( (80 * s + 2) / 4 ))$" "$log" &&
+    if grep -qE "^desktop: menu desktop opened by the mouse at \([0-9]+, [0-9]+\) $(( (264 * s + 2) / 4 ))x$(( (242 * s + 2) / 4 )), greyed 111000 ticked 000000$" "$log" &&
        grep -qxF "desktop: menu desktop closed (Esc)" "$log" && ws 7 && ws 8; then
-        pass "[1.3] $label: a right click on the desktop opens the desktop menu at the pointer (224x80 dp, logged); Esc closes it; both screens pixel for pixel"
+        pass "[1.3] $label: a right click on the desktop opens the desktop menu at the pointer (264x242 dp since 1.5 stage 15b, its greyed and ticked rows logged: New Folder, New File and Paste greyed: no Desktop folder on this boot (no livehome)); Esc closes it; both screens pixel for pixel"
     else
         fail "[1.3] $label: the right-click menu and Esc: $(grep -E '^(WSCREEN [78]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi

@@ -1741,3 +1741,68 @@ else
     fail "[1.5] contrast: a colour pair of the S14 scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
 fi
 echo "      [1.5] the S14 static section: $(( $(date +%s) - W14_T0 )) s (report only)"
+
+# ---- [1.5] The desktop's icons and its dialog (stage 15b) ----
+# build/desktopdump draws the desktop's icons (ui_deskdraw.h) for a Desktop
+# folder of six items (a folder, text files, a file, a link, a name longer
+# than its cell, a name with a byte above 127 and a control byte) on bg.deep:
+# desk_icons (the Trash and the six items, nothing selected), desk_selected
+# (two icons selected, the ring on one), desk_band (the band and the three
+# icons it selects), desk_drop (a folder icon as a drag's drop target),
+# desk_rename (an icon's rename field, its whole name selected), desk_full
+# (the full Trash selected, the ring on), desk_ask (the desktop's dialog: a
+# question, Delete hovered, the ring on Cancel) and desk_message (a message
+# on two lines, OK hovered); desktop_ref.py's scene_desk draws them from the
+# same rules. Five modes, both pixel formats, every scale but 125 %; the
+# colour pairs checked against the Design Guide's section 12 table (their own
+# pairs file).
+W15_T0=$(date +%s)
+PAIRS15=$OUT/desktop-pairs-desk15.txt
+rm -f "$PAIRS15"
+desktop15_static() {   # desktop15_static <W> <H> <bytes per pixel> <scene>
+    local a=$OUT/desktop-c-$1x$2-$4.ppm b=$OUT/desktop-py-$1x$2-$4.ppm t0 n what
+    rm -f "$a" "$b"
+    DESKTOP_PAIRS=$PAIRS15 "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
+    t0=$(date +%s)
+    python3 "$DREF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
+    n=$(python3 - "$a" "$b" <<'PYEOF' 2>&1
+import sys
+a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+print("same" if a == b and len(a) > 100 else
+      "%d bytes differ" % sum(x != y for x, y in zip(a, b)) if len(a) == len(b) else "sizes differ")
+PYEOF
+)
+    echo "      $1x$2x$(($3 * 8)), scene $4: $n (the reference in $(( $(date +%s) - t0 )) s)"
+    case $4 in
+        desk_icons) what="the desktop's icons (the Trash and six items in columns, each with its bg.deep edge, the names on bg.deep plates, cut with '...')" ;;
+        desk_selected) what="two desktop icons selected (their fill and accent bar), the focus ring on one" ;;
+        desk_band) what="box selection on the desktop (the band and the three icons it selects)" ;;
+        desk_drop) what="a desktop folder icon as a drag's drop target (its surface.hover fill and accent frame)" ;;
+        desk_rename) what="a desktop icon renamed (the text field at the grid's field place, the whole name selected)" ;;
+        desk_full) what="the full Trash icon selected with the focus ring" ;;
+        desk_ask) what="the desktop's dialog asking (Cancel with the ring, Delete hovered)" ;;
+        *) what="the desktop's dialog with a message on two lines (OK hovered)" ;;
+    esac
+    if [ "$n" = same ]; then
+        pass "[1.5] the scene $4 at $1x$2x$(($3 * 8)): $what equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.5] the $4 scene at $1x$2x$(($3 * 8)): $n"
+    fi
+}
+for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
+    for scene in desk_icons desk_selected desk_band desk_drop desk_rename desk_full desk_ask desk_message; do
+        # shellcheck disable=SC2086
+        desktop15_static $mode $scene
+    done
+done
+CONTRAST15=$(python3 "$DREF" --contrast "$PAIRS15" 2>&1)
+printf '%s\n' "$CONTRAST15" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$CONTRAST15" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   printf '%s\n' "$CONTRAST15" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 8 scenes \(desk_ask desk_band desk_drop desk_full desk_icons desk_message desk_rename desk_selected\)$' &&
+   printf '%s\n' "$CONTRAST15" | grep -qE '^CONTRAST carried pass carried-bar [0-9A-F]+ on [0-9A-F]+ .*: surface\.active on bg\.deep' &&
+   printf '%s\n' "$CONTRAST15" | grep -qE '^CONTRAST carried pass carried-pointer [0-9A-F]+ on [0-9A-F]+ .*: surface\.hover on bg\.deep'; then
+    pass "[1.5] contrast: every colour pair the desktop's icons (their edges, names on their plates, marks, the band, the rename field) and the desktop's dialog draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h; a selected icon's fill carried by its accent bar, a drop target's by the pointer"
+else
+    fail "[1.5] contrast: a colour pair of the S15b scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
+fi
+echo "      [1.5] the S15b static section: $(( $(date +%s) - W15_T0 )) s (report only)"

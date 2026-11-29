@@ -99,6 +99,8 @@
 #include "kernel/display/tokens.h"
 #include "kernel/display/ui_about.h"
 #include "kernel/display/ui_console.h"
+#include "kernel/display/ui_deskdraw.h"
+#include "kernel/display/ui_deskicons.h"
 #include "kernel/display/ui_dialog.h"
 #include "kernel/display/ui_draw.h"
 #include "kernel/display/ui_files.h"
@@ -1324,6 +1326,76 @@ static int scene_storageicons(struct ui_canvas *c, int32_t W)
     return 0;
 }
 
+/* 1.5 stage 15b: the desktop's icons (a Desktop folder of six items) in
+ * their states on bg.deep, and the desktop's dialog (a question, a
+ * message); desktop_ref.py's scene_desk draws the same views. */
+static const char *const desk_names[8] = { "desk_icons", "desk_selected", "desk_band", "desk_drop", "desk_rename",
+                                           "desk_full", "desk_ask", "desk_message" };
+
+static int scene_desk(struct ui_canvas *c, int32_t W, int32_t H, int variant)
+{
+    static const struct ui_desk_item items[6] = {
+        { "Projects", UI_ICON_FOLDER },
+        { "notes.txt", UI_ICON_TEXTFILE },
+        { "photo.png", UI_ICON_FILE },
+        { "A name much longer than its cell.txt", UI_ICON_TEXTFILE },
+        { "shortcut", UI_ICON_LINK },
+        { "caf\xe9 \x01menu.txt", UI_ICON_TEXTFILE },
+    };
+    static struct desk_icons di;
+    static struct ui_textfield field;
+    static struct ui_fonts fonts;
+    static struct ui_desk_dialog dlg;
+    if (!ui_fonts_for_scale(S, &fonts))
+        return 1;
+    int32_t bar = H - d(40);
+    if (variant >= 6) {
+        if (variant == 6) {
+            ui_desk_dialog_init(&dlg, S, &fonts, W, bar, "Delete 'notes.txt' permanently?", "", "Delete", true);
+            dlg.st[1] = UI_BUTTON_HOVER;
+        } else {
+            ui_desk_dialog_init(&dlg, S, &fonts, W, bar, "Can't paste 'notes.txt': the disk is", "full.", 0, false);
+            dlg.st[0] = UI_BUTTON_HOVER;
+        }
+        ui_desk_dialog_draw(c, &dlg);
+        printf("SCENE %s: scale %u %%, the dialog at (%d, %d) %dx%d, %d buttons\n", desk_names[variant], S * 25,
+               dlg.w.r.x, dlg.w.r.y, dlg.w.r.w, dlg.w.r.h, dlg.buttons);
+        return 0;
+    }
+    desk_icons_init(&di, (struct rect){ 0, 0, W, bar }, S, 6);
+    struct ui_desk_view v = { &di, items, false, -1, 0, false, { 0, 0, 0, 0 } };
+    if (variant == 1) {                 /* icons 2 and 4 selected, the ring on 4 */
+        di.sel[2] = di.sel[4] = 1;
+        di.cursor = 4;
+        di.ring = true;
+    } else if (variant == 2) {          /* the band across icons 1 to 3 */
+        struct rect c1 = desk_icons_cell(&di, 1), c3 = desk_icons_cell(&di, 3);
+        di.sel[1] = di.sel[2] = di.sel[3] = 1;
+        v.band_on = true;
+        v.band = (struct rect){ c1.x + d(20), c1.y + d(30), d(60), c3.y + d(10) - c1.y - d(30) };
+    } else if (variant == 3) {          /* icon 2 selected, the folder icon 1 a drop target */
+        di.sel[2] = 1;
+        di.drop = 1;
+    } else if (variant == 4) {          /* icon 2 renamed, its whole name selected */
+        di.sel[2] = 1;
+        di.cursor = 2;
+        ui_textfield_set(&field, items[1].name);
+        ui_textfield_select_all(&field);
+        ui_textfield_fit(&field, ui_textfield_cols(ui_desk_field_rect(&di, 2), S, fonts.regular));
+        v.renaming = 2;
+        v.field = &field;
+    } else if (variant == 5) {          /* the Trash full, selected, the ring on */
+        v.trash_full = true;
+        di.sel[0] = 1;
+        di.cursor = 0;
+        di.ring = true;
+    }
+    ui_desk_draw(c, &v, &fonts);
+    printf("SCENE %s: scale %u %%, %u rows x %u columns, %u icons, %u selected\n", desk_names[variant], S * 25,
+           di.rows, di.cols, di.n, desk_icons_nsel(&di));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 6) {
@@ -1406,6 +1478,15 @@ int main(int argc, char **argv)
         rc = scene_fileicons(&c, (int32_t)w);
     } else if (strcmp(argv[4], "storageicons") == 0) {            /* 1.5 stage 14b */
         rc = scene_storageicons(&c, (int32_t)w);
+    } else if (strncmp(argv[4], "desk_", 5) == 0) {               /* 1.5 stage 15b */
+        rc = 2;
+        for (int k = 0; k < 8; k++)
+            if (strcmp(argv[4], desk_names[k]) == 0)
+                rc = scene_desk(&c, (int32_t)w, (int32_t)h, k);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
     } else if (strncmp(argv[4], "files", 5) == 0) {                /* 1.5 stage 12; 13: the variants; 14b */
         rc = 2;
         for (int k = 0; k < 7; k++)

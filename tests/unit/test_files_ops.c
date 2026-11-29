@@ -186,6 +186,22 @@ static void fo_greyed(void)
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_SPACE, &st), 0x03);
     st = (struct files_ops_state){ 0, 0, 3, false, false, true };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_SPACE, &st), 0x03);
+    /* 1.5 stage 15b: Files space's Refresh (row 3) never greyed; the
+     * desktop menu (New Folder, New File, Paste, Refresh, Open Console,
+     * About Madire OS) as Files space; the Trash icon's Empty Trash. */
+    st = (struct files_ops_state){ 0, 0, 0, false, false, false };
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_SPACE, &st) & 0x18, 0);
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x07);
+    st = (struct files_ops_state){ 0, 0, 0, true, true, true };
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0);
+    st.clip = false;            /* no clipboard: Paste */
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x04);
+    st = (struct files_ops_state){ 3, 0, 2, true, false, true };
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st), 0);
+    st.in_trash = 0;            /* an empty Trash: Empty Trash; Open never */
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st), 0x02);
+    st = (struct files_ops_state){ 0, 0, 2, false, false, false };     /* /home read-only */
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st), 0x02);
 }
 
 /* 1.5 stage 14b: drag and drop's rules (notes (14), (15)): every refusal,

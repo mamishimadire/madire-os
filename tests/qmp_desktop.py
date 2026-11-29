@@ -178,6 +178,25 @@ state 3 s after its own frame marker before the cut. More steps:
                   model following each with the modifiers held (Alt+Tab:
                   kseq:alt:down,tab,tab,alt:up).
 
+1.5 stage 15b (the desktop's icons and dialog; docs/plans/1.5.md, C6b,
+C7): every screen draws the desktop's icons from the kernel's desktoplog
+"files: desk items|item|state|field" lines (the Trash alone, empty, before
+any) and the desktop's dialog from its "files: dialog ..." lines; with no
+window focused the model gives the desktop's keys to the icons (files_app.c's
+files_app_desk_key: Shift, Ctrl and Alt alone open nothing); the M menu's
+Files row opens Files; the desktop menu's greyed rows are read from the
+kernel's "desktop: menu desktop opened ..." line. More steps:
+    to:dicon@I    the centre of desktop icon I (0: the Trash);
+    to:dname@I    a point of icon I's name (its cell, 66 dp down);
+    to:dfield     the centre of the desktop's rename field;
+    to:dspace     a point of the desktop below its icons, outside every
+                  window and icon;
+    to:dbtn@LABEL the centre of the desktop's dialog's button LABEL;
+    fopen         Files opens now (the key or click just sent opened a
+                  folder or the Trash from the desktop): as Super+E;
+    fmenu:mouse, fmenu:key  also the desktop menu and a desktop icon's
+                  menus (Desktop item, Trash icon).
+
 1.5 stage 9 (resizing by the edges and corners; docs/plans/1.5.md, C4)
 more steps (the window lines now include "desktop: resize ..."):
     to:edge-SIDE@NAME  a point of window NAME's grab band (8 dp inside its
@@ -235,6 +254,75 @@ def markers(serial):
 HANDOVER = {}                               # 1.3 stage 8: the screens before and after the cut
 
 
+def desk_icon_of(kind, name):
+    """1.5 stage 15b (files_app.c's fa_desk_icon_for): a desktop icon's
+    colour icon from its kind (D, F, L) and name."""
+    import files_ref
+    if kind == "D":
+        return "folder"
+    if kind == "L":
+        return "link"
+    return "textfile" if files_ref.type_text(files_ref.K_FILE, name) == "Text file" else "file"
+
+
+def desk_from_lines(lines, w, h):
+    """1.5 stage 15b: (desk_view, dialog) as the kernel's desktoplog lines
+    up to the screen say: the icons from the last "files: desk items" line
+    and its item lines, their state from the last "files: desk state" line
+    (and its "files: desk field" line while an icon is renamed); the
+    dialog from the last "files: dialog" line (None when it says closed)."""
+    s = desktop_ref.scale_of(w, h)
+    items, st, field = [], {}, None
+    i = len(lines) - 1
+    while i >= 0 and not lines[i].startswith("files: desk items "):
+        i -= 1
+    if i >= 0:
+        n = int(lines[i].split()[3])
+        for ln in lines[i + 1:]:
+            if len(items) == n:
+                break
+            if ln.startswith("files: desk item "):
+                _, _, _, _, kd, name = (ln.split(" ", 5) + [""])[:6]
+                nm = name.encode("latin-1")
+                items.append((nm, desk_icon_of(kd, nm)))
+    k = len(lines) - 1
+    while k >= 0 and not lines[k].startswith("files: desk state "):
+        k -= 1
+    if k >= 0:
+        st = parse_state(lines[k][len("files: desk state "):])
+        if st.get("rename") == "1" and k + 1 < len(lines) and lines[k + 1].startswith("files: desk field "):
+            a, b, c, rest = (lines[k + 1][len("files: desk field "):].split(" ", 3) + [""])[:4]
+            field = desktop_ref.Field(rest.encode("latin-1"))
+            field.pos, field.first, field.sel = int(a), int(b), c == "1"
+    band = tuple(int(v) for v in st.get("band", "0,0,0,0").split(","))
+    v = desktop_ref.desk_view(w, h, items, [int(x) for x in st.get("sel", "-").split(",") if x.isdigit()],
+                              int(st.get("cursor", -1)), st.get("ring") == "1", int(st.get("drop", -1)),
+                              int(st.get("cursor", -1)) if st.get("rename") == "1" else -1, field,
+                              st.get("trash") == "1", band if band[2] > 0 and band[3] > 0 else None)
+    dlg = None
+    j = len(lines) - 1
+    while j >= 0 and not lines[j].startswith("files: dialog "):
+        j -= 1
+    if j >= 0 and lines[j].startswith("files: dialog state "):
+        t = parse_state(lines[j][len("files: dialog state "):])
+        got = {}
+        for ln in lines[max(j - 3, 0):j]:
+            for key in ("text2", "text", "buttons"):
+                if ln.startswith("files: dialog %s " % key) or ln == "files: dialog %s" % key:
+                    got.setdefault(key, ln[len("files: dialog %s " % key):])
+                    break
+        a, _, b = got.get("buttons", "OK|").partition("|")
+        labels = [a.encode("latin-1")] + ([b.encode("latin-1")] if b else [])
+        names = {"0": "normal", "1": "hover", "2": "pressed"}
+        stc = t.get("st", "00")
+        dlg = desktop_ref.desk_dialog_new(w, h, s, got.get("text", "").encode("latin-1"),
+                                          got.get("text2", "").encode("latin-1"), labels, int(t.get("focus", 0)),
+                                          t.get("ring") == "1", (names.get(stc[:1], "normal"),
+                                                                 names.get(stc[1:2], "normal")),
+                                          names.get(t.get("close", "0"), "normal"))
+    return v, dlg
+
+
 def take(qmp, serial, dump, pointer_at):
     """One screen against the desktop with the last logged clock."""
     qmp.command("stop")
@@ -242,11 +330,12 @@ def take(qmp, serial, dump, pointer_at):
     HANDOVER["after"] = (w, h, pix)
     frame, clock = last_clock(serial)
     seen = markers(serial)
+    desk = desk_from_lines(list(serial.lines), w, h)[0]    # 1.5 stage 15b: the icons as logged
     qmp.command("cont")
     if clock is None:
         return w, h, -1, None, "no 'desktop: clock' line after a frame marker", seen
-    want = desktop_ref.desktop(w, h, clock.encode("ascii"))
-    desc = "the desktop with the clock %s (frame %d)" % (clock, frame)
+    want = desktop_ref.desktop(w, h, clock.encode("ascii"), desk)
+    desc = "the desktop with the clock %s (frame %d), %d desktop icons" % (clock, frame, desk["layout"]["n"])
     if pointer_at is not None:
         want, pdesc = pointer_ref.paint(want, w, h, *pointer_at)
         desc += "; " + pdesc
@@ -280,7 +369,9 @@ WIN_EVENT = re.compile(r"^desktop: (open|raise|focus|drag|close|minimise|restore
                        r"resize|snap|unsnap|shortcut) ")
 MENU_EVENT = re.compile(r"^desktop: (menu|dialog|M button)[ :]")      # 1.3 stage 5
 # 1.5 stage 13: a Files menu's "opened" line (desktop.c's).
-FILES_MENU_OPEN = re.compile(r"^desktop: menu ((?:Files|Trash) (?:item|space)) opened by (the mouse|the keyboard) "
+# 1.5 stage 15b: the desktop menu and the desktop icons' menus too.
+FILES_MENU_OPEN = re.compile(r"^desktop: menu ((?:Files|Trash) (?:item|space)|desktop|Desktop item|Trash icon) opened by "
+                             r"(the mouse|the keyboard) "
                              r"at \((-?\d+), (-?\d+)\) (\d+)x(\d+), greyed ([01]+) ticked ([01]+)")
 # 1.5 stage 14b: desktop.c's pointer lines (desktoplog).
 POINTER_KIND = re.compile(r"^desktop: pointer ([a-z-]+) (?:at \(-?\d+, -?\d+\)|\(.*\))$")
@@ -317,6 +408,86 @@ class Windows:
         self.files_nomem = False
         self.viewer_bytes = b""
         self.click_t = None                                 # 1.5 stage 8: when the last title click ended
+        self.menus.desk_greyed = self.desk_greyed           # 1.5 stage 15b
+        self.menus.icon_at = self.desk_icon_at
+        self.dmenu_at = 0                                   # the line after the last desktop menu's "opened"
+        self.key_dialog = False                             # the desktop's dialog open when the key was sent
+
+    def desk_lines(self):
+        """1.5 stage 15b: (desk_view, dialog) from the lines up to the cut."""
+        if self.serial:
+            self.serial.poll()
+        return desk_from_lines(self.cut_lines(), self.w, self.h)
+
+    def dialog_open(self):
+        """1.5 stage 15b (D3): the desktop's dialog is open (its last
+        "files: dialog" line up to now is not "closed"): it is modal, so
+        the model's menus and windows see no packet and no key."""
+        if self.serial:
+            self.serial.poll()
+        for ln in reversed(self.serial.lines if self.serial else []):
+            if ln.startswith("files: dialog "):
+                return ln != "files: dialog closed"
+        return False
+
+    def desk_icon_at(self, x, y):
+        """Whether (x, y) is on a desktop icon (the kernel's icons now)."""
+        return desktop_ref.desk_at(self.desk_lines()[0]["layout"], x, y) >= 0
+
+    def desk_greyed(self):
+        """The desktop menu's greyed rows: the kernel's own, from its
+        "desktop: menu desktop opened by the mouse ..." line (the packet
+        that opened it has been sent)."""
+        i = self.serial.wait(lambda l: l.startswith("desktop: menu desktop opened by the mouse "), 20,
+                             max(self.dmenu_at, self.sync))
+        if i is None:
+            raise RuntimeError("no 'desktop: menu desktop opened by the mouse' line")
+        self.dmenu_at = i + 1
+        g = FILES_MENU_OPEN.match(self.serial.lines[i]).groups()
+        return sum(1 << k for k, c in enumerate(g[6]) if c == "1")
+
+    def after_menus(self):
+        """1.5 stage 15b (D9): the M menu's Files row chosen opens Files."""
+        if self.menus.done == "files":
+            self.menus.done = None
+            self.files_open()
+
+    def desk_key(self, qcode, pressed):
+        """1.5 stage 15b (D6, files_app_desk_key): with no window focused,
+        True if the desktop's icons take the key (judged on the lines before
+        it was sent): a modifier alone; any key during a gesture or a
+        rename; pressed: F5, the arrows, Home, End, F2, Delete, Alt+Enter,
+        Ctrl+X, C, V and A, the Menu key, Shift+F10, and Enter on a
+        selected focused icon (else Enter opens the Console window)."""
+        if qcode in ("shift", "shift_r", "ctrl", "ctrl_r", "alt", "alt_r"):
+            return True
+        cut, self.lines_cut = self.lines_cut, self.key_cut
+        try:
+            v = self.desk_lines()[0]
+            gesture = v["band"] is not None or v["renaming"] >= 0 or \
+                (self.drag_badge() is not None and self.drag_badge()[2])
+        finally:
+            self.lines_cut = cut
+        if gesture:
+            return True
+        if not pressed:
+            return False
+        mods = self.mods
+        ctrl = bool(mods & {"ctrl", "ctrl_r"}) and not mods & {"alt", "alt_r"}
+        alt = bool(mods & {"alt", "alt_r"}) and not mods & {"ctrl", "ctrl_r"}
+        shift = bool(mods & {"shift", "shift_r"})
+        plain = not mods & {"ctrl", "ctrl_r", "alt", "alt_r"}
+        # compose: the Menu key's qcode
+        if plain and qcode in ("f5", "up", "down", "left", "right", "home", "end", "f2", "delete", "compose"):
+            return True
+        if plain and shift and qcode == "f10":
+            return True
+        if qcode in ("ret", "kp_enter"):
+            if alt:
+                return True
+            c = v["cursor"]
+            return plain and c >= 0 and c in v["sel"]
+        return ctrl and qcode in ("x", "c", "v", "a")
 
     def changed(self, before):
         """True if the model's look changed since `before` (its state())."""
@@ -376,6 +547,34 @@ class Windows:
                 b = v["list"].body()
                 r = (b[0] + d(200), b[1] + b[3] - d(16), 2, 2)
             return r[0] + r[2] // 2, r[1] + r[3] // 2
+        if where.split("@")[0] in ("dicon", "dname", "dfield", "dspace", "dbtn"):      # 1.5 stage 15b
+            dv, dlg = self.desk_lines()
+            lay = dv["layout"]
+            part, _, arg = where.partition("@")
+            if part == "dbtn":
+                if dlg is None:
+                    raise RuntimeError("no desktop dialog (kernel lines)")
+                b = [lab.decode("latin-1") for lab in dlg["labels"]].index(arg)
+                r = desktop_ref.desk_dialog_button(dlg["r"], self.s, len(dlg["labels"]), b)
+            elif part == "dfield":
+                if dv["renaming"] < 0:
+                    raise RuntimeError("no desktop rename field (kernel lines)")
+                r = desktop_ref.desk_field_rect(lay, dv["renaming"])
+            elif part == "dspace":
+                c = desktop_ref.desk_cell(lay, lay["n"] - 1)
+                x, y = c[0] + c[2] + d(24), self.wm.bar - d(24)
+                if self.wm.hit(x, y)[0] != "desktop" or desktop_ref.desk_at(lay, x, y) >= 0:
+                    raise RuntimeError("the desktop's space at (%d, %d) is not free (model)" % (x, y))
+                return x, y
+            else:
+                c = desktop_ref.desk_cell(lay, int(arg))
+                if c[2] == 0:
+                    raise RuntimeError("no desktop icon %s (kernel lines)" % arg)
+                r = c if part == "dicon" else (c[0], c[1] + d(62), c[2], d(8))
+            x, y = r[0] + r[2] // 2, r[1] + r[3] // 2
+            if part != "dbtn" and self.wm.hit(x, y)[0] != "desktop":
+                raise RuntimeError("%s is under a window (model)" % where)
+            return x, y
         if "@" in where and where.split("@")[0] in ("min", "max", "close", "task"):     # 1.5 stage 8
             part, name = where.split("@")
             win = next((w for w in self.wm.z if w["name"] == name), None)
@@ -417,9 +616,13 @@ class Windows:
                         return x, y
             raise RuntimeError("no visible point of %s's %s (model)" % (name, part))
         if where == "desktop":
+            # 1.5 stage 15b (CHANGED): never on a desktop icon (the Trash is in
+            # the top left corner now: a click there would select it).
+            lay = self.desk_lines()[0]["layout"]
             for x, y in ((d(8), d(8)), (self.w - d(8), d(8)), (d(8), self.wm.bar - d(8)),
                          (self.w - d(8), self.wm.bar - d(8))):
-                if self.wm.hit(x, y)[0] == "desktop" and not (mn.menu and self.wm.inside(mn.menu["r"], x, y)):
+                if self.wm.hit(x, y)[0] == "desktop" and not (mn.menu and self.wm.inside(mn.menu["r"], x, y)) and \
+                        desktop_ref.desk_at(lay, x, y) < 0:
                     return x, y
             raise RuntimeError("no corner of the desktop outside every window")
         r = self.wm.z[-1]["r"]
@@ -627,18 +830,24 @@ class Windows:
         return "arrow"
 
     def drag_badge(self):
-        """1.5 stage 14b: (count, text) of the drag running at the screen: the
-        last "files: drag start <n> <text>" line with no drop, cancel or
-        refusal after it ("files: drop <item> <place>", the target's line,
-        is not an end); None without a drag."""
-        for ln in reversed(self.cut_lines()):
+        """1.5 stage 14b: (count, text, from the desktop) of the drag running
+        at the screen: the last "files: drag start <n> <text>" line with no
+        drop, cancel or refusal after it ("files: drop <item> <place>", the
+        target's line, is not an end); None without a drag. 1.5 stage 15b:
+        from the desktop when the kernel's line before it says "Files:
+        dragging ... from /home/user/Desktop"."""
+        lines = self.cut_lines()
+        for k in range(len(lines) - 1, -1, -1):
+            ln = lines[k]
             if ln.startswith("files: drop ") and not ln.split()[2].lstrip("-").isdigit():
                 return None
             if ln.startswith(("files: drag cancelled", "files: drag refused")):
                 return None
             if ln.startswith("files: drag start "):
                 n, _, text = ln[len("files: drag start "):].partition(" ")
-                return int(n), text.encode("latin-1")
+                desk = k > 0 and lines[k - 1].startswith("Files: dragging ") and \
+                    lines[k - 1].endswith(" from /home/user/Desktop")
+                return int(n), text.encode("latin-1"), desk
         return None
 
     def viewer_view(self, title):
@@ -661,6 +870,7 @@ class Windows:
         if self.serial:
             self.serial.poll()
             self.key_cut = len(self.serial.lines)
+        self.key_dialog = self.dialog_open()            # 1.5 stage 15b
 
     def files_esc_closes(self):
         """files_app.c: Esc closes Files unless a rename or the info panel
@@ -683,6 +893,8 @@ class Windows:
         mods = self.mods
         if qcode in ("alt", "alt_r", "shift", "shift_r", "ctrl", "ctrl_r"):
             (mods.add if pressed else mods.discard)(qcode)
+        if self.key_dialog:             # 1.5 stage 15b (D3): the desktop's dialog keeps every key
+            return "taken"
         # 1.5 stage 9b: the Super key and the window shortcuts first
         # (desktop.c's desk_keys_first, deskkeys_core.h).
         a = self.menus.dk.key(qcode, pressed, mods, bool(self.menus.menu), bool(self.menus.dlg),
@@ -719,10 +931,14 @@ class Windows:
                 if qcode == "esc" and pressed:
                     self.wm.switch_cancel()
                     return "taken"
-        if self.menus.key(qcode, pressed) == "wm":
+        route = self.menus.key(qcode, pressed)
+        self.after_menus()                              # 1.5 stage 15b
+        if route == "wm":
             foc = self.wm.focus
             if foc is not None and foc["name"] == "Files" and qcode == "esc" and pressed:
                 foc["esc"] = self.files_esc_closes()    # 1.5 stage 12 (desktop.c, files_app.c)
+            if foc is None and not self.wm.switching and self.desk_key(qcode, pressed):
+                return "taken"                          # 1.5 stage 15b (D6): the desktop's icons
             return self.wm.key(self.console_size, pressed, qcode == "esc")
         return "taken"
 
@@ -745,6 +961,7 @@ def packet(m, win, serial, dx, dy, button=None, which="left", double=False):
     right; 1.5 stage 8: or middle, and `double`: the second press of a
     double click); a change moves the sync point to its line."""
     before = win.state()
+    modal = win.dialog_open()                           # 1.5 stage 15b (D3): before the packet
     left = which == "left"
     if left and button is True and not double and win.wm.click_w is not None and win.click_t is not None:
         wait = 0.7 - (time.monotonic() - win.click_t)   # 1.5 stage 8: never a double click by chance
@@ -755,8 +972,13 @@ def packet(m, win, serial, dx, dy, button=None, which="left", double=False):
     else:
         n, want = m.button(which, button)
     m.check(n, want)
+    if modal:                                           # the dialog's own lines are compared by wshot
+        if button is True:
+            win.menus.dk.pointer()                      # desktop_pointer: before the dialog takes it
+        return
     win.menus.pointer(m.x, m.y, left and button is True, left and button is False,
                       which == "right" and button is True, double)
+    win.after_menus()                                   # 1.5 stage 15b: the M menu's Files row
     if which == "middle" and button is True:
         win.menus.middle(m.x, m.y)
     if left and button is False and win.wm.click_w is not None:
@@ -804,18 +1026,25 @@ def wtake(qmp, serial, dump, win, pointer_at):
             look = next((w["look"] for w in win.wm.z if w["name"] == "Text Viewer"), ("textfile", b"Text Viewer"))
             one["viewer"] = win.viewer_view(look[1])
     kind, badge = win.pointer_kind(), win.drag_badge()   # 1.5 stage 14b: up to the screen too
+    desk, ddlg = desk_from_lines(win.cut_lines(), w, h)  # 1.5 stage 15b
     win.lines_cut = None
-    want = desktop_ref.desktop_windows(w, h, clock.encode("ascii"), shown, shell)
+    want = desktop_ref.desktop_windows(w, h, clock.encode("ascii"), shown, shell, desk, ddlg)
     if badge is not None and pointer_at is not None:    # 1.5 stage 14b: the drag's badge, above the windows
         files = next((one.get("files") for one in shown if one["name"] == "Files"), None)
         rows = files["list"].items if files and files.get("list") is not None else []
         icon = next((it[4] for it in rows if it[5]), None)
+        if badge[2]:                    # 1.5 stage 15b: the desktop's first selected item's icon
+            icon = next((desk["items"][i - 1][1] for i in sorted(desk["sel"]) if 0 < i <= len(desk["items"])), None)
         scr = desktop_ref.Screen(w, h, 0)
         scr.pix = bytearray(want)
         br = desktop_ref.files_badge_rect(pointer_at[0], pointer_at[1], win.s, badge[1])
         desktop_ref.files_badge_draw(scr, desktop_ref.colours(), br, win.s, icon, badge[1])
         want = bytes(scr.pix)
-    desc = "the desktop with the clock %s (frame %d)" % (clock, frame)
+    desc = "the desktop with the clock %s (frame %d), %d desktop icons" % (clock, frame, desk["layout"]["n"])
+    if desk["sel"]:
+        desc += " (selected %s)" % ",".join(str(i) for i in sorted(desk["sel"]))
+    if ddlg is not None:
+        desc += "; the desktop's dialog %r" % (ddlg["lines"],)
     for x in win.wm.z:
         desc += "; %s at (%d, %d) %dx%d, %s, close %s" % (x["name"], x["r"][0], x["r"][1], x["r"][2], x["r"][3],
                                                        "active" if x is win.wm.focus else "inactive", x["close"])
@@ -967,7 +1196,8 @@ def drag_burst(qmp, serial, win, m, count, keys):
 
 # The steps main() hands to window_step (1.5 stage 8: one list each, so a
 # step window_step handles is never left out of main()'s router).
-WINDOW_STEPS = ("wshot", "press", "release", "esc", "click", "rpress", "rrelease", "mpress", "dclick", "fsync")
+WINDOW_STEPS = ("wshot", "press", "release", "esc", "click", "rpress", "rrelease", "mpress", "dclick", "fsync",
+                "fopen")                                                                # 1.5 stage 15b
 WINDOW_PREFIXES = ("to", "rel", "drag", "key", "dragburst", "kseq", "resize", "vopen",   # 1.5 stage 12: vopen
                    "fmenu")                                                             # 1.5 stage 13
 # 1.5 stage 9: to:edge-SIDE@NAME (ui_window.h's UI_EDGE_*; the top-right corner is the close button).
@@ -990,6 +1220,10 @@ def window_step(step, qmp, serial, dump, win, m, shots):
         win.sync = max(win.sync, last)
         win.fsyncs = getattr(win, "fsyncs", 0) + 1
         print("FSYNC %d line %d" % (win.fsyncs, len(serial.lines)), flush=True)    # lines seen (0-based next)
+    elif step == "fopen":                                       # 1.5 stage 15b
+        before = len(win.wm.events)
+        win.files_open()
+        wait_events(serial, win, before)
     elif step.startswith("vopen:"):
         before = len(win.wm.events)
         win.viewer_open(step[6:].encode("latin-1"))

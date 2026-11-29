@@ -491,5 +491,33 @@
 # static, 5 and 6), qmp_desktop.py's window screens (the pointer drawn in
 # the kind of the kernel's last "desktop: pointer" line) and its fbtn
 # target (where the view puts the button).
-1.5 313
-unit-suites 120
+# Stage 15b: 78 more (C6b, C7, notes (12)(a), (14), (16), D1-D9): part
+# static 41 (the scenes desk_icons, desk_selected, desk_band, desk_drop,
+# desk_rename, desk_full, desk_ask and desk_message in five modes, 40, and
+# their contrast check, 1); part 6 37 (boot J1, Live: the icons read, a
+# click and a Ctrl click, a box, the keys, modifiers alone, F2, the icons'
+# menus, the desktop menu's New Folder, one clipboard, a folder icon opened,
+# every line and packet, 11; boot J2: the M menu's Files row, a drag from
+# the desktop, a drag onto it, onto the Trash icon, the dialog and Esc,
+# Delete in the dialog, Empty Trash, the Trash icon opened with every line
+# and packet, 8; boot J3: Shift click and Ctrl+A, a refused drop, a Ctrl
+# copy by drag, the Menu key, Ctrl+X with Files' Paste, Refresh and F5,
+# Alt+Enter, the desktop's Paste with Files closed, Shift+F10, every line
+# and packet, 10; boot K, no memory (D1): the Trash icon alone, the greyed
+# menus, Files' message, 3; boot L, Disk mode: the desktop's actions, Shut
+# down with the save, the disk's Desktop and Documents (debugfs), its Trash,
+# clean and e2fsck -fn with every line and packet, 5). 1 unit suite
+# (desktop_icons); new cases in
+# files_ops and ui_fileswire (test_desktop_wired, the kernel hooks).
+# Changed, not added (the owner's approval, before the commit): part 5's
+# Files memory checks (D1: mapped and zeroed once when the desktop starts,
+# kept at the close; no memory: only the Trash icon), the menus' sizes
+# (part 2's and 5's M menu 288x218 dp and desktop menu 264x242 dp with its
+# greyed and ticked rows), test_ui_menu's and test_ui_menus' sizes, rows and
+# places, test_ui_fileswire's setup (files_app_start), tests/desktop_ref.py's
+# desktop (the Trash icon on every desktop screen of parts 2, 3, 5 and 6,
+# the handover's "Trash icon" box, the menu scenes), qmp_desktop.py's
+# desktop target (never on an icon) and its keys with no window focused
+# (D6).
+1.5 391
+unit-suites 121

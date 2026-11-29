@@ -2777,6 +2777,7 @@ void files_app_live_home(void)
 
 static void fa_desk_read_start(void);  /* 1.5 stage 15b: the desktop's icons, below */
 static void fa_desk_changed(void);
+static void fa_desk_log(void);
 
 /* 1.5 stage 15b (D1): Files' memory and the desktop icons' mapped and
  * zeroed once (fa_area zeroes every page through its new mapping), kept
@@ -3231,6 +3232,7 @@ static bool fa_drag_target(bool on, int32_t x, int32_t y)
         fa_desk_damage_icon(fa_di.drop);
         fa_di.drop = mark;
         fa_desk_damage_icon(mark);
+        fa_desk_log();                  /* desktoplog: the mark as drawn */
     }
     if (!moved && d == fa_drop && why == fa_drop_why)
         return false;
@@ -3289,6 +3291,7 @@ static void fa_drag_stop(void)
     if (fa_di.drop >= 0) {              /* 1.5 stage 15b: the desktop's target icon unmarked */
         fa_desk_damage_icon(fa_di.drop);
         fa_di.drop = -1;
+        fa_desk_log();                  /* desktoplog: unmarked */
     }
 }
 
@@ -3730,6 +3733,10 @@ int files_app_pointer_kind(struct ui_window *top, int32_t x, int32_t y, uint64_t
     }
     if (top && top == fa_env.viewer && fa_v && fa_vreading && now - fa_vread_t0 >= FA_BUSY_TICKS)
         return POINTER_BUSY;
+    /* 1.5 stage 15b: the I-beam over the desktop's rename field too. */
+    if (!top && fa_over_desk && fa_drenaming && fa_d && fa_di.cursor > 0 &&
+        ui_rect_contains(ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), x, y))
+        return POINTER_IBEAM;
     if (!top || top != fa_env.files || !fa_m || fa_env.files->minimised)
         return -1;
     if ((fa_job != FA_JOB_NONE && fa_step != FA_ST_ASKING) || (fa_reading && now - fa_read_t0 >= FA_BUSY_TICKS))
@@ -4339,6 +4346,24 @@ static void fa_desk_read_hold(void)
 
 /* ---- the desktop's dialog (D3) ---- */
 
+/* desktoplog: the dialog as drawn, for tests/qmp_desktop.py (its lines,
+ * its buttons' labels, then its state; or that it is closed). */
+static void fa_dlg_log(void)
+{
+    if (!fa_env.logging)
+        return;
+    if (fa_dlg == FA_DLG_NONE) {
+        kserialf("files: dialog closed\n");
+        return;
+    }
+    kserialf("files: dialog text %s\n", fa_dlg_l1);
+    kserialf("files: dialog text2 %s\n", fa_dlg_l2);
+    kserialf("files: dialog buttons %s|%s\n", fa_dlgd.label[0], fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "");
+    kserialf("files: dialog state at=%d,%d,%d,%d focus=%d ring=%u st=%u%u close=%u\n", fa_dlgd.w.r.x, fa_dlgd.w.r.y,
+             fa_dlgd.w.r.w, fa_dlgd.w.r.h, fa_dlgd.focus, fa_dlgd.ring ? 1u : 0u, (uint32_t)fa_dlgd.st[0],
+             (uint32_t)fa_dlgd.st[1], (uint32_t)fa_dlgd.w.close);
+}
+
 static void fa_dlg_open_with(enum fa_dlg kind, const char *action, bool by_key)
 {
     if (fa_dlg != FA_DLG_NONE)
@@ -4350,11 +4375,7 @@ static void fa_dlg_open_with(enum fa_dlg kind, const char *action, bool by_key)
     fa_desk_damage(fa_dlgd.w.r);
     klogf("Desktop: dialog: '%s%s%s' (%s%s%s)\n", fa_dlg_l1, fa_dlg_l2[0] ? " " : "", fa_dlg_l2, fa_dlgd.label[0],
           fa_dlgd.buttons == 2 ? ", " : "", fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "");
-    if (fa_env.logging)
-        kserialf("desktop: dialog Desktop opened at (%d, %d) %dx%d: %s | %s | %s%s%s, %s focused%s\n", fa_dlgd.w.r.x,
-                 fa_dlgd.w.r.y, fa_dlgd.w.r.w, fa_dlgd.w.r.h, fa_dlg_l1, fa_dlg_l2, fa_dlgd.label[0],
-                 fa_dlgd.buttons == 2 ? ", " : "", fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "", fa_dlgd.label[0],
-                 by_key ? " (the focus ring on)" : "");
+    fa_dlg_log();
 }
 
 static void fa_dlg_message(const char *text)
@@ -4381,8 +4402,8 @@ static void fa_dlg_close(const char *why)
     fa_desk_damage(fa_dlgd.w.r);
     fa_dlg = FA_DLG_NONE;
     fa_dlg_press = -1;
-    if (fa_env.logging)
-        kserialf("desktop: dialog Desktop closed (%s)\n", why);
+    klogf("Desktop: dialog closed (%s)\n", why);
+    fa_dlg_log();
 }
 
 /* Button b (0 the first, 1 the second) chosen; the close button and Esc
@@ -4402,7 +4423,7 @@ static void fa_dlg_choose(int b)
  * pointer is over it, hover with no press held, else normal). */
 static void fa_dlg_states(int32_t x, int32_t y, bool left)
 {
-    static const char *const names[3] = { "normal", "hover", "pressed" };
+    bool changed = false;
     for (int b = 0; b < 3; b++) {
         bool over = b < 2 ? b < fa_dlgd.buttons && ui_rect_contains(ui_desk_dialog_button(&fa_dlgd, b), x, y)
                           : ui_rect_contains(ui_window_close_rect(fa_dlgd.w.r, fa_dlgd.scale), x, y);
@@ -4412,10 +4433,11 @@ static void fa_dlg_states(int32_t x, int32_t y, bool left)
         if (st == *now)
             continue;
         *now = st;
+        changed = true;
+    }
+    if (changed) {
         fa_desk_damage(fa_dlgd.w.r);
-        if (fa_env.logging)
-            kserialf("desktop: dialog Desktop: %s %s\n", b < 2 ? fa_dlgd.label[b] : "the close button",
-                     names[(uint32_t)st < 3u ? (uint32_t)st : 0u]);
+        fa_dlg_log();
     }
 }
 
@@ -4462,8 +4484,7 @@ bool files_app_dialog_key(uint8_t keycode, bool pressed)
         fa_dlgd.focus ^= 1;
         fa_dlgd.ring = true;
         fa_desk_damage(fa_dlgd.w.r);
-        if (fa_env.logging)
-            kserialf("desktop: dialog Desktop: %s focused\n", fa_dlgd.label[fa_dlgd.focus]);
+        fa_dlg_log();
     } else if (keycode == KEY_ENTER || keycode == KEY_KP_ENTER) {
         fa_dlg_choose(fa_dlgd.focus);
     } else if (keycode == KEY_ESC) {

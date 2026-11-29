@@ -795,6 +795,132 @@ static void test_drag_wired(void)
     fw_atapi = false;
 }
 
+/* 1.5 stage 15b (the kernel-hook rule: every hook proven wired as the
+ * kernel wires it): the desktop's icons as desktop.c drives them.
+ * files_app_start mapped the shared memory before any window; the Desktop
+ * folder is read in holds once the desktop gains the focus; a right press
+ * on an icon opens a desktop icon's menu through the same env->menu hook
+ * (really open in the desktop's menus), on the Trash icon the Trash
+ * icon's menu; the Menu key with nothing selected opens the desktop menu
+ * by the keyboard with files_app_desk_greyed's rows; Shift, Ctrl and Alt
+ * alone are the desktop's; Ctrl+C on an icon, the Files window closed,
+ * Ctrl+V on the desktop: the clipboard outlives the window and the paste
+ * runs through the job engine with the window closed; Shift+Delete asks
+ * in the desktop's dialog (Esc: nothing deleted; Tab, Enter: deleted). */
+static void fw_desk_settle(void)
+{
+    for (int k = 0; k < 4000 && (fa_reading || fa_job != FA_JOB_NONE || fa_dreading || fa_dwant); k++)
+        files_app_poll(++fw_now);
+    CHECK(!fa_reading && fa_job == FA_JOB_NONE && !fa_dreading && !fa_dwant);
+    CHECK_EQ(fw_holds, 0);
+}
+
+/* A click on icon i (press and release; far apart in time: never a double click). */
+static void fw_desk_click(int32_t i)
+{
+    struct rect c = desk_icons_cell(&fa_di, (uint32_t)i);
+    fw_now += 100;
+    files_app_desk_over(true);
+    files_app_desk_pointer(c.x + c.w / 2, c.y + 20, true, false, 0, fw_now);
+    files_app_desk_pointer(c.x + c.w / 2, c.y + 20, false, true, 0, ++fw_now);
+}
+
+static bool fw_desk_key(uint8_t code, char ascii, uint8_t flags)
+{
+    struct key_event e = { code, ascii, (uint8_t)(flags | KEY_PRESSED), 0 };
+    return files_app_desk_key(&e);
+}
+
+static int32_t fw_desk_icon(const char *name)
+{
+    for (uint32_t i = 1; i < fa_di.n; i++)
+        if (strcmp(fa_d->ditems[i - 1].name, name) == 0)
+            return (int32_t)i;
+    return -1;
+}
+
+static void test_desktop_wired(void)
+{
+    struct vnode *n = NULL;
+    CHECK(fa_m != 0 && fa_d != 0);              /* mapped by files_app_start, before any window */
+    fw_dir("/home/user/Desktop");
+    fw_dir("/home/user/Desktop/Work");
+    fw_file("/home/user/Desktop/notes.txt", "notes\n");
+    files_app_desk_focus();                     /* as desktop.c on "focus none" */
+    fw_desk_settle();
+    CHECK_EQ(fa_di.n, 3);                       /* the Trash, Work, notes.txt (folders first) */
+    CHECK(strcmp(fa_d->ditems[0].name, "Work") == 0 && fa_d->ditems[0].icon == UI_ICON_FOLDER);
+    CHECK(strcmp(fa_d->ditems[1].name, "notes.txt") == 0 && fa_d->ditems[1].icon == UI_ICON_TEXTFILE);
+    CHECK(fa_dexists && fa_dwritable);
+    fw_clear();
+    /* A right press on Work: selected alone, its menu at the press. */
+    struct rect c1 = desk_icons_cell(&fa_di, 1), c0 = desk_icons_cell(&fa_di, 0);
+    files_app_desk_over(true);
+    CHECK(files_app_desk_icon_at(c1.x + 40, c1.y + 30));
+    fw_menu_calls = 0;
+    CHECK(files_app_desk_right(c1.x + 40, c1.y + 30));
+    CHECK_EQ(fw_menu_calls, 1);
+    fw_opened(UI_MENU_DESK_ITEM, false);
+    CHECK(fw_x == c1.x + 40 && fw_y == c1.y + 30);
+    CHECK(fa_di.sel[1] && fa_di.cursor == 1 && desk_icons_nsel(&fa_di) == 1);
+    CHECK_EQ(fw_greyed, 0);                     /* one folder selected, the folder can change, a clipboard */
+    fw_close();
+    /* The Trash icon's menu. */
+    fw_menu_calls = 0;
+    CHECK(files_app_desk_right(c0.x + 40, c0.y + 30));
+    CHECK_EQ(fw_menu_calls, 1);
+    fw_opened(UI_MENU_DESK_TRASH, false);
+    fw_close();
+    /* No icon there: not the icons' press. */
+    CHECK(!files_app_desk_icon_at(600, 400));
+    CHECK(!files_app_desk_right(600, 400));
+    /* The Menu key with nothing selected: the desktop menu by the keyboard. */
+    files_app_desk_space();
+    CHECK_EQ(desk_icons_nsel(&fa_di), 0);
+    fw_menu_calls = 0;
+    CHECK(fw_desk_key(KEY_MENU, 0, 0));
+    CHECK_EQ(fw_menu_calls, 1);
+    fw_opened(UI_MENU_DESKTOP, true);
+    CHECK_EQ(fw_greyed, files_app_desk_greyed());
+    fw_close();
+    /* Shift, Ctrl and Alt alone are the desktop's; any other key goes on (the Console window). */
+    CHECK(fw_desk_key(KEY_LSHIFT, 0, 0) && fw_desk_key(KEY_LCTRL, 0, 0) && fw_desk_key(KEY_RALT, 0, 0));
+    CHECK(!fw_desk_key(KEY_CHAR, 'q', 0));
+    /* Ctrl+C on notes.txt; the Files window closed; Ctrl+V on the desktop. */
+    fw_desk_click(2);
+    CHECK(fa_di.sel[2] && desk_icons_nsel(&fa_di) == 1);
+    CHECK(fw_desk_key(KEY_CHAR, 'c', KEY_CTRL));
+    CHECK_EQ(fa_m->clip.n, 1);
+    CHECK(fw_files_win.open);
+    fw_files_win.open = false;                  /* as desktop.c: the window manager closed it */
+    files_app_closed(&fw_files_win);
+    CHECK(fa_m != 0 && fa_m->clip.n == 1);      /* the memory and the clipboard stay */
+    CHECK(fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+    CHECK(fa_job == FA_JOB_PASTE && fa_jdesk_dst);
+    fw_desk_settle();
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/notes 2.txt", &n) == 0);
+    CHECK_EQ(fa_di.n, 4);                       /* read again after the action */
+    /* Shift+Delete: the desktop's dialog; Esc keeps the item; Tab and Enter delete it. */
+    int32_t k = fw_desk_icon("notes 2.txt");
+    CHECK(k > 0);
+    fw_desk_click(k);
+    CHECK(fw_desk_key(KEY_DELETE, 0, KEY_SHIFT));
+    CHECK(files_app_dialog_open() && fa_dlg == FA_DLG_ASK && fa_dlgd.buttons == 2);
+    CHECK(strcmp(fa_dlgd.label[1], "Delete") == 0 && fa_dlgd.focus == 0 && fa_dlgd.ring);
+    CHECK(files_app_dialog_key(KEY_ESC, true));
+    CHECK(!files_app_dialog_open() && fa_job == FA_JOB_NONE);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/notes 2.txt", &n) == 0);
+    CHECK(fw_desk_key(KEY_DELETE, 0, KEY_SHIFT));
+    CHECK(files_app_dialog_key(KEY_TAB, true));
+    CHECK_EQ(fa_dlgd.focus, 1);
+    CHECK(files_app_dialog_key(KEY_ENTER, true));
+    CHECK(!files_app_dialog_open() && fa_job == FA_JOB_DELETE && fa_jdesk);
+    fw_desk_settle();
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/notes 2.txt", &n) == -FS_ENOENT);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/notes.txt", &n) == 0);
+    CHECK_EQ(fa_di.n, 3);
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -803,5 +929,6 @@ int main(void)
     RUN(test_trash_menus);
     RUN(test_copy_writes);
     RUN(test_drag_wired);               /* 1.5 stage 14b */
+    RUN(test_desktop_wired);            /* 1.5 stage 15b */
     return unit_report("test_ui_fileswire");
 }

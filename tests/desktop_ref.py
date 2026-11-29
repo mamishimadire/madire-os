@@ -706,31 +706,50 @@ def cicon_shape_cov_direct(kind, pts, r, G, P, bx, by, w, h):
     return out
 
 
-def cicon(scr, name, x, y, p):
-    """Colour icon `name` in the p x p box at (x, y) (ui_cicon.h's rules)."""
+_CICON_COV = {}
+
+
+def cicon_cov(name, p):
+    """Icon `name` at p pixels: each shape's colour and its coverage in its
+    box, [(qx, qy, a)] from the box's corner (ui_cicon.h's rules; the same
+    for every box, which starts on a whole pixel: computed once, 1.5 stage
+    15b, for the desktop icons' nine draws each)."""
+    key = (name, p)
+    if key not in _CICON_COV:
+        sz = 16 if p <= CICON_SMALL_MAX else 48
+        G = CICON_GRID[sz]
+        shapes = []
+        for kind, colour, data, _ in CICONS[name][sz]:
+            if kind == "stroke":
+                rr = K.fx(8 * p, G)
+                pts = [(K.fx(unit(a) * p, G), K.fx(unit(b) * p, G)) for a, b in data]
+                segs = [(pts[0], pts[0])] if len(pts) == 1 else list(zip(pts, pts[1:]))
+                cov = {}
+                for a, b in segs:
+                    MW.capsule(K, cov, a[0], a[1], b[0], b[1], rr, 4096, 4096)
+            elif kind == "rrect":
+                x0, y0, x1, y1, rad = data
+                cov = cicon_shape_cov("rrect", [(unit(x0), unit(y0)), (unit(x1), unit(y1))], unit(rad), G, p, 0, 0, p,
+                                      p)
+            else:
+                cov = cicon_shape_cov("poly", [(unit(a), unit(b)) for a, b in data], 0, G, p, 0, 0, p, p)
+            shapes.append((colour, [(qx, qy, a) for (qx, qy), a in sorted(cov.items()) if 0 <= qx < p and 0 <= qy < p]))
+        _CICON_COV[key] = shapes
+    return _CICON_COV[key]
+
+
+def cicon(scr, name, x, y, p, mono=None):
+    """Colour icon `name` in the p x p box at (x, y) (ui_cicon.h's rules);
+    1.5 stage 15b: with mono, every shape in that one colour
+    (ui_cicon_draw_mono)."""
     global _CICON_TOK
-    sz = 16 if p <= CICON_SMALL_MAX else 48
-    G = CICON_GRID[sz]
     if _CICON_TOK is None:
         _CICON_TOK = colours()
     tok = _CICON_TOK
-    for kind, colour, data, _ in CICONS[name][sz]:
-        c = tok[colour]
-        if kind == "stroke":
-            ox, oy, rr = x << 8, y << 8, K.fx(8 * p, G)
-            pts = [(ox + K.fx(unit(a) * p, G), oy + K.fx(unit(b) * p, G)) for a, b in data]
-            segs = [(pts[0], pts[0])] if len(pts) == 1 else list(zip(pts, pts[1:]))
-            cov = {}
-            for a, b in segs:
-                MW.capsule(K, cov, a[0], a[1], b[0], b[1], rr, scr.w, scr.h)
-        elif kind == "rrect":
-            x0, y0, x1, y1, rad = data
-            cov = cicon_shape_cov("rrect", [(unit(x0), unit(y0)), (unit(x1), unit(y1))], unit(rad), G, p, x, y, p, p)
-        else:
-            cov = cicon_shape_cov("poly", [(unit(a), unit(b)) for a, b in data], 0, G, p, x, y, p, p)
-        for (qx, qy), a in sorted(cov.items()):
-            if x <= qx < x + p and y <= qy < y + p:
-                scr.blend(qx, qy, c, a)
+    for colour, cov in cicon_cov(name, p):
+        c = tok[colour] if mono is None else mono
+        for qx, qy, a in cov:
+            scr.blend(x + qx, y + qy, c, a)
 
 
 # ---- Rectangles and the damage list (ui_rect.h) ----
@@ -1052,18 +1071,34 @@ def scene_taskbar(scr, tok, s):
 _backgrounds = {}
 
 
-def desktop(w, h, clock):
+def desktop(w, h, clock, desk=None):
     """The whole desktop as tests/qmp_desktop.py expects it on the screen:
-    the background, the taskbar with the clock `clock` (bytes, "HH:MM")."""
+    the background, the taskbar with the clock `clock` (bytes, "HH:MM").
+    1.5 stage 15b: and the desktop's icons between them (desk_view's; by
+    default the Trash alone, empty, nothing selected: the icons every
+    desktop shows before its Desktop folder holds anything)."""
     tok = colours()
     if (w, h) not in _backgrounds:
         scr = Screen(w, h, tok["bg.deep"])
         scene_background(scr, tok, scale_of(w, h))
         _backgrounds[(w, h)] = bytes(scr.pix)
+    if desk is None:
+        desk = desk_view(w, h)
+    key = (w, h, desk_key(desk))
+    if key not in _desk_cache:
+        if len(_desk_cache) >= 32:
+            _desk_cache.clear()
+        scr = Screen(w, h, tok["bg.deep"])
+        scr.pix = bytearray(_backgrounds[(w, h)])
+        desk_draw(scr, tok, desk)
+        _desk_cache[key] = bytes(scr.pix)
     scr = Screen(w, h, tok["bg.deep"])
-    scr.pix = bytearray(_backgrounds[(w, h)])
+    scr.pix = bytearray(_desk_cache[key])
     taskbar(scr, tok, clock)
     return bytes(scr.pix)
+
+
+_desk_cache = {}
 
 
 # ---- The splash-to-desktop handover (1.3 stage 8) ----
@@ -1088,7 +1123,11 @@ def handover_boxes(w, h):
     word = (wx0, wy0, ((pen + width + rt + 255) >> 8) + 2 - wx0,
             ((lay["title_y"] + K.mul(K.fx(14), ts) + rt + 255) >> 8) + 2 - wy0)
     ready = (lay["ready_x"], lay["text_y"], len(MW.READY_TEXT) * lay["cw"], lay["ch"])
-    return {"m": m_box, "allowed": {"wordmark": word, "ready line": ready, "taskbar": L["bar"]}}
+    # 1.5 stage 15b (D5, CHANGED): the Trash icon (the desktop's icon 0,
+    # its cell) comes with the desktop's first frame; the M's box is
+    # unchanged and must still not differ.
+    trash = desk_cell(desk_layout(w, h, scale_of(w, h), 0), 0)
+    return {"m": m_box, "allowed": {"wordmark": word, "ready line": ready, "taskbar": L["bar"], "Trash icon": trash}}
 
 
 def handover_check(w, h, before, after):
@@ -1985,16 +2024,18 @@ def scene_windows(scr, tok, s, close="normal"):
         close, a["r"][0], a["r"][1], b["r"][0], b["r"][1], w, h, values[1].decode("latin-1"))
 
 
-def desktop_windows(w, h, clock, windows, shell=None):
+def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=None):
     """The desktop (desktop()) with windows on it, bottom to top: each a
     dict r, active, close, values (the About window, the only one in 4a);
     1.3 stage 4b: a dict with a "grid" (shadow_grid's) is a Console window.
     1.3 stage 5: shell (Menus.view()): the M button's state, then an open
-    menu and the dialog above everything."""
+    menu and the dialog above everything. 1.5 stage 15b: desk, the
+    desktop's icons (desk_view's; None: the default); desk_dialog, the
+    desktop's dialog (desk_dialog_new's), above everything else."""
     tok = colours()
     s = scale_of(w, h)
     scr = Screen(w, h, tok["bg.deep"])
-    scr.pix = bytearray(desktop(w, h, clock))
+    scr.pix = bytearray(desktop(w, h, clock, desk))
     for win in windows:
         if win.get("files") is not None:                            # 1.5 stage 12
             files_window(scr, tok, s, win["r"], win["active"], win["close"], win["files"], win.get("extra"))
@@ -2015,6 +2056,8 @@ def desktop_windows(w, h, clock, windows, shell=None):
             menu_draw(scr, tok, shell["menu"])
         if shell["dialog"] is not None:
             dialog_draw(scr, tok, s, shell["dialog"])
+    if desk_dialog is not None:
+        desk_dialog_draw(scr, tok, s, desk_dialog)
     return bytes(scr.pix)
 
 
@@ -3241,12 +3284,16 @@ def scene_files_s13(scr, tok, s, name):
 # kernel/display/ui_menu.h: size in dp, a header, the rows' tops and the
 # dividers in dp, each row's label, icon and action.
 MENU_DEFS = {
-    "M": {"w": 288, "h": 182, "header": True, "rows": [61, 97, 142], "dividers": [56, 137],
-          "labels": [b"About", b"Console", b"Power..."], "icons": ["about", "console", "power"],
-          "actions": ["about", "console", "power"]},
-    "desktop": {"w": 224, "h": 80, "header": False, "rows": [4, 40], "dividers": [],
-                "labels": [b"Open Console", b"About Madire OS"], "icons": ["console", "about"],
-                "actions": ["console", "about"]},
+    # 1.5 stage 15b (D9): the M menu's Files row (Files' open-folder stroke icon).
+    "M": {"w": 288, "h": 218, "header": True, "rows": [61, 97, 133, 178], "dividers": [56, 173],
+          "labels": [b"About", b"Console", b"Files", b"Power..."], "icons": ["about", "console", "open", "power"],
+          "actions": ["about", "console", "files", "power"]},
+    # 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features.
+    "desktop": {"w": 264, "h": 242, "header": False, "rows": [4, 40, 85, 121, 166, 202], "dividers": [80, 161],
+                "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Open Console", b"About Madire OS"],
+                "icons": ["new_folder", "new_file", "paste", None, "console", "about"],
+                "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "console", "about"],
+                "hints": [None, None, b"Ctrl+V", b"F5", None, None]},
     # 1.5 stage 13 (note (13)): the Files menus (ui_menu.h), with key hints.
     "Files item": {"w": 264, "h": 287, "header": False, "rows": [4, 49, 85, 121, 166, 202, 247],
                    "dividers": [44, 161, 242],
@@ -3254,11 +3301,12 @@ MENU_DEFS = {
                    "icons": ["open", "cut", "copy", "paste", "rename", "place_trash", "about"],
                    "actions": ["f_open", "f_cut", "f_copy", "f_paste", "f_rename", "f_trash", "f_properties"],
                    "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+V", b"F2", b"Delete", b"Alt+Enter"]},
-    "Files space": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
-                    "labels": [b"New Folder", b"New File", b"Paste", b"Show hidden files"],
-                    "icons": ["new_folder", "new_file", "paste", None],
-                    "actions": ["f_new_folder", "f_new_file", "f_paste", "f_hidden"],
-                    "hints": [None, None, b"Ctrl+V", None]},
+    # 1.5 stage 15b: Refresh (F5) before Show hidden files.
+    "Files space": {"w": 264, "h": 206, "header": False, "rows": [4, 40, 85, 121, 166], "dividers": [80, 161],
+                    "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Show hidden files"],
+                    "icons": ["new_folder", "new_file", "paste", None, None],
+                    "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "f_hidden"],
+                    "hints": [None, None, b"Ctrl+V", b"F5", None]},
     "Trash item": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94], "dividers": [44, 89],
                    "labels": [b"Restore", b"Delete permanently", b"Properties"],
                    "icons": ["restore", "place_trash", "about"],
@@ -3267,6 +3315,16 @@ MENU_DEFS = {
                     "labels": [b"Restore all", b"Empty Trash", b"Show hidden files"],
                     "icons": ["restore", "place_trash", None],
                     "actions": ["f_restore_all", "f_empty", "f_hidden"], "hints": [None, None, None]},
+    # 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's.
+    "Desktop item": {"w": 264, "h": 287, "header": False, "rows": [4, 49, 85, 121, 166, 202, 247],
+                     "dividers": [44, 161, 242],
+                     "labels": [b"Open", b"Cut", b"Copy", b"Paste", b"Rename", b"Move to Trash", b"Properties"],
+                     "icons": ["open", "cut", "copy", "paste", "rename", "place_trash", "about"],
+                     "actions": ["f_open", "f_cut", "f_copy", "f_paste", "f_rename", "f_trash", "f_properties"],
+                     "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+V", b"F2", b"Delete", b"Alt+Enter"]},
+    "Trash icon": {"w": 264, "h": 80, "header": False, "rows": [4, 40], "dividers": [],
+                   "labels": [b"Open", b"Empty Trash"], "icons": ["open", "place_trash"],
+                   "actions": ["f_open", "f_empty"], "hints": [b"Enter", None]},
 }
 
 
@@ -3444,7 +3502,8 @@ def dialog_draw(scr, tok, s, dlg):
 
 
 MENU_NAMES = {"M": "M", "desktop": "desktop", "Files item": "Files item", "Files space": "Files space",
-              "Trash item": "Trash item", "Trash space": "Trash space"}        # 1.5 stage 13
+              "Trash item": "Trash item", "Trash space": "Trash space",        # 1.5 stage 13
+              "Desktop item": "Desktop item", "Trash icon": "Trash icon"}      # 1.5 stage 15b
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
        "mouse": "the mouse", "key": "the Windows key", "esc": "Esc", "outside": "a click outside",
        "windows": "the Windows key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
@@ -3529,6 +3588,11 @@ class Menus:
         self.m_state = "normal"
         self.done, self.restart, self.shutdown = None, False, False
         self.events = []
+        # 1.5 stage 15b: the desktop menu's greyed rows when it opens and
+        # whether (x, y) is on a desktop icon (the caller's view of the
+        # kernel's Desktop folder and clipboard; desktop.c's desk_greyed).
+        self.desk_greyed = lambda: 0
+        self.icon_at = lambda x, y: False
 
     def ev(self, line):
         self.events.append("desktop: " + line)
@@ -3556,13 +3620,19 @@ class Menus:
         self.menu = menu_new(kind, s, r)
         if by_key:
             self.menu["sel"], self.menu["ring"] = 0, True
+        if kind == "desktop":
+            # 1.5 stage 15b: its greyed rows, logged as a Files menu's are (desktop.c).
+            self.menu["greyed"] = self.desk_greyed()
+            self.ev(files_menu_line(self.menu, False))
+            return
         self.ev("menu %s opened by %s at (%d, %d) %dx%d%s" % ((MENU_NAMES[kind], WHY["key" if by_key else "mouse"])
                                                              + r + (", About selected" if by_key else "",)))
 
     def open_files(self, kind, x, y, by_key, greyed, ticked):
         """1.5 stage 13 (ui_menus_open_at): a Files menu at (x, y) with its
         greyed and ticked rows (from the kernel's view of Files)."""
-        if self.menu or self.dlg or kind not in MENU_DEFS or kind in ("M", "desktop"):
+        # 1.5 stage 15b: the desktop menu and the desktop icons' menus too (never the M menu).
+        if self.menu or self.dlg or kind not in MENU_DEFS or kind == "M":
             return
         s = self.wm.s
         r = menu_place_at(s, self.wm.w, self.wm.bar, x, y, kind)
@@ -3611,8 +3681,8 @@ class Menus:
         if action in ("about", "console"):
             self.wm_open("About" if action == "about" else "Console")
             self.done = action
-        elif action.startswith("f_"):
-            self.done = action          # 1.5 stage 13: a Files row (files_app_menu)
+        elif action.startswith("f_") or action == "files":
+            self.done = action          # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files
         else:
             self.dlg_open(by_key)
 
@@ -3731,7 +3801,9 @@ class Menus:
             self.left, self.press = True, "m"
         else:
             self.wm.pointer(x, y, down, up, double)
-            if right and not self.wm.left and self.wm.hit(x, y)[0] == "desktop":
+            # 1.5 stage 15b: a right press on a desktop icon opens the icon's
+            # menu (files_app.c, through ui_menus_open_at), not this one.
+            if right and not self.wm.left and self.wm.hit(x, y)[0] == "desktop" and not self.icon_at(x, y):
                 self.open_menu("desktop", False)
         self.update_m()
 
@@ -3838,6 +3910,208 @@ def scene_menus(scr, tok, s, name):
 MENU_SCENES = ("mbutton_hover", "mbutton_pressed", "menu_mouse", "menu_key", "menu_hover", "menu_desktop", "dialog",
                "dialog_key", "dialog_tab", "dialog_pressed_cancel", "dialog_pressed_restart",
                "dialog_pressed_shutdown")
+
+
+# ---- 1.5 stage 15b: the desktop's icons and dialog (kernel/display/ui_deskicons.h, ui_deskdraw.h) ----
+
+DESK_ICONS_MAX = 128
+DESK_TRASH_NAME = b"Trash"
+DESK_DLG_TITLE = b"Desktop"
+DESK_AROUND = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
+
+
+def desk_layout(w, h, s, items):
+    """ui_deskicons.h: Files' grid cells (96 x 88 dp) in columns from the
+    top left of the area above the taskbar, 8 dp in; the Trash and `items`
+    items, as many as fit, at most DESK_ICONS_MAX."""
+    bar = h - px(40, s)
+    m, cw, ch = px(8, s), px(96, s), px(88, s)
+    cols = max((w - 2 * m) // cw if w - 2 * m > 0 else 0, 1)
+    rows = max((bar - 2 * m) // ch if bar - 2 * m > 0 else 0, 1)
+    return {"s": s, "rows": rows, "cols": cols, "n": min(items + 1, rows * cols, DESK_ICONS_MAX)}
+
+
+def desk_cell(d, i):
+    if not 0 <= i < d["n"]:
+        return (0, 0, 0, 0)
+    s = d["s"]
+    m, cw, ch = px(8, s), px(96, s), px(88, s)
+    return (m + (i // d["rows"]) * cw, m + (i % d["rows"]) * ch, cw, ch)
+
+
+def desk_at(d, x, y):
+    """desk_icons_at: the icon whose cell holds (x, y), or -1."""
+    s = d["s"]
+    m, cw, ch = px(8, s), px(96, s), px(88, s)
+    rx, ry = x - m, y - m
+    if rx < 0 or ry < 0:
+        return -1
+    col, row = rx // cw, ry // ch
+    if col >= d["cols"] or row >= d["rows"]:
+        return -1
+    i = col * d["rows"] + row
+    return i if i < d["n"] else -1
+
+
+def desk_field_rect(d, i):
+    s, c = d["s"], desk_cell(d, i)
+    return (c[0] + px(2, s), c[1] + px(58, s), c[2] - px(4, s), px(26, s))
+
+
+def desk_view(w, h, items=(), sel=(), cursor=-1, ring=False, drop=-1, renaming=-1, field=None, trash=False,
+              band=None):
+    """The desktop's icons as drawn: items [(name bytes, colour icon)] of
+    the Desktop folder (icon k + 1 is items[k]), the icons selected, the
+    cursor and its ring, a drag's target icon, the icon renamed and its
+    Field, whether the Trash holds something, the band (x, y, w, h)."""
+    s = scale_of(w, h)
+    return {"layout": desk_layout(w, h, s, len(items)), "items": list(items), "sel": set(sel), "cursor": cursor,
+            "ring": ring, "drop": drop, "renaming": renaming, "field": field, "trash": trash, "band": band}
+
+
+def desk_key(v):
+    f = v["field"]
+    return (v["layout"]["n"], tuple(v["items"]), tuple(sorted(v["sel"])), v["cursor"], v["ring"], v["drop"],
+            v["renaming"], (f.buf, f.pos, f.first, getattr(f, "sel", False)) if f else None, v["trash"], v["band"])
+
+
+def desk_icon(scr, tok, name, x, y, p, s):
+    """A desktop icon with its 1 dp bg.deep edge: the icon in bg.deep alone,
+    shifted by 1 dp to each of its eight neighbours, then in its colours."""
+    e = px(1, s)
+    for dx, dy in DESK_AROUND:
+        cicon(scr, name, x + dx * e, y + dy * e, p, mono=tok["bg.deep"])
+    cicon(scr, name, x, y, p)
+
+
+def desk_draw(scr, tok, v):
+    """ui_desk_draw: each icon's marks (Files' grid cell's), its icon with
+    its edge, its name on a bg.deep plate (on the selection's fill when
+    selected) or the rename field; then the band."""
+    d = v["layout"]
+    s = d["s"]
+    f = font(s, False)
+    ip, g, in4 = px(48, s), px(2, s), px(4, s)
+    keep = scr.clip
+    for i in range(d["n"]):
+        cell = desk_cell(d, i)
+        scr.clip = meet(keep, cell)
+        if scr.clip is None:
+            continue
+        shape = inflate(cell, -g)
+        selected = i in v["sel"]
+        if selected:
+            fill_round(scr, shape, in4, 15, tok["surface.active"])
+            fill(scr, (shape[0] + in4, shape[1] + shape[3] - in4, shape[2] - 2 * in4, g), tok["accent"])
+        if v["ring"] and v["cursor"] == i:
+            frame_round(scr, shape, in4, g, 15, tok["accent"])
+        if v["drop"] == i:
+            fill_round(scr, shape, in4, 15, tok["surface.hover"])
+            frame_round(scr, shape, in4, px(1, s), 15, tok["accent"])
+        if i == 0:
+            name, ic = DESK_TRASH_NAME, "trash_full" if v["trash"] else "trash"
+        else:
+            name, ic = v["items"][i - 1]
+        if ic:
+            desk_icon(scr, tok, ic, cell[0] + (cell[2] - ip) // 2, cell[1] + px(8, s), ip, s)
+        if v["renaming"] == i and v["field"] is not None:
+            field_draw(scr, tok, v["field"], desk_field_rect(d, i), s, True)
+        else:
+            cut = fit(f, shown_name(name), cell[2] - 4 * g, LIST_TEXT_MAX)
+            tw = len(cut) * f[1]
+            tx, ty = cell[0] + (cell[2] - tw) // 2, cell[1] + px(64, s)
+            if not selected:
+                fill_round(scr, (tx - in4, ty - g, tw + 2 * in4, f[2] + 2 * g), in4, 15, tok["bg.deep"])
+            text(scr, f, tx, ty, cut, tok["text"])
+    scr.clip = keep
+    if v["band"] is not None:
+        frame_round(scr, v["band"], 0, px(1, s), 15, tok["accent"])
+
+
+def desk_dialog_new(w, h, s, line1, line2, labels, focus=0, ring=False, st=("normal", "normal"), close="normal"):
+    """ui_deskdraw.h's dialog on a w x h screen: centred above the taskbar;
+    labels: [b"OK"] (a message) or [b"Cancel", action] (a question)."""
+    dw, dh, bar = px(360, s), px(172, s), h - px(40, s)
+    return {"r": ((w - dw) // 2, max((bar - dh) // 2, 0), dw, dh), "s": s, "lines": (line1, line2),
+            "labels": list(labels), "focus": focus, "ring": ring, "st": list(st), "close": close}
+
+
+def desk_dialog_button(r, s, buttons, b):
+    """A question's buttons from 136 and 240 dp across, a message's one from
+    240 dp; 96 dp wide, from 116 to 148 dp down."""
+    a = 136 if buttons == 2 and b == 0 else 240
+    x0, x1 = px(a, s), px(a + 96, s)
+    return (r[0] + x0, r[1] + px(116, s), x1 - x0, px(148, s) - px(116, s))
+
+
+def desk_dialog_draw(scr, tok, s, dlg):
+    """The desktop's dialog: a window (always active) titled "Desktop" with
+    the Desktop folder's icon, its two lines cut to 312 dp, its buttons (the
+    last in the accent style, bold: the action, or a message's OK)."""
+    t = tok
+    st = [([t["surface.active"], t["surface.hover"], t["accent.pressed"]], [t["text"]] * 3, False, 4, 15),
+          ([t["accent"], t["accent.hover"], t["accent.pressed"]], [t["text.on.accent"], t["text.on.accent"], t["text"]],
+           True, 4, 15)]
+    n = len(dlg["labels"])
+
+    def client(scr_, r):
+        f = font(s, False)
+        for k, y in ((0, 56), (1, 76)):
+            text(scr_, f, r[0] + px(24, s), r[1] + px(y, s), fit(f, dlg["lines"][k] or b"", px(312, s), 96),
+                 tok["text"])
+        for b in range(n):
+            button(scr_, tok, desk_dialog_button(r, s, n, b), st[1 if b == n - 1 else 0], dlg["st"][b],
+                   dlg["ring"] and dlg["focus"] == b, s, lab=dlg["labels"][b])
+    window(scr, tok, s, dlg["r"], DESK_DLG_TITLE, "desktop", True, dlg["close"], client)
+
+
+# The desktop's static scenes (tests/desktopdump.c builds the same; part static compares them).
+DESK_SCENE_ITEMS = [(b"Projects", "folder"), (b"notes.txt", "textfile"), (b"photo.png", "file"),
+                    (b"A name much longer than its cell.txt", "textfile"), (b"shortcut", "link"),
+                    (b"caf\xe9 \x01menu.txt", "textfile")]
+DESK_SCENES = ("desk_icons", "desk_selected", "desk_band", "desk_drop", "desk_rename", "desk_full", "desk_ask",
+               "desk_message")
+
+
+def scene_desk(scr, tok, s, name):
+    """tests/desktopdump.c's stage 15b scenes on bg.deep: the icons of a
+    Desktop folder of DESK_SCENE_ITEMS in their states, or the dialog."""
+    W, H = scr.w, scr.h
+    items = DESK_SCENE_ITEMS
+    v = desk_view(W, H, items)
+    desc = "the desktop's icons (%d of %d items shown)" % (v["layout"]["n"] - 1, len(items))
+    if name == "desk_selected":
+        v.update({"sel": {2, 4}, "cursor": 4, "ring": True})
+        desc += ", icons 2 and 4 selected, the ring on 4"
+    elif name == "desk_band":
+        c1, c3 = desk_cell(v["layout"], 1), desk_cell(v["layout"], 3)
+        v.update({"sel": {1, 2, 3}, "band": (c1[0] + px(20, s), c1[1] + px(30, s), px(60, s),
+                                             c3[1] + px(10, s) - c1[1] - px(30, s))})
+        desc += ", the band across icons 1 to 3"
+    elif name == "desk_drop":
+        v.update({"sel": {2}, "drop": 1})
+        desc += ", icon 2 selected, the folder icon 1 a drop target"
+    elif name == "desk_rename":
+        fl = Field(items[1][0])
+        fl.sel = True
+        field_fit(fl, field_cols(desk_field_rect(v["layout"], 2), s, font(s, False)))
+        v.update({"sel": {2}, "cursor": 2, "renaming": 2, "field": fl})
+        desc += ", icon 2 renamed (its whole name selected)"
+    elif name == "desk_full":
+        v.update({"trash": True, "sel": {0}, "cursor": 0, "ring": True})
+        desc += ", the Trash full, selected, the ring on"
+    if name in ("desk_ask", "desk_message"):
+        if name == "desk_ask":
+            dlg = desk_dialog_new(W, H, s, b"Delete 'notes.txt' permanently?", b"", [b"Cancel", b"Delete"], 0, True,
+                                  ("normal", "hover"))
+        else:
+            dlg = desk_dialog_new(W, H, s, b"Can't paste 'notes.txt': the disk is", b"full.", [b"OK"], 0, False,
+                                  ("hover", "normal"), "normal")
+        desk_dialog_draw(scr, tok, s, dlg)
+        return "the desktop's dialog at (%d, %d) %dx%d: %r, buttons %s" % (dlg["r"] + (dlg["lines"],
+                                                                                    b"/".join(dlg["labels"])))
+    desk_draw(scr, tok, v)
+    return desc
 
 
 # ---- The contrast check (1.3 stage 4a; the Design Guide, section 12) ----
@@ -3977,6 +4251,7 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           **{n: (lambda scr, tok, s, n=n: scene_files_s13(scr, tok, s, n)) for n in FILES_S13_SCENES},  # 13
           **{n: (lambda scr, tok, s, n=n: scene_files_s14(scr, tok, s, n)) for n in FILES_S14_SCENES},  # 14b
           "storageicons": scene_storageicons,                                                     # 14b
+          **{n: (lambda scr, tok, s, n=n: scene_desk(scr, tok, s, n)) for n in DESK_SCENES},       # 15b
           "prims": scene_prims, "icons": scene_icons, "widgets": scene_widgets, "background": scene_background,
           "taskbar": scene_taskbar, "windows": scene_windows, "windows_exposed": scene_windows,
           "windows_hover": lambda scr, tok, s: scene_windows(scr, tok, s, "hover"),

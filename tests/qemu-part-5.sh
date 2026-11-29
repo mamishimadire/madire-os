@@ -1632,14 +1632,21 @@ f12_order() {
 }
 # f12_fsync <n>: the serial line count FSYNC n reported.
 f12_fsync() { sed -nE "s/^FSYNC $1 line ([0-9]+)$/\1/p" <<< "$F12_AOUT"; }
-F12_OPEN=$(grep -m1 -E '^Files: opened at /home/user: [0-9]+ pages of free RAM at 0xfffffd00c0000000, zeroed; 2 page tables added \(free pages [0-9]+ -> [0-9]+\)$' "$F12_A")
-F12_P=$(sed -nE 's/^Files: opened at [^:]+: ([0-9]+) pages .*/\1/p' <<< "$F12_OPEN")
-if [ -n "$F12_OPEN" ] && [ "${F12_P:-0}" -ge 240 ] && [ "${F12_P:-999}" -le 256 ] &&
-   f12_order "$F12_A" "desktop: shortcut Super+E" "desktop: open Files at (152, 124) 720x480" \
+# 1.5 stage 15b (D1, CHANGED): Files' memory and the desktop icons' are
+# mapped and zeroed once when the desktop starts (was: at each open); an
+# open zeroes only the window's part.
+F12_START=$(grep -E "^Files: memory for Files and the desktop's icons mapped when the desktop starts: [0-9]+ pages of free RAM at 0xfffffd00c0000000 and [0-9]+ at 0xfffffd00c0140000, zeroed once; 2 page tables added \(free pages [0-9]+ -> [0-9]+\)$" "$F12_A")
+read -r F12_P F12_DP <<< "$(sed -nE 's/^Files: memory for Files and the desktop.s icons mapped when the desktop starts: ([0-9]+) pages of free RAM at 0x[0-9a-f]+ and ([0-9]+) at .*/\1 \2/p' <<< "$F12_START")"
+F12_OPEN=$(grep -m1 -E "^Files: opened at /home/user: its window's part of the memory at 0xfffffd00c0000000 zeroed \([0-9]+ bytes; mapped since the desktop started\)$" "$F12_A")
+if [ "$(grep -c "^Files: memory for Files and the desktop's icons mapped when the desktop starts: " "$F12_A")" -eq 1 ] &&
+   [ -n "$F12_START" ] && [ "${F12_P:-0}" -ge 240 ] && [ "${F12_P:-999}" -le 256 ] && [ "${F12_DP:-0}" -ge 1 ] &&
+   [ "${F12_DP:-99}" -le 32 ] && [ -n "$F12_OPEN" ] &&
+   f12_order "$F12_A" "Files: memory for Files and the desktop's icons mapped when the desktop starts: $F12_P pages of free RAM at 0xfffffd00c0000000 and $F12_DP at 0xfffffd00c0140000, zeroed once; ${F12_START##*zeroed once; }" \
+       "desktop: shortcut Super+E" "desktop: open Files at (152, 124) 720x480" \
        "Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" && f12_ws 1 "$F12_AOUT"; then
-    pass "[1.5] Files: Super+E opens the Files window (152, 124) 720x480 at Home: its memory mapped at VM_FILES_BASE, zeroed ($F12_P pages, at most 256; 2 page tables added), the six home folders read in one hold, the Live bar; the screen equals the reference pixel for pixel"
+    pass "[1.5] Files: Super+E opens the Files window (152, 124) 720x480 at Home: its memory mapped once when the desktop started, at VM_FILES_BASE ($F12_P pages, at most 256) and the desktop icons' at VM_DESKF_BASE ($F12_DP pages, at most 32), zeroed once, 2 page tables added; the open zeroes the window's part; the six home folders read in one hold, the Live bar; the screen equals the reference pixel for pixel"
 else
-    fail "[1.5] Files: Super+E: ${F12_OPEN:-no opened line} $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$F12_AOUT" | tr '\n' ' ')"
+    fail "[1.5] Files: Super+E: ${F12_START:-no start line} ${F12_OPEN:-no opened line} $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$F12_AOUT" | tr '\n' ' ')"
 fi
 if grep -qxF "home: Live mode: /home/user and its 6 folders made in memory (Desktop, Documents, Downloads, Pictures, Music, Videos)" "$F12_A" &&
    grep -qxF "Filesystem: / holds home, tmp; 3 nodes, 0 data pages" "$F12_A" &&
@@ -1757,14 +1764,17 @@ if grep -qE '^RESIZE [0-9]+ Files edges 2 ' <<< "$F12_AOUT" && f12_ws 9 "$F12_AO
 else
     fail "[1.5] Files: the clipped path bar: $(grep -E '^(RESIZE|WSCREEN 9 |qmp_desktop)' <<< "$F12_AOUT" | tr '\n' ' ')"
 fi
-F12_CL=$(grep -m1 -E '^Files: closed: [0-9]+ pages unmapped \(TLB invalidated\) and returned; free pages [0-9]+ -> [0-9]+$' "$F12_A")
-read -r F12_CN F12_FA F12_FB <<< "$(sed -nE 's/^Files: closed: ([0-9]+) pages .* free pages ([0-9]+) -> ([0-9]+)$/\1 \2 \3/p' <<< "$F12_CL")"
-if [ -n "$F12_CL" ] && [ "${F12_CN:-0}" = "${F12_P:-x}" ] && [ $(( ${F12_FB:-0} - ${F12_FA:-0} )) -eq "${F12_CN:-1}" ] &&
-   [ "$(grep -cE '^Files: opened at /home/user: ' "$F12_A")" -eq 2 ] &&
-   grep -qE '^Files: opened at /home/user: [0-9]+ pages of free RAM at 0xfffffd00c0000000, zeroed; 0 page tables added ' "$F12_A"; then
-    pass "[1.5] Files: the close unmaps every page (TLB invalidated) and gives it back: $F12_CN pages, free pages $F12_FA -> $F12_FB; Super+E opens Files again (its page tables kept)"
+# 1.5 stage 15b (D1, CHANGED): the close keeps the memory mapped (was:
+# unmapped and returned); the second open zeroes the window's part again.
+F12_CL=$(grep -m1 -E '^Files: closed: its memory stays mapped for the desktop and the clipboard \([0-9]+ pages at 0xfffffd00c0000000\)$' "$F12_A")
+F12_CN=$(sed -nE 's/^Files: closed: .* \(([0-9]+) pages at .*/\1/p' <<< "$F12_CL")
+if [ -n "$F12_CL" ] && [ "${F12_CN:-0}" = "${F12_P:-x}" ] &&
+   [ "$(grep -cE "^Files: opened at /home/user: its window's part of the memory at 0xfffffd00c0000000 zeroed " "$F12_A")" -eq 2 ] &&
+   [ "$(grep -c "^Files: memory for Files and the desktop's icons mapped when the desktop starts: " "$F12_A")" -eq 1 ] &&
+   ! grep -qE '^Files: closed: [0-9]+ pages unmapped' "$F12_A"; then
+    pass "[1.5] Files: the close keeps Files' memory mapped for the desktop and the clipboard ($F12_CN pages, nothing unmapped); Super+E opens Files again, its window's part zeroed again, nothing mapped again"
 else
-    fail "[1.5] Files: the close: ${F12_CL:-no closed line} (opened with ${F12_P:-?} pages)"
+    fail "[1.5] Files: the close: ${F12_CL:-no closed line} (mapped with ${F12_P:-?} pages)"
 fi
 if grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$F12_AOUT" &&
    grep -qE "^MENUS predicted=([0-9]+) logged=\1 same=yes$" <<< "$F12_AOUT" &&
@@ -1804,11 +1814,15 @@ else : > "$F12_C"; fi
 F12_COUT=$DT_OUT
 grep -E "^Files: " "$F12_C" | sed 's/^/      /'
 grep -E "^(WSCREEN|EVENTS|qmp_desktop)" <<< "$F12_COUT" | sed 's/^/      boot C: /'
-if grep -qxF "Files: not enough memory (test option filesnomem): only the message shown" "$F12_C" &&
+# 1.5 stage 15b (D1, CHANGED): the memory is refused when the desktop starts;
+# the desktop then shows only the Trash icon (the screen's reference).
+if grep -qxF "Files: not enough memory for Files and the desktop's icons (test option filesnomem): only the Trash icon on the desktop, the Files window shows only its message" "$F12_C" &&
+   grep -qxF "Files: not enough memory (test option filesnomem): only the message shown" "$F12_C" &&
    grep -qxF "Files: closed (no memory was mapped)" "$F12_C" && ! grep -qE '^Files: opened at ' "$F12_C" &&
+   ! grep -qE "^Files: memory for Files and the desktop's icons mapped " "$F12_C" &&
    grep -qE '^WSCREEN 1 size=1024x768 differ=0 ' <<< "$F12_COUT" &&
    grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$F12_COUT" && ! grep -qE "PANIC|FAILED" "$F12_C"; then
-    pass "[1.5] Files: with no memory for the window (filesnomem: the last page refused, every page given back) only 'Not enough memory to open Files.' and the close button are shown (the screen pixel for pixel); the close maps nothing back; no panic"
+    pass "[1.5] Files: with no memory for Files (filesnomem: the last page refused when the desktop starts, every page given back) the desktop shows only the Trash icon and the window only 'Not enough memory to open Files.' and the close button (the screen pixel for pixel); the close maps nothing back; no panic"
 else
     fail "[1.5] Files: no memory: $(grep -E '^Files: ' "$F12_C" | tr '\n' ' ') $(grep -E '^(WSCREEN|EVENTS|qmp_desktop)' <<< "$F12_COUT" | tr '\n' ' ')"
 fi
