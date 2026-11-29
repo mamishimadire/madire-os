@@ -487,8 +487,8 @@ TOK=$(python3 "$DREF" --tokens 2>&1)
 printf '%s\n' "$TOK" | sed 's/^/      /'
 if [ "$(printf '%s\n' "$TOK" | tail -n 1)" = "TOKENS result: PASS" ] &&
    printf '%s\n' "$TOK" | grep -q '^TOKENS guide: 27 tokens in 3 tables .*; tokens.h: 27 defines$' &&
-   [ "$(printf '%s\n' "$TOK" | grep -c '^TOKENS twin .* equal$')" -eq 12 ]; then
-    pass "[1.3] kernel/display/tokens.h equals the Design Guide's three colour tables (27 tokens), and the 12 colour constants of wallpaper_core.h and pointer_core.h equal their tokens"
+   [ "$(printf '%s\n' "$TOK" | grep -c '^TOKENS twin .* equal$')" -eq 13 ]; then
+    pass "[1.3] kernel/display/tokens.h equals the Design Guide's three colour tables (27 tokens), and the 13 colour constants of wallpaper_core.h and pointer_core.h equal their tokens"
 else
     fail "[1.3] kernel/display/tokens.h or a 1.2 colour constant differs from the Design Guide's colour tables"
 fi
