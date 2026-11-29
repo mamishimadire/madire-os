@@ -118,9 +118,10 @@ else
     fail "[1.5] Files: Ctrl+A in the rename field: $(grep -E '^files: (field|state) ' "$F13_E1" | sed -n 1,8p | tr '\n' ' ')"
 fi
 F13_RD1="Files: read $F13_DOC: 3 entries in 1 holds of at most 16, 3 shown"
-if grep -qE "^desktop: menu Files space opened by the mouse at \([0-9]+, [0-9]+\) 264x170, greyed 0010 ticked 0000$" "$F13_E1" &&
+# 1.5 stage 15b (CHANGED): the menu's Refresh row (264x170 -> 264x206 dp, 4 -> 5 rows).
+if grep -qE "^desktop: menu Files space opened by the mouse at \([0-9]+, [0-9]+\) 264x206, greyed 00100 ticked 00000$" "$F13_E1" &&
    [ "$(f13_en "$F13_E1" "$F13_RD1" 14)" = 0 ] && grep -qxF "desktop: menu Files space closed (Esc)" "$F13_E1"; then
-    pass "[1.5] Files: with an empty clipboard Paste is greyed, the button (its en flag 0) and the empty space's right-click menu (264x170 dp, greyed 0010: Paste); Esc closes the menu"
+    pass "[1.5] Files: with an empty clipboard Paste is greyed, the button (its en flag 0) and the empty space's right-click menu (264x206 dp since 1.5 stage 15b's Refresh row, greyed 00100: Paste); Esc closes the menu"
 else
     fail "[1.5] Files: Paste with an empty clipboard: $(grep -E '^desktop: menu Files' "$F13_E1" | head -n 3 | tr '\n' ' ') en[14]=$(f13_en "$F13_E1" "$F13_RD1" 14)"
 fi
@@ -959,14 +960,14 @@ if [ -n "$DT_ISO" ]; then
         to:dicon@3 rpress rrelease fmenu:mouse fsync wshot "kseq:esc" fsync \
         to:dicon@0 rpress rrelease fmenu:mouse fsync "kseq:esc" fsync \
         to:dspace rpress rrelease fsync wshot "to:row@New Folder" click \
-        "wait:Files: desktop: folder 'New Folder' made in $D15_D" "wait:files: desk field 10 0 1 New Folder" \
+        "wait:Files: desktop: folder 'New Folder' made in $D15_D" "wait:files: desk field 10 2 1 New Folder" \
         "type:Work{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Work'" "wait:$(d15_read 4 empty)" fsync \
         to:dicon@4 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: desktop: 1 items copied from $D15_D" \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
         "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into $D15_DOC (copy)" \
         "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync to:dspace fsync wshot \
-        to:dicon@1 dclick fopen "wait:Files: desktop: 'Projects' opened" \
+        to:dicon@1 dclick "wait:Files: desktop: 'Projects' opened" fopen \
         "wait:Files: read $D15_D/Projects: 0 entries in 1 holds of at most 16, 0 shown" fsync to:dspace fsync
 else : > "$D15_J1"; fi
 D15_O1=$DT_OUT
@@ -999,10 +1000,12 @@ else
     fail "[1.5] Desktop: the keys: $(grep -E '^files: desk state .* ring=1 ' "$D15_J1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
 if [ "$(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$D15_J1")" -eq 1 ] &&
-   ! grep -qE '^desktop: (restore|focus) Console' "$D15_J1" && grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$D15_O1"; then
+   grep -qxF "desktop: minimise Console" "$D15_J1" &&
+   awk '$0 == "desktop: minimise Console" { m = 1; next } m && /^desktop: (restore|focus) Console/ { bad = 1 }
+        END { exit !(m && !bad) }' "$D15_J1" && grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$D15_O1"; then
     pass "[1.5] Desktop (D6): Shift, Ctrl and Alt alone, pressed and released with no window focused, open nothing (the minimised Console window stays minimised; the only key that opened it is the boot's first)"
 else
-    fail "[1.5] Desktop: modifiers alone: $(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$D15_J1") opened lines $(grep -E '^desktop: (restore|focus) Console' "$D15_J1" | head -n 2 | tr '\n' ' ')"
+    fail "[1.5] Desktop: modifiers alone: $(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$D15_J1") opened lines; after the minimise: $(awk '$0 == "desktop: minimise Console" { m = 1; next } m && /^desktop: (restore|focus) Console/' "$D15_J1" | head -n 2 | tr '\n' ' ')"
 fi
 if f14_order "$D15_J1" "files: desk field 5 0 1 b.txt" "Files: desktop: 'b.txt' renamed to 'c.txt'" "files: desk item 2 F c.txt" &&
    f14_rorder "$D15_J1" '^files: desk field 5 0 1 b\.txt$' "^desktop: pointer ibeam at $D15_XY\$" && f14_ws 5 "$D15_O1"; then
@@ -1020,7 +1023,7 @@ else
 fi
 if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x242, greyed 001000 ticked 000000$" "$D15_J1" &&
    f14_order "$D15_J1" "desktop: menu desktop: New Folder chosen" "Files: desktop: folder 'New Folder' made in $D15_D" \
-       "files: desk field 10 0 1 New Folder" "Files: desktop: 'New Folder' renamed to 'Work'" "$(d15_read 4 empty)" \
+       "files: desk field 10 2 1 New Folder" "Files: desktop: 'New Folder' renamed to 'Work'" "$(d15_read 4 empty)" \
        "files: desk item 2 D Work" && f14_ws 7 "$D15_O1"; then
     pass "[1.5] Desktop (C6b): a right press on the desktop's space opens the desktop menu (New Folder, New File, Paste, Refresh, Open Console, About Madire OS; Paste greyed with nothing cut or copied: the screen pixel for pixel); New Folder makes 'New Folder' in the Desktop folder with its rename field open; Work and Enter rename it"
 else
@@ -1059,15 +1062,15 @@ if [ -n "$DT_ISO" ]; then
         "wait:$(d15_read 2 empty)" fsync \
         to:fitem@1 press to:dspace fsync wshot release "wait:Files: 1 item dropped into $D15_D (move)" \
         "wait:Files: dropped 1 items into $D15_D (move)" "wait:$(d15_read 3 empty)" fsync \
-        to:dicon@2 press to:dicon@0 fsync wshot release "wait:Files: 1 item dropped on the Trash" \
+        to:dspace click to:dicon@2 press to:dicon@0 fsync wshot release "wait:Files: 1 item dropped on the Trash" \
         "wait:Files: 'b.txt' moved to the Trash as 'b.txt' (info file first)" "wait:$(d15_read 2 full)" fsync to:dspace fsync wshot \
-        to:dicon@2 click "kseq:shift:down,delete,shift:up" "wait:Desktop: dialog: 'Delete 'd.txt' permanently?' (Cancel, Delete)" \
+        to:dspace click to:dicon@2 click "kseq:shift:down,delete,shift:up" "wait:Desktop: dialog: 'Delete 'd.txt' permanently?' (Cancel, Delete)" \
         fsync wshot "kseq:esc" "wait:Desktop: dialog closed (Cancel)" fsync \
         "kseq:shift:down,delete,shift:up" "wait:Desktop: dialog: 'Delete 'd.txt' permanently?' (Cancel, Delete)" fsync \
         to:dbtn@Delete click "wait:Files: 'd.txt' deleted permanently" "wait:$(d15_read 1 full)" fsync \
         to:dicon@0 rpress rrelease fmenu:mouse "to:row@Empty Trash" click fsync wshot \
         "to:dbtn@Empty Trash" click "wait:$(d15_read 1 empty)" fsync \
-        to:dicon@0 dclick fopen "wait:Files: desktop: the Trash opened" \
+        to:dicon@0 dclick "wait:Files: desktop: the Trash opened" fopen \
         "wait:Files: read $D15_TF: 0 entries in 1 holds of at most 16, 0 shown" fsync to:dspace fsync
 else : > "$D15_J2"; fi
 D15_O2=$DT_OUT
@@ -1141,18 +1144,18 @@ if [ -n "$DT_ISO" ]; then
         to:min@Console click "wait:$(d15_read 4 empty)" fsync \
         to:dicon@2 click "kseq:shift:down" to:dicon@4 click "kseq:shift:up" fsync \
         "kseq:ctrl:down,a,ctrl:up" fsync to:dspace fsync wshot \
-        to:dicon@2 click to:dicon@2 press to:dicon@3 fsync wshot release \
+        to:dspace click to:dicon@2 press to:dicon@3 fsync wshot release \
         "wait:Files: drop refused (not a folder): nothing changed" fsync \
-        to:dicon@2 press to:dicon@1 "kseq:ctrl:down" fsync wshot release \
+        to:dspace click to:dicon@2 press to:dicon@1 "kseq:ctrl:down" fsync wshot release \
         "wait:Files: 1 item dropped into $D15_D/Box (copy)" "kseq:ctrl:up" "wait:Files: dropped 1 items into $D15_D/Box (copy)" fsync \
-        to:dicon@2 click "kseq:compose" fmenu:key fsync wshot "kseq:esc" fsync \
+        to:dspace click to:dicon@2 click "kseq:compose" fmenu:key fsync wshot "kseq:esc" fsync \
         to:dicon@3 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: desktop: 1 items cut from $D15_D" \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
         "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into $D15_DOC (move)" \
         "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" "wait:$(d15_read 3 empty)" fsync \
         "kseq:f5" "wait:Files: Refresh: $D15_DOC read again" fsync \
-        to:dicon@2 click "kseq:alt:down,ret,alt:up" fopen "wait:Files: desktop: Properties of 'a.txt'" \
+        to:dicon@2 click "kseq:alt:down,ret,alt:up" "wait:Files: desktop: Properties of 'a.txt'" fopen \
         "wait:Files: read $D15_D: 3 entries in 1 holds of at most 16, 3 shown" fsync to:dspace fsync wshot \
         to:fplace@2 click "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync \
         to:fitem@0 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: 1 items copied from $D15_DOC" \
@@ -1283,7 +1286,7 @@ if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
     DT_DISK="$D15_W/disk.img" desktop_boot_end "$D15_L" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
         "wait:$(d15_read 2 empty)" fsync to:dspace fsync wshot \
         to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $D15_D" \
-        "wait:files: desk field 10 0 1 New Folder" "type:Kept{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Kept'" \
+        "wait:files: desk field 10 2 1 New Folder" "type:Kept{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Kept'" \
         "wait:$(d15_read 3 empty)" fsync \
         to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File' made in $D15_D" \
         "wait:files: desk field 8 0 1 New File" "type:plan.txt{ret}" "wait:Files: desktop: 'New File' renamed to 'plan.txt'" \
@@ -1292,10 +1295,10 @@ if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
         "wait:$(d15_read 4 empty)" fsync \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
-        to:dicon@2 press to:fplace@2 fsync release "wait:Files: 1 item dropped into $D15_DOC (move)" \
+        to:dspace click to:dicon@2 press to:fplace@2 fsync release "wait:Files: 1 item dropped into $D15_DOC (move)" \
         "wait:Files: dropped 1 items into $D15_DOC (move)" "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" \
         "wait:$(d15_read 3 empty)" fsync \
-        to:dicon@2 click "kseq:delete" "wait:Files: 'old.txt' moved to the Trash as 'old.txt' (info file first)" \
+        to:dspace click to:dicon@2 click "kseq:delete" "wait:Files: 'old.txt' moved to the Trash as 'old.txt' (info file first)" \
         "wait:$(d15_read 2 full)" fsync to:dspace fsync wshot \
         to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
 else : > "$D15_L"; fi

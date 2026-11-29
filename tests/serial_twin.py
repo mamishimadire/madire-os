@@ -18,7 +18,12 @@ differences, each named in the output:
              only, docs/plans/1.3.md, section G); since 1.5 stage 12 also
              the "home: Live mode: ..." line (Live mode's home folders
              are made when the desktop starts, so on framebuffer boots
-             only, docs/plans/1.5.md, C5);
+             only, docs/plans/1.5.md, C5); since 1.5 stage 15b also the
+             lines "Files: memory for Files and the desktop's icons ..."
+             (or "Files: not enough memory for Files and the desktop's
+             icons ...") and "Files: desktop: ..." (Files' memory is
+             mapped and the Desktop folder read when the desktop starts,
+             D1, C7);
   frames     the walk-check's free-frame items ("Paging check: PML4 frame
              (free RAM) ..." and "Paging check: page table frame (free
              RAM) ..."), one pair per page table: slot 506 adds page
@@ -57,7 +62,8 @@ import re
 import sys
 
 FB_ONLY = re.compile(r"^(Display: slot 506: |Display: console on the framebuffer: |Paging check: display |Mouse: |"
-                     r"Desktop: |home: Live mode: )")
+                     r"Desktop: |home: Live mode: |Files: memory for Files and the desktop's icons |"
+                     r"Files: not enough memory for Files and the desktop's icons |Files: desktop: )")
 FRAMES = re.compile(r"^Paging check: (PML4 frame|page table frame) \(free RAM\) ")
 DISPLAY = re.compile(r"^Display: (framebuffer |VGA text )")
 FIGURES = re.compile(r"^(Paging|Kernel heap self-test: no page leak|Scheduler self-test: everything returned|"

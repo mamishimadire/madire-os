@@ -437,7 +437,18 @@ class Windows:
     def desk_greyed(self):
         """The desktop menu's greyed rows: the kernel's own, from its
         "desktop: menu desktop opened by the mouse ..." line (the packet
-        that opened it has been sent)."""
+        that opened it has been sent). With no serial log (tests/
+        screen_ref.py's VirtualBox desktop group: one normal boot of the
+        real ISO, the default path in Live mode, the resting empty disk):
+        Paste alone (0x04, "001000"): the default path makes the Live home
+        folders when the desktop starts (files_app_live_home), so
+        /home/user/Desktop exists and can change, and its first reading
+        ends in the desktop loop's first passes, long before the session's
+        right click; nothing is cut or copied before it, so the clipboard
+        is empty; Refresh, Open Console and About Madire OS are never
+        greyed (files_ops_greyed, FILES_OPS_MENU_DESKTOP)."""
+        if not self.serial:
+            return 0x04
         i = self.serial.wait(lambda l: l.startswith("desktop: menu desktop opened by the mouse "), 20,
                              max(self.dmenu_at, self.sync))
         if i is None:
