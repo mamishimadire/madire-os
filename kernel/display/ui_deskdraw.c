@@ -1,0 +1,226 @@
+/*
+ * The desktop's icons and its dialog, drawn (1.5 stage 15b); see
+ * ui_deskdraw.h.
+ */
+#include "kernel/display/ui_deskdraw.h"
+#include "kernel/display/tokens.h"
+#include "kernel/display/ui_about.h"        /* ui_text_fit */
+#include "kernel/display/ui_cicon.h"
+#include "kernel/display/ui_icon.h"
+#include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_trace.h"
+
+#define DD_NAME_MAX (UI_TEXTFIELD_MAX + 1)
+
+/* A pair for the contrast trace (ui_trace.h): rgb against `bg.deep`, the
+ * edge and plate colour between the desktop's marks and the wallpaper. */
+static void dd_trace(int kind, uint32_t rgb, uint32_t on)
+{
+#ifdef UI_TRACE
+    UI_TRACE_PAIR(kind, rgb, on);
+#else
+    (void)kind;
+    (void)rgb;
+    (void)on;
+#endif
+}
+
+struct rect ui_desk_field_rect(const struct desk_icons *d, uint32_t i)
+{
+    uint32_t s = d->scale;
+    struct rect it = desk_icons_cell(d, i);
+    return (struct rect){ it.x + ui_px(2, s), it.y + ui_px(58, s), it.w - ui_px(4, s), ui_px(26, s) };
+}
+
+struct rect ui_desk_bounds(const struct desk_icons *d, uint32_t n)
+{
+    struct rect b = { 0, 0, 0, 0 };
+    for (uint32_t i = 0; i < n && i < d->n; i++)
+        b = ui_rect_empty(b) ? desk_icons_cell(d, i) : ui_rect_union(b, desk_icons_cell(d, i));
+    return b;
+}
+
+/* Icon i's marks (ui_list.h's grid cell). */
+static void dd_marks(const struct ui_canvas *c, const struct desk_icons *d, uint32_t i, struct rect cell)
+{
+    uint32_t s = d->scale;
+    int32_t g = ui_px(2, s), in4 = ui_px(4, s);
+    struct rect shape = ui_rect_inflate(cell, -g);
+    bool sel = d->sel[i] != 0;
+    if (sel) {
+        dd_trace(UI_TRACE_CARRIED_BAR, UI_SURFACE_ACTIVE, UI_BG_DEEP);
+        ui_fill_round(c, shape, in4, UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+        struct rect bar = { shape.x + in4, shape.y + shape.h - in4, shape.w - 2 * in4, g };
+        dd_trace(UI_TRACE_STATE, UI_ACCENT, UI_SURFACE_ACTIVE);
+        ui_fill(c, bar, UI_ACCENT);
+    }
+    if (d->ring && d->cursor >= 0 && (uint32_t)d->cursor == i) {
+        dd_trace(UI_TRACE_STATE, UI_ACCENT, sel ? UI_SURFACE_ACTIVE : UI_BG_DEEP);
+        ui_frame_round(c, shape, in4, g, UI_CORNERS_ALL, UI_ACCENT);
+    }
+    if (d->drop >= 0 && (uint32_t)d->drop == i) {
+        dd_trace(UI_TRACE_CARRIED_POINTER, UI_SURFACE_HOVER, UI_BG_DEEP);
+        ui_fill_round(c, shape, in4, UI_CORNERS_ALL, UI_SURFACE_HOVER);
+        dd_trace(UI_TRACE_STATE, UI_ACCENT, UI_SURFACE_HOVER);
+        ui_frame_round(c, shape, in4, ui_px(1, s), UI_CORNERS_ALL, UI_ACCENT);
+    }
+}
+
+/* The icon at (x, y), px pixels, with its 1 dp bg.deep edge. */
+static void dd_icon(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t s)
+{
+    static const int8_t around[8][2] = { { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 },
+                                         { 1, 0 },   { -1, 1 }, { 0, 1 },  { 1, 1 } };
+    int32_t e = ui_px(1, s);
+    for (int k = 0; k < 8; k++)
+        ui_cicon_draw_mono(c, icon, x + around[k][0] * e, y + around[k][1] * e, px, UI_BG_DEEP);
+    ui_cicon_draw_on(c, icon, x, y, px, UI_BG_DEEP);
+}
+
+/* Icon i's name, centred 64 dp down its cell (on its plate unless selected). */
+static void dd_name(const struct ui_canvas *c, const struct desk_icons *d, uint32_t i, struct rect cell, const char *name,
+                    const struct font *f)
+{
+    uint32_t s = d->scale;
+    char shown[DD_NAME_MAX], cut[DD_NAME_MAX];
+    if (!name)
+        return;
+    ui_name_shown(name, shown, sizeof(shown));
+    ui_text_fit(f, shown, cell.w - 4 * ui_px(2, s), cut, sizeof(cut));
+    int32_t tw = ui_text_width(f, cut), tx = cell.x + (cell.w - tw) / 2, ty = cell.y + ui_px(64, s);
+    if (!d->sel[i]) {
+        int32_t px4 = ui_px(4, s), py2 = ui_px(2, s);
+        struct rect plate = { tx - px4, ty - py2, tw + 2 * px4, (int32_t)f->height + 2 * py2 };
+        ui_fill_round(c, plate, px4, UI_CORNERS_ALL, UI_BG_DEEP);
+    }
+    ui_text(c, f, tx, ty, cut, UI_TEXT);
+}
+
+void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const struct ui_fonts *f)
+{
+    const struct desk_icons *d = v->icons;
+    uint32_t s = d->scale;
+    if (ui_rect_empty(c->clip))
+        return;
+    int32_t ip = ui_px(48, s);
+    for (uint32_t i = 0; i < d->n; i++) {
+        struct rect cell = desk_icons_cell(d, i);
+        struct ui_canvas cc = { c->s, ui_rect_intersect(c->clip, cell) };
+        if (ui_rect_empty(cc.clip))
+            continue;
+        dd_marks(&cc, d, i, cell);
+        int icon = i == 0 ? (v->trash_full ? UI_ICON_TRASH_FULL : UI_ICON_TRASH) : v->items[i - 1u].icon;
+        const char *name = i == 0 ? UI_DESK_TRASH_NAME : v->items[i - 1u].name;
+        if (icon != UI_ICON_NONE)
+            dd_icon(&cc, icon, cell.x + (cell.w - ip) / 2, cell.y + ui_px(8, s), ip, s);
+        if (v->renaming >= 0 && (uint32_t)v->renaming == i && v->field)
+            ui_textfield_draw(&cc, v->field, ui_desk_field_rect(d, i), s, f, true);
+        else
+            dd_name(&cc, d, i, cell, name, f->regular);
+    }
+    if (v->band_on) {
+        dd_trace(UI_TRACE_STATE, UI_ACCENT, UI_BG_DEEP);
+        ui_frame_round(c, v->band, 0, ui_px(1, s), UI_CORNERS_ALL, UI_ACCENT);
+    }
+}
+
+/* ---- the dialog ---- */
+
+void ui_desk_dialog_init(struct ui_desk_dialog *d, uint32_t s, const struct ui_fonts *f, int32_t width, int32_t bar_y,
+                         const char *line1, const char *line2, const char *action, bool ring)
+{
+    int32_t w = ui_px(360, s), h = ui_px(172, s), y = (bar_y - h) / 2;
+    /* Field by field: no struct copy the compiler could turn into a library call. */
+    d->w.name = UI_DESK_DLG_TITLE;
+    d->w.title = UI_DESK_DLG_TITLE;
+    d->w.icon = UI_ICON_DESKTOP;
+    d->w.w = w;
+    d->w.h = h;
+    d->w.esc_closes = false;
+    d->w.buttons = 0;
+    d->w.minimised = false;
+    d->w.maximised = false;
+    d->w.min_st = UI_BUTTON_NORMAL;
+    d->w.max_st = UI_BUTTON_NORMAL;
+    d->w.paint = ui_desk_dialog_paint;
+    d->w.ctx = d;
+    d->w.open = true;
+    d->w.r = (struct rect){ (width - w) / 2, y < 0 ? 0 : y, w, h };
+    d->w.close = UI_BUTTON_NORMAL;
+    d->w.dirty = false;
+    d->scale = s;
+    d->fonts.regular = f->regular;
+    d->fonts.bold = f->bold;
+    d->line1 = line1;
+    d->line2 = line2;
+    d->buttons = action ? 2 : 1;
+    d->label[0] = action ? "Cancel" : UI_DESK_DLG_OK;
+    d->label[1] = action;
+    d->st[0] = d->st[1] = UI_BUTTON_NORMAL;
+    d->focus = 0;
+    d->ring = ring;
+}
+
+/* Button b in a dialog at r: a question's from 136 and 240 dp, a message's one from 240. */
+static struct rect dd_button_at(struct rect r, uint32_t s, int buttons, int b)
+{
+    int32_t a = buttons == 2 && b == 0 ? 136 : 240;
+    int32_t x0 = ui_px(a, s), x1 = ui_px(a + 96, s), y0 = ui_px(116, s), y1 = ui_px(148, s);
+    return (struct rect){ r.x + x0, r.y + y0, x1 - x0, y1 - y0 };
+}
+
+struct rect ui_desk_dialog_button(const struct ui_desk_dialog *d, int b)
+{
+    return dd_button_at(d->w.r, d->scale, d->buttons, b);
+}
+
+void ui_desk_dialog_paint(const struct ui_canvas *c, struct rect r, void *ctx)
+{
+    const struct ui_desk_dialog *d = ctx;
+    uint32_t s = d->scale;
+    char cut[96];
+    ui_text_fit(d->fonts.regular, d->line1 ? d->line1 : "", ui_px(312, s), cut, sizeof(cut));
+    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(56, s), cut, UI_TEXT);
+    ui_text_fit(d->fonts.regular, d->line2 ? d->line2 : "", ui_px(312, s), cut, sizeof(cut));
+    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(76, s), cut, UI_TEXT);
+    for (int b = 0; b < d->buttons && b < 2; b++) {
+        bool primary = b == d->buttons - 1;     /* the last button: the action, or a message's OK */
+        struct ui_button btn = { dd_button_at(r, s, d->buttons, b), d->label[b], UI_ICON_NONE, 0 };
+        ui_button_draw(c, &btn, primary ? &ui_style_restart : &ui_style_cancel, d->st[b], d->ring && d->focus == b, s,
+                       &d->fonts);
+    }
+}
+
+void ui_desk_dialog_draw(const struct ui_canvas *c, const struct ui_desk_dialog *d)
+{
+    ui_window_draw(c, &d->w, d->w.r, true, d->w.close, d->scale, &d->fonts);
+}
+
+void ui_desk_wrap(const struct font *f, const char *text, int32_t max_px, char *line1, char *line2, uint32_t size)
+{
+    uint32_t n = 0, cut = 0, space = 0;
+    line1[0] = line2[0] = '\0';
+    if (!text || size < 2)
+        return;
+    /* The longest start that fits (in bytes), and its last space. */
+    char probe[2] = { 0, 0 };
+    int32_t w = 0;
+    while (text[n] && n + 1 < size) {
+        probe[0] = text[n];
+        int32_t cw = ui_text_width(f, probe);
+        if (w + cw > max_px)
+            break;
+        w += cw;
+        if (text[n] == ' ')
+            space = n;
+        n++;
+    }
+    cut = !text[n] ? n : space ? space : n;
+    for (uint32_t i = 0; i < cut; i++)
+        line1[i] = text[i];
+    line1[cut] = '\0';
+    const char *rest = text + cut;
+    while (*rest == ' ')
+        rest++;
+    ui_text_fit(f, rest, max_px, line2, size);
+}

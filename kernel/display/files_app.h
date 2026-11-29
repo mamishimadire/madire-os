@@ -8,6 +8,8 @@
  * here); the picture is ui_files.h's and ui_viewer.h's, drawn on exposure
  * (no surface). One Files window and one Text Viewer at once.
  *
+ * (1.5 stage 15b changes the memory rule below: see files_app_start at the
+ * end; the memory is mapped once when the desktop starts.)
  * Memory (the owner's rule): the Files window's state, its folder (1,000
  * entries and their names), its list items and texts and its history (64
  * paths) live in pages of free RAM mapped at VM_FILES_BASE when the window
@@ -142,5 +144,60 @@ void files_app_badge_paint(const struct ui_canvas *c);
 /* The windows' clients (struct ui_window's paint). */
 void files_app_paint(const struct ui_canvas *c, struct rect r, void *ctx);
 void files_app_viewer_paint(const struct ui_canvas *c, struct rect r, void *ctx);
+
+/*
+ * 1.5 stage 15b (docs/plans/1.5.md, C6b, C7, notes (14), (16); the S15b
+ * decisions D1-D8): Files' memory and the desktop's icons.
+ *   - files_app_start, once when the desktop starts (after
+ *     files_app_setup, before files_app_live_home): Files' memory
+ *     (VM_FILES_BASE) and the desktop icons' (VM_DESKF_BASE) mapped and
+ *     zeroed once, kept until the power-off (D1): the Files window only
+ *     shows it (each open zeroes the window's part again), so the
+ *     clipboard and an action outlive the window. If they cannot be
+ *     mapped (filesnomem), the desktop shows only the Trash icon and the
+ *     Files window only its message. No page is unmapped at a close.
+ *   - the icons (ui_deskicons.h, ui_deskdraw.h) in the area above the
+ *     taskbar: the Trash first, then /home/user/Desktop's items (read in
+ *     holds of 16 entries, one per pass, when the desktop starts, when it
+ *     gains the focus (files_app_desk_focus), on F5 or Refresh and after
+ *     every action); files_app_desk_paint draws them (the desktop's layer
+ *     between the wallpaper and the windows).
+ *   - files_app_desk_over: before each packet, whether the pointer is
+ *     over the desktop itself (no window there, above the taskbar);
+ *     files_app_desk_pointer after files_app_pointer: the clicks, the
+ *     double click, box selection and the desktop's drags (a drag from
+ *     Files or the desktop drops onto a folder icon, the Trash icon or the
+ *     Desktop folder; the same rules as Files', files_ops_drop).
+ *   - the right press: on an icon (files_app_desk_icon_at) the icon's menu
+ *     (files_app_desk_right: through env->menu, UI_MENU_DESK_ITEM or
+ *     UI_MENU_DESK_TRASH); on the empty desktop the desktop menu, opened by
+ *     ui_menus with files_app_desk_greyed's rows, after which
+ *     files_app_desk_space clears the selection. Their rows come back
+ *     through files_app_menu.
+ *   - files_app_desk_key: a key with no window focused (no menu or dialog
+ *     open): true if the desktop took it (D6: arrows, Home, End, Enter on
+ *     a selected icon, F2, Delete, Shift+Delete, Ctrl+A, C, X, V,
+ *     Alt+Enter, the Menu key, Shift+F10, F5, and Shift, Ctrl and Alt
+ *     alone, which never open the Console window any more); every other key
+ *     opens the Console window as before.
+ *   - the desktop's dialog (D3; ui_deskdraw.h): modal while open: the
+ *     pointer (files_app_dialog_pointer) and the keys
+ *     (files_app_dialog_key: Tab, Enter, Esc) go to it alone;
+ *     files_app_dialog_paint on the desktop's top layer.
+ */
+void files_app_start(void);
+void files_app_desk_paint(const struct ui_canvas *c);
+void files_app_desk_over(bool over);
+void files_app_desk_pointer(int32_t x, int32_t y, bool down, bool up, uint8_t mods, uint64_t now);
+bool files_app_desk_icon_at(int32_t x, int32_t y);
+bool files_app_desk_right(int32_t x, int32_t y);
+void files_app_desk_space(void);
+uint8_t files_app_desk_greyed(void);
+bool files_app_desk_key(const struct key_event *e);
+void files_app_desk_focus(void);
+bool files_app_dialog_open(void);
+void files_app_dialog_pointer(int32_t x, int32_t y, bool down, bool up);
+bool files_app_dialog_key(uint8_t keycode, bool pressed);
+void files_app_dialog_paint(const struct ui_canvas *c);
 
 #endif

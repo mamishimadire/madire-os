@@ -232,9 +232,13 @@ uint8_t files_ops_greyed(enum files_ops_menu menu, const struct files_ops_state 
         g |= any && w ? 0u : 1u << 5;
         g |= one ? 0u : 1u << 6;
         break;
-    case FILES_OPS_MENU_SPACE:  /* New Folder, New File, Paste, Show hidden files */
+    case FILES_OPS_MENU_SPACE:  /* New Folder, New File, Paste, Refresh (1.5 stage 15b), Show hidden files */
+    case FILES_OPS_MENU_DESKTOP:    /* 1.5 stage 15b: New Folder, New File, Paste, Refresh, Open Console, About */
         g |= w ? 0u : (1u << 0) | (1u << 1);
         g |= st->clip && w ? 0u : 1u << 2;
+        break;
+    case FILES_OPS_MENU_DESK_TRASH:     /* 1.5 stage 15b: Open, Empty Trash */
+        g |= st->in_trash > 0 && w ? 0u : 1u << 1;
         break;
     case FILES_OPS_MENU_TRASH_ITEM:     /* Restore, Delete permanently, Properties */
         g |= st->restorable > 0 && w ? 0u : 1u << 0;

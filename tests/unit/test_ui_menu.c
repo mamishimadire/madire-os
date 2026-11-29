@@ -1,4 +1,7 @@
-/* Unit tests for kernel/display/ui_menu.c (menus, 1.3 stage 5): the two
+/* 1.5 stage 15b: the M menu's Files row, the desktop menu's Files rows,
+ * Files space's Refresh and the desktop icons' two menus (CHANGED cases
+ * marked; docs/plans/1.5.md note (16)).
+ * Unit tests for kernel/display/ui_menu.c (menus, 1.3 stage 5): the two
  * menus' sizes at every scale; placement (the M menu 8 dp from the left
  * and 8 dp above the taskbar; the desktop menu at the hot spot, moved left
  * and up to stay on the screen and above the taskbar, never past 0); the
@@ -54,38 +57,52 @@ static uint16_t scratch[UI_ABOUT_SCRATCH];
 static void test_sizes_and_rows(void)
 {
     int32_t w = 0, h = 0;
+    /* 1.5 stage 15b (CHANGED: the M menu's Files row, 182 -> 218 dp; the
+     * desktop menu with the Files features, 224 x 80 -> 264 x 242 dp). */
     ui_menu_size(UI_MENU_M, 4, &w, &h);
-    CHECK(w == 288 && h == 182);
+    CHECK(w == 288 && h == 218);
     ui_menu_size(UI_MENU_M, 5, &w, &h);
-    CHECK(w == 360 && h == 228);
+    CHECK(w == 360 && h == 273);
     ui_menu_size(UI_MENU_DESKTOP, 8, &w, &h);
-    CHECK(w == 448 && h == 160);
-    CHECK_EQ(ui_menu_rows(UI_MENU_M), 3);
-    CHECK_EQ(ui_menu_rows(UI_MENU_DESKTOP), 2);
-    CHECK(strcmp(ui_menu_label(UI_MENU_M, 0), "About") == 0 && strcmp(ui_menu_label(UI_MENU_M, 2), "Power...") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 0), "Open Console") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 1), "About Madire OS") == 0);
+    CHECK(w == 528 && h == 484);
+    CHECK_EQ(ui_menu_rows(UI_MENU_M), 4);
+    CHECK_EQ(ui_menu_rows(UI_MENU_DESKTOP), 6);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M, 0), "About") == 0 && strcmp(ui_menu_label(UI_MENU_M, 3), "Power...") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M, 2), "Files") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 0), "New Folder") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 3), "Refresh") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 4), "Open Console") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 5), "About Madire OS") == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_M, 1), UI_MENU_CONSOLE);
-    CHECK_EQ(ui_menu_action(UI_MENU_M, 2), UI_MENU_POWER);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 0), UI_MENU_CONSOLE);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 1), UI_MENU_ABOUT);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 2), UI_MENU_NONE);
-    CHECK_EQ(ui_menu_icon(UI_MENU_M, 2), UI_ICON_POWER);
-    CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 0), UI_ICON_CONSOLE);
+    CHECK_EQ(ui_menu_action(UI_MENU_M, 2), UI_MENU_FILES);
+    CHECK_EQ(ui_menu_action(UI_MENU_M, 3), UI_MENU_POWER);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 0), UI_MENU_F_NEW_FOLDER);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 2), UI_MENU_F_PASTE);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 3), UI_MENU_F_REFRESH);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 4), UI_MENU_CONSOLE);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 5), UI_MENU_ABOUT);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 6), UI_MENU_NONE);
+    CHECK_EQ(ui_menu_icon(UI_MENU_M, 2), UI_ICON_OPEN);
+    CHECK_EQ(ui_menu_icon(UI_MENU_M, 3), UI_ICON_POWER);
+    CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 4), UI_ICON_CONSOLE);
+    CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 3), UI_ICON_NONE);
     CHECK_EQ(ui_menu_icon(UI_MENU_M, 5), UI_ICON_NONE);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_DESKTOP, 2), "Ctrl+V") == 0 && strcmp(ui_menu_hint(UI_MENU_DESKTOP, 3), "F5") == 0);
+    CHECK(ui_menu_hint(UI_MENU_DESKTOP, 4) == 0 && ui_menu_hint(UI_MENU_M, 2) == 0);
 }
 
 static void test_placement(void)
 {
-    CHECK(same_rect(ui_menu_place_m(4, 728), 8, 538, 288, 182));
-    CHECK(same_rect(ui_menu_place_m(8, 1360), 16, 1360 - 16 - 364, 576, 364));
-    CHECK(same_rect(ui_menu_place_m(4, 100), 8, 0, 288, 182));             /* never above the screen */
-    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 20), 10, 20, 224, 80));
-    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 900, 20), 800, 20, 224, 80));   /* moved left */
-    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 700), 10, 648, 224, 80));   /* moved up, above the taskbar */
-    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 1023, 727), 800, 648, 224, 80));
-    CHECK(same_rect(ui_menu_place_at(4, 200, 60, 150, 50), 0, 0, 224, 80));       /* never past 0 */
-    CHECK(same_rect(ui_menu_place_at(5, 800, 550, 700, 500), 520, 450, 280, 100));
+    /* 1.5 stage 15b (CHANGED): the menus' new sizes, the same rules. */
+    CHECK(same_rect(ui_menu_place_m(4, 728), 8, 502, 288, 218));
+    CHECK(same_rect(ui_menu_place_m(8, 1360), 16, 1360 - 16 - 436, 576, 436));
+    CHECK(same_rect(ui_menu_place_m(4, 100), 8, 0, 288, 218));             /* never above the screen */
+    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 20), 10, 20, 264, 242));
+    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 900, 20), 760, 20, 264, 242));  /* moved left */
+    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 700), 10, 486, 264, 242));  /* moved up, above the taskbar */
+    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 1023, 727), 760, 486, 264, 242));
+    CHECK(same_rect(ui_menu_place_at(4, 200, 60, 150, 50), 0, 0, 264, 242));      /* never past 0 */
+    CHECK(same_rect(ui_menu_place_at(5, 800, 550, 700, 500), 470, 247, 330, 303));
 }
 
 static void test_rows_hit(void)
@@ -93,20 +110,23 @@ static void test_rows_hit(void)
     struct ui_menu m;
     ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 728));
     CHECK(m.sel == -1 && !m.ring);
-    CHECK(same_rect(ui_menu_row_rect(&m, 0), 9, 599, 286, 36));
-    CHECK(same_rect(ui_menu_row_rect(&m, 1), 9, 635, 286, 36));
-    CHECK(same_rect(ui_menu_row_rect(&m, 2), 9, 680, 286, 36));
-    CHECK(ui_rect_empty(ui_menu_row_rect(&m, 3)));
+    /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), its four rows. */
+    CHECK(same_rect(ui_menu_row_rect(&m, 0), 9, 563, 286, 36));
+    CHECK(same_rect(ui_menu_row_rect(&m, 1), 9, 599, 286, 36));
+    CHECK(same_rect(ui_menu_row_rect(&m, 2), 9, 635, 286, 36));
+    CHECK(same_rect(ui_menu_row_rect(&m, 3), 9, 680, 286, 36));
+    CHECK(ui_rect_empty(ui_menu_row_rect(&m, 4)));
     CHECK(ui_rect_empty(ui_menu_row_rect(&m, -1)));
-    CHECK_EQ(ui_menu_row_at(&m, 152, 617), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 634), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 635), 1);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 698), 2);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 560), -1);     /* the header */
+    CHECK_EQ(ui_menu_row_at(&m, 152, 581), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 152, 598), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 152, 599), 1);
+    CHECK_EQ(ui_menu_row_at(&m, 152, 653), 2);
+    CHECK_EQ(ui_menu_row_at(&m, 152, 698), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 152, 530), -1);     /* the header */
     CHECK_EQ(ui_menu_row_at(&m, 152, 675), -1);     /* the divider's gap */
-    CHECK_EQ(ui_menu_row_at(&m, 8, 617), -1);       /* the edge */
-    CHECK_EQ(ui_menu_row_at(&m, 294, 617), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 295, 617), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 8, 581), -1);       /* the edge */
+    CHECK_EQ(ui_menu_row_at(&m, 294, 581), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 295, 581), -1);
     CHECK_EQ(ui_menu_row_at(&m, 152, 717), -1);     /* the bottom padding */
     CHECK_EQ(ui_menu_row_at(&m, 152, 760), -1);     /* outside */
     struct ui_menu d;
@@ -121,19 +141,24 @@ static void test_keyboard(void)
 {
     struct ui_menu m;
     ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 728));
+    /* 1.5 stage 15b (CHANGED): four rows in the M menu, six in the desktop menu. */
     CHECK_EQ(ui_menu_next(&m, 1), 0);
-    CHECK_EQ(ui_menu_next(&m, -1), 2);
+    CHECK_EQ(ui_menu_next(&m, -1), 3);
     m.sel = 0;
     CHECK_EQ(ui_menu_next(&m, 1), 1);
-    CHECK_EQ(ui_menu_next(&m, -1), 2);              /* wraps */
-    m.sel = 2;
+    CHECK_EQ(ui_menu_next(&m, -1), 3);              /* wraps */
+    m.sel = 3;
     CHECK_EQ(ui_menu_next(&m, 1), 0);
-    CHECK_EQ(ui_menu_next(&m, -1), 1);
+    CHECK_EQ(ui_menu_next(&m, -1), 2);
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 4, ui_menu_place_at(4, 1024, 728, 0, 0));
-    d.sel = 1;
-    CHECK_EQ(ui_menu_next(&d, 1), 0);
-    CHECK_EQ(ui_menu_next(&d, -1), 0);
+    d.sel = 5;
+    CHECK_EQ(ui_menu_next(&d, 1), 0);               /* wraps */
+    CHECK_EQ(ui_menu_next(&d, -1), 4);
+    d.greyed = 0x07;                                /* New Folder, New File and Paste greyed */
+    d.sel = -1;
+    CHECK_EQ(ui_menu_next(&d, 1), 3);
+    CHECK_EQ(ui_menu_next(&d, -1), 5);
 }
 
 static struct surface screen(uint32_t w, uint32_t h, uint32_t bpp)
@@ -159,17 +184,18 @@ static void test_picture(void)
     m.ring = true;
     CHECK(ui_menu_scratch(4, 1024, 768) <= UI_ABOUT_SCRATCH);
     CHECK(ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH));
-    CHECK_EQ(surface_get(&s, 8, 538), UI_BG_DEEP);             /* outside the rounded corner */
-    CHECK_EQ(surface_get(&s, 108, 538), UI_BORDER_PANEL);      /* the edge */
-    CHECK_EQ(surface_get(&s, 208, 542), UI_SURFACE);           /* the header, clear of its M and wordmark */
-    CHECK_EQ(surface_get(&s, 108, 594), UI_BORDER);            /* the divider at 56 dp */
-    CHECK_EQ(surface_get(&s, 18, 594), UI_SURFACE);            /* ... from 16 dp across */
-    CHECK_EQ(surface_get(&s, 9, 640), UI_ACCENT);              /* the selected row's bar */
-    CHECK_EQ(surface_get(&s, 9, 637), UI_SURFACE_ACTIVE);      /* ... inset 4 dp: the row's fill */
-    CHECK_EQ(surface_get(&s, 11, 650), UI_ACCENT);             /* the focus ring's left side */
-    CHECK_EQ(surface_get(&s, 150, 635), UI_ACCENT);            /* ... its top */
-    CHECK_EQ(surface_get(&s, 150, 637), UI_SURFACE_ACTIVE);
-    CHECK_EQ(surface_get(&s, 150, 610), UI_SURFACE);           /* a row not selected */
+    /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), Console (row 1) from 599. */
+    CHECK_EQ(surface_get(&s, 8, 502), UI_BG_DEEP);             /* outside the rounded corner */
+    CHECK_EQ(surface_get(&s, 108, 502), UI_BORDER_PANEL);      /* the edge */
+    CHECK_EQ(surface_get(&s, 208, 506), UI_SURFACE);           /* the header, clear of its M and wordmark */
+    CHECK_EQ(surface_get(&s, 108, 558), UI_BORDER);            /* the divider at 56 dp */
+    CHECK_EQ(surface_get(&s, 18, 558), UI_SURFACE);            /* ... from 16 dp across */
+    CHECK_EQ(surface_get(&s, 9, 604), UI_ACCENT);              /* the selected row's bar */
+    CHECK_EQ(surface_get(&s, 9, 601), UI_SURFACE_ACTIVE);      /* ... inset 4 dp: the row's fill */
+    CHECK_EQ(surface_get(&s, 11, 614), UI_ACCENT);             /* the focus ring's left side */
+    CHECK_EQ(surface_get(&s, 150, 599), UI_ACCENT);            /* ... its top */
+    CHECK_EQ(surface_get(&s, 150, 601), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&s, 150, 574), UI_SURFACE);           /* a row not selected */
     CHECK_EQ(surface_get(&s, 150, 719), UI_BORDER_PANEL);      /* the bottom edge */
     /* The same menu painted in tiles of 41 x 23 from (-5, -9). */
     struct surface t = screen(1024, 768, 4);
@@ -184,14 +210,14 @@ static void test_picture(void)
     /* The ring off; the desktop menu at 150 % on a 3-byte screen. */
     m.ring = false;
     ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH);
-    CHECK_EQ(surface_get(&s, 150, 635), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&s, 150, 599), UI_SURFACE_ACTIVE);
     struct ui_fonts f6 = fonts_for(6);
     struct surface u = screen(1280, 800, 3);
     struct ui_canvas cu;
     ui_canvas_init(&cu, &u);
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 6, ui_menu_place_at(6, 1280, 740, 1270, 730));
-    CHECK(same_rect(d.r, 1280 - 336, 740 - 120, 336, 120));
+    CHECK(same_rect(d.r, 1280 - 396, 740 - 363, 396, 363));      /* 1.5 stage 15b (CHANGED): 264 x 242 dp */
     CHECK(ui_menu_draw(&cu, &d, &f6, scratch, UI_ABOUT_SCRATCH));
     CHECK_EQ(surface_get(&u, (uint32_t)d.r.x + 300, (uint32_t)d.r.y + 20), UI_SURFACE);
     CHECK_EQ(surface_get(&u, (uint32_t)d.r.x + 300, (uint32_t)d.r.y), UI_BORDER_PANEL);
@@ -221,13 +247,13 @@ static void test_files_menus(void)
     ui_menu_size(UI_MENU_FILES_ITEM, 8, &w, &h);
     CHECK(w == 528 && h == 574);
     ui_menu_size(UI_MENU_FILES_SPACE, 4, &w, &h);
-    CHECK(w == 264 && h == 170);
+    CHECK(w == 264 && h == 206);        /* 1.5 stage 15b (CHANGED): Refresh, 170 -> 206 dp */
     ui_menu_size(UI_MENU_TRASH_ITEM, 4, &w, &h);
     CHECK(w == 264 && h == 134);
     ui_menu_size(UI_MENU_TRASH_SPACE, 4, &w, &h);
     CHECK(w == 264 && h == 125);
     CHECK_EQ(ui_menu_rows(UI_MENU_FILES_ITEM), 7);
-    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_SPACE), 4);
+    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_SPACE), 5);
     CHECK_EQ(ui_menu_rows(UI_MENU_TRASH_ITEM), 3);
     CHECK_EQ(ui_menu_rows(UI_MENU_TRASH_SPACE), 3);
     CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 5), "Move to Trash") == 0);
@@ -237,18 +263,38 @@ static void test_files_menus(void)
     CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_ITEM, 3), "Ctrl+V") == 0);
     CHECK(ui_menu_hint(UI_MENU_FILES_SPACE, 0) == 0);
     CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_SPACE, 2), "Ctrl+V") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_SPACE, 3), "Show hidden files") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_SPACE, 3), "Refresh") == 0);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_SPACE, 3), "F5") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_SPACE, 4), "Show hidden files") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_TRASH_ITEM, 1), "Delete permanently") == 0);
     CHECK(strcmp(ui_menu_hint(UI_MENU_TRASH_ITEM, 1), "Delete") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_TRASH_SPACE, 0), "Restore all") == 0);
     CHECK(ui_menu_hint(UI_MENU_M, 0) == 0 && ui_menu_hint(UI_MENU_DESKTOP, 1) == 0);     /* none before */
     CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 0), UI_MENU_F_OPEN);
     CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 5), UI_MENU_F_TRASH);
-    CHECK_EQ(ui_menu_action(UI_MENU_FILES_SPACE, 3), UI_MENU_F_HIDDEN);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_SPACE, 3), UI_MENU_F_REFRESH);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_SPACE, 4), UI_MENU_F_HIDDEN);
     CHECK_EQ(ui_menu_action(UI_MENU_TRASH_ITEM, 0), UI_MENU_F_RESTORE);
     CHECK_EQ(ui_menu_action(UI_MENU_TRASH_SPACE, 1), UI_MENU_F_EMPTY);
     CHECK_EQ(ui_menu_icon(UI_MENU_FILES_ITEM, 1), UI_ICON_CUT);
     CHECK_EQ(ui_menu_icon(UI_MENU_FILES_SPACE, 3), UI_ICON_NONE);
+    CHECK_EQ(ui_menu_icon(UI_MENU_FILES_SPACE, 4), UI_ICON_NONE);
+    /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's. */
+    ui_menu_size(UI_MENU_DESK_ITEM, 4, &w, &h);
+    CHECK(w == 264 && h == 287);
+    ui_menu_size(UI_MENU_DESK_TRASH, 4, &w, &h);
+    CHECK(w == 264 && h == 80);
+    CHECK_EQ(ui_menu_rows(UI_MENU_DESK_ITEM), 7);
+    CHECK_EQ(ui_menu_rows(UI_MENU_DESK_TRASH), 2);
+    for (int r = 0; r < 7; r++) {
+        CHECK(strcmp(ui_menu_label(UI_MENU_DESK_ITEM, r), ui_menu_label(UI_MENU_FILES_ITEM, r)) == 0);
+        CHECK_EQ(ui_menu_action(UI_MENU_DESK_ITEM, r), ui_menu_action(UI_MENU_FILES_ITEM, r));
+    }
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESK_TRASH, 0), "Open") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESK_TRASH, 1), "Empty Trash") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESK_TRASH, 0), UI_MENU_F_OPEN);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESK_TRASH, 1), UI_MENU_F_EMPTY);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_DESK_TRASH, 0), "Enter") == 0 && ui_menu_hint(UI_MENU_DESK_TRASH, 1) == 0);
     CHECK_EQ(ui_menu_icon(UI_MENU_TRASH_ITEM, 0), UI_ICON_RESTORE);
     /* Placement by the menu's own size; the rows. */
     struct ui_menu m;
@@ -290,16 +336,17 @@ static void test_files_menus(void)
     free(u.pixels);
     u = screen(800, 600, 4);
     ui_canvas_init(&cu, &u);
-    ui_menu_init(&m, UI_MENU_FILES_SPACE, 4, (struct rect){ 100, 100, 264, 170 });
+    /* 1.5 stage 15b (CHANGED): Show hidden files is row 4 (from 166 dp). */
+    ui_menu_init(&m, UI_MENU_FILES_SPACE, 4, (struct rect){ 100, 100, 264, 206 });
     CHECK(ui_menu_draw(&cu, &m, &f4, scratch, UI_ABOUT_SCRATCH));
-    struct rect icon3 = { 116, 230 + 10, 16, 16 };
-    CHECK_EQ(count_in(&u, icon3, UI_TEXT), 0);                              /* no icon: no tick */
+    struct rect icon4 = { 116, 266 + 10, 16, 16 };
+    CHECK_EQ(count_in(&u, icon4, UI_TEXT), 0);                              /* no icon: no tick */
     free(u.pixels);
     u = screen(800, 600, 4);
     ui_canvas_init(&cu, &u);
-    m.ticked = 1u << 3;
+    m.ticked = 1u << 4;
     CHECK(ui_menu_draw(&cu, &m, &f4, scratch, UI_ABOUT_SCRATCH));
-    CHECK(count_in(&u, icon3, UI_TEXT) > 0);                                /* the check icon */
+    CHECK(count_in(&u, icon4, UI_TEXT) > 0);                                /* the check icon */
     free(u.pixels);
 }
 

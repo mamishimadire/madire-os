@@ -43,6 +43,8 @@
 #include "kernel/display/ui_list.c"
 #include "kernel/display/ui_files.c"
 #include "kernel/display/ui_viewer.c"
+#include "kernel/display/ui_deskicons.c"      /* 1.5 stage 15b: the desktop's icons */
+#include "kernel/display/ui_deskdraw.c"
 #include "kernel/files/files_core.c"
 #include "kernel/files/trash_core.c"
 #include "kernel/files/files_ops.c"
@@ -57,6 +59,10 @@
 static uint8_t fw_area[VM_FILES_PAGES * 4096u] __attribute__((aligned(4096)));
 #undef VM_FILES_BASE
 #define VM_FILES_BASE ((uint64_t)(uintptr_t)fw_area)
+/* 1.5 stage 15b: the desktop icons' area (VM_DESKF_BASE), likewise. */
+static uint8_t fw_darea[VM_DESKF_PAGES * 4096u] __attribute__((aligned(4096)));
+#undef VM_DESKF_BASE
+#define VM_DESKF_BASE ((uint64_t)(uintptr_t)fw_darea)
 
 #include "kernel/display/files_app.c"
 #include "kernel/display/pointer_core.c"   /* 1.5 stage 14b: pointer_choose, as desktop.c weighs Files' kind */
@@ -408,6 +414,7 @@ static void fw_setup(void)
     fw_env.logging = false;
     fw_env.menu = fw_menu;
     files_app_setup(&fw_env);
+    files_app_start();                  /* 1.5 stage 15b (D1): as desktop.c, once after the setup */
 }
 
 /* The Files window's layout now, its list placed in it (as files_app_right

@@ -155,7 +155,10 @@ static bool ci_stroke(const struct ui_canvas *c, const struct cicon_shape *sh, i
     return any;
 }
 
-bool ui_cicon_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px)
+/* The icon's shapes in their own colours (mono < 0) or all in mono (no
+ * pair recorded); the CI_TRACE_BG pairs against the pixel at (x, y) as it
+ * was (on < 0) or against `on` (1.5 stage 15b). */
+static bool ci_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, int64_t mono, int64_t on)
 {
     if (icon < UI_CICON_FIRST || icon >= UI_CICON_END || px < 1 || px > UI_ICON_MAX_PX)
         return false;
@@ -166,8 +169,10 @@ bool ui_cicon_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, in
     int64_t G = big ? CICON_GRID_48 : CICON_GRID_16;
     const struct cicon_def *d = &cicon_defs[icon - UI_CICON_FIRST][big ? 1 : 0];
 #ifdef UI_TRACE
-    bool bg_known = x >= 0 && y >= 0 && (uint32_t)x < c->s->width && (uint32_t)y < c->s->height;
-    uint32_t bg = bg_known ? surface_get(c->s, (uint32_t)x, (uint32_t)y) : 0;
+    bool bg_known = on >= 0 || (x >= 0 && y >= 0 && (uint32_t)x < c->s->width && (uint32_t)y < c->s->height);
+    uint32_t bg = on >= 0 ? (uint32_t)on : bg_known ? surface_get(c->s, (uint32_t)x, (uint32_t)y) : 0;
+#else
+    (void)on;
 #endif
     for (uint32_t k = 0; k < d->shapes; k++) {
         uint32_t si = (uint32_t)d->first + k;
@@ -176,10 +181,12 @@ bool ui_cicon_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, in
         const struct cicon_shape *sh = &cicon_shapes[si];
         if (sh->colour >= CI_COLOURS || (uint32_t)sh->first + sh->count > cicon_point_count)
             continue;
-        uint32_t rgb = cicon_colours[sh->colour];
+        uint32_t rgb = mono >= 0 ? (uint32_t)mono : cicon_colours[sh->colour];
         bool any = sh->kind == CICON_STROKE ? ci_stroke(c, sh, x, y, px, area, G, rgb)
                                             : ci_fill(c, sh, x, y, px, area, G, rgb);
 #ifdef UI_TRACE
+        if (mono >= 0)
+            continue;
         if (any && sh->trace == CI_TRACE_BG && bg_known)
             UI_TRACE_PAIR(UI_TRACE_ICON, rgb, bg);
         else if (any && sh->trace < CI_COLOURS)
@@ -189,4 +196,19 @@ bool ui_cicon_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, in
 #endif
     }
     return true;
+}
+
+bool ui_cicon_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px)
+{
+    return ci_draw(c, icon, x, y, px, -1, -1);
+}
+
+bool ui_cicon_draw_mono(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t rgb)
+{
+    return ci_draw(c, icon, x, y, px, (int64_t)rgb, -1);
+}
+
+bool ui_cicon_draw_on(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t on)
+{
+    return ci_draw(c, icon, x, y, px, -1, (int64_t)on);
 }

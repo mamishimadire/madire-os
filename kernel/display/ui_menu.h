@@ -73,6 +73,26 @@
  * and desktop menus have no greyed rows, ticks or hints (drawn as before).
  * Placement of the Files menus: as the desktop menu's, by their own size
  * (ui_menu_place_kind).
+ * 1.5 stage 15b (docs/plans/1.5.md, C6b, C7, notes (16) and the S15b
+ * decisions D6-D9; docs/backlog.md's S15 rows):
+ *   - the M menu: 288 x 218 dp; its rows About, Console, Files (Files'
+ *     open-folder stroke icon; it opens Files, as Super+E) and Power...
+ *     from 61, 97, 133 and 178 dp; its dividers at 56 and 173 dp;
+ *   - the desktop menu: 264 x 242 dp, no header; New Folder, New File,
+ *     Paste, Refresh, Open Console, About Madire OS from 4, 40, 85, 121,
+ *     166, 202 dp; dividers at 80 and 161; the hints "Ctrl+V" (Paste) and
+ *     "F5" (Refresh); its greyed rows as files_ops_greyed's desktop menu
+ *     says (the M and desktop menus' rows were never greyed before);
+ *   - Files space: New Folder, New File, Paste, Refresh, Show hidden files
+ *     (206 dp) from 4, 40, 85, 121, 166; dividers at 80, 161; Refresh's
+ *     hint "F5" (Show hidden files is row 4, its tick bit 4);
+ *   - Desktop item (a desktop icon's): the Files item menu's rows, size
+ *     and hints;
+ *   - Trash icon (the desktop's Trash): Open, Empty Trash (264 x 80 dp)
+ *     from 4 and 40 dp, no divider; Open's hint "Enter".
+ * Refresh has no icon (as Show hidden files). The desktop menu is placed
+ * as before (ui_menu_place_at, now by its own size); the two icon menus as
+ * the Files menus.
  */
 
 #include <stdbool.h>
@@ -84,13 +104,18 @@
 #define UI_MENU_ROWS_MAX 7          /* 1.5 stage 13: 3 -> 7 (the Files item menu) */
 
 enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILES_SPACE, UI_MENU_TRASH_ITEM,
-                    UI_MENU_TRASH_SPACE, UI_MENU_KINDS };
+                    UI_MENU_TRASH_SPACE,
+                    UI_MENU_DESK_ITEM, UI_MENU_DESK_TRASH,      /* 1.5 stage 15b: a desktop icon's, the Trash icon's */
+                    UI_MENU_KINDS };
 enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
                       /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
                       UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_PASTE, UI_MENU_F_RENAME,
                       UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE,
                       UI_MENU_F_HIDDEN, UI_MENU_F_RESTORE, UI_MENU_F_DELETE, UI_MENU_F_RESTORE_ALL,
-                      UI_MENU_F_EMPTY };
+                      UI_MENU_F_EMPTY,
+                      /* 1.5 stage 15b: Refresh (the desktop's and Files' empty-space menus) and the M menu's
+                       * Files row (desktop.c opens Files, as Super+E) */
+                      UI_MENU_F_REFRESH, UI_MENU_FILES };
 
 /* The M button's states (the Design Guide, section 10; desktop_core.h draws them). */
 enum ui_m_state { UI_M_NORMAL, UI_M_HOVER, UI_M_PRESSED, UI_M_OPEN };

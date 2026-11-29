@@ -89,8 +89,17 @@ void files_ops_question(enum files_question q, const char *name, uint32_t n, con
  * FILES_OPS_LINE_MAX bytes). */
 void files_ops_deep_text(uint32_t done, char *out);
 
+/* 1.5 stage 15b (docs/plans/1.5.md, C7, note (16); ui_menu.h's rows):
+ *   Files space: Refresh (row 3) never greyed; Show hidden files is row 4;
+ *   desktop:     New Folder and New File a writable Desktop folder; Paste a
+ *                clipboard and a writable Desktop folder; Refresh, Open
+ *                Console and About Madire OS never greyed;
+ *   Trash icon:  Open never; Empty Trash at least one item in the Trash
+ *                and a writable /home.
+ * A desktop icon's menu follows the Files item menu (its state: the
+ * desktop's selection, the Desktop folder). */
 enum files_ops_menu { FILES_OPS_MENU_ITEM, FILES_OPS_MENU_SPACE, FILES_OPS_MENU_TRASH_ITEM,
-                      FILES_OPS_MENU_TRASH_SPACE };
+                      FILES_OPS_MENU_TRASH_SPACE, FILES_OPS_MENU_DESKTOP, FILES_OPS_MENU_DESK_TRASH };
 
 struct files_ops_state {
     uint32_t selected;          /* items selected */

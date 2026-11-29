@@ -28,6 +28,7 @@ void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about
     m->done = UI_MENU_NONE;
     m->restart = false;
     m->shutdown = false;
+    m->desk_greyed = 0;                 /* 1.5 stage 15b */
     m->n_ev = 0;
     m->lost_ev = 0;
 }
@@ -81,6 +82,8 @@ static void menus_open(struct ui_menus *m, enum ui_menu_kind k, bool by_key)
     struct rect r = k == UI_MENU_M ? ui_menu_place_m(s, m->wm->bar_y)
                                    : ui_menu_place_at(s, m->wm->width, m->wm->bar_y, m->x, m->y);
     ui_menu_init(&m->menu, k, s, r);
+    if (k == UI_MENU_DESKTOP)
+        m->menu.greyed = m->desk_greyed;    /* 1.5 stage 15b: the caller's greyed rows */
     if (by_key) {
         m->menu.sel = 0;
         m->menu.ring = true;
@@ -186,7 +189,8 @@ static void menus_choose(struct ui_menus *m, int row, bool by_key)
 void ui_menus_open_at(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint8_t greyed,
                       uint8_t ticked)
 {
-    if (m->menu_open || m->dlg_open || k < UI_MENU_FILES_ITEM || k >= UI_MENU_KINDS)
+    /* 1.5 stage 15b: also the desktop menu (by the keyboard on the desktop). */
+    if (m->menu_open || m->dlg_open || (k < UI_MENU_FILES_ITEM && k != UI_MENU_DESKTOP) || k >= UI_MENU_KINDS)
         return;
     uint32_t s = m->wm->scale;
     struct rect r = ui_menu_place_kind(k, s, m->wm->width, m->wm->bar_y, x, y);

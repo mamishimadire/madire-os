@@ -27,7 +27,9 @@
  *             while it is open, and the Text Viewer's at VM_VIEWER_BASE
  *             while it is open; every page unmapped (its TLB entry
  *             invalidated) before its frame is given back at the close
- *             (kernel/display/files_app.c)
+ *             (kernel/display/files_app.c); since 1.5 stage 15b Files'
+ *             area and the desktop icons' (VM_DESKF_BASE) are mapped
+ *             once when the desktop starts and never unmapped
  *   slot 507  (0.9) kernel thread stacks: VM_KSTACK_BASE, one 32 KiB slot
  *             per thread (16 KiB unmapped guard, then the 16 KiB stack);
  *             kernel/proc/sched_core.h
@@ -75,6 +77,15 @@
 #define VM_FILES_PAGES        256u                  /* 1 MiB at most (1.5 stage 13: was 160) */
 #define VM_VIEWER_BASE        0xFFFFFD00C0100000ull /* VM_FILES_BASE + 1 MiB */
 #define VM_VIEWER_PAGES       32u                   /* 128 KiB at most */
+/* 1.5 stage 15b (docs/plans/1.5.md, note (16), the owner's decision D1 on
+ * the S15b report): Files' area is mapped and zeroed once when the desktop
+ * starts and kept until the power-off (the Files window only shows it: one
+ * clipboard and one job engine for Files and the desktop); the desktop's
+ * icons (the Desktop folder's items, their names and the rename field) in
+ * their own area here, mapped and zeroed with it, in the same page table,
+ * with unmapped pages before it (after the Text Viewer's) and after it. */
+#define VM_DESKF_BASE         0xFFFFFD00C0140000ull /* VM_FILES_BASE + 1.25 MiB */
+#define VM_DESKF_PAGES        32u                   /* 128 KiB at most */
 
 #define VM_KSTACK_INDEX       507u
 #define VM_KSTACK_BASE        0xFFFFFD8000000000ull

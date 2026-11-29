@@ -1,0 +1,105 @@
+#ifndef MADIRE_DISPLAY_UI_DESKICONS_H
+#define MADIRE_DISPLAY_UI_DESKICONS_H
+
+/*
+ * The desktop's icons, the pure part (1.5 stage 15b; docs/plans/1.5.md,
+ * C7, notes (12)(a), (14), (16) and the S15b decisions D6-D8; host unit
+ * tests in tests/unit/test_desktop_icons.c; the kernel side is
+ * files_app.c, which reads /home/user/Desktop; ui_deskdraw.h draws them;
+ * tests/desktop_ref.py follows the same rules). Pure: no file access,
+ * drawing, printing or panics; part of the toolkit (TOOLKIT_SRCS), so the
+ * host tools draw the same icons.
+ *
+ * Icon 0 is the Trash (fixed, always first); icon k (k >= 1) is the
+ * Desktop folder's item k - 1 in Files' order (folders first, by name;
+ * hidden files never shown). The icons lie in Files' grid cells (the
+ * Design Guide's grid: 96 x 88 dp), in columns from the top left of the
+ * area above the taskbar, 8 dp in from its left and top edges: icon i in
+ * column i / rows, row i % rows, where rows and columns are the whole
+ * cells that fit between the 8 dp margins (at least one each). Only the
+ * icons that fit are shown (C7: the rest only in Files), and at most
+ * DESK_ICONS_MAX. A place in dp is ui_draw.h's ui_px: (dp x s + 2) / 4.
+ *
+ * Selection (D6, as Files' grid, ui_list.h's rules): a click on an icon
+ * selects it alone; with Ctrl it toggles that icon; with Shift it selects
+ * the icons from the anchor (the last icon clicked without Shift) to it,
+ * in icon order; a click on no icon clears the selection (with Shift or
+ * Ctrl it changes nothing). The cursor (the focused icon) is the last icon
+ * clicked or moved to; the ring shows only after the keyboard moved it.
+ * Box selection: the icons whose cells meet the band are selected (with
+ * Ctrl added to the selection the band started from).
+ * The keys (desk_icons_key, pressed, no Alt): Up and Down move the cursor
+ * within its column, Left and Right to the neighbouring column (the same
+ * row; to the last icon of a shorter last column), Home to icon 0, End to
+ * the last icon; the icon moved to is selected alone (with Shift the
+ * icons from the anchor to it), the ring on. With no icon focused yet, an
+ * arrow, Home or End focuses icon 0. Enter opens the focused icon if it
+ * is selected (DESK_KEY_OPEN; with nothing selected the key is not the
+ * icons': DESK_KEY_NONE, desktop.c opens the Console window as before).
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "kernel/display/surface_core.h"
+
+#define DESK_ICONS_MAX     128u         /* the Trash and at most 127 items of the Desktop folder */
+#define DESK_CELL_W_DP     96
+#define DESK_CELL_H_DP     88
+#define DESK_MARGIN_DP     8
+
+struct desk_icons {
+    uint32_t scale;
+    struct rect area;                   /* the screen above the taskbar */
+    uint32_t rows, cols;                /* the cells that fit */
+    uint32_t n;                         /* the icons shown (icon 0 the Trash) */
+    uint32_t items;                     /* the Desktop folder's items (some may not fit) */
+    uint8_t sel[DESK_ICONS_MAX];
+    int32_t cursor, anchor;             /* -1: none */
+    bool ring;
+    int32_t drop;                       /* a drag's target icon (drawn as Files' drop target), or -1 */
+};
+
+/* d for the area at scale s with `items` items of the Desktop folder:
+ * its cells, the icons shown, nothing selected, no cursor, no drop. */
+void desk_icons_init(struct desk_icons *d, struct rect area, uint32_t s, uint32_t items);
+
+/* The same icons again after the folder was read again with `items`
+ * items: the cells and the count follow; the selection of icons that no
+ * longer exist is dropped; the cursor and the anchor stay if they still
+ * exist (else -1). */
+void desk_icons_resize(struct desk_icons *d, uint32_t items);
+
+/* Icon i's cell (empty if it is not shown). */
+struct rect desk_icons_cell(const struct desk_icons *d, uint32_t i);
+
+/* The icon whose cell holds (x, y), or -1. */
+int32_t desk_icons_at(const struct desk_icons *d, int32_t x, int32_t y);
+
+/* A click on icon i (-1: on no icon) with mods (drivers/keyboard/
+ * scancode.h's KEY_SHIFT, KEY_CTRL); true if the selection, the cursor or
+ * the ring changed. */
+bool desk_icons_click(struct desk_icons *d, int32_t i, uint8_t mods);
+
+/* Every icon selected but the Trash (Ctrl+A: the items, as Files' Ctrl+A
+ * selects every item; the Trash is not an item). */
+void desk_icons_select_all(struct desk_icons *d);
+
+/* The band from (ax, ay) to (bx, by) (screen pixels, either order, each
+ * corner inclusive): sel[i] = the cell meets it, or base[i] with `add`. */
+void desk_icons_band(struct desk_icons *d, int32_t ax, int32_t ay, int32_t bx, int32_t by, const uint8_t *base,
+                     bool add);
+
+/* The band's rectangle (as desk_icons_band reads it). */
+struct rect desk_icons_band_rect(int32_t ax, int32_t ay, int32_t bx, int32_t by);
+
+/* The icons selected; and of them the items (the Trash not counted). */
+uint32_t desk_icons_nsel(const struct desk_icons *d);
+uint32_t desk_icons_nitems(const struct desk_icons *d);
+
+enum desk_key_result { DESK_KEY_NONE, DESK_KEY_MOVED, DESK_KEY_OPEN };
+
+/* A key pressed (keycode, flags: KEY_SHIFT, KEY_CTRL, KEY_ALT) for the
+ * icons (the rules above). */
+enum desk_key_result desk_icons_key(struct desk_icons *d, uint8_t keycode, uint8_t flags);
+
+#endif

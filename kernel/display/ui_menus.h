@@ -62,6 +62,14 @@
  * place with no button (ui_wm_pointer), so its close buttons follow it.
  * Each change is an event (for the log, in order) and damage.
  *
+ * 1.5 stage 15b (docs/plans/1.5.md, C7, note (16)): the desktop menu opens
+ * (a right press on the desktop, as above) with the greyed rows the
+ * caller left in desk_greyed (its New Folder, New File and Paste follow
+ * the Desktop folder and the clipboard: files_app.c); ui_menus_open_at
+ * also opens the desktop menu (the Menu key or Shift+F10 on the desktop)
+ * and the desktop icons' menus (UI_MENU_DESK_ITEM, UI_MENU_DESK_TRASH).
+ * The M menu's Files row leaves UI_MENU_FILES in done (the caller opens
+ * Files).
  * 1.5 stage 13 (note (13)): the Files menus open only through
  * ui_menus_open_at (files_app.c asks for one through the desktop: a right
  * press in the Files window, the Menu key or Shift+F10), at a point, with
@@ -137,6 +145,7 @@ struct ui_menus {
     enum ui_menu_action done;   /* About or Console opened (1.5 stage 13: or a Files row chosen), not yet taken */
     bool restart;               /* Restart pressed in the dialog */
     bool shutdown;              /* 1.5 stage 6: Shut down pressed in the dialog */
+    uint8_t desk_greyed;        /* 1.5 stage 15b: the desktop menu's greyed rows when it opens (the caller's) */
     struct ui_menus_event ev[UI_MENUS_EVENTS];
     uint32_t n_ev;
     uint32_t lost_ev;

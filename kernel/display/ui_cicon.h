@@ -85,4 +85,12 @@ extern const uint32_t cicon_point_count, cicon_shape_count;
  * outside 1 to UI_ICON_MAX_PX. */
 bool ui_cicon_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px);
 
+/* 1.5 stage 15b (the desktop's icons, note (12)(a): their 1 dp `bg.deep`
+ * edge): ui_cicon_draw_mono draws every shape of the icon in rgb (the same
+ * coverage; no colour pair recorded); ui_cicon_draw_on draws it as
+ * ui_cicon_draw does, recording its outline's pairs (CI_TRACE_BG) against
+ * `on` (the edge drawn around it) instead of the pixel under its corner. */
+bool ui_cicon_draw_mono(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t rgb);
+bool ui_cicon_draw_on(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t on);
+
 #endif

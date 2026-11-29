@@ -1,0 +1,125 @@
+#ifndef MADIRE_DISPLAY_UI_DESKDRAW_H
+#define MADIRE_DISPLAY_UI_DESKDRAW_H
+
+/*
+ * The desktop's icons and its dialog, drawn (1.5 stage 15b; docs/plans/
+ * 1.5.md, C6b, C7, notes (12)(a), (16) and the S15b decisions D3, D7, D8;
+ * the Design Guide, sections 5, 9 and 12; tests/desktop_ref.py draws the
+ * same pictures from these rules; the layout is ui_deskicons.h's).
+ *
+ * The icons, a layer between the wallpaper and the windows. Places in dp
+ * are ui_px(dp, s) pixels from the icon's cell (ui_deskicons.h). Each
+ * icon shown, in icon order:
+ *   - its marks, as Files' grid cell (ui_list.h): the shape is the cell
+ *     shrunk by 2 dp; a selected icon's shape filled `surface.active`
+ *     (radius 4 dp) with the `accent` bar 2 dp high, 4 dp in from the
+ *     shape's sides and 4 dp above its bottom; the focused icon with the
+ *     ring (desk_icons' ring on): an `accent` frame 2 dp wide, radius 4 dp,
+ *     on the shape; a drag's target icon: the shape filled `surface.hover`
+ *     (radius 4 dp) with a 1 dp `accent` frame;
+ *   - its icon (48 dp, ui_icon.h's colour icons) centred across, 8 dp
+ *     down, with its 1 dp `bg.deep` edge (note (12)(a)): first the icon in
+ *     `bg.deep` alone (ui_cicon_draw_mono) shifted by 1 dp (ui_px(1)) to
+ *     each of its eight neighbours (left, right, up, down and the four
+ *     diagonals, in the order (-1,-1), (0,-1), (1,-1), (-1,0), (1,0),
+ *     (-1,1), (0,1), (1,1)), then the icon in its colours;
+ *   - its name (ui_name_shown; cut with "..." to the cell's width less
+ *     8 dp, as the grid's) in `text`, centred across, 64 dp down, on a
+ *     `bg.deep` plate (radius 4 dp; 4 dp wider than the text on each
+ *     side, 2 dp above and below its font height) when the icon is not
+ *     selected (on the selection's fill when it is): no text lies on the
+ *     wallpaper itself;
+ *   - while it is renamed, the text field (ui_textfield.h) at the grid's
+ *     field place (2 dp in, 58 dp down, the cell's width less 4 dp, 26 dp
+ *     high) in place of the name.
+ * The Trash is icon 0: UI_ICON_TRASH, or UI_ICON_TRASH_FULL when the
+ * Trash holds something; its name "Trash". Then the band (box selection),
+ * a 1 dp `accent` frame (ui_list.h's band, as Files').
+ * The contrast trace (ui_trace.h): the marks, the band and the icons'
+ * outlines are recorded against `bg.deep`, the edge and plate colour that
+ * lies between them and the wallpaper (the Design Guide, section 12's
+ * desktop rows); the text against what it is drawn on (the plate or the
+ * selection's fill).
+ *
+ * The dialog (D3): a window of ui_window.h's style, always active,
+ * 360 x 172 dp, titled "Desktop" with the Desktop folder's icon, centred
+ * in the area above the taskbar (as the power dialog, ui_dialog.h); its
+ * two lines in `text` (the regular font) at 24 dp across, 56 and 76 dp
+ * down, each cut with "..." to 312 dp; its buttons 96 dp wide from 116 to
+ * 148 dp down: a question's Cancel from 136 to 232 dp (ui_style_cancel)
+ * and its action (the question's label, ui_style_restart, the main
+ * action, last) from 240 to 336 dp; a message's one button "OK" from 240
+ * to 336 dp (ui_style_restart). The focused button (Cancel when a
+ * question opens) has the focus ring while the ring is on.
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "kernel/display/ui_deskicons.h"
+#include "kernel/display/ui_draw.h"
+#include "kernel/display/ui_font.h"
+#include "kernel/display/ui_textfield.h"
+#include "kernel/display/ui_widget.h"
+#include "kernel/display/ui_window.h"
+
+#define UI_DESK_TRASH_NAME   "Trash"
+#define UI_DESK_DLG_TITLE    "Desktop"
+#define UI_DESK_DLG_OK       "OK"
+
+struct ui_desk_item {
+    const char *name;
+    int icon;
+};
+
+struct ui_desk_view {
+    const struct desk_icons *icons;
+    const struct ui_desk_item *items;   /* items[k] is icon k + 1 */
+    bool trash_full;
+    int32_t renaming;                   /* the icon renamed, or -1 */
+    const struct ui_textfield *field;
+    bool band_on;
+    struct rect band;
+};
+
+/* The icons' layer within the canvas's clip (the rules above). */
+void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const struct ui_fonts *f);
+
+/* Icon i's rename field. */
+struct rect ui_desk_field_rect(const struct desk_icons *d, uint32_t i);
+
+/* The cells of icons 0 to n - 1 together (their bounding rectangle). */
+struct rect ui_desk_bounds(const struct desk_icons *d, uint32_t n);
+
+struct ui_desk_dialog {
+    struct ui_window w;                 /* its frame: w.r where it lies, w.close its close button's state */
+    uint32_t scale;
+    struct ui_fonts fonts;
+    const char *line1, *line2;
+    const char *label[2];               /* the buttons left to right */
+    int buttons;                        /* 1 (a message) or 2 (a question) */
+    enum ui_button_state st[2];
+    int focus;
+    bool ring;
+};
+
+/* d set up at scale s with fonts f on a screen `width` wide, the taskbar's
+ * top at bar_y: a question (two buttons: Cancel, `action`) or, with action
+ * null, a message (one button: OK); the first button focused; every
+ * button normal. d's window paints d itself: d is not to be copied. */
+void ui_desk_dialog_init(struct ui_desk_dialog *d, uint32_t s, const struct ui_fonts *f, int32_t width, int32_t bar_y,
+                         const char *line1, const char *line2, const char *action, bool ring);
+
+/* Button b's rectangle on the screen. */
+struct rect ui_desk_dialog_button(const struct ui_desk_dialog *d, int b);
+
+/* The window's client paint and the whole dialog. */
+void ui_desk_dialog_paint(const struct ui_canvas *c, struct rect r, void *ctx);
+void ui_desk_dialog_draw(const struct ui_canvas *c, const struct ui_desk_dialog *d);
+
+/* A message as the dialog's two lines: the first line as much of text as
+ * fits in max_px from its start, broken after a space where one is (else
+ * cut), the second the rest (cut with "..." when it does not fit);
+ * each out buffer `size` bytes. */
+void ui_desk_wrap(const struct font *f, const char *text, int32_t max_px, char *line1, char *line2, uint32_t size);
+
+#endif

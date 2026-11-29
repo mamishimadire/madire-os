@@ -197,6 +197,18 @@ static void background_layer(void *ctx, struct surface *b, struct rect r)
         desktop_draw_background(b, &lay, &wp, r);
 }
 
+/* 1.5 stage 15b (C7): the desktop's icons, between the wallpaper and the
+ * windows (files_app_desk_paint; never cached with the wallpaper). */
+static void icons_layer(void *ctx, struct surface *b, struct rect r)
+{
+    (void)ctx;
+    struct ui_canvas c;
+    ui_canvas_init(&c, b);
+    ui_canvas_clip(&c, r);
+    if (!ui_rect_empty(c.clip))
+        files_app_desk_paint(&c);
+}
+
 /* 1.3 stage 4a: the open windows, back to front: each one's surface through
  * its rounded shape, or, without a surface, the window painted here,
  * clipped to the damaged rectangle (docs/plans/1.3.md, C4, A1). */
@@ -246,6 +258,7 @@ static void desk_overlay_layer(void *ctx, struct surface *b, struct rect r)
         ui_menu_draw(&c, &desk_menus.menu, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH);
     if (desk_menus.dlg_open)
         ui_dialog_draw(&c, &desk_menus.dlg);
+    files_app_dialog_paint(&c);         /* 1.5 stage 15b: the desktop's dialog (D3) */
 }
 
 /* The only copy to the framebuffer while the desktop shows; the pointer
@@ -461,7 +474,8 @@ static const char *const close_states[UI_BUTTON_STATES] = { "normal", "hover", "
 /* 1.3 stage 5: the menus' events (ui_menus.h), as "desktop: menu ...",
  * "desktop: M button: ..." and "desktop: dialog ..." lines. */
 static const char *const desk_menu_names[UI_MENU_KINDS] = { "M", "desktop", "Files item", "Files space",
-                                                            "Trash item", "Trash space" };     /* 1.5 stage 13 */
+                                                            "Trash item", "Trash space",       /* 1.5 stage 13 */
+                                                            "Desktop item", "Trash icon" };    /* 1.5 stage 15b */
 static const char *const desk_whys[] = { "the mouse", "the Windows key", "Esc", "a click outside", "the Windows key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard" };     /* 1.5 stage 13: UI_WHY_KEYBOARD */
@@ -485,7 +499,8 @@ static void desk_log_menus(void)
         const char *menu = desk_menu_names[(uint32_t)e->menu < UI_MENU_KINDS ? (uint32_t)e->menu : 0u];
         switch (e->kind) {
         case UI_MEV_MENU_OPEN:
-            if (e->menu >= UI_MENU_FILES_ITEM) {    /* 1.5 stage 13: with its greyed and ticked rows */
+            /* 1.5 stage 13: with its greyed and ticked rows (1.5 stage 15b: the desktop menu too) */
+            if (e->menu >= UI_MENU_FILES_ITEM || e->menu == UI_MENU_DESKTOP) {
                 char grey[UI_MENU_ROWS_MAX + 1], tick[UI_MENU_ROWS_MAX + 1];
                 int rows = ui_menu_rows(e->menu);
                 desk_row_flags(e->greyed, rows, grey);
@@ -582,6 +597,11 @@ static void desk_files_check(void)
 static void log_events(void)
 {
     desk_files_check();
+    /* 1.5 stage 15b (C7): the desktop gained the focus (no window focused
+     * any more): its icons read again. */
+    for (uint32_t i = 0; i < wm.n_ev; i++)
+        if (wm.ev[i].kind == UI_EV_UNFOCUS)
+            files_app_desk_focus();
     desk_log_menus();
     if (!logging) {
         ui_wm_clear_events(&wm);
@@ -979,7 +999,10 @@ static enum ui_menu_action desk_menu_done(void)
         desk_about_values();
     else if (a == UI_MENU_CONSOLE)
         klogf("Desktop: a menu opened the Console window\n");
-    else if (a >= UI_MENU_F_OPEN) {
+    else if (a == UI_MENU_FILES) {      /* 1.5 stage 15b (D9): the M menu's Files row, as Super+E */
+        klogf("Desktop: the M menu opened Files\n");
+        desk_open_files();
+    } else if (a >= UI_MENU_F_OPEN) {
         files_app_menu(a);              /* 1.5 stage 13: a Files menu's row */
         log_events();
     }
@@ -1090,6 +1113,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     desk_tick0 = timer_ticks();
     comp_init(&comp, back, present, 0);
     comp_add_layer(&comp, background_layer, 0);
+    comp_add_layer(&comp, icons_layer, 0);                       /* 1.5 stage 15b */
     comp_add_layer(&comp, windows_layer, 0);
     comp_add_layer(&comp, taskbar_layer, 0);
     comp_add_layer(&comp, desk_overlay_layer, 0);                /* 1.3 stage 5 */
@@ -1118,6 +1142,9 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     desk_files_env.logging = logging;
     desk_files_env.menu = desk_files_menu;      /* 1.5 stage 13 */
     files_app_setup(&desk_files_env);
+    /* 1.5 stage 15b (D1): Files' memory and the desktop icons', mapped
+     * once now (after the slot-506 plans above, so their figures stay). */
+    files_app_start();
     if (!ext2_disk_mounted() && (desk_default || desk_livehome))
         files_app_live_home();
     pointer_desktop();                  /* 1.3 stage 8: the default path's pointer (on already otherwise) */
@@ -1170,8 +1197,27 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
     if (left_down || right_down || middle_down)
         deskkeys_pointer(&desk_keys);   /* 1.5 stage 9b: with Super held, the menu stays shut */
     ui_wm_set_now(&wm, timer_ticks());  /* 1.5 stage 8: the double click's clock */
+    /* 1.5 stage 15b (D3): the desktop's dialog keeps every packet while open. */
+    if (files_app_dialog_open()) {
+        files_app_dialog_pointer(x, y, left_down, left_up);
+        log_events();
+        desk_px = x;
+        desk_py = y;
+        desk_pointer_kind(x, y, timer_ticks(), false);
+        return;
+    }
     bool modal = desk_menus.menu_open || desk_menus.dlg_open;      /* 1.5 stage 13: before this packet */
-    ui_menus_pointer(&desk_menus, x, y, left_down, left_up, right_down);   /* 1.3 stage 5 */
+    /* 1.5 stage 15b (C7): over the desktop itself (no window there, above
+     * the taskbar); a right press on an icon opens the icon's menu (after
+     * Files has seen the packet), not the desktop menu; the desktop menu
+     * opens with the rows the Desktop folder and the clipboard allow. */
+    struct ui_window *under = 0;
+    bool over_desk = !modal && ui_wm_hit(&wm, x, y, &under) == UI_HIT_DESKTOP;
+    bool icon_right = right_down && over_desk && !desk_menus.left && !wm.left && files_app_desk_icon_at(x, y);
+    desk_menus.desk_greyed = files_app_desk_greyed();
+    ui_menus_pointer(&desk_menus, x, y, left_down, left_up, right_down && !icon_right);   /* 1.3 stage 5 */
+    if (right_down && !modal && !icon_right && desk_menus.menu_open && desk_menus.menu.kind == UI_MENU_DESKTOP)
+        files_app_desk_space();
     /* 1.5 stage 8: a middle press on a taskbar button closes its window
      * (nothing while a menu or the dialog is open). */
     if (middle_down && !desk_menus.menu_open && !desk_menus.dlg_open)
@@ -1183,14 +1229,23 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
      * grab band, the taskbar or while a menu or the dialog is open. */
     if (!desk_menus.menu_open && !desk_menus.dlg_open) {
         struct ui_window *top = 0;
-        if (ui_wm_hit(&wm, x, y, &top) != UI_HIT_BODY)
+        enum ui_hit h = ui_wm_hit(&wm, x, y, &top);
+        if (h != UI_HIT_BODY)
             top = 0;
+        files_app_desk_over(h == UI_HIT_DESKTOP);   /* 1.5 stage 15b: a drag's desktop targets */
         files_app_pointer(top, x, y, left_down, left_up, desk_mods, timer_ticks());
+        log_events();
+        /* 1.5 stage 15b: the desktop's icons (clicks, box selection, drags). */
+        files_app_desk_pointer(x, y, left_down && h == UI_HIT_DESKTOP, left_up, desk_mods, timer_ticks());
         log_events();
         /* 1.5 stage 13: a right press in the Files window opens its menu
          * (not the press that closed a menu: that does nothing else). */
         if (right_down && !modal)
             files_app_right(top, x, y);
+        if (icon_right)
+            files_app_desk_right(x, y);     /* 1.5 stage 15b: the icon's menu */
+    } else if (icon_right) {
+        files_app_desk_right(x, y);
     }
     if (desk_menu_done() == UI_MENU_CONSOLE)
         desk_console_wanted = true;
@@ -1330,6 +1385,11 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
         return DESKTOP_KEY_TAKEN;
     desk_mods = flags & (KEY_SHIFT | KEY_CTRL);     /* 1.5 stage 12: for a click in Files' list */
     files_app_mods(desk_mods);          /* 1.5 stage 14b: Ctrl pressed or released during a drag */
+    /* 1.5 stage 15b (D3): the desktop's dialog keeps every key while open. */
+    if (files_app_dialog_key(keycode, pressed)) {
+        log_events();
+        return DESKTOP_KEY_TAKEN;
+    }
     if (desk_keys_first(keycode, ascii, pressed, flags))
         return DESKTOP_KEY_TAKEN;
     enum desktop_key_route out = DESKTOP_KEY_TAKEN;
@@ -1372,6 +1432,11 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
                 ui_wm_esc(&wm);
                 w->esc_closes = keep;
             }
+        } else if (!wm.focus && !wm.switching &&
+                   files_app_desk_key(&(struct key_event){ keycode, ascii,
+                                                           (uint8_t)(flags | (pressed ? KEY_PRESSED : 0)), 0 })) {
+            /* 1.5 stage 15b (D6): the desktop's keys with no window focused;
+             * Shift, Ctrl and Alt alone never open the Console window. */
         } else {
             enum ui_key_route r = ui_wm_key(&wm, &console_win.w, pressed, keycode == KEY_ESC);
             if (r == UI_KEY_OPENED)

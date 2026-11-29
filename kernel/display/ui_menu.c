@@ -26,10 +26,16 @@ struct menu_def {
 };
 
 static const struct menu_def menu_defs[UI_MENU_KINDS] = {
-    { 288, 182, true, 3, 2, { 61, 97, 142 }, { 56, 137 }, { "About", "Console", "Power..." },
-      { UI_ICON_ABOUT, UI_ICON_CONSOLE, UI_ICON_POWER }, { UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER }, { 0 } },
-    { 224, 80, false, 2, 0, { 4, 40, 0 }, { 0, 0 }, { "Open Console", "About Madire OS", 0 },
-      { UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_NONE }, { UI_MENU_CONSOLE, UI_MENU_ABOUT, UI_MENU_NONE }, { 0 } },
+    /* 1.5 stage 15b (D9): the M menu's Files row. */
+    { 288, 218, true, 4, 2, { 61, 97, 133, 178 }, { 56, 173 }, { "About", "Console", "Files", "Power..." },
+      { UI_ICON_ABOUT, UI_ICON_CONSOLE, UI_ICON_OPEN, UI_ICON_POWER },
+      { UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_FILES, UI_MENU_POWER }, { 0 } },
+    /* 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features. */
+    { 264, 242, false, 6, 2, { 4, 40, 85, 121, 166, 202 }, { 80, 161 },
+      { "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
+      { UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_CONSOLE, UI_ICON_ABOUT },
+      { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE, UI_MENU_ABOUT },
+      { 0, 0, "Ctrl+V", "F5", 0, 0 } },
     /* 1.5 stage 13 (note (13)): the Files menus. */
     { 264, 287, false, 7, 3, { 4, 49, 85, 121, 166, 202, 247 }, { 44, 161, 242 },
       { "Open", "Cut", "Copy", "Paste", "Rename", "Move to Trash", "Properties" },
@@ -37,16 +43,27 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_PASTE, UI_MENU_F_RENAME, UI_MENU_F_TRASH,
         UI_MENU_F_PROPERTIES },
       { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
-    { 264, 170, false, 4, 2, { 4, 40, 85, 130 }, { 80, 125 },
-      { "New Folder", "New File", "Paste", "Show hidden files" },
-      { UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE },
-      { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_HIDDEN }, { 0, 0, "Ctrl+V", 0 } },
+    /* 1.5 stage 15b: Refresh (F5) before Show hidden files. */
+    { 264, 206, false, 5, 2, { 4, 40, 85, 121, 166 }, { 80, 161 },
+      { "New Folder", "New File", "Paste", "Refresh", "Show hidden files" },
+      { UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_NONE },
+      { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_F_HIDDEN },
+      { 0, 0, "Ctrl+V", "F5", 0 } },
     { 264, 134, false, 3, 2, { 4, 49, 94 }, { 44, 89 }, { "Restore", "Delete permanently", "Properties" },
       { UI_ICON_RESTORE, UI_ICON_PLACE_TRASH, UI_ICON_ABOUT },
       { UI_MENU_F_RESTORE, UI_MENU_F_DELETE, UI_MENU_F_PROPERTIES }, { 0, "Delete", "Alt+Enter" } },
     { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Restore all", "Empty Trash", "Show hidden files" },
       { UI_ICON_RESTORE, UI_ICON_PLACE_TRASH, UI_ICON_NONE },
       { UI_MENU_F_RESTORE_ALL, UI_MENU_F_EMPTY, UI_MENU_F_HIDDEN }, { 0 } },
+    /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's. */
+    { 264, 287, false, 7, 3, { 4, 49, 85, 121, 166, 202, 247 }, { 44, 161, 242 },
+      { "Open", "Cut", "Copy", "Paste", "Rename", "Move to Trash", "Properties" },
+      { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH, UI_ICON_ABOUT },
+      { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_PASTE, UI_MENU_F_RENAME, UI_MENU_F_TRASH,
+        UI_MENU_F_PROPERTIES },
+      { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
+    { 264, 80, false, 2, 0, { 4, 40 }, { 0 }, { "Open", "Empty Trash" }, { UI_ICON_OPEN, UI_ICON_PLACE_TRASH },
+      { UI_MENU_F_OPEN, UI_MENU_F_EMPTY }, { "Enter", 0 } },
 };
 
 static const struct menu_def *menu_def(enum ui_menu_kind k)

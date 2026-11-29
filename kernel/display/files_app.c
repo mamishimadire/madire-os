@@ -3,7 +3,11 @@
  * files_app.h.
  */
 #include "kernel/display/files_app.h"
+#include <stddef.h>                         /* 1.5 stage 15b: offsetof (the window's part of the memory) */
+#include "kernel/display/ui_deskdraw.h"   /* 1.5 stage 15b: the desktop's icons and dialog, drawn */
+#include "kernel/display/ui_deskicons.h"  /* 1.5 stage 15b: the desktop's icons */
 #include "kernel/display/pointer_core.h"   /* 1.5 stage 14b: the pointer Files asks for */
+#include "kernel/display/tokens.h"         /* 1.5 stage 15b: the desktop's icons and dialog */
 #include "kernel/display/ui_files.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_list.h"
@@ -35,7 +39,13 @@ typedef unsigned long long ull;
 #define FA_TFILES TRASH_DIR "/files"
 #define FA_TINFO  TRASH_DIR "/info"
 
-/* The Files window's memory (at VM_FILES_BASE while it is open). */
+/* Files' memory (at VM_FILES_BASE; 1.5 stage 15b: mapped and zeroed once
+ * when the desktop starts, kept until the power-off, D1). The window's
+ * part comes first and is zeroed again each time the window opens (as the
+ * whole area was zeroed at each open before), up to `scratch`; from
+ * `scratch` on the part the desktop shares (the clipboard, which now
+ * outlives the window, and the action's paths, walk and buffers) is never
+ * zeroed again. */
 struct fa_mem {
     struct files_entry entries[FILES_MAX_ENTRIES];
     char names[FILES_MAX_ENTRIES * (FILES_NAME_MAX + 1)];
@@ -45,8 +55,6 @@ struct fa_mem {
     char hist_store[FILES_HISTORY_BYTES];
     char path[FILES_PATH_MAX + 1];          /* the folder shown */
     char rpath[FILES_PATH_MAX + 1];         /* the folder being read */
-    char scratch[FILES_PATH_MAX + 1];
-    char scratch2[FILES_PATH_MAX + 1];
     char status[FA_STATUS_MAX];
     char select_name[FILES_NAME_MAX + 1];   /* the item to select when the reading ends */
     char panel_size[FILES_SIZE_TEXT], panel_date[FILES_DATE_TEXT];
@@ -57,27 +65,53 @@ struct fa_mem {
     struct ui_textfield field;
     struct ui_list_clicks clicks;
     struct ui_files_view view;
-    /* 1.5 stage 13: the clipboard (Q8: lost when the window closes), the
-     * walk (copy, delete), a file chunk, a .trashinfo file and its parse,
-     * the Trash view's columns, the action's paths, the question's texts. */
+    /* 1.5 stage 13: the Trash view's columns; 1.5 stage 14b: box
+     * selection's starting selection (one flag per item). */
+    char locs[FILES_MAX_ENTRIES][FA_LOC_MAX];
+    uint8_t restorable[FILES_MAX_ENTRIES];
+    uint8_t band_base[FILES_MAX_ENTRIES + 1];
+    /* ---- 1.5 stage 15b: from here on the part the desktop shares ---- */
+    char scratch[FILES_PATH_MAX + 1];
+    char scratch2[FILES_PATH_MAX + 1];
+    /* 1.5 stage 13: the clipboard (since 1.5 stage 15b one for Files and
+     * the desktop, kept when the window closes), the walk (copy, delete), a
+     * file chunk, a .trashinfo file and its parse, the action's paths, the
+     * question's texts; 1.5 stage 14b: a drag's target folder. */
     char clip_store[FILES_CLIP_BYTES];
     struct files_clip clip;
     struct files_walk walk;
     uint8_t chunk[FA_CHUNK];
     uint8_t info_buf[TRASH_INFO_MAX];
     struct trash_info info;
-    char locs[FILES_MAX_ENTRIES][FA_LOC_MAX];
-    uint8_t restorable[FILES_MAX_ENTRIES];
     char jsrc[FILES_PATH_MAX + 1];          /* the action's item */
     char jdst[FILES_PATH_MAX + 1];          /* where it goes */
     char jdir[FILES_PATH_MAX + 1];          /* Paste's target folder */
     char jinfo[FILES_PATH_MAX + 1];         /* the item's info file (the Trash) */
     char slot[TRASH_NAME_MAX + 1];
     char ask1[FILES_OPS_LINE_MAX], ask2[FILES_OPS_LINE_MAX], ask_label[FILES_OPS_LABEL_MAX];
-    /* 1.5 stage 14b: box selection's starting selection (one flag per
-     * item), a drag's target folder. */
-    uint8_t band_base[FILES_MAX_ENTRIES + 1];
     char drop_path[FILES_PATH_MAX + 1];
+};
+
+#define FA_WINDOW_BYTES ((uint32_t)offsetof(struct fa_mem, scratch))
+
+/* 1.5 stage 15b (C7): the desktop's icons: the Desktop folder's items
+ * (Files' order; at most DESK_ICONS_MAX - 1, the Trash being icon 0), in
+ * two folders: the one shown and the one being read (swapped when the
+ * reading ends, so the icons never show a reading half done); their list
+ * items (name, icon, selected: the actions' source, as Files' list items
+ * are) and drawn items; the desktop's rename field; at VM_DESKF_BASE. */
+#define FA_DESK_ITEMS (DESK_ICONS_MAX - 1u)
+#define FA_DESK_NAMES 32768u                /* every name of FA_DESK_ITEMS items fits */
+#define FA_DESKTOP FILES_HOME "/Desktop"
+struct fa_dmem {
+    struct files_entry entries[2][FA_DESK_ITEMS];
+    char names[2][FA_DESK_NAMES];
+    struct files_folder folder[2];
+    struct ui_list_item items[FA_DESK_ITEMS];
+    struct ui_desk_item ditems[FA_DESK_ITEMS];
+    struct ui_textfield field;
+    char rname[FILES_NAME_MAX + 1];         /* the item being renamed */
+    char select_name[FILES_NAME_MAX + 1];   /* the item to select when the reading ends */
 };
 
 /* The Text Viewer's memory (at VM_VIEWER_BASE while it is open). */
@@ -90,7 +124,11 @@ struct fa_vmem {
 
 #define FA_PAGES  ((uint32_t)((sizeof(struct fa_mem) + VM_PAGE_SIZE - 1) / VM_PAGE_SIZE))
 #define FA_VPAGES ((uint32_t)((sizeof(struct fa_vmem) + VM_PAGE_SIZE - 1) / VM_PAGE_SIZE))
+#define FA_DPAGES ((uint32_t)((sizeof(struct fa_dmem) + VM_PAGE_SIZE - 1) / VM_PAGE_SIZE))
 _Static_assert(sizeof(struct fa_mem) <= (uint64_t)VM_FILES_PAGES * VM_PAGE_SIZE, "Files fits VM_FILES_BASE's area");
+_Static_assert(sizeof(struct fa_dmem) <= (uint64_t)VM_DESKF_PAGES * VM_PAGE_SIZE,
+               "the desktop's icons fit VM_DESKF_BASE's area");
+_Static_assert(FA_DESK_ITEMS * (FILES_NAME_MAX + 1u) <= FA_DESK_NAMES, "every Desktop name fits");
 _Static_assert(sizeof(struct fa_vmem) <= (uint64_t)VM_VIEWER_PAGES * VM_PAGE_SIZE,
                "the Text Viewer fits VM_VIEWER_BASE's area");
 
@@ -104,6 +142,8 @@ static uint32_t fa_pages_mapped, fa_vpages_mapped;
 /* The folder being read (files_app_poll): its next entry, the entries
  * seen, the holds. */
 static bool fa_reading, fa_rename_after;
+static bool fa_panel_after;             /* 1.5 stage 15b: the info panel of select_name when the reading ends */
+static void fa_properties(uint32_t i);
 static uint64_t fa_cookie;
 static uint32_t fa_seen, fa_holds;
 static bool fa_writable;                /* the folder shown may change */
@@ -170,6 +210,50 @@ static struct rect fa_badge_r;
 static char fa_badge_text[FILES_NAME_MAX + 1];
 static int fa_badge_icon = UI_ICON_NONE;
 static uint64_t fa_now, fa_auto_at, fa_read_t0, fa_vread_t0;
+
+/* 1.5 stage 15b (D1): the memory mapped when the desktop started (fa_m and
+ * fa_d point there for good; both 0 if it could not be mapped, and then
+ * fa_nomem_why says why). The Files window is open when fa_env.files->open,
+ * no longer when fa_m is set. */
+static struct fa_dmem *fa_d;
+static const char *fa_nomem_why;
+/* 1.5 stage 15b (D2): the items an action takes and where they are: Files'
+ * folder shown and its list items, or the desktop's (fa_jdesk); in the
+ * Trash view (fa_jtrash) its items are the Trash's. */
+static struct files_folder *fa_jf;
+static struct ui_list_item *fa_ji;
+static uint32_t fa_jn;
+static const char *fa_jp = "";
+static bool fa_jdesk, fa_jtrash;
+/* 1.5 stage 15b (C7): the desktop's icons and their reading (one hold of
+ * at most FA_HOLD_ENTRIES entries per pass, as Files'), whether the
+ * Desktop folder exists and can change, whether the Trash holds anything,
+ * a reading asked for (F5, Refresh, the desktop focused, an action's end),
+ * the desktop's rename, its gestures (a press, a band; a drag is Files'
+ * drag with fa_drag_desk), the menu's source and the desktop's dialog. */
+static struct desk_icons fa_di;
+static bool fa_dreading, fa_dwant, fa_dexists, fa_dwritable, fa_trash_full, fa_drenaming;
+static uint64_t fa_dcookie;
+static uint32_t fa_dseen, fa_dholds, fa_dreads;
+static enum fa_press fa_dpress;
+static int32_t fa_dpress_x, fa_dpress_y, fa_dpress_i;
+static uint8_t fa_dpress_mods;
+static bool fa_dpress_defer, fa_dband, fa_dband_add, fa_drag_desk;
+static int32_t fa_dband_ax, fa_dband_ay, fa_dband_bx, fa_dband_by;
+static uint8_t fa_dband_base[DESK_ICONS_MAX];
+static struct ui_list_clicks fa_dclicks;
+enum fa_msrc { FA_MSRC_FILES, FA_MSRC_DESKTOP };
+static enum fa_msrc fa_menu_src;
+static int32_t fa_dmenu_icon = -1;      /* the icon a desktop menu was opened on, or -1 */
+/* The desktop's dialog (D3; ui_deskdraw.h): a question of the actions
+ * (Cancel and the action's label) or a message (OK), modal while open; a
+ * left press held on a button (2: the close button; -1 none); its lines. */
+enum fa_dlg { FA_DLG_NONE, FA_DLG_ASK, FA_DLG_MESSAGE };
+static enum fa_dlg fa_dlg;
+static struct ui_desk_dialog fa_dlgd;
+static int fa_dlg_press = -1;
+static char fa_dlg_l1[FILES_OPS_LINE_MAX], fa_dlg_l2[FILES_OPS_LINE_MAX];
+static uint32_t fa_dcur;                /* the folder shown (0 or 1) */
 
 static const char *const fa_place_paths[7] = {
     FILES_HOME, FILES_HOME "/Desktop", FILES_HOME "/Documents", FILES_HOME "/Downloads", FILES_HOME "/Pictures",
@@ -571,6 +655,18 @@ static uint64_t fa_free_locked(const char *path)
 
 /* ---- the view ---- */
 
+/* 1.5 stage 15b: the folder an error message is about, for its "the disk
+ * is full" or "no room left in memory" (Q6): Files' folder shown, as
+ * before; for an action of the desktop's, or a paste or drop into the
+ * Desktop folder, the folder it writes into. */
+static bool fa_jdesk_dst;
+static const char *fa_where(void)
+{
+    if (fa_job == FA_JOB_PASTE && (fa_jdesk || fa_jdesk_dst))
+        return fa_m->jdir;
+    return fa_jdesk ? FA_DESKTOP : fa_m->path;
+}
+
 static void fa_status(const char *text, bool error)
 {
     if (!fa_m)
@@ -581,16 +677,25 @@ static void fa_status(const char *text, bool error)
 
 /* The message for a failed call ("<what> '<name>': <reason>."), or the
  * plan's own text for ENOMEM and ENAMETOOLONG. */
+static void fa_error_text(char *out, uint32_t size, const char *what, const char *name, int r);
+
 static void fa_error(const char *what, const char *name, int r)
 {
     if (!fa_m)
         return;
+    fa_error_text(fa_m->status, FA_STATUS_MAX, what, name, r);
+    fa_m->view.status_error = true;
+}
+
+/* 1.5 stage 15b: fa_error's message into out (the desktop's dialog uses it too). */
+static void fa_error_text(char *out, uint32_t size, const char *what, const char *name, int r)
+{
     if (r == -FS_ENOMEM) {
-        fa_status("Too many files are in use: close some windows and try again.", true);
+        fa_copy(out, size, "Too many files are in use: close some windows and try again.");
         return;
     }
     if (r == -FS_ENAMETOOLONG) {
-        fa_status("This path is too long.", true);
+        fa_copy(out, size, "This path is too long.");
         return;
     }
     char reason[24];
@@ -598,7 +703,7 @@ static void fa_error(const char *what, const char *name, int r)
     if (r == -FS_ENOSPC) {
         /* 1.5 stage 13 (Q6): a folder in memory (Live mode, or outside
          * /home in Disk mode) is full of memory, not of disk. */
-        const char *p = fa_m->path;
+        const char *p = fa_where();
         bool home = p[0] == '/' && p[1] == 'h' && p[2] == 'o' && p[3] == 'm' && p[4] == 'e' &&
                     (p[5] == '\0' || p[5] == '/');
         why = ext2_disk_mounted() && home ? "the disk is full" : "there is no room left in memory";
@@ -613,11 +718,10 @@ static void fa_error(const char *what, const char *name, int r)
     char shown[FILES_NAME_MAX + 1];
     if (name) {
         ui_name_shown(name, shown, sizeof(shown));
-        ksnprintf(fa_m->status, FA_STATUS_MAX, "%s '%s': %s.", what, shown, why);
+        ksnprintf(out, size, "%s '%s': %s.", what, shown, why);
     } else {
-        ksnprintf(fa_m->status, FA_STATUS_MAX, "%s: %s.", what, why);
+        ksnprintf(out, size, "%s: %s.", what, why);
     }
-    fa_m->view.status_error = true;
 }
 
 static void fa_count_status(void)
@@ -830,7 +934,7 @@ static void fa_log_state(void)
 
 static void fa_changed(void)
 {
-    if (!fa_m)
+    if (!fa_m || !fa_env.files->open)   /* 1.5 stage 15b: the memory outlives the window */
         return;
     fa_update_view();
     fa_damage(fa_env.files);
@@ -954,11 +1058,13 @@ static void fa_read_finish(void)
                     ui_textfield_select_all(&fa_m->field);     /* 1.5 stage 13 (D1) */
                     fa_m->view.renaming = true;
                 }
+                if (fa_panel_after)
+                    fa_properties(i);   /* 1.5 stage 15b (D4): a desktop icon's Properties */
                 break;
             }
         fa_m->select_name[0] = '\0';
     }
-    fa_rename_after = false;
+    fa_rename_after = fa_panel_after = false;
     fa_reading = false;
     klogf("Files: read %s: %u entries in %u holds of at most %u, %u shown\n", fa_m->path, fa_seen, fa_holds,
           FA_HOLD_ENTRIES, f->n);
@@ -1274,6 +1380,16 @@ static void fa_read_current(void)
     fa_read(fa_m->scratch);
 }
 
+/* 1.5 stage 15b (docs/backlog.md's S15 rows): Refresh and F5: the view
+ * shown read again (as after Back or Forward; nothing is written); the
+ * desktop reads its folder again too. */
+static void fa_refresh(void)
+{
+    klogf("Files: Refresh: %s read again\n", fa_m->path);
+    fa_read_current();
+    fa_dwant = true;
+}
+
 static void fa_nav(enum ui_files_part part)
 {
     uint32_t removed = 0;
@@ -1498,7 +1614,7 @@ static void fa_name_msg(const char *head, const char *name, const char *tail)
 static const char *fa_reason(int r, char *buf, uint32_t size)
 {
     if (r == -FS_ENOSPC) {
-        const char *p = fa_m->path;
+        const char *p = fa_where();
         bool home = p[0] == '/' && p[1] == 'h' && p[2] == 'o' && p[3] == 'm' && p[4] == 'e' &&
                     (p[5] == '\0' || p[5] == '/');
         return ext2_disk_mounted() && home ? "the disk is full" : "there is no room left in memory";
@@ -1538,13 +1654,30 @@ static void fa_job_begin(enum fa_job j, bool all)
     fa_working();
 }
 
-/* The action's end: the folder read again (an action's message kept). */
+static void fa_dlg_message(const char *text);   /* 1.5 stage 15b: the desktop's dialog, below */
+
+/* The action's end: the folder read again (an action's message kept).
+ * 1.5 stage 15b: the desktop reads its folder again after every action
+ * (C7: "a Files action ends"); an action of the desktop's (or into the
+ * Desktop folder from it) shows its message in the desktop's dialog;
+ * Files reads its folder again only while its window is open. */
 static void fa_job_end(bool keep)
 {
+    bool desk = fa_jdesk || fa_jdesk_dst;
     fa_job = FA_JOB_NONE;
     fa_step = FA_ST_ITEM;
     fa_jdrag = false;                   /* 1.5 stage 14b */
+    fa_jdesk = fa_jdesk_dst = false;
+    fa_dwant = true;
+    if (desk && keep && fa_m->view.status_error) {
+        fa_dlg_message(fa_m->status);
+        keep = false;
+    }
     fa_keep_status = keep;
+    if (!fa_env.files->open) {
+        fa_keep_status = false;
+        return;
+    }
     fa_copy(fa_m->scratch2, sizeof(fa_m->scratch2), fa_m->path);
     fa_read(fa_m->scratch2);
 }
@@ -1573,11 +1706,37 @@ static void fa_job_fail(void)
     fa_job_end(true);
 }
 
+/* 1.5 stage 15b (D2): the action's source: Files' folder shown (its list
+ * items, the Trash view's if it shows), or the desktop's items (each
+ * icon's selection copied to its item first; the Trash icon is no item). */
+static void fa_src_files(void)
+{
+    fa_jf = &fa_m->folder;
+    fa_ji = fa_m->items;
+    fa_jn = fa_m->list.n;
+    fa_jp = fa_m->path;
+    fa_jdesk = false;
+    fa_jtrash = fa_m->view.trash;
+}
+
+static void fa_src_desk(void)
+{
+    struct files_folder *f = &fa_d->folder[fa_dcur];
+    for (uint32_t i = 0; i < f->n && i < FA_DESK_ITEMS; i++)
+        fa_d->items[i].selected = i + 1u < fa_di.n && fa_di.sel[i + 1u];
+    fa_jf = f;
+    fa_ji = fa_d->items;
+    fa_jn = f->n;
+    fa_jp = FA_DESKTOP;
+    fa_jdesk = true;
+    fa_jtrash = false;
+}
+
 /* The next item: selected (or every one with fa_jall), never the note. */
 static bool fa_job_next(void)
 {
-    for (uint32_t i = fa_jnext; i < fa_m->folder.n && i < fa_m->list.n; i++)
-        if (fa_jall || fa_m->items[i].selected) {
+    for (uint32_t i = fa_jnext; i < fa_jf->n && i < fa_jn; i++)
+        if (fa_jall || fa_ji[i].selected) {
             fa_jitem = i;
             fa_jnext = i + 1;
             return true;
@@ -1617,7 +1776,7 @@ static const char *const fa_trash_dirs[5] = { FILES_HOME "/.local", FILES_HOME "
 
 static void fa_step_trash(void)
 {
-    const char *name = files_entry_name(&fa_m->folder, fa_jitem);
+    const char *name = files_entry_name(fa_jf, fa_jitem);
     char rb[24];
     int r;
     switch (fa_step) {
@@ -1627,7 +1786,7 @@ static void fa_step_trash(void)
             fa_job_end(false);
             return;
         }
-        if (!fa_join(fa_m->jsrc, fa_m->path, files_entry_name(&fa_m->folder, fa_jitem))) {
+        if (!fa_join(fa_m->jsrc, fa_jp, files_entry_name(fa_jf, fa_jitem))) {
             fa_status("This path is too long.", true);
             fa_job_fail();
             return;
@@ -1652,7 +1811,7 @@ static void fa_step_trash(void)
             fa_step = FA_ST_SLOT;
         return;
     case FA_ST_SLOT: {                     /* a free slot: no info file and no item of that name */
-        uint32_t nl = fa_m->folder.e[fa_jitem].name_len;
+        uint32_t nl = fa_jf->e[fa_jitem].name_len;
         if (fa_jk > TRASH_SLOT_MAX) {
             fa_name_msg("Can't move", name, " to the Trash: too many items with this name.");
             fa_job_fail();
@@ -1751,7 +1910,7 @@ static void fa_step_trash(void)
 
 static void fa_step_delete(void)
 {
-    const char *name = files_entry_name(&fa_m->folder, fa_jitem);
+    const char *name = files_entry_name(fa_jf, fa_jitem);
     enum files_walk_result w;
     switch (fa_step) {
     case FA_ST_ITEM:
@@ -1760,9 +1919,9 @@ static void fa_step_delete(void)
             fa_job_end(false);
             return;
         }
-        name = files_entry_name(&fa_m->folder, fa_jitem);
-        if (!fa_join(fa_m->jsrc, fa_m->view.trash ? FA_TFILES : fa_m->path, name) ||
-            (fa_m->view.trash && !fa_info_path(fa_m->jinfo, name)) ||
+        name = files_entry_name(fa_jf, fa_jitem);
+        if (!fa_join(fa_m->jsrc, fa_jtrash ? FA_TFILES : fa_jp, name) ||
+            (fa_jtrash && !fa_info_path(fa_m->jinfo, name)) ||
             !files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_DELETE, fa_m->jsrc, fa_m->jsrc)) {
             fa_status("This path is too long.", true);
             fa_job_fail();
@@ -1778,8 +1937,8 @@ static void fa_step_delete(void)
             fa_job_fail();
             return;
         }
-        fa_step = fa_m->view.trash ? FA_ST_UNINFO : FA_ST_ITEM;
-        if (!fa_m->view.trash)
+        fa_step = fa_jtrash ? FA_ST_UNINFO : FA_ST_ITEM;
+        if (!fa_jtrash)
             goto deleted;
         return;
     case FA_ST_UNINFO:
@@ -1832,7 +1991,7 @@ static void fa_step_paste(void)
         }
         uint32_t pl = 0;
         if (fa_jdrag) {
-            if (!fa_join(fa_m->jsrc, fa_m->path, files_entry_name(&fa_m->folder, fa_jitem))) {
+            if (!fa_join(fa_m->jsrc, fa_jp, files_entry_name(fa_jf, fa_jitem))) {
                 fa_status("This path is too long.", true);
                 fa_job_fail();
                 return;
@@ -2207,12 +2366,22 @@ static void fa_job_step(void)
 
 /* ---- the question panel (Q2) ---- */
 
+/* 1.5 stage 15b (D3): the question is the desktop's (asked in its dialog). */
+static bool fa_ask_desk;
+static void fa_dlg_ask(bool by_key);
+
 static void fa_ask_open(enum fa_ask kind, enum files_question q, const char *name, uint32_t n, const char *folder,
                         bool by_key)
 {
     struct ui_files_view *v = &fa_m->view;
     files_ops_question(q, name, n, folder, fa_m->ask1, fa_m->ask2, fa_m->ask_label);
     fa_ask = kind;
+    if (fa_ask_desk) {
+        klogf("Files: the desktop asks '%s%s%s' (%s, Cancel)\n", fa_m->ask1, fa_m->ask2[0] ? " " : "", fa_m->ask2,
+              fa_m->ask_label);
+        fa_dlg_ask(by_key);
+        return;
+    }
     v->mode = UI_FILES_ASK;
     v->ask_focus = 0;                   /* Cancel focused */
     v->ask_ring = by_key;
@@ -2225,22 +2394,26 @@ static void fa_ask_answer(bool yes)
 {
     struct ui_files_view *v = &fa_m->view;
     enum fa_ask k = fa_ask;
+    bool desk = fa_ask_desk;            /* 1.5 stage 15b: the desktop's question leaves Files' view alone */
     fa_ask = FA_ASK_NONE;
-    v->mode = UI_FILES_LIST;
-    v->hover = v->pressed = UF_NONE;
+    fa_ask_desk = false;
+    if (!desk) {
+        v->mode = UI_FILES_LIST;
+        v->hover = v->pressed = UF_NONE;
+    }
     klogf("Files: the question answered: %s\n", yes ? fa_m->ask_label : "Cancel");
     switch (k) {
     case FA_ASK_DELETE:
     case FA_ASK_NOTRASH:
         if (yes)
             fa_job_begin(FA_JOB_DELETE, false);
-        else
+        else if (!desk)
             fa_count_status();
         break;
     case FA_ASK_EMPTY:
         if (yes)
             fa_job_begin(FA_JOB_EMPTY, false);
-        else
+        else if (!desk)
             fa_count_status();
         break;
     case FA_ASK_EXISTS:                 /* Restore: Keep both, or Cancel stops (Q5) */
@@ -2334,6 +2507,7 @@ static void fa_paste(int32_t into)
         return;
     fa_jmove = fa_m->clip.cut;
     fa_keep_status = false;
+    fa_src_files();                     /* 1.5 stage 15b: Files' action */
     fa_job_begin(FA_JOB_PASTE, false);
 }
 
@@ -2343,6 +2517,7 @@ static void fa_delete(bool permanently, bool by_key)
     uint32_t n = fa_nsel();
     if (n == 0 || !fa_writable)
         return;
+    fa_src_files();                     /* 1.5 stage 15b: Files' action (or question) */
     int32_t first = -1;
     bool all_trashable = true;
     for (uint32_t i = 0; i < fa_m->folder.n && i < fa_m->list.n; i++)
@@ -2366,6 +2541,7 @@ static void fa_empty(bool by_key)
 {
     if (!fa_m->view.trash || !fa_writable || fa_m->folder.n == 0)
         return;
+    fa_src_files();                     /* 1.5 stage 15b */
     fa_ask_open(FA_ASK_EMPTY, FILES_Q_EMPTY, 0, fa_m->folder.n, 0, by_key);
 }
 
@@ -2373,6 +2549,7 @@ static void fa_restore(bool all)
 {
     if (!fa_m->view.trash || !fa_writable || (!all && fa_nrestorable() == 0) || fa_m->folder.n == 0)
         return;
+    fa_src_files();                     /* 1.5 stage 15b */
     fa_job_begin(FA_JOB_RESTORE, all);
 }
 
@@ -2416,7 +2593,8 @@ static void fa_open_menu(bool item, int32_t x, int32_t y, bool by_key)
                                    : (item ? FILES_OPS_MENU_ITEM : FILES_OPS_MENU_SPACE);
     uint8_t ticked = 0;
     if (!item && fa_m->folder.show_hidden)
-        ticked = (uint8_t)(1u << (trash ? 2 : 3));      /* Show hidden files */
+        ticked = (uint8_t)(1u << (trash ? 2 : 4));      /* Show hidden files (1.5 stage 15b: row 4, after Refresh) */
+    fa_menu_src = FA_MSRC_FILES;        /* 1.5 stage 15b: its rows are Files' */
     fa_changed();
     if (fa_env.menu)
         fa_env.menu(k, x, y, by_key, files_ops_greyed(om, &st), ticked);
@@ -2597,24 +2775,78 @@ void files_app_live_home(void)
           fr == 0 ? "" : ": stopped by an error");
 }
 
+static void fa_desk_read_start(void);  /* 1.5 stage 15b: the desktop's icons, below */
+static void fa_desk_changed(void);
+
+/* 1.5 stage 15b (D1): Files' memory and the desktop icons' mapped and
+ * zeroed once (fa_area zeroes every page through its new mapping), kept
+ * until the power-off; on a failure (filesnomem: the last page of Files'
+ * area refused) every page is given back and the desktop shows only the
+ * Trash icon. The clipboard is set up here, once. */
+void files_app_start(void)
+{
+    uint32_t tables = 0, dtables = 0, before = pmm_free_pages();
+    const char *why = 0;
+    desk_icons_init(&fa_di, (struct rect){ 0, 0, fa_env.area_w, fa_env.area_h }, fa_env.scale, 0);
+    if (!fa_area(VM_FILES_BASE, FA_PAGES, fa_opt_nomem, &tables, &why)) {
+        fa_nomem_why = why;
+        klogf("Files: not enough memory for Files and the desktop's icons (%s): only the Trash icon on the desktop, "
+              "the Files window shows only its message\n", why);
+        fa_desk_changed();
+        return;
+    }
+    if (!fa_area(VM_DESKF_BASE, FA_DPAGES, false, &dtables, &why)) {
+        fa_unarea(VM_FILES_BASE, FA_PAGES);
+        fa_nomem_why = why;
+        klogf("Files: not enough memory for Files and the desktop's icons (%s): only the Trash icon on the desktop, "
+              "the Files window shows only its message\n", why);
+        fa_desk_changed();
+        return;
+    }
+    fa_pages_mapped = FA_PAGES;
+    fa_m = (struct fa_mem *)(uintptr_t)VM_FILES_BASE;
+    fa_d = (struct fa_dmem *)(uintptr_t)VM_DESKF_BASE;
+    files_clip_init(&fa_m->clip, fa_m->clip_store);     /* 1.5 stage 13 (Q8); 1.5 stage 15b: once, shared */
+    for (uint32_t k = 0; k < 2; k++)
+        files_folder_init(&fa_d->folder[k], fa_d->entries[k], FA_DESK_ITEMS, fa_d->names[k], FA_DESK_NAMES, false);
+    fa_dcur = 0;
+    fa_job = FA_JOB_NONE;
+    fa_step = FA_ST_ITEM;
+    fa_ask = FA_ASK_NONE;
+    fa_jinfo_made = false;
+    fa_src_files();
+    klogf("Files: memory for Files and the desktop's icons mapped when the desktop starts: %u pages of free RAM at "
+          "0x%016llx and %u at 0x%016llx, zeroed once; %u page tables added (free pages %u -> %u)\n", FA_PAGES,
+          (ull)VM_FILES_BASE, FA_DPAGES, (ull)VM_DESKF_BASE, tables + dtables, before, pmm_free_pages());
+    fa_desk_read_start();
+}
+
+/* 1.5 stage 15b: where the next open starts (a desktop icon's Open or
+ * Properties), else Home. */
+static const char *fa_open_path;
+static enum files_view fa_open_view;
+
 void files_app_open(void)
 {
     struct ui_window *w = fa_env.files;
     uint32_t s = fa_env.scale;
-    uint32_t tables = 0, before = pmm_free_pages();
-    const char *why = 0;
-    fa_nomem_view = !fa_area(VM_FILES_BASE, FA_PAGES, fa_opt_nomem, &tables, &why);
+    /* 1.5 stage 15b (D1): no memory is mapped here; Files' memory was
+     * mapped when the desktop started (or could not be). */
+    fa_nomem_view = !fa_m;
     if (fa_nomem_view) {
-        klogf("Files: not enough memory (%s): only the message shown\n", why);
-        fa_m = 0;
+        klogf("Files: not enough memory (%s): only the message shown\n", fa_nomem_why ? fa_nomem_why : "none mapped");
         w->w = ui_px(480, s);
         w->h = ui_px(120, s);
         w->buttons = 0;
         w->resizable = false;
         w->esc_closes = false;
     } else {
-        fa_pages_mapped = FA_PAGES;
-        fa_m = (struct fa_mem *)(uintptr_t)VM_FILES_BASE;
+        /* 1.5 stage 15b (D1): the window's part zeroed again (as the
+         * whole area was at each open before); the shared part (the
+         * clipboard, an action of the desktop's) stays. */
+        uint8_t *wp = (uint8_t *)fa_m;
+        for (uint32_t k = 0; k < FA_WINDOW_BYTES; k++)
+            wp[k] = 0;
         w->w = ui_px(UI_FILES_W_DP, s);
         w->h = ui_px(UI_FILES_H_DP, s);
         if (w->w > fa_env.area_w)
@@ -2631,11 +2863,9 @@ void files_app_open(void)
         w->resizable = true;
         w->esc_closes = false;
         files_history_init(&fa_m->hist, fa_m->hist_store);
-        files_clip_init(&fa_m->clip, fa_m->clip_store);     /* 1.5 stage 13 (Q8) */
-        fa_job = FA_JOB_NONE;
-        fa_step = FA_ST_ITEM;
-        fa_ask = FA_ASK_NONE;
-        fa_tinfo_on = fa_keep_status = fa_jinfo_made = false;
+        /* 1.5 stage 15b: the clipboard and an action of the desktop's
+         * (with its question) are kept (files_app_start set them up). */
+        fa_tinfo_on = fa_keep_status = false;
         fa_menu_item = -1;
         files_folder_init(&fa_m->folder, fa_m->entries, FILES_MAX_ENTRIES, fa_m->names, sizeof(fa_m->names), false);
         ui_list_init(&fa_m->list, UI_LIST_DETAILS, fa_m->items, 0, ui_files_panel_labels, (struct rect){ 0, 0, 0, 0 },
@@ -2651,14 +2881,24 @@ void files_app_open(void)
         fa_sb_drag = false;
         fa_tip_part = UF_NONE;
         fa_press = FA_PRESS_NONE;       /* 1.5 stage 14b: no press, band or drag yet */
-        fa_band = fa_drag = fa_jdrag = false;
-        fa_badge_r = (struct rect){ 0, 0, 0, 0 };
-        fa_drop_item = fa_drop_place = -1;
+        fa_band = false;
+        /* 1.5 stage 15b: a drag of the desktop's and an action of the
+         * desktop's (a drop's Paste) go on. */
+        if (!fa_drag_desk) {
+            fa_drag = false;
+            fa_badge_r = (struct rect){ 0, 0, 0, 0 };
+            fa_drop_item = fa_drop_place = -1;
+        }
+        if (fa_job == FA_JOB_NONE)
+            fa_jdrag = false;
         fa_m->view.card_sel = fa_m->view.card_hover = -1;
-        const char *start = fa_is_folder(0, FILES_HOME) ? FILES_HOME : "/home";
-        klogf("Files: opened at %s: %u pages of free RAM at 0x%016llx, zeroed; %u page tables added (free pages %u "
-              "-> %u)\n", start, FA_PAGES, (ull)VM_FILES_BASE, tables, before, pmm_free_pages());
-        fa_go(FILES_VIEW_FOLDER, start);
+        /* 1.5 stage 15b: or where a desktop icon asked (fa_files_show). */
+        const char *start = fa_open_path ? fa_open_path : fa_is_folder(0, FILES_HOME) ? FILES_HOME : "/home";
+        enum files_view sv = fa_open_path ? fa_open_view : FILES_VIEW_FOLDER;
+        fa_open_path = 0;
+        klogf("Files: opened at %s: its window's part of the memory at 0x%016llx zeroed (%u bytes; mapped since the "
+              "desktop started)\n", start, (ull)VM_FILES_BASE, FA_WINDOW_BYTES);
+        fa_go(sv, start);
     }
     if (!fa_env.open(w)) {
         klogf("Files: not opened (%u windows are open already)\n", (uint32_t)UI_WINDOWS_MAX);
@@ -2675,23 +2915,27 @@ static bool fa_gesture_cancel(const char *why);    /* 1.5 stage 14b: defined wit
 void files_app_closed(struct ui_window *w)
 {
     if (w == fa_env.files) {
-        files_app_stop("the window was closed");    /* 1.5 stage 13 (Q9) */
-        if (fa_m)
+        /* 1.5 stage 13 (Q9): Files' own action stops; 1.5 stage 15b: an
+         * action of the desktop's (or into the Desktop folder from it)
+         * goes on. */
+        if (!fa_jdesk && !fa_jdesk_dst && !fa_ask_desk)
+            files_app_stop("the window was closed");
+        if (fa_m && !fa_drag_desk)
             fa_gesture_cancel("the window was closed");     /* 1.5 stage 14b */
         fa_press = FA_PRESS_NONE;
-        fa_band = fa_drag = false;
-        fa_badge_r = (struct rect){ 0, 0, 0, 0 };
-        uint32_t before = pmm_free_pages(), n = 0;
+        fa_band = false;
+        if (!fa_drag_desk) {
+            fa_drag = false;
+            fa_badge_r = (struct rect){ 0, 0, 0, 0 };
+        }
         bool had = fa_m != 0;
-        fa_m = 0;                           /* no pointer into the pages left */
         fa_reading = false;
-        if (had)
-            n = fa_unarea(VM_FILES_BASE, fa_pages_mapped);
-        fa_pages_mapped = 0;
         fa_nomem_view = false;
+        /* 1.5 stage 15b (D1): the memory stays mapped for the desktop and
+         * the clipboard (no page is unmapped or returned here). */
         if (had)
-            klogf("Files: closed: %u pages unmapped (TLB invalidated) and returned; free pages %u -> %u\n", n,
-                  before, pmm_free_pages());
+            klogf("Files: closed: its memory stays mapped for the desktop and the clipboard (%u pages at 0x%016llx)\n",
+                  fa_pages_mapped, (ull)VM_FILES_BASE);
         else
             klogf("Files: closed (no memory was mapped)\n");
     } else if (w == fa_env.viewer) {
@@ -2722,6 +2966,7 @@ void files_app_stop(const char *why)
     fa_step = FA_ST_ITEM;
     fa_ask = FA_ASK_NONE;
     fa_jdrag = false;                   /* 1.5 stage 14b */
+    fa_jdesk = fa_jdesk_dst = fa_ask_desk = false;  /* 1.5 stage 15b */
     if (fa_m->view.mode == UI_FILES_ASK)
         fa_m->view.mode = UI_FILES_LIST;
 }
@@ -2761,8 +3006,15 @@ void files_app_right(struct ui_window *top, int32_t x, int32_t y)
     fa_open_menu(i >= 0, x, y, false);
 }
 
+static void fa_desk_menu(enum ui_menu_action a);  /* 1.5 stage 15b: the desktop's menus' rows, below */
+
 void files_app_menu(enum ui_menu_action a)
 {
+    if (fa_menu_src == FA_MSRC_DESKTOP) {
+        fa_menu_src = FA_MSRC_FILES;
+        fa_desk_menu(a);
+        return;
+    }
     if (!fa_m || fa_m->view.mode != UI_FILES_LIST || fa_reading || fa_job != FA_JOB_NONE)
         return;
     fa_update_view();
@@ -2797,6 +3049,9 @@ void files_app_menu(enum ui_menu_action a)
     case UI_MENU_F_HIDDEN:
         fa_button(UF_HIDDEN);
         break;
+    case UI_MENU_F_REFRESH:             /* 1.5 stage 15b: the folder read again (no disk writes) */
+        fa_refresh();
+        break;
     case UI_MENU_F_RESTORE:
     case UI_MENU_F_RESTORE_ALL:
         fa_restore(a == UI_MENU_F_RESTORE_ALL);
@@ -2812,6 +3067,7 @@ void files_app_menu(enum ui_menu_action a)
 }
 
 static void fa_auto_scroll(uint64_t now);  /* 1.5 stage 14b: defined with the gestures below */
+static void fa_desk_poll(void);             /* 1.5 stage 15b: the desktop's icons, at the end */
 
 void files_app_poll(uint64_t now)
 {
@@ -2828,6 +3084,8 @@ void files_app_poll(uint64_t now)
         fa_job_step();                  /* 1.5 stage 13: one step of an action */
         if (fa_m->view.mode == UI_FILES_ASK || fa_reading)
             fa_changed();
+    } else {
+        fa_desk_poll();                 /* 1.5 stage 15b: a hold of the desktop's reading (one hold a pass) */
     }
     if (fa_v && fa_vreading)
         fa_vread_hold();
@@ -2843,11 +3101,26 @@ void files_app_poll(uint64_t now)
 static uint8_t fa_mods;                 /* Shift and Ctrl now (the pointer's packets and the keys) */
 static bool fa_drag_on;                 /* the pointer over the Files window at the last move */
 
-/* The i-th selected item's name (files_ops_drop's names). */
+/* 1.5 stage 15b: the pointer is over the desktop itself (no window there,
+ * above the taskbar): desktop.c tells it before each packet. */
+static bool fa_over_desk;
+
+/* The i-th selected item's name (files_ops_drop's names). 1.5 stage 15b:
+ * the desktop's selected items when the drag is the desktop's. */
 static const char *fa_drag_name(void *ctx, uint32_t i, uint32_t *len)
 {
     (void)ctx;
     uint32_t k = 0;
+    if (fa_drag_desk) {
+        struct files_folder *f = &fa_d->folder[fa_dcur];
+        for (uint32_t j = 0; j < f->n && j + 1u < fa_di.n; j++)
+            if (fa_di.sel[j + 1u] && k++ == i) {
+                *len = f->e[j].name_len;
+                return files_entry_name(f, j);
+            }
+        *len = 0;
+        return 0;
+    }
     for (uint32_t j = 0; j < fa_m->folder.n && j < fa_m->list.n; j++)
         if (fa_m->items[j].selected && k++ == i) {
             *len = fa_m->folder.e[j].name_len;
@@ -2857,14 +3130,20 @@ static const char *fa_drag_name(void *ctx, uint32_t i, uint32_t *len)
     return 0;
 }
 
+/* 1.5 stage 15b: the folder the dragged items are in. */
+static const char *fa_drag_dir(void)
+{
+    return fa_drag_desk ? FA_DESKTOP : fa_m->path;
+}
+
 /* The drag's target folder (fa_m->drop_path), in one hold: a real folder
- * (rule SL: a link is not one), on the folder shown's filesystem or not,
+ * (rule SL: a link is not one), on the items' folder's filesystem or not,
  * able to change or not. False if it is not a folder (no target). */
 static bool fa_drop_fs(void)
 {
     struct vnode *a = 0, *b = 0;
     fd_vfs_acquire();
-    bool ok = fa_lookup_locked(fa_m->path, &a) == 0 && fa_lookup_locked(fa_m->drop_path, &b) == 0 &&
+    bool ok = fa_lookup_locked(fa_drag_dir(), &a) == 0 && fa_lookup_locked(fa_m->drop_path, &b) == 0 &&
               b->type == VNODE_DIR && !vnode_is_link(b);
     if (ok) {
         fa_drop_same = a->fs_id == b->fs_id;
@@ -2876,13 +3155,35 @@ static bool fa_drop_fs(void)
 
 /* What a release at (x, y) would do (files_ops_drop); logged when it
  * changes; true if it changed. `on`: the pointer is over the Files window. */
+static void fa_desk_damage_icon(int32_t i);    /* 1.5 stage 15b, below */
+
 static bool fa_drag_target(bool on, int32_t x, int32_t y)
 {
     struct ui_files_view *v = &fa_m->view;
     enum files_drop_target t = FILES_DT_NONE;
-    int32_t item = -1, place = -1;
+    int32_t item = -1, place = -1, dicon = -1;
     bool path = false;
+    on = on && fa_env.files->open;      /* 1.5 stage 15b: a desktop drag with the window closed */
     fa_drag_on = on;
+    if (!on && fa_over_desk && fa_d) {
+        /* 1.5 stage 15b (note (14)): the desktop: the Trash icon, a folder
+         * icon, a file icon (no target), or the Desktop folder itself. */
+        int32_t i = desk_icons_at(&fa_di, x, y);
+        struct files_folder *df = &fa_d->folder[fa_dcur];
+        if (i == 0) {
+            t = FILES_DT_TRASH;
+            dicon = 0;
+        } else if (i > 0 && (uint32_t)i - 1u < df->n) {
+            dicon = i;
+            path = df->e[i - 1].kind == FILES_K_DIR &&
+                   fa_join(fa_m->drop_path, FA_DESKTOP, files_entry_name(df, (uint32_t)i - 1u));
+            t = path ? FILES_DT_FOLDER : FILES_DT_FILE;
+        } else if (fa_dexists) {
+            path = fa_copy(fa_m->drop_path, sizeof(fa_m->drop_path), FA_DESKTOP);
+            t = path ? FILES_DT_FOLDER : FILES_DT_NONE;
+        }
+        item = -2 - dicon;              /* a desktop target: never one of Files' items */
+    }
     if (on) {
         struct ui_files_layout lay;
         int32_t index = -1;
@@ -2915,18 +3216,31 @@ static bool fa_drag_target(bool on, int32_t x, int32_t y)
         if (path && !fa_drop_fs())
             fa_drop_kind = FILES_DT_NONE;   /* not a real folder: no target */
     }
-    struct files_drop_in in = { fa_drop_kind, fa_m->path, fa_len(fa_m->path), fa_m->drop_path,
-                                fa_len(fa_m->drop_path), fa_drag_n, fa_drag_name, 0, fa_drag_ctrl, fa_drop_same,
-                                fa_writable, fa_drop_writable, v->trash };
+    /* 1.5 stage 15b: the items' folder and its state are the drag's
+     * source's (Files' folder shown, or the Desktop folder). */
+    const char *dir = fa_drag_dir();
+    struct files_drop_in in = { fa_drop_kind, dir, fa_len(dir), fa_m->drop_path, fa_len(fa_m->drop_path), fa_drag_n,
+                                fa_drag_name, 0, fa_drag_ctrl, fa_drop_same,
+                                fa_drag_desk ? fa_dwritable : fa_writable, fa_drop_writable,
+                                !fa_drag_desk && v->trash };
     enum files_drop_why why = FILES_DW_OK;
     enum files_drop d = files_ops_drop(&in, &why);
+    /* 1.5 stage 15b: the desktop's target icon marked while a drop there would do something. */
+    int32_t mark = dicon >= 0 && d != FILES_DROP_NO ? dicon : -1;
+    if (mark != fa_di.drop) {
+        fa_desk_damage_icon(fa_di.drop);
+        fa_di.drop = mark;
+        fa_desk_damage_icon(mark);
+    }
     if (!moved && d == fa_drop && why == fa_drop_why)
         return false;
     fa_drop = d;
     fa_drop_why = why;
     if (fa_env.logging) {
         const char *what = fa_drop_kind == FILES_DT_FOLDER ? fa_m->drop_path : fa_drop_kind == FILES_DT_TRASH ? "Trash"
-                           : fa_drop_kind == FILES_DT_FILE ? files_entry_name(&fa_m->folder, (uint32_t)item) : "-";
+                           : fa_drop_kind != FILES_DT_FILE ? "-"
+                           : dicon > 0 ? files_entry_name(&fa_d->folder[fa_dcur], (uint32_t)dicon - 1u)
+                                       : files_entry_name(&fa_m->folder, (uint32_t)item);
         kserialf("files: drag over %s %s%s%s%s\n", what, files_ops_drop_word(d), why != FILES_DW_OK ? " (" : "",
                  why != FILES_DW_OK ? files_ops_drop_why_word(why) : "", why != FILES_DW_OK ? ")" : "");
     }
@@ -2972,6 +3286,10 @@ static void fa_drag_stop(void)
     fa_drop_why = FILES_DW_NOWHERE;
     fa_drop_kind = FILES_DT_NONE;
     fa_drop_item = fa_drop_place = -1;
+    if (fa_di.drop >= 0) {              /* 1.5 stage 15b: the desktop's target icon unmarked */
+        fa_desk_damage_icon(fa_di.drop);
+        fa_di.drop = -1;
+    }
 }
 
 /* A press on an item moved past the threshold: the selection is dragged
@@ -2989,6 +3307,7 @@ static void fa_drag_start(bool on, int32_t x, int32_t y)
         return;
     }
     fa_drag = true;
+    fa_drag_desk = false;               /* 1.5 stage 15b: Files' items */
     fa_drag_n = n;
     fa_drag_ctrl = (fa_mods & KEY_CTRL) != 0;
     fa_drop = FILES_DROP_NO;
@@ -3013,11 +3332,16 @@ static void fa_drag_start(bool on, int32_t x, int32_t y)
 
 /* The release: the drop (the Paste job over the selection, or the Delete
  * key's Move to Trash), or nothing (logged with why). */
+static void fa_desk_delete(bool permanently, bool by_key);     /* 1.5 stage 15b, below */
+static void fa_desk_show_msg(void);
+
 static void fa_drop_go(void)
 {
     enum files_drop d = fa_drop;
     enum files_drop_why why = fa_drop_why;
     uint32_t n = fa_drag_n;
+    bool desk = fa_drag_desk;           /* 1.5 stage 15b: the desktop's items */
+    bool to_desk = fa_over_desk && !fa_drag_on;     /* dropped on the desktop itself */
     fa_drag_stop();
     if (d == FILES_DROP_NO) {
         klogf("Files: drop refused (%s): nothing changed\n", files_ops_drop_why_word(why));
@@ -3029,20 +3353,32 @@ static void fa_drop_go(void)
         klogf("Files: %u item%s dropped on the Trash\n", n, n == 1 ? "" : "s");
         if (fa_env.logging)
             kserialf("files: drop trash %u\n", n);
-        fa_count_status();
-        fa_delete(false, false);
+        if (desk) {
+            fa_desk_delete(false, false);
+        } else {
+            fa_count_status();
+            fa_delete(false, false);
+        }
         return;
     }
     fa_copy(fa_m->jdir, sizeof(fa_m->jdir), fa_m->drop_path);
-    if (!fa_jdir_ok())
+    if (!fa_jdir_ok()) {
+        if (desk || to_desk)
+            fa_desk_show_msg();         /* the message in the desktop's dialog */
         return;
+    }
     klogf("Files: %u item%s dropped into %s (%s)\n", n, n == 1 ? "" : "s", fa_m->jdir, files_ops_drop_word(d));
     if (fa_env.logging)
         kserialf("files: drop %s %u %s\n", files_ops_drop_word(d), n, fa_m->jdir);
     fa_jmove = d == FILES_DROP_MOVE;
     fa_keep_status = false;
+    if (desk)
+        fa_src_desk();
+    else
+        fa_src_files();
     fa_job_begin(FA_JOB_PASTE, false);
     fa_jdrag = true;
+    fa_jdesk_dst = to_desk;
 }
 
 /* Box selection: the band applied to the list (never the limit's note). */
@@ -3132,7 +3468,7 @@ static bool fa_gesture_cancel(const char *why)
  * FA_AUTO_TICKS (a drag only with the pointer across the list's body). */
 static void fa_auto_scroll(uint64_t now)
 {
-    if (!fa_m || !(fa_band || fa_drag) || now - fa_auto_at < FA_AUTO_TICKS || fa_px < 0)
+    if (!fa_m || !fa_env.files->open || !(fa_band || fa_drag) || now - fa_auto_at < FA_AUTO_TICKS || fa_px < 0)
         return;
     struct ui_list *l = &fa_m->list;
     struct rect b = ui_list_body(l);
@@ -3561,6 +3897,12 @@ static bool fa_files_key(const struct key_event *e)
         fa_changed();
         return true;
     }
+    if (e->keycode == KEY_F5 && !(e->flags & (KEY_CTRL | KEY_ALT))) {     /* 1.5 stage 15b: Refresh */
+        fa_count_status();
+        fa_refresh();
+        fa_changed();
+        return true;
+    }
     /* 1.5 stage 13: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A (item (6)); Delete and
      * Shift+Delete; Alt+Enter (Properties); the Menu key and Shift+F10. */
     bool ctrl = (e->flags & KEY_CTRL) && !(e->flags & KEY_ALT), shift = (e->flags & KEY_SHIFT) != 0;
@@ -3727,4 +4069,1096 @@ void files_app_viewer_paint(const struct ui_canvas *c, struct rect r, void *ctx)
     if (!fa_v)
         return;
     ui_viewer_draw(c, &fa_v->v, r, fa_env.scale, fa_env.fonts);
+}
+
+/* ==== 1.5 stage 15b: the desktop's icons (docs/plans/1.5.md, C6b, C7,
+ * notes (14), (16); the S15b decisions D2-D8). The icons are
+ * ui_deskicons.h's (the layout, the selection, the keys) drawn by
+ * ui_deskdraw.h; here: reading /home/user/Desktop (one hold of at most
+ * FA_HOLD_ENTRIES entries per pass, into the folder not shown, swapped in
+ * when the reading ends, the selection kept by name), the actions through
+ * Files' job engine (fa_src_desk), the menus, the keys, the pointer, the
+ * desktop's dialog and the desktoplog lines ("files: desk ...") that
+ * tests/qmp_desktop.py draws the icons from. ==== */
+
+static bool fa_drename_after, fa_home_writable;
+static uint32_t fa_trash_n;             /* the items in the Trash (the Empty Trash question) */
+static struct rect fa_dlast;            /* the icons' cells as last drawn */
+static struct rect fa_dband_last;       /* the band as last drawn */
+static char fa_dmenu_name[FILES_NAME_MAX + 1];  /* the icon a desktop menu was opened on, by name */
+static bool fa_dmenu_folder_on;         /* its Paste goes into that folder icon */
+
+static struct files_folder *fa_dfolder(void)
+{
+    return &fa_d->folder[fa_dcur];
+}
+
+static void fa_desk_damage(struct rect r)
+{
+    if (!ui_rect_empty(r) && fa_env.damage)
+        fa_env.damage(r);
+}
+
+static void fa_desk_damage_icon(int32_t i)
+{
+    if (i >= 0)
+        fa_desk_damage(desk_icons_cell(&fa_di, (uint32_t)i));
+}
+
+static struct rect fa_desk_band_rect(void)
+{
+    if (!fa_dband)
+        return (struct rect){ 0, 0, 0, 0 };
+    return desk_icons_band_rect(fa_dband_ax, fa_dband_ay, fa_dband_bx, fa_dband_by);
+}
+
+/* desktoplog: the icons' state as drawn, for tests/qmp_desktop.py. */
+static void fa_desk_log(void)
+{
+    if (!fa_env.logging)
+        return;
+    char sel[96];
+    uint32_t k = 0, nsel = 0;
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        if (fa_di.sel[i]) {
+            nsel++;
+            if (k + 12 < sizeof(sel))
+                k += (uint32_t)ksnprintf(sel + k, sizeof(sel) - k, "%s%u", k ? "," : "", i);
+        }
+    if (!nsel)
+        fa_copy(sel, sizeof(sel), "-");
+    struct rect b = fa_desk_band_rect();
+    kserialf("files: desk state n=%u sel=%s cursor=%d ring=%u drop=%d rename=%u trash=%u band=%d,%d,%d,%d\n", fa_di.n,
+             sel, fa_di.cursor, fa_di.ring ? 1u : 0u, fa_di.drop, fa_drenaming ? 1u : 0u, fa_trash_full ? 1u : 0u,
+             b.x, b.y, b.w, b.h);
+    if (fa_drenaming && fa_d)
+        kserialf("files: desk field %u %u %u %s\n", (uint32_t)fa_d->field.pos, (uint32_t)fa_d->field.first,
+                 fa_d->field.sel ? 1u : 0u, fa_d->field.buf);
+}
+
+/* The icons changed: their cells (now and as last drawn) and the band redrawn, logged. */
+static void fa_desk_changed(void)
+{
+    struct rect now = ui_desk_bounds(&fa_di, fa_di.n), band = fa_desk_band_rect();
+    fa_desk_damage(fa_dlast);
+    fa_desk_damage(now);
+    fa_desk_damage(fa_dband_last);
+    fa_desk_damage(band);
+    fa_dlast = now;
+    fa_dband_last = band;
+    fa_desk_log();
+}
+
+static int fa_desk_icon_for(const struct files_entry *e, const char *name)
+{
+    if (e->kind == FILES_K_DIR)
+        return UI_ICON_FOLDER;
+    if (e->kind == FILES_K_LINK)
+        return UI_ICON_LINK;
+    return fa_same(files_type_text(FILES_K_FILE, name, e->name_len), "Text file") ? UI_ICON_TEXTFILE : UI_ICON_FILE;
+}
+
+/* A gesture, the rename, the dialog or an action of the desktop's is going
+ * on: the icons must not change under it (a reading waits). */
+static bool fa_desk_busy(void)
+{
+    return fa_drenaming || fa_dpress != FA_PRESS_NONE || fa_dband || (fa_drag && fa_drag_desk) ||
+           (fa_job != FA_JOB_NONE && fa_jdesk) || fa_ask_desk || fa_dlg != FA_DLG_NONE;
+}
+
+static void fa_desk_read_start(void)
+{
+    if (!fa_d)
+        return;
+    if (fa_dreading || fa_desk_busy()) {
+        fa_dwant = true;
+        return;
+    }
+    uint32_t k = fa_dcur ^ 1u;
+    files_folder_init(&fa_d->folder[k], fa_d->entries[k], FA_DESK_ITEMS, fa_d->names[k], FA_DESK_NAMES, false);
+    fa_dreading = true;
+    fa_dwant = false;
+    fa_dcookie = 0;
+    fa_dseen = fa_dholds = 0;
+}
+
+static void fa_desk_rename_begin(void);
+
+/* The reading's end: the new folder shown, the selection, the cursor and
+ * the anchor kept by name (the Trash's as they were), a new item selected
+ * (and renamed after New Folder or New File); logged when anything
+ * changed. */
+static void fa_desk_read_done(int r)
+{
+    uint32_t k = fa_dcur ^ 1u;
+    struct files_folder *nf = &fa_d->folder[k], *of = &fa_d->folder[fa_dcur];
+    bool full = fa_trash_n > 0;
+    if (r == 0)
+        files_folder_sort(nf);
+    else
+        nf->n = 0;
+    fa_dreading = false;
+    fa_dreads++;
+    bool changed = nf->n != of->n || full != fa_trash_full || fa_dreads == 1u;
+    uint8_t nsel[DESK_ICONS_MAX];
+    int32_t ncur = fa_di.cursor == 0 ? 0 : -1, nanc = fa_di.anchor == 0 ? 0 : -1;
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        nsel[i] = 0;
+    nsel[0] = fa_di.sel[0];
+    for (uint32_t j = 0; j < nf->n && j + 1u < DESK_ICONS_MAX; j++) {
+        const char *nm = files_entry_name(nf, j);
+        nsel[j + 1u] = 0;
+        bool found = false;
+        for (uint32_t i = 0; i < of->n && !found; i++) {
+            if (!fa_same(files_entry_name(of, i), nm))
+                continue;
+            found = true;
+            if (of->e[i].kind != nf->e[j].kind || i != j)
+                changed = true;
+            if (i + 1u < fa_di.n && fa_di.sel[i + 1u])
+                nsel[j + 1u] = 1;
+            if (fa_di.cursor == (int32_t)(i + 1u))
+                ncur = (int32_t)(j + 1u);
+            if (fa_di.anchor == (int32_t)(i + 1u))
+                nanc = (int32_t)(j + 1u);
+        }
+        if (!found)
+            changed = true;
+    }
+    fa_dcur = k;
+    for (uint32_t j = 0; j < nf->n && j < FA_DESK_ITEMS; j++) {
+        const char *nm = files_entry_name(nf, j);
+        int icon = fa_desk_icon_for(&nf->e[j], nm);
+        fa_d->items[j].name = nm;
+        fa_d->items[j].icon = icon;
+        fa_d->items[j].selected = false;
+        fa_d->ditems[j].name = nm;
+        fa_d->ditems[j].icon = icon;
+    }
+    fa_trash_full = full;
+    desk_icons_resize(&fa_di, nf->n);
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        fa_di.sel[i] = i <= nf->n ? nsel[i] : 0u;
+    fa_di.cursor = ncur < (int32_t)fa_di.n ? ncur : -1;
+    fa_di.anchor = nanc < (int32_t)fa_di.n ? nanc : -1;
+    if (fa_di.cursor < 0)
+        fa_di.ring = false;
+    if (fa_d->select_name[0]) {
+        for (uint32_t j = 0; j < nf->n && j + 1u < fa_di.n; j++)
+            if (fa_same(files_entry_name(nf, j), fa_d->select_name)) {
+                for (uint32_t i = 0; i < fa_di.n; i++)
+                    fa_di.sel[i] = 0;
+                fa_di.sel[j + 1u] = 1;
+                fa_di.cursor = fa_di.anchor = (int32_t)(j + 1u);
+                if (fa_drename_after)
+                    fa_desk_rename_begin();
+                changed = true;
+                break;
+            }
+        fa_d->select_name[0] = '\0';
+    }
+    fa_drename_after = false;
+    if (!changed)
+        return;
+    klogf("Files: desktop: " FA_DESKTOP " %s: %u items (%u shown), the Trash %s\n",
+          r == 0 ? "read" : "not there", nf->n, fa_di.n - 1u, fa_trash_full ? "full" : "empty");
+    if (fa_env.logging) {
+        kserialf("files: desk items %u %u exists=%u writable=%u trash=%u\n", nf->n, fa_di.n - 1u, fa_dexists ? 1u : 0u,
+                 fa_dwritable ? 1u : 0u, fa_trash_full ? 1u : 0u);
+        for (uint32_t j = 0; j < nf->n; j++)
+            kserialf("files: desk item %u %c %s\n", j + 1u, nf->e[j].kind == FILES_K_DIR ? 'D'
+                     : nf->e[j].kind == FILES_K_LINK ? 'L' : 'F', files_entry_name(nf, j));
+    }
+    fa_desk_changed();
+}
+
+/* One hold: at most FA_HOLD_ENTRIES entries of the Desktop folder; at its
+ * end (or with no such folder) whether it exists and can change, the
+ * Trash's items counted and whether /home/user can change. */
+static void fa_desk_read_hold(void)
+{
+    uint32_t k = fa_dcur ^ 1u;
+    struct files_folder *f = &fa_d->folder[k];
+    struct vfs *v = vfs_root();
+    struct vnode *dir = 0;
+    bool done = false;
+    fd_vfs_acquire();
+    int r = fa_lookup_locked(FA_DESKTOP, &dir);
+    if (r == 0 && dir->type != VNODE_DIR)
+        r = -FS_ENOTDIR;
+    if (r == 0) {
+        uint32_t count = 0;
+        struct vnode *e = vfs_entry_from(v, dir, fa_dcookie);
+        while (e && count < FA_HOLD_ENTRIES) {
+            size_t len = 0;
+            const char *name = vfs_entry_name(v, e, &len);
+            struct vnode *in = vfs_enter(v, e);
+            enum files_kind kind = vnode_is_link(e) ? FILES_K_LINK : in->type == VNODE_DIR ? FILES_K_DIR
+                                                                                           : FILES_K_FILE;
+            enum files_add a = files_folder_add(f, name, (uint32_t)len, kind, kind == FILES_K_DIR ? 0 : in->size,
+                                                in->mtime);
+            fa_dcookie = vfs_entry_pos(v, e) + 1;
+            fa_dseen++;
+            count++;
+            if (a == FILES_ADD_FULL) {
+                done = true;
+                break;
+            }
+            e = vfs_entry_next(v, dir, e);
+        }
+        if (!e && !done) {
+            int err = vfs_lookup_error(v, dir);
+            if (err)
+                r = err;
+            else
+                done = true;
+        }
+    }
+    if (r < 0 || done) {
+        fa_dexists = r == 0;
+        fa_dwritable = r == 0 && vfs_writable(v, dir) == 0;
+        struct vnode *t = 0, *home = 0;
+        fa_trash_n = 0;
+        if (fa_lookup_locked(FA_TFILES, &t) == 0 && t->type == VNODE_DIR) {
+            for (struct vnode *e = vfs_entry_from(v, t, 0); e && fa_trash_n < FILES_MAX_ENTRIES;
+                 e = vfs_entry_next(v, t, e)) {
+                size_t len = 0;
+                const char *nm = vfs_entry_name(v, e, &len);
+                bool dots = (len == 1 && nm[0] == '.') || (len == 2 && nm[0] == '.' && nm[1] == '.');
+                if (!dots)
+                    fa_trash_n++;
+            }
+        }
+        fa_home_writable = fa_lookup_locked(FILES_HOME, &home) == 0 && vfs_writable(v, home) == 0;
+    }
+    fd_vfs_release();
+    fa_dholds++;
+    if (r < 0 || done)
+        fa_desk_read_done(r);
+}
+
+/* ---- the desktop's dialog (D3) ---- */
+
+static void fa_dlg_open_with(enum fa_dlg kind, const char *action, bool by_key)
+{
+    if (fa_dlg != FA_DLG_NONE)
+        fa_desk_damage(fa_dlgd.w.r);
+    ui_desk_dialog_init(&fa_dlgd, fa_env.scale, fa_env.fonts, fa_env.area_w, fa_env.area_h, fa_dlg_l1, fa_dlg_l2,
+                        action, by_key);
+    fa_dlg = kind;
+    fa_dlg_press = -1;
+    fa_desk_damage(fa_dlgd.w.r);
+    klogf("Desktop: dialog: '%s%s%s' (%s%s%s)\n", fa_dlg_l1, fa_dlg_l2[0] ? " " : "", fa_dlg_l2, fa_dlgd.label[0],
+          fa_dlgd.buttons == 2 ? ", " : "", fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "");
+    if (fa_env.logging)
+        kserialf("desktop: dialog Desktop opened at (%d, %d) %dx%d: %s | %s | %s%s%s, %s focused%s\n", fa_dlgd.w.r.x,
+                 fa_dlgd.w.r.y, fa_dlgd.w.r.w, fa_dlgd.w.r.h, fa_dlg_l1, fa_dlg_l2, fa_dlgd.label[0],
+                 fa_dlgd.buttons == 2 ? ", " : "", fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "", fa_dlgd.label[0],
+                 by_key ? " (the focus ring on)" : "");
+}
+
+static void fa_dlg_message(const char *text)
+{
+    ui_desk_wrap(fa_env.fonts->regular, text, ui_px(312, fa_env.scale), fa_dlg_l1, fa_dlg_l2, FILES_OPS_LINE_MAX);
+    fa_dlg_open_with(FA_DLG_MESSAGE, 0, false);
+}
+
+static void fa_dlg_ask(bool by_key)
+{
+    fa_copy(fa_dlg_l1, sizeof(fa_dlg_l1), fa_m->ask1);
+    fa_copy(fa_dlg_l2, sizeof(fa_dlg_l2), fa_m->ask2);
+    fa_dlg_open_with(FA_DLG_ASK, fa_m->ask_label, by_key);
+}
+
+/* Files' status message (an error an action of the desktop's left) shown in the dialog. */
+static void fa_desk_show_msg(void)
+{
+    fa_dlg_message(fa_m->status);
+}
+
+static void fa_dlg_close(const char *why)
+{
+    fa_desk_damage(fa_dlgd.w.r);
+    fa_dlg = FA_DLG_NONE;
+    fa_dlg_press = -1;
+    if (fa_env.logging)
+        kserialf("desktop: dialog Desktop closed (%s)\n", why);
+}
+
+/* Button b (0 the first, 1 the second) chosen; the close button and Esc
+ * choose the first (Cancel, or a message's OK). */
+static void fa_dlg_choose(int b)
+{
+    enum fa_dlg kind = fa_dlg;
+    bool yes = kind == FA_DLG_ASK && b == 1;
+    fa_dlg_close(b == 1 ? fa_dlgd.label[1] : fa_dlgd.label[0]);
+    if (kind == FA_DLG_ASK)
+        fa_ask_answer(yes);
+    fa_desk_changed();
+}
+
+/* The buttons' and the close button's states for the pointer at (x, y)
+ * (as the power dialog's: pressed while the press on it is held and the
+ * pointer is over it, hover with no press held, else normal). */
+static void fa_dlg_states(int32_t x, int32_t y, bool left)
+{
+    static const char *const names[3] = { "normal", "hover", "pressed" };
+    for (int b = 0; b < 3; b++) {
+        bool over = b < 2 ? b < fa_dlgd.buttons && ui_rect_contains(ui_desk_dialog_button(&fa_dlgd, b), x, y)
+                          : ui_rect_contains(ui_window_close_rect(fa_dlgd.w.r, fa_dlgd.scale), x, y);
+        enum ui_button_state st = left && fa_dlg_press == b ? (over ? UI_BUTTON_PRESSED : UI_BUTTON_NORMAL)
+                                  : over && !left ? UI_BUTTON_HOVER : UI_BUTTON_NORMAL;
+        enum ui_button_state *now = b < 2 ? &fa_dlgd.st[b] : &fa_dlgd.w.close;
+        if (st == *now)
+            continue;
+        *now = st;
+        fa_desk_damage(fa_dlgd.w.r);
+        if (fa_env.logging)
+            kserialf("desktop: dialog Desktop: %s %s\n", b < 2 ? fa_dlgd.label[b] : "the close button",
+                     names[(uint32_t)st < 3u ? (uint32_t)st : 0u]);
+    }
+}
+
+static bool fa_dlg_left;                /* a left press the dialog keeps is held */
+
+bool files_app_dialog_open(void)
+{
+    return fa_dlg != FA_DLG_NONE;
+}
+
+void files_app_dialog_pointer(int32_t x, int32_t y, bool down, bool up)
+{
+    if (fa_dlg == FA_DLG_NONE)
+        return;
+    int at = -1;
+    for (int b = 0; b < fa_dlgd.buttons && b < 2; b++)
+        if (ui_rect_contains(ui_desk_dialog_button(&fa_dlgd, b), x, y))
+            at = b;
+    if (ui_rect_contains(ui_window_close_rect(fa_dlgd.w.r, fa_dlgd.scale), x, y))
+        at = 2;
+    if (down && !fa_dlg_left) {
+        fa_dlg_left = true;
+        fa_dlg_press = at;
+    }
+    if (up && fa_dlg_left) {
+        int p = fa_dlg_press;
+        fa_dlg_left = false;
+        fa_dlg_press = -1;
+        if (p >= 0 && p == at) {
+            fa_dlg_choose(p == 2 ? 0 : p);
+            return;
+        }
+    }
+    fa_dlg_states(x, y, fa_dlg_left);
+}
+
+bool files_app_dialog_key(uint8_t keycode, bool pressed)
+{
+    if (fa_dlg == FA_DLG_NONE)
+        return false;
+    if (!pressed)
+        return true;
+    if (keycode == KEY_TAB && fa_dlgd.buttons == 2) {
+        fa_dlgd.focus ^= 1;
+        fa_dlgd.ring = true;
+        fa_desk_damage(fa_dlgd.w.r);
+        if (fa_env.logging)
+            kserialf("desktop: dialog Desktop: %s focused\n", fa_dlgd.label[fa_dlgd.focus]);
+    } else if (keycode == KEY_ENTER || keycode == KEY_KP_ENTER) {
+        fa_dlg_choose(fa_dlgd.focus);
+    } else if (keycode == KEY_ESC) {
+        fa_dlg_choose(0);
+    }
+    return true;
+}
+
+void files_app_dialog_paint(const struct ui_canvas *c)
+{
+    if (fa_dlg != FA_DLG_NONE)
+        ui_desk_dialog_draw(c, &fa_dlgd);
+}
+
+/* ---- the desktop's actions ---- */
+
+/* ui_name_exists_fn: the name is taken in the Desktop folder. */
+static bool fa_desk_taken(void *ctx, const char *name)
+{
+    (void)ctx;
+    if (!fa_m || !fa_join(fa_m->scratch2, FA_DESKTOP, name))
+        return false;
+    struct vnode *n = 0;
+    fd_vfs_acquire();
+    bool taken = fa_lookup_locked(fa_m->scratch2, &n) == 0;
+    fd_vfs_release();
+    return taken;
+}
+
+/* The one item selected (its icon), or -1 (none, several, or the Trash). */
+static int32_t fa_desk_one(void)
+{
+    int32_t c = fa_di.cursor;
+    if (c < 1 || (uint32_t)c >= fa_di.n || !fa_di.sel[c] || desk_icons_nsel(&fa_di) != 1)
+        return -1;
+    return c;
+}
+
+/* Files shows view at path (opened there, or moved there if it is open
+ * and idle; raised and focused); with `select` that item selected when
+ * the reading ends, and its info panel with `panel`. */
+static void fa_files_show(enum files_view view, const char *path, const char *select, bool panel)
+{
+    if (!fa_m) {
+        files_app_open();               /* only the message (no memory) */
+        return;
+    }
+    if (fa_env.files->open) {
+        if (fa_job == FA_JOB_NONE && fa_m->view.mode != UI_FILES_ASK) {
+            fa_count_status();
+            fa_go(view, path);
+        }
+        fa_env.open(fa_env.files);
+    } else {
+        fa_open_path = path;
+        fa_open_view = view;
+        files_app_open();
+    }
+    if (select && fa_env.files->open) {
+        fa_copy(fa_m->select_name, sizeof(fa_m->select_name), select);
+        fa_panel_after = panel;
+    }
+    fa_changed();
+}
+
+/* Icon i opened (Enter, a double click, Open): the Trash in Files' Trash
+ * view; a folder in Files; a text file in the Text Viewer; anything else
+ * as Files' info panel in the Desktop folder (as Files opens it). */
+static void fa_desk_open(int32_t i)
+{
+    if (i < 0 || (uint32_t)i >= fa_di.n)
+        return;
+    if (i == 0) {
+        klogf("Files: desktop: the Trash opened\n");
+        fa_files_show(FILES_VIEW_TRASH, FA_TFILES, 0, false);
+        return;
+    }
+    if (!fa_d || !fa_m)
+        return;
+    struct files_folder *f = fa_dfolder();
+    const struct files_entry *e = &f->e[i - 1];
+    const char *name = files_entry_name(f, (uint32_t)i - 1u);
+    if (!fa_join(fa_m->scratch, FA_DESKTOP, name)) {
+        fa_dlg_message("This path is too long.");
+        return;
+    }
+    klogf("Files: desktop: '%s' opened\n", name);
+    if (e->kind == FILES_K_DIR)
+        fa_files_show(FILES_VIEW_FOLDER, fa_m->scratch, 0, false);
+    else if (e->kind == FILES_K_FILE && fa_same(files_type_text(FILES_K_FILE, name, e->name_len), "Text file"))
+        fa_open_viewer(fa_m->scratch, name, e->size);
+    else
+        fa_files_show(FILES_VIEW_FOLDER, FA_DESKTOP, name, true);
+}
+
+/* Properties (D4): Files at the Desktop folder with the item's info panel. */
+static void fa_desk_properties(int32_t i)
+{
+    if (i < 1 || !fa_d || (uint32_t)i - 1u >= fa_dfolder()->n)
+        return;
+    const char *name = files_entry_name(fa_dfolder(), (uint32_t)i - 1u);
+    klogf("Files: desktop: Properties of '%s'\n", name);
+    fa_files_show(FILES_VIEW_FOLDER, FA_DESKTOP, name, true);
+}
+
+static void fa_desk_refresh(void)
+{
+    klogf("Files: desktop: Refresh: " FA_DESKTOP " read again\n");
+    fa_dwant = true;
+    fa_desk_read_start();
+}
+
+static void fa_desk_new(bool folder)
+{
+    char name[32];
+    if (!fa_d || !fa_dwritable || fa_job != FA_JOB_NONE)
+        return;
+    if (!ui_name_default(folder, fa_desk_taken, 0, name, sizeof(name))) {
+        fa_dlg_message("That name is already used here.");
+        return;
+    }
+    if (!fa_join(fa_m->scratch, FA_DESKTOP, name)) {
+        fa_dlg_message("This path is too long.");
+        return;
+    }
+    int r = fa_create(fa_m->scratch, folder);
+    if (r < 0) {
+        char msg[FA_STATUS_MAX];
+        fa_error_text(msg, sizeof(msg), "Can't create", name, r);
+        fa_dlg_message(msg);
+        return;
+    }
+    klogf("Files: desktop: %s '%s' made in " FA_DESKTOP "\n", folder ? "folder" : "file", name);
+    fa_copy(fa_d->select_name, sizeof(fa_d->select_name), name);
+    fa_drename_after = true;
+    fa_desk_refresh();
+}
+
+/* The rename field on the one item selected, its whole name selected (D8). */
+static void fa_desk_rename_begin(void)
+{
+    int32_t c = fa_desk_one();
+    if (c < 0 || !fa_dwritable)
+        return;
+    const char *name = files_entry_name(fa_dfolder(), (uint32_t)c - 1u);
+    fa_copy(fa_d->rname, sizeof(fa_d->rname), name);
+    ui_textfield_set(&fa_d->field, name);
+    ui_textfield_select_all(&fa_d->field);
+    ui_textfield_fit(&fa_d->field,
+                     ui_textfield_cols(ui_desk_field_rect(&fa_di, (uint32_t)c), fa_env.scale, fa_env.fonts->regular));
+    fa_drenaming = true;
+}
+
+static void fa_desk_rename_start(void)
+{
+    if (!fa_d || fa_job != FA_JOB_NONE || fa_drenaming)
+        return;
+    fa_desk_rename_begin();
+}
+
+/* Enter in the rename field (or a click elsewhere): the name checked
+ * (ui_name_check: a refused name keeps the field, the message in the
+ * dialog), then the rename. */
+static void fa_desk_rename_submit(void)
+{
+    const char *old = fa_d->rname, *name = fa_d->field.buf;
+    if (fa_same(old, name)) {
+        fa_drenaming = false;
+        return;
+    }
+    enum ui_name_check c = ui_name_check(name, fa_desk_taken, 0);
+    if (c == UI_NAME_EMPTY)
+        return;
+    if (c != UI_NAME_OK) {
+        fa_dlg_message(ui_name_message(c));
+        return;
+    }
+    fa_drenaming = false;
+    if (!fa_join(fa_m->scratch, FA_DESKTOP, old) || !fa_join(fa_m->scratch2, FA_DESKTOP, name)) {
+        fa_dlg_message("This path is too long.");
+        return;
+    }
+    int r = fa_rename(fa_m->scratch, fa_m->scratch2);
+    if (r < 0) {
+        char msg[FA_STATUS_MAX];
+        fa_error_text(msg, sizeof(msg), "Can't rename", old, r);
+        fa_dlg_message(msg);
+        return;
+    }
+    klogf("Files: desktop: '%s' renamed to '%s'\n", old, name);
+    fa_copy(fa_d->select_name, sizeof(fa_d->select_name), name);
+    fa_desk_refresh();
+}
+
+/* Cut or Copy: the items selected (the Trash is no item), at most 64. */
+static void fa_desk_clip(bool cut)
+{
+    uint32_t n = desk_icons_nitems(&fa_di);
+    if (!fa_d || n == 0 || (cut && !fa_dwritable) || fa_job != FA_JOB_NONE)
+        return;
+    if (n > FILES_CLIP_MAX) {
+        fa_dlg_message("Only 64 items can be cut or copied at once.");
+        return;
+    }
+    struct files_folder *f = fa_dfolder();
+    files_clip_begin(&fa_m->clip, cut);
+    for (uint32_t j = 0; j < f->n && j + 1u < fa_di.n; j++) {
+        if (!fa_di.sel[j + 1u])
+            continue;
+        if (!fa_join(fa_m->scratch, FA_DESKTOP, files_entry_name(f, j)) ||
+            files_clip_add(&fa_m->clip, fa_m->scratch, fa_len(fa_m->scratch)) != FILES_CLIP_OK) {
+            files_clip_clear(&fa_m->clip);
+            fa_dlg_message("This path is too long.");
+            return;
+        }
+    }
+    klogf("Files: desktop: %u items %s from " FA_DESKTOP "\n", n, cut ? "cut" : "copied");
+    fa_changed();                       /* Files' Paste may be live now */
+}
+
+/* Paste into the Desktop folder, or into folder icon `into` (a menu's). */
+static void fa_desk_paste(int32_t into)
+{
+    if (!fa_d || files_clip_empty(&fa_m->clip) || !fa_dwritable || fa_job != FA_JOB_NONE)
+        return;
+    const char *dir = FA_DESKTOP;
+    struct files_folder *f = fa_dfolder();
+    if (into > 0 && (uint32_t)into - 1u < f->n && f->e[into - 1].kind == FILES_K_DIR) {
+        if (!fa_join(fa_m->scratch2, FA_DESKTOP, files_entry_name(f, (uint32_t)into - 1u))) {
+            fa_dlg_message("This path is too long.");
+            return;
+        }
+        dir = fa_m->scratch2;
+    }
+    fa_copy(fa_m->jdir, sizeof(fa_m->jdir), dir);
+    if (!fa_jdir_ok()) {
+        fa_desk_show_msg();
+        return;
+    }
+    fa_jmove = fa_m->clip.cut;
+    fa_keep_status = false;
+    fa_src_files();                     /* a paste takes the clipboard's paths */
+    fa_job_begin(FA_JOB_PASTE, false);
+    fa_jdesk_dst = true;
+}
+
+/* Delete (Move to Trash) and Shift+Delete on the items selected, as Files' Delete. */
+static void fa_desk_delete(bool permanently, bool by_key)
+{
+    uint32_t n = desk_icons_nitems(&fa_di);
+    if (!fa_d || n == 0 || !fa_dwritable || fa_job != FA_JOB_NONE)
+        return;
+    fa_src_desk();
+    struct files_folder *f = fa_dfolder();
+    const char *name = 0;
+    bool all_trashable = true;
+    for (uint32_t j = 0; j < f->n && j + 1u < fa_di.n; j++) {
+        if (!fa_di.sel[j + 1u])
+            continue;
+        if (!name)
+            name = files_entry_name(f, j);
+        if (!fa_join(fa_m->scratch, FA_DESKTOP, files_entry_name(f, j)) ||
+            !files_ops_trashable(fa_m->scratch, fa_len(fa_m->scratch)))
+            all_trashable = false;
+    }
+    if (permanently) {
+        fa_ask_desk = true;
+        fa_ask_open(FA_ASK_DELETE, n == 1 ? FILES_Q_DELETE_ONE : FILES_Q_DELETE_MANY, name, n, 0, by_key);
+    } else if (!all_trashable) {
+        fa_ask_desk = true;
+        fa_ask_open(FA_ASK_NOTRASH, n == 1 ? FILES_Q_NOTRASH_ONE : FILES_Q_NOTRASH_MANY, name, n, 0, by_key);
+    } else {
+        fa_job_begin(FA_JOB_TRASH, false);
+    }
+}
+
+/* The Trash icon's Empty Trash, after its question (as Files'). */
+static void fa_desk_empty(bool by_key)
+{
+    if (!fa_d || fa_trash_n == 0 || !fa_home_writable || fa_job != FA_JOB_NONE)
+        return;
+    fa_src_desk();
+    fa_ask_desk = true;
+    fa_ask_open(FA_ASK_EMPTY, FILES_Q_EMPTY, 0, fa_trash_n, 0, by_key);
+}
+
+/* ---- the desktop's menus ---- */
+
+static struct files_ops_state fa_desk_state(void)
+{
+    bool w = fa_d && fa_dwritable;
+    struct files_ops_state st = { desk_icons_nitems(&fa_di), 0, fa_trash_n, w,
+                                  fa_m && !files_clip_empty(&fa_m->clip), w };
+    return st;
+}
+
+uint8_t files_app_desk_greyed(void)
+{
+    struct files_ops_state st = fa_desk_state();
+    uint8_t g = files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st);
+    if (!fa_d)
+        g = (uint8_t)(g | (1u << 3));   /* no memory: nothing to read again */
+    return g;
+}
+
+/* Icon i's menu at (x, y): the Trash icon's, or a desktop icon's (on the
+ * selection; the icon selected first if it was not). */
+static void fa_desk_menu_at(int32_t i, int32_t x, int32_t y, bool by_key)
+{
+    struct files_ops_state st = fa_desk_state();
+    fa_menu_src = FA_MSRC_DESKTOP;
+    fa_dmenu_icon = i;
+    fa_dmenu_folder_on = false;
+    fa_dmenu_name[0] = '\0';
+    if (i > 0 && fa_d && (uint32_t)i - 1u < fa_dfolder()->n) {
+        fa_copy(fa_dmenu_name, sizeof(fa_dmenu_name), files_entry_name(fa_dfolder(), (uint32_t)i - 1u));
+        fa_dmenu_folder_on = fa_dfolder()->e[i - 1].kind == FILES_K_DIR && desk_icons_nitems(&fa_di) == 1;
+    }
+    enum ui_menu_kind k = i == 0 ? UI_MENU_DESK_TRASH : UI_MENU_DESK_ITEM;
+    uint8_t g;
+    if (i == 0) {
+        st.writable = fa_home_writable;
+        g = files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st);
+    } else {
+        g = files_ops_greyed(FILES_OPS_MENU_ITEM, &st);
+    }
+    fa_desk_changed();
+    if (fa_env.menu)
+        fa_env.menu(k, x, y, by_key, g, 0);
+}
+
+/* The icon a menu was opened on, found again by its name (a reading may
+ * have moved it), or -1. */
+static int32_t fa_desk_menu_icon(void)
+{
+    if (fa_dmenu_icon == 0)
+        return 0;
+    if (!fa_d || !fa_dmenu_name[0])
+        return -1;
+    struct files_folder *f = fa_dfolder();
+    for (uint32_t j = 0; j < f->n && j + 1u < fa_di.n; j++)
+        if (fa_same(files_entry_name(f, j), fa_dmenu_name))
+            return (int32_t)(j + 1u);
+    return -1;
+}
+
+static void fa_desk_menu(enum ui_menu_action a)
+{
+    int32_t icon = fa_desk_menu_icon();
+    if (fa_job == FA_JOB_NONE || a == UI_MENU_F_REFRESH) {
+        switch (a) {
+        case UI_MENU_F_OPEN:
+            fa_desk_open(icon);
+            break;
+        case UI_MENU_F_CUT:
+        case UI_MENU_F_COPY:
+            fa_desk_clip(a == UI_MENU_F_CUT);
+            break;
+        case UI_MENU_F_PASTE:
+            fa_desk_paste(fa_dmenu_folder_on ? icon : -1);
+            break;
+        case UI_MENU_F_RENAME:
+            fa_desk_rename_start();
+            break;
+        case UI_MENU_F_TRASH:
+            fa_desk_delete(false, false);
+            break;
+        case UI_MENU_F_PROPERTIES:
+            fa_desk_properties(icon);
+            break;
+        case UI_MENU_F_NEW_FOLDER:
+        case UI_MENU_F_NEW_FILE:
+            fa_desk_new(a == UI_MENU_F_NEW_FOLDER);
+            break;
+        case UI_MENU_F_REFRESH:
+            fa_desk_refresh();
+            break;
+        case UI_MENU_F_EMPTY:
+            fa_desk_empty(false);
+            break;
+        default:
+            break;
+        }
+    }
+    fa_dmenu_icon = -1;
+    fa_dmenu_folder_on = false;
+    fa_desk_changed();
+}
+
+bool files_app_desk_right(int32_t x, int32_t y)
+{
+    int32_t i = desk_icons_at(&fa_di, x, y);
+    if (i < 0 || fa_drenaming)
+        return false;
+    if (!fa_di.sel[i])
+        desk_icons_click(&fa_di, i, 0);
+    fa_di.cursor = i;
+    fa_desk_menu_at(i, x, y, false);
+    return true;
+}
+
+void files_app_desk_space(void)
+{
+    desk_icons_click(&fa_di, -1, 0);
+    fa_menu_src = FA_MSRC_DESKTOP;
+    fa_dmenu_icon = -1;
+    fa_dmenu_folder_on = false;
+    fa_desk_changed();
+}
+
+bool files_app_desk_icon_at(int32_t x, int32_t y)
+{
+    return desk_icons_at(&fa_di, x, y) >= 0;
+}
+
+/* ---- the desktop's keys (D6) ---- */
+
+static bool fa_desk_gesture_cancel(const char *why)
+{
+    bool any = fa_dpress != FA_PRESS_NONE || fa_dband || (fa_drag && fa_drag_desk);
+    if (fa_drag && fa_drag_desk) {
+        fa_drag_stop();
+        klogf("Files: drag cancelled (%s): nothing changed\n", why);
+        if (fa_env.logging)
+            kserialf("files: drag cancelled (%s)\n", why);
+    }
+    if (fa_dband) {
+        for (uint32_t i = 0; i < fa_di.n; i++)
+            fa_di.sel[i] = fa_dband_base[i];
+        fa_dband = false;
+        klogf("Files: desktop: box selection cancelled: %u icons selected\n", desk_icons_nsel(&fa_di));
+    }
+    fa_dpress = FA_PRESS_NONE;
+    return any;
+}
+
+bool files_app_desk_key(const struct key_event *e)
+{
+    uint8_t k = e->keycode;
+    bool pressed = (e->flags & KEY_PRESSED) != 0, shift = (e->flags & KEY_SHIFT) != 0;
+    bool ctrl = (e->flags & KEY_CTRL) && !(e->flags & KEY_ALT), alt = (e->flags & KEY_ALT) && !(e->flags & KEY_CTRL);
+    bool plain = !(e->flags & (KEY_CTRL | KEY_ALT));
+    /* D6: a modifier alone (pressed or released) never opens the Console window. */
+    if (k == KEY_LSHIFT || k == KEY_RSHIFT || k == KEY_LCTRL || k == KEY_RCTRL || k == KEY_LALT || k == KEY_RALT)
+        return true;
+    if (fa_dpress != FA_PRESS_NONE || fa_dband || (fa_drag && fa_drag_desk)) {
+        if (pressed && k == KEY_ESC && fa_desk_gesture_cancel("Esc"))
+            fa_desk_changed();
+        return true;
+    }
+    if (fa_drenaming) {
+        enum ui_tf_result r = ui_textfield_key(&fa_d->field, e);
+        if (r == UI_TF_SUBMIT)
+            fa_desk_rename_submit();
+        else if (r == UI_TF_CANCEL)
+            fa_drenaming = false;
+        if (r != UI_TF_NONE && r != UI_TF_PASS) {
+            if (fa_drenaming)
+                ui_textfield_fit(&fa_d->field, ui_textfield_cols(ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor),
+                                                                 fa_env.scale, fa_env.fonts->regular));
+            fa_desk_changed();
+        }
+        return true;
+    }
+    if (!pressed)
+        return false;
+    if (k == KEY_F5 && plain) {
+        fa_desk_refresh();
+        return true;
+    }
+    if ((k == KEY_UP || k == KEY_DOWN || k == KEY_LEFT || k == KEY_RIGHT || k == KEY_HOME || k == KEY_END) && plain) {
+        if (desk_icons_key(&fa_di, k, e->flags) == DESK_KEY_MOVED)
+            fa_desk_changed();
+        return true;
+    }
+    if ((k == KEY_ENTER || k == KEY_KP_ENTER) && alt) {
+        fa_desk_properties(fa_desk_one());
+        return true;
+    }
+    if ((k == KEY_ENTER || k == KEY_KP_ENTER) && plain) {
+        if (desk_icons_key(&fa_di, k, e->flags) != DESK_KEY_OPEN)
+            return false;               /* nothing selected: the Console window opens, as before */
+        fa_desk_open(fa_di.cursor);
+        return true;
+    }
+    if (k == KEY_F2 && plain) {
+        fa_desk_rename_start();
+        fa_desk_changed();
+        return true;
+    }
+    if (k == KEY_DELETE && plain) {
+        fa_desk_delete(shift, true);
+        fa_desk_changed();
+        return true;
+    }
+    if (ctrl && k == KEY_CHAR) {
+        char c = e->ascii;
+        if (c >= 1 && c <= 26)
+            c = (char)(c + 'a' - 1);    /* a control code, as conskeys.c reads it */
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c + 'a' - 'A');
+        if (c == 'x' || c == 'c')
+            fa_desk_clip(c == 'x');
+        else if (c == 'v')
+            fa_desk_paste(-1);
+        else if (c == 'a')
+            desk_icons_select_all(&fa_di);
+        else
+            return false;
+        fa_desk_changed();
+        return true;
+    }
+    if ((k == KEY_MENU && plain) || (k == KEY_F10 && shift && plain)) {
+        int32_t c = fa_di.cursor;
+        uint32_t s = fa_env.scale;
+        if (c >= 0 && (uint32_t)c < fa_di.n && fa_di.sel[c]) {
+            struct rect cell = desk_icons_cell(&fa_di, (uint32_t)c);
+            fa_desk_menu_at(c, cell.x + cell.w / 2, cell.y + cell.h, true);
+        } else {
+            files_app_desk_space();
+            if (fa_env.menu)
+                fa_env.menu(UI_MENU_DESKTOP, ui_px(8, s), ui_px(8, s), true, files_app_desk_greyed(), 0);
+        }
+        return true;
+    }
+    return false;
+}
+
+/* ---- the desktop's pointer (D6, note (14)) ---- */
+
+void files_app_desk_over(bool over)
+{
+    fa_over_desk = over;
+}
+
+/* A press on an icon moved past the threshold: the desktop's selected
+ * items are dragged (at most FILES_DRAG_MAX; the Trash is no item). */
+static void fa_desk_drag_start(int32_t x, int32_t y)
+{
+    uint32_t n = desk_icons_nitems(&fa_di);
+    if (!fa_d || !fa_m || n == 0)
+        return;
+    if (n > FILES_DRAG_MAX) {
+        klogf("Files: drag refused: %u items selected (at most %u)\n", n, FILES_DRAG_MAX);
+        if (fa_env.logging)
+            kserialf("files: drag refused %u\n", n);
+        fa_dlg_message("Only 64 items can be dragged at once.");
+        return;
+    }
+    struct files_folder *f = fa_dfolder();
+    int32_t first = -1;
+    for (uint32_t j = 0; j < f->n && j + 1u < fa_di.n && first < 0; j++)
+        if (fa_di.sel[j + 1u])
+            first = (int32_t)j;
+    if (first < 0)
+        return;
+    fa_drag = true;
+    fa_drag_desk = true;
+    fa_drag_n = n;
+    fa_drag_ctrl = (fa_mods & KEY_CTRL) != 0;
+    fa_drop = FILES_DROP_NO;
+    fa_drop_why = FILES_DW_NOWHERE;
+    fa_drop_kind = FILES_DT_NONE;
+    fa_drop_item = fa_drop_place = -2;  /* the first target always computed */
+    fa_badge_icon = fa_d->items[first].icon;
+    if (n == 1)
+        fa_copy(fa_badge_text, sizeof(fa_badge_text), files_entry_name(f, (uint32_t)first));
+    else
+        ksnprintf(fa_badge_text, sizeof(fa_badge_text), "%u items", n);
+    klogf("Files: dragging %u item%s from " FA_DESKTOP "\n", n, n == 1 ? "" : "s");
+    if (fa_env.logging)
+        kserialf("files: drag start %u %s\n", n, fa_badge_text);
+    fa_px = x;
+    fa_py = y;
+    fa_drag_target(false, x, y);
+    fa_badge_move();
+}
+
+void files_app_desk_pointer(int32_t x, int32_t y, bool down, bool up, uint8_t mods, uint64_t now)
+{
+    /* Files' pointer (its window open and not minimised) moves and drops a
+     * drag; otherwise this does. */
+    bool files_drags = fa_m && fa_env.files->open && !fa_env.files->minimised;
+    bool changed = false;
+    uint32_t s = fa_env.scale;
+    fa_mods = mods;
+    if (!files_drags) {
+        fa_px = x;
+        fa_py = y;
+    }
+    if (down && fa_over_desk) {
+        if (fa_drenaming && ui_rect_contains(ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), x, y)) {
+            ui_textfield_click(&fa_d->field, ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), s,
+                               fa_env.fonts->regular, x);
+            fa_desk_changed();
+            return;
+        }
+        if (fa_drenaming)
+            fa_desk_rename_submit();
+        if (!fa_drenaming && fa_dlg == FA_DLG_NONE) {
+            int32_t i = desk_icons_at(&fa_di, x, y);
+            bool defer = i >= 0 && fa_di.sel[i] && !(mods & KEY_SHIFT);
+            if (!defer)
+                desk_icons_click(&fa_di, i, mods);
+            if (ui_list_double(&fa_dclicks, now * 10u, x, y, i, s) && i >= 0) {
+                fa_desk_open(i);
+            } else {
+                fa_dpress = i >= 0 ? FA_PRESS_ITEM : FA_PRESS_SPACE;
+                fa_dpress_x = x;
+                fa_dpress_y = y;
+                fa_dpress_i = i;
+                fa_dpress_mods = mods;
+                fa_dpress_defer = defer;
+                for (uint32_t k = 0; k < fa_di.n; k++)
+                    fa_dband_base[k] = fa_di.sel[k];
+            }
+        }
+        changed = true;
+    }
+    if (!down) {
+        if (fa_dpress != FA_PRESS_NONE) {
+            int32_t th = ui_px(4, s), dx = x - fa_dpress_x, dy = y - fa_dpress_y;
+            if (dx >= th || dx <= -th || dy >= th || dy <= -th) {
+                enum fa_press kind = fa_dpress;
+                fa_dpress = FA_PRESS_NONE;
+                if (kind == FA_PRESS_ITEM) {
+                    fa_desk_drag_start(x, y);
+                } else {
+                    fa_dband = true;
+                    fa_dband_add = (fa_dpress_mods & KEY_CTRL) != 0;
+                    fa_dband_ax = fa_dpress_x;
+                    fa_dband_ay = fa_dpress_y;
+                    fa_dband_bx = x;
+                    fa_dband_by = y;
+                    desk_icons_band(&fa_di, fa_dband_ax, fa_dband_ay, x, y, fa_dband_base, fa_dband_add);
+                }
+                changed = true;
+            }
+        } else if (fa_drag && !files_drags) {
+            if (fa_drag_target(false, x, y))
+                changed = true;
+            fa_badge_move();
+        } else if (fa_dband && (x != fa_dband_bx || y != fa_dband_by)) {
+            fa_dband_bx = x;
+            fa_dband_by = y;
+            desk_icons_band(&fa_di, fa_dband_ax, fa_dband_ay, x, y, fa_dband_base, fa_dband_add);
+            changed = true;
+        }
+    }
+    if (up) {
+        if (fa_drag && !files_drags) {
+            fa_drop_go();
+            changed = true;
+        } else if (fa_dband) {
+            fa_dband = false;
+            for (uint32_t i = 0; i < fa_di.n; i++)
+                if (fa_di.sel[i]) {
+                    fa_di.cursor = fa_di.anchor = (int32_t)i;
+                    break;
+                }
+            klogf("Files: desktop: box selection done: %u icons selected\n", desk_icons_nsel(&fa_di));
+            if (fa_env.logging)
+                kserialf("files: desk band done %u\n", desk_icons_nsel(&fa_di));
+            changed = true;
+        } else if (fa_dpress == FA_PRESS_ITEM && fa_dpress_defer && fa_dpress_i >= 0) {
+            desk_icons_click(&fa_di, fa_dpress_i, fa_dpress_mods);
+            changed = true;
+        }
+        fa_dpress = FA_PRESS_NONE;
+    }
+    if (changed)
+        fa_desk_changed();
+}
+
+void files_app_desk_focus(void)
+{
+    fa_dwant = true;                    /* C7: the desktop gained the focus: its folder read again */
+}
+
+void files_app_desk_paint(const struct ui_canvas *c)
+{
+    struct ui_desk_view v = { &fa_di, fa_d ? fa_d->ditems : 0, fa_trash_full,
+                              fa_drenaming && fa_di.cursor > 0 ? fa_di.cursor : -1, fa_d ? &fa_d->field : 0, fa_dband,
+                              fa_desk_band_rect() };
+    ui_desk_draw(c, &v, fa_env.fonts);
+}
+
+/* One pass of the desktop's loop for the icons: a hold of the reading, or
+ * the reading asked for; nothing while the icons must not change. */
+static void fa_desk_poll(void)
+{
+    if (!fa_d || fa_desk_busy())
+        return;
+    if (fa_dreading)
+        fa_desk_read_hold();
+    else if (fa_dwant)
+        fa_desk_read_start();
 }

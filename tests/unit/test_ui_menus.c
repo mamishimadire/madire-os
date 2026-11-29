@@ -60,8 +60,10 @@ static bool same_rect(struct rect a, int32_t x, int32_t y, int32_t w, int32_t h)
 }
 
 /* A 1024 x 768 screen at 100 %: the taskbar from 728, the M button's cell
- * (0, 728) 40 x 40; the M menu at (8, 538) 288 x 182, its rows' centres
- * About (152, 617), Console (152, 653), Power... (152, 698); the About
+ * (0, 728) 40 x 40; the M menu at (8, 502) 288 x 218 (1.5 stage 15b: its
+ * Files row; CHANGED from (8, 538) 288 x 182), its rows' centres About
+ * (152, 581), Console (152, 617), Files (152, 653), Power... (152, 698);
+ * the desktop menu 264 x 242 (1.5 stage 15b: CHANGED from 224 x 80); the About
  * window opens at (336, 175) 352 x 377, the Console window at (191, 147)
  * 642 x 433; the dialog at (332, 278) 360 x 172 (1.5 stage 6: the power
  * dialog): Cancel's centre (412, 410), Restart's (516, 410), Shut down's
@@ -173,7 +175,7 @@ static void test_m_button(void)
     clear();
     trelease(20, 748);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == -1 && !mn.menu.ring);
-    CHECK(same_rect(mn.menu.r, 8, 538, 288, 182));
+    CHECK(same_rect(mn.menu.r, 8, 502, 288, 218));
     CHECK_EQ(mn.m_state, UI_M_OPEN);
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
     CHECK(wm.focus == 0 && wm.n_ev == 0);
@@ -200,14 +202,14 @@ static void test_rows_by_pointer(void)
     setup();
     click(20, 748);
     clear();
-    move(152, 617);
+    move(152, 581);
     CHECK(mn.menu.sel == 0 && !mn.menu.ring);
     CHECK_EQ(mevents(UI_MEV_MENU_SELECT), 1);
-    move(152, 560);                                 /* the header: the pointer's selection cleared */
+    move(152, 530);                                 /* the header: the pointer's selection cleared */
     CHECK_EQ(mn.menu.sel, -1);
-    move(152, 617);
+    move(152, 581);
     clear();
-    click(152, 617);
+    click(152, 581);
     CHECK(!mn.menu_open && about.open && wm.focus == &about);
     CHECK_EQ(mevents(UI_MEV_MENU_CHOSEN), 1);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
@@ -216,22 +218,27 @@ static void test_rows_by_pointer(void)
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
     clear();
     click(20, 748);
-    click(152, 653);
+    click(152, 617);
     CHECK(console.open && wm.focus == &console && about.open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
     /* About again: raised and focused, not opened twice. */
     click(20, 748);
     clear();
-    click(152, 617);
+    click(152, 581);
     CHECK(wm.focus == &about && wm.z[wm.n - 1] == &about && wm.n == 2);
     CHECK_EQ(wevents(UI_EV_OPEN), 0);
     CHECK_EQ(wevents(UI_EV_RAISE), 1);
     clear();
     /* A press in the menu released off its rows chooses nothing. */
     click(20, 748);
-    tpress(152, 617);
-    trelease(152, 560);
+    tpress(152, 581);
+    trelease(152, 530);
     CHECK(mn.menu_open);
+    clear();
+    /* 1.5 stage 15b: the Files row leaves its action for the caller. */
+    click(152, 653);
+    CHECK(!mn.menu_open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_FILES);
     clear();
 }
 
@@ -266,7 +273,7 @@ static void test_desktop_menu(void)
     setup();
     right(900, 700);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_DESKTOP && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 800, 648, 224, 80));
+    CHECK(same_rect(mn.menu.r, 760, 486, 264, 242));
     CHECK_EQ(mn.m_state, UI_M_NORMAL);
     CHECK_EQ(key(UI_MKEY_OTHER), UI_MENUS_TAKEN);   /* every key kept while it is open */
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
@@ -280,17 +287,32 @@ static void test_desktop_menu(void)
     right(500, 740);                                /* on the taskbar: nothing */
     CHECK(!mn.menu_open);
     right(100, 100);
-    CHECK(same_rect(mn.menu.r, 100, 100, 224, 80));
+    CHECK(same_rect(mn.menu.r, 100, 100, 264, 242));
+    CHECK_EQ(mn.menu.greyed, 0);
     move(150, 120);
     CHECK_EQ(mn.menu.sel, 0);
-    click(150, 120);
+    /* 1.5 stage 15b (CHANGED): Open Console and About Madire OS are rows 4
+     * and 5 (from 166 and 202 dp). */
+    click(150, 284);
     CHECK(!mn.menu_open && console.open && wm.focus == &console);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
     clear();
     right(100, 100);
-    click(150, 160);
+    click(150, 320);
     CHECK(wm.focus == &about);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_ABOUT);
+    clear();
+    /* 1.5 stage 15b: the caller's greyed rows (desk_greyed); a greyed row is never chosen. */
+    mn.desk_greyed = 0x07;
+    right(100, 100);
+    CHECK(mn.menu_open && mn.menu.greyed == 0x07);
+    click(150, 120);                                /* New Folder, greyed: nothing */
+    CHECK(mn.menu_open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
+    click(150, 139 + 100);                          /* Refresh, live */
+    CHECK(!mn.menu_open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_F_REFRESH);
+    mn.desk_greyed = 0;
     clear();
     /* A press on the M button with the desktop menu open is outside it. */
     right(100, 100);
@@ -354,13 +376,21 @@ static void test_files_menus(void)
     CHECK(!mn.menu_open);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_OUTSIDE);
     clear();
-    /* Never over another menu, never a menu of the desktop's own kinds. */
+    /* Never over another menu, never the M menu. 1.5 stage 15b (CHANGED):
+     * the desktop menu opens here too (the Menu key on the desktop), with
+     * its greyed rows, by the keyboard on its first live row. */
     right(100, 100);
     ui_menus_open_at(&mn, UI_MENU_FILES_SPACE, 300, 300, false, 0, 0);
     CHECK(mn.menu.kind == UI_MENU_DESKTOP);
     key(UI_MKEY_ESC);
-    ui_menus_open_at(&mn, UI_MENU_DESKTOP, 300, 300, false, 0, 0);
+    ui_menus_open_at(&mn, UI_MENU_M, 300, 300, false, 0, 0);
     CHECK(!mn.menu_open);
+    ui_menus_open_at(&mn, UI_MENU_DESKTOP, 8, 8, true, 0x07, 0);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_DESKTOP && mn.menu.greyed == 0x07 && mn.menu.sel == 3);
+    key(UI_MKEY_ESC);
+    ui_menus_open_at(&mn, UI_MENU_DESK_TRASH, 300, 300, false, 0x02, 0);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_DESK_TRASH && mn.menu.greyed == 0x02);
+    key(UI_MKEY_ESC);
     clear();
 }
 
@@ -374,26 +404,29 @@ static void test_keyboard(void)
     CHECK_EQ(mn.m_state, UI_M_OPEN);
     CHECK_EQ(ui_menus_key(&mn, UI_MKEY_WINDOWS, false), UI_MENUS_TAKEN);
     CHECK(mn.menu_open);
+    /* 1.5 stage 15b (CHANGED): four rows (About, Console, Files, Power...). */
     key(UI_MKEY_DOWN);
     CHECK(mn.menu.sel == 1 && mn.menu.ring);
     key(UI_MKEY_DOWN);
     CHECK_EQ(mn.menu.sel, 2);
     key(UI_MKEY_DOWN);
+    CHECK_EQ(mn.menu.sel, 3);
+    key(UI_MKEY_DOWN);
     CHECK_EQ(mn.menu.sel, 0);
     key(UI_MKEY_UP);
-    CHECK_EQ(mn.menu.sel, 2);
+    CHECK_EQ(mn.menu.sel, 3);
     clear();
     /* The pointer off the rows keeps the keyboard's selection. */
     move(500, 100);
-    CHECK(mn.menu.sel == 2 && mn.menu.ring);
-    move(152, 653);
+    CHECK(mn.menu.sel == 3 && mn.menu.ring);
+    move(152, 617);
     CHECK(mn.menu.sel == 1 && !mn.menu.ring);
     move(500, 100);
     CHECK_EQ(mn.menu.sel, -1);
     key(UI_MKEY_ENTER);                             /* none selected: nothing */
     CHECK(mn.menu_open);
     key(UI_MKEY_UP);
-    CHECK(mn.menu.sel == 2 && mn.menu.ring);
+    CHECK(mn.menu.sel == 3 && mn.menu.ring);
     key(UI_MKEY_ENTER);
     CHECK(!mn.menu_open && mn.dlg_open && mn.dlg.ring && mn.dlg.focus == UI_DLG_CANCEL);
     CHECK(same_rect(mn.dlg.w.r, 332, 278, 360, 172));
