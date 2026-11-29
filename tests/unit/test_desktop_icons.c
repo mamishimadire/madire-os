@@ -76,11 +76,11 @@ static void test_click(void)
     CHECK(d.sel[2] && desk_icons_nsel(&d) == 1 && d.cursor == 2 && d.anchor == 2 && !d.ring);
     CHECK(desk_icons_click(&d, 4, KEY_CTRL));
     CHECK(d.sel[2] && d.sel[4] && desk_icons_nsel(&d) == 2 && d.cursor == 4 && d.anchor == 4);
-    CHECK(desk_icons_click(&d, 2, KEY_CTRL));       /* toggled off */
-    CHECK(!d.sel[2] && d.sel[4] && desk_icons_nsel(&d) == 1);
-    CHECK(desk_icons_click(&d, 1, KEY_SHIFT));      /* the range from the anchor (4) */
-    CHECK(d.sel[1] && d.sel[2] && d.sel[3] && d.sel[4] && !d.sel[0] && !d.sel[5]);
-    CHECK(d.anchor == 4 && d.cursor == 1);
+    CHECK(desk_icons_click(&d, 2, KEY_CTRL));       /* toggled off; the anchor is 2 (clicked without Shift) */
+    CHECK(!d.sel[2] && d.sel[4] && desk_icons_nsel(&d) == 1 && d.anchor == 2);
+    CHECK(desk_icons_click(&d, 5, KEY_SHIFT));      /* the range from the anchor (2) to 5, and no other */
+    CHECK(d.sel[2] && d.sel[3] && d.sel[4] && d.sel[5] && !d.sel[0] && !d.sel[1]);
+    CHECK(d.anchor == 2 && d.cursor == 5);
     CHECK_EQ(desk_icons_nitems(&d), 4);
     CHECK(!desk_icons_click(&d, -1, KEY_CTRL));     /* no icon, Ctrl: nothing */
     CHECK(!desk_icons_click(&d, -1, KEY_SHIFT));
