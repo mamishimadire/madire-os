@@ -41,6 +41,8 @@ const int ui_files_button_icons[UF_BUTTONS] = {
 };
 
 const char *const ui_files_panel_labels[4] = { "Name", "Size", "Type", "Modified" };
+/* 1.5 stage 15c: a This PC card's info panel. */
+const char *const ui_files_card_panel_labels[6] = { "Name", "Type", "Mounted at", "Used", "Free", "Total" };
 
 const char *const ui_files_tip_texts[UF_BUTTONS] = {
     [UF_NONE] = "", [UF_BACK] = "Back (Alt+Left)", [UF_FORWARD] = "Forward (Alt+Right)", [UF_UP] = "Up (Alt+Up)",
@@ -211,6 +213,10 @@ void ui_files_layout(struct rect r, uint32_t s, const struct font *f, bool bar, 
     out->panel_close = (struct rect){ c.x + ui_px(96, s), msg_y + d28 + d8,
                                       ui_text_width(f, ui_files_button_labels[UF_CLOSE]) + 2 * ui_px(12, s), d32 };
     out->button[UF_CLOSE] = out->panel_close;
+    /* 1.5 stage 15c: a card's panel: six rows and the bar's row. */
+    int32_t card_y = c.y + ui_px(24, s) + 6 * d28 + d8;
+    out->panel_close_card = (struct rect){ c.x + ui_px(96, s), card_y + d28 + d8,
+                                           ui_text_width(f, ui_files_button_labels[UF_CLOSE]) + 2 * ui_px(12, s), d32 };
     /* 1.5 stage 13: the question panel's buttons. */
     int32_t ay = c.y + ui_px(88, s), ax = c.x + ui_px(24, s);
     out->button[UF_ASK_CANCEL] = (struct rect){ ax, ay, ui_px(96, s), d32 };
@@ -302,7 +308,15 @@ enum ui_files_part ui_files_hit(const struct ui_files_layout *lay, const struct 
         return UF_NONE;
     }
     if (ui_rect_contains(lay->side, x, y)) {
-        for (int32_t k = 0; k < UI_FILES_PLACES; k++)
+        /* 1.5 stage 15c: This PC's chevron, then the places and the tree's rows. */
+        struct rect pc = ui_files_place_rect(lay, s, UI_FILES_PLACES - 1);
+        int32_t d36 = ui_px(36, s);
+        if (ui_rect_contains((struct rect){ pc.x + pc.w - d36, pc.y, d36, pc.h }, x, y)) {
+            *index = UI_FILES_PLACES - 1;
+            return UF_TREE;
+        }
+        int32_t places = UI_FILES_PLACES + (v->tree_open ? (int32_t)v->tree_n : 0);
+        for (int32_t k = 0; k < places; k++)
             if (ui_rect_contains(ui_files_place_rect(lay, s, k), x, y)) {
                 *index = k;
                 return UF_PLACE;
@@ -311,7 +325,8 @@ enum ui_files_part ui_files_hit(const struct ui_files_layout *lay, const struct 
     }
     if (ui_rect_contains(lay->content, x, y)) {
         if (v->mode == UI_FILES_PANEL)
-            return ui_rect_contains(lay->panel_close, x, y) ? UF_CLOSE : UF_PANEL;
+            return ui_rect_contains(v->panel_card ? lay->panel_close_card : lay->panel_close, x, y) ? UF_CLOSE
+                                                                                                 : UF_PANEL;
         if (v->mode == UI_FILES_ASK) {      /* 1.5 stage 13: the question panel */
             if (ui_rect_contains(lay->button[UF_ASK_CANCEL], x, y))
                 return UF_ASK_CANCEL;
@@ -469,6 +484,31 @@ static void files_side(const struct ui_canvas *c, const struct ui_files_layout *
         ui_icon_draw(&in, ui_files_place_icons[k], it.x + d12, it.y + (it.h - ip) / 2, ip, UI_ACCENT);
         ui_text(&in, f, it.x + ui_px(36, s), it.y + (it.h - (int32_t)f->height) / 2, ui_files_place_names[k],
                 UI_TEXT);
+        if (k == UI_FILES_PLACES - 1)       /* 1.5 stage 15c: This PC's chevron */
+            ui_icon_draw(&in, v->tree_open ? UI_ICON_CHEVRON_DOWN : UI_ICON_CHEVRON, it.x + it.w - ui_px(28, s),
+                         it.y + (it.h - ip) / 2, ip, UI_TEXT_MUTED);
+    }
+    /* 1.5 stage 15c: the This PC tree's rows (unfolded). */
+    for (uint32_t j = 0; v->tree_open && j < v->tree_n && j < UI_FILES_CARDS; j++) {
+        struct rect it = ui_files_place_rect(lay, s, UI_FILES_PLACES + (int32_t)j);
+        if (it.y >= (int64_t)sd.y + sd.h)
+            break;
+        int32_t d28 = ui_px(28, s), d52 = ui_px(52, s);
+        ui_icon_draw(&in, v->tree_icon[j], it.x + d28, it.y + (it.h - ip) / 2, ip, UI_TEXT);
+        files_text(&in, f, it.x + d52, it.y + (it.h - (int32_t)f->height) / 2, it.w - d52 - ui_px(8, s),
+                   v->tree_name[j], UI_TEXT);
+    }
+}
+
+/* 1.5 stage 15c: a card's bar at `bar` (the cards' and a card's panel's): its track, its used part. */
+static void files_card_bar(const struct ui_canvas *c, struct rect bar, uint32_t s, const struct ui_files_card *cd)
+{
+    ui_fill_round(c, bar, ui_px(4, s), UI_CORNERS_ALL, UI_BORDER);
+    int32_t used = files_bar_fill(cd->used, cd->total, bar.w);
+    if (used > 0) {
+        uint32_t uc = cd->ro ? UI_TEXT_MUTED : UI_ACCENT;
+        files_trace(c, UI_TRACE_STATE, uc, bar.x, (int64_t)bar.y + bar.h / 2);
+        ui_fill_round(c, (struct rect){ bar.x, bar.y, used, bar.h }, ui_px(4, s), UI_CORNERS_ALL, uc);
     }
 }
 
@@ -501,14 +541,7 @@ static void files_cards(const struct ui_canvas *c, const struct ui_files_layout 
             continue;
         }
         files_text(&in, f, r.x + x68, r.y + d8, room, cd->name, UI_TEXT);
-        struct rect bar = { r.x + x68, r.y + ui_px(30, s), bw, d8 };
-        ui_fill_round(&in, bar, ui_px(4, s), UI_CORNERS_ALL, UI_BORDER);
-        int32_t used = files_bar_fill(cd->used, cd->total, bw);
-        if (used > 0) {
-            uint32_t uc = cd->ro ? UI_TEXT_MUTED : UI_ACCENT;
-            files_trace(&in, UI_TRACE_STATE, uc, bar.x, (int64_t)bar.y + bar.h / 2);
-            ui_fill_round(&in, (struct rect){ bar.x, bar.y, used, bar.h }, ui_px(4, s), UI_CORNERS_ALL, uc);
-        }
+        files_card_bar(&in, (struct rect){ r.x + x68, r.y + ui_px(30, s), bw, d8 }, s, cd);
         /* text.muted on surface.hover is below the text rule (3.87:1): on hover in text */
         files_text(&in, f, r.x + x68, r.y + ui_px(44, s), room, cd->figures, hover ? UI_TEXT : UI_TEXT_MUTED);
     }
@@ -525,6 +558,19 @@ static void files_panel(const struct ui_canvas *c, const struct ui_files_layout 
     if (v->panel_icon != UI_ICON_NONE)
         ui_icon_draw(&in, v->panel_icon, cr.x + d24, cr.y + d24, ui_px(48, s), UI_TEXT);
     int32_t lx = cr.x + ui_px(96, s), vx = cr.x + ui_px(192, s), room = cr.x + cr.w - ui_px(16, s) - vx;
+    if (v->panel_card) {                    /* 1.5 stage 15c: a This PC card's panel */
+        for (int k = 0; k < 6; k++) {
+            int32_t ty = cr.y + d24 + k * d28 + (d28 - fh) / 2;
+            ui_text(&in, f, lx, ty, ui_files_card_panel_labels[k], UI_TEXT_MUTED);
+            files_text(&in, f, vx, ty, room, v->panel_card_values[k], UI_TEXT);
+        }
+        const struct ui_files_card *cd = v->panel_cardp;
+        if (cd && cd->bar)
+            files_card_bar(&in, (struct rect){ lx, cr.y + d24 + 6 * d28 + ui_px(8, s) + ui_px(10, s), ui_px(200, s),
+                                              ui_px(8, s) }, s, cd);
+        files_button(&in, v, lay->panel_close_card, UF_CLOSE, s, f);
+        return;
+    }
     for (int k = 0; k < 4; k++) {
         int32_t ty = cr.y + d24 + k * d28 + (d28 - fh) / 2;
         ui_text(&in, f, lx, ty, ui_files_panel_labels[k], UI_TEXT_MUTED);

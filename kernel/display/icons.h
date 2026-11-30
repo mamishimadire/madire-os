@@ -52,6 +52,7 @@ enum {
     ICON_PLACE_DESKTOP, ICON_PLACE_DOCUMENTS, ICON_PLACE_DOWNLOADS, ICON_PLACE_PICTURES, ICON_PLACE_MUSIC,
     ICON_PLACE_VIDEOS, ICON_PLACE_TRASH, ICON_PLACE_THISPC,
     ICON_CUT, ICON_COPY, ICON_PASTE, ICON_RESTORE,                  /* 1.5 stage 13 */
+    ICON_CHEVRON_DOWN,                                              /* 1.5 stage 15c: the This PC tree */
     ICON_S12_COUNT
 };
 

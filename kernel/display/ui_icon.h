@@ -51,6 +51,7 @@ enum ui_sicon_id {
     UI_ICON_PLACE_DOWNLOADS, UI_ICON_PLACE_PICTURES, UI_ICON_PLACE_MUSIC, UI_ICON_PLACE_VIDEOS,
     UI_ICON_PLACE_TRASH, UI_ICON_PLACE_THISPC,
     UI_ICON_CUT, UI_ICON_COPY, UI_ICON_PASTE, UI_ICON_RESTORE,      /* 1.5 stage 13 */
+    UI_ICON_CHEVRON_DOWN,                                           /* 1.5 stage 15c: the This PC tree */
     UI_SICON_END
 };
 

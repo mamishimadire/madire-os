@@ -93,6 +93,31 @@
  * Refresh has no icon (as Show hidden files). The desktop menu is placed
  * as before (ui_menu_place_at, now by its own size); the two icon menus as
  * the Files menus.
+ * 1.5 stage 15c (docs/plans/1.5.md, note (17): every area shows a working
+ * menu or nothing; rows that cannot work are left out, so each case is its
+ * own kind), no header, 264 dp wide unless said, placed as the Files menus:
+ *   - Window (a window that can minimise and maximise, not maximised):
+ *     Minimise ("Super+Down"), Maximise ("Super+Up") from 4 and 40 dp, a
+ *     divider at 80, Close ("Alt+F4") from 85 dp (125 dp);
+ *   - Window maximised: Restore (unmaximise icon, "Super+Down"), Minimise,
+ *     Close ("Alt+F4") as Window's places (125 dp);
+ *   - Window min only (no maximise button): Minimise ("Super+Down") from
+ *     4 dp, a divider at 44, Close ("Alt+F4") from 49 dp (89 dp);
+ *   - Window close only (no button but close): Close ("Alt+F4") from 4 dp
+ *     (44 dp);
+ *   - Taskbar button minimised: Restore (restore icon), Maximise, Close
+ *     as Window's places, no hints (125 dp); minimised, no maximise
+ *     button: Restore, Close from 4 and 49 dp, a divider at 44 (89 dp);
+ *   - Taskbar (304 dp): Show the desktop (place_desktop icon, "Super+D"),
+ *     Minimise all ("Super+M"), Restore all (restore icon,
+ *     "Super+Shift+M") from 4, 40 and 76 dp (116 dp);
+ *   - This PC card: Open ("Enter") from 4 dp, a divider at 44, Properties
+ *     ("Alt+Enter") from 49 dp (89 dp); This PC space: Refresh ("F5")
+ *     from 4 dp (44 dp);
+ *   - Location (a sidebar place, a path bar part): Open, a divider at 44,
+ *     Properties (89 dp); Location open only: Open (44 dp); Location
+ *     properties only: Properties (44 dp); Trash place: Open, Empty Trash
+ *     from 4 and 40 dp (80 dp).
  */
 
 #include <stdbool.h>
@@ -106,6 +131,11 @@
 enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILES_SPACE, UI_MENU_TRASH_ITEM,
                     UI_MENU_TRASH_SPACE,
                     UI_MENU_DESK_ITEM, UI_MENU_DESK_TRASH,      /* 1.5 stage 15b: a desktop icon's, the Trash icon's */
+                    /* 1.5 stage 15c (note (17)): the window menus (a title bar, Alt+Space, a taskbar button),
+                     * the taskbar's, This PC's, a location's (a sidebar place, a path bar part) */
+                    UI_MENU_WIN, UI_MENU_WIN_MAX, UI_MENU_WIN_MIN, UI_MENU_WIN_CLOSE, UI_MENU_TASK_MIN,
+                    UI_MENU_TASK_MIN_NOMAX, UI_MENU_TASKBAR, UI_MENU_PC_CARD, UI_MENU_PC_SPACE, UI_MENU_LOC,
+                    UI_MENU_LOC_OPEN, UI_MENU_LOC_PROPS, UI_MENU_PLACE_TRASH,
                     UI_MENU_KINDS };
 enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
                       /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
@@ -115,7 +145,11 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                       UI_MENU_F_EMPTY,
                       /* 1.5 stage 15b: Refresh (the desktop's and Files' empty-space menus) and the M menu's
                        * Files row (desktop.c opens Files, as Super+E) */
-                      UI_MENU_F_REFRESH, UI_MENU_FILES };
+                      UI_MENU_F_REFRESH, UI_MENU_FILES,
+                      /* 1.5 stage 15c: the window menus' rows (ui_menus.c acts on the menu's window) and the
+                       * taskbar menu's (as Super+D, Super+M and Super+Shift+M) */
+                      UI_MENU_W_RESTORE, UI_MENU_W_MINIMISE, UI_MENU_W_MAXIMISE, UI_MENU_W_CLOSE,
+                      UI_MENU_W_UNMINIMISE, UI_MENU_T_SHOW_DESKTOP, UI_MENU_T_MIN_ALL, UI_MENU_T_RESTORE_ALL };
 
 /* The M button's states (the Design Guide, section 10; desktop_core.h draws them). */
 enum ui_m_state { UI_M_NORMAL, UI_M_HOVER, UI_M_PRESSED, UI_M_OPEN };

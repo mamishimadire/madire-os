@@ -931,6 +931,14 @@ void ui_wm_set_now(struct ui_wm *m, uint64_t now)
     m->now = now;
 }
 
+void ui_wm_close_menu(struct ui_wm *m, struct ui_window *w)
+{
+    if (!w || !w->open)
+        return;
+    close_window(m, w, UI_EV_CLOSE_MENU);
+    update_close_states(m);
+}
+
 void ui_wm_middle(struct ui_wm *m, int32_t x, int32_t y)
 {
     struct ui_window *w;

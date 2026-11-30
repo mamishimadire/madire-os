@@ -475,7 +475,14 @@ static const char *const close_states[UI_BUTTON_STATES] = { "normal", "hover", "
  * "desktop: M button: ..." and "desktop: dialog ..." lines. */
 static const char *const desk_menu_names[UI_MENU_KINDS] = { "M", "desktop", "Files item", "Files space",
                                                             "Trash item", "Trash space",       /* 1.5 stage 13 */
-                                                            "Desktop item", "Trash icon" };    /* 1.5 stage 15b */
+                                                            "Desktop item", "Trash icon",      /* 1.5 stage 15b */
+                                                            /* 1.5 stage 15c (note (17)) */
+                                                            "Window", "Window maximised", "Window min only",
+                                                            "Window close only", "Taskbar button minimised",
+                                                            "Taskbar button minimised no maximise", "taskbar",
+                                                            "This PC card", "This PC space", "location",
+                                                            "location open only", "location properties only",
+                                                            "Trash place" };
 static const char *const desk_whys[] = { "the mouse", "the Windows key", "Esc", "a click outside", "the Windows key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard" };     /* 1.5 stage 13: UI_WHY_KEYBOARD */
@@ -682,6 +689,9 @@ static void log_events(void)
             break;
         case UI_EV_CLOSE_KEY:
             kserialf("desktop: close %s (Alt+F4)\n", name);
+            break;
+        case UI_EV_CLOSE_MENU:              /* 1.5 stage 15c */
+            kserialf("desktop: close %s (its menu)\n", name);
             break;
         case UI_EV_SHORTCUT:
             desk_log_shortcut(e);
@@ -1122,6 +1132,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
      * before the clock. */
     ui_wm_set_taskbar(&wm, lay.m_cell.x + lay.m_cell.w + ui_px(4, scale), lay.clock_box.x - ui_px(16, scale));
     ui_menus_init(&desk_menus, &wm, &about_win.w, &console_win.w, lay.m_cell, &fonts);
+    desk_menus.clock = lay.clock_box;   /* 1.5 stage 15c: no menu on the clock */
     deskkeys_init(&desk_keys, keyboard_dropped());     /* 1.5 stage 9b */
     size_t menu_need = ui_menu_scratch(scale, fi->width, fi->height);
     if (menu_need > UI_ABOUT_SCRATCH)
@@ -1401,6 +1412,16 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
         if (tab && pressed && alt) {
             ui_wm_switch_step(&wm, (flags & KEY_SHIFT) != 0);
             log_events();
+            return DESKTOP_KEY_TAKEN;
+        }
+        /* 1.5 stage 15c (note (17)): Alt+Space opens the focused window's
+         * window menu by the keyboard, below its title bar's left end. */
+        if (keycode == KEY_SPACE && alt && !wm.switching && wm.focus) {
+            if (pressed) {
+                ui_menus_window_menu(&desk_menus, wm.focus, wm.focus->r.x + ui_px(8, scale),
+                                     wm.focus->r.y + ui_window_title_h(scale), true, false);
+                log_events();
+            }
             return DESKTOP_KEY_TAKEN;
         }
         if (wm.switching) {

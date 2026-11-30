@@ -64,6 +64,39 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
     { 264, 80, false, 2, 0, { 4, 40 }, { 0 }, { "Open", "Empty Trash" }, { UI_ICON_OPEN, UI_ICON_PLACE_TRASH },
       { UI_MENU_F_OPEN, UI_MENU_F_EMPTY }, { "Enter", 0 } },
+    /* 1.5 stage 15c (note (17)): the window menus. */
+    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Minimise", "Maximise", "Close" },
+      { UI_ICON_MINIMISE, UI_ICON_MAXIMISE, UI_ICON_CLOSE },
+      { UI_MENU_W_MINIMISE, UI_MENU_W_MAXIMISE, UI_MENU_W_CLOSE },
+      { "Super+Down", "Super+Up", "Alt+F4" } },
+    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Restore", "Minimise", "Close" },
+      { UI_ICON_UNMAXIMISE, UI_ICON_MINIMISE, UI_ICON_CLOSE },
+      { UI_MENU_W_RESTORE, UI_MENU_W_MINIMISE, UI_MENU_W_CLOSE },
+      { "Super+Down", 0, "Alt+F4" } },
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Minimise", "Close" }, { UI_ICON_MINIMISE, UI_ICON_CLOSE },
+      { UI_MENU_W_MINIMISE, UI_MENU_W_CLOSE }, { "Super+Down", "Alt+F4" } },
+    { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Close" }, { UI_ICON_CLOSE }, { UI_MENU_W_CLOSE }, { "Alt+F4" } },
+    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Restore", "Maximise", "Close" },
+      { UI_ICON_RESTORE, UI_ICON_MAXIMISE, UI_ICON_CLOSE },
+      { UI_MENU_W_UNMINIMISE, UI_MENU_W_MAXIMISE, UI_MENU_W_CLOSE },
+      { 0 } },
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Restore", "Close" }, { UI_ICON_RESTORE, UI_ICON_CLOSE },
+      { UI_MENU_W_UNMINIMISE, UI_MENU_W_CLOSE }, { 0 } },
+    /* The taskbar's own menu. */
+    { 304, 116, false, 3, 0, { 4, 40, 76 }, { 0 }, { "Show the desktop", "Minimise all", "Restore all" },
+      { UI_ICON_PLACE_DESKTOP, UI_ICON_MINIMISE, UI_ICON_RESTORE },
+      { UI_MENU_T_SHOW_DESKTOP, UI_MENU_T_MIN_ALL, UI_MENU_T_RESTORE_ALL }, { "Super+D", "Super+M", "Super+Shift+M" } },
+    /* This PC: a card, the empty space. */
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Open", "Properties" }, { UI_ICON_OPEN, UI_ICON_ABOUT },
+      { UI_MENU_F_OPEN, UI_MENU_F_PROPERTIES }, { "Enter", "Alt+Enter" } },
+    { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Refresh" }, { UI_ICON_NONE }, { UI_MENU_F_REFRESH }, { "F5" } },
+    /* A location: a sidebar place, a path bar part. */
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Open", "Properties" }, { UI_ICON_OPEN, UI_ICON_ABOUT },
+      { UI_MENU_F_OPEN, UI_MENU_F_PROPERTIES }, { 0 } },
+    { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Open" }, { UI_ICON_OPEN }, { UI_MENU_F_OPEN }, { 0 } },
+    { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Properties" }, { UI_ICON_ABOUT }, { UI_MENU_F_PROPERTIES }, { 0 } },
+    { 264, 80, false, 2, 0, { 4, 40 }, { 0 }, { "Open", "Empty Trash" }, { UI_ICON_OPEN, UI_ICON_PLACE_TRASH },
+      { UI_MENU_F_OPEN, UI_MENU_F_EMPTY }, { 0 } },
 };
 
 static const struct menu_def *menu_def(enum ui_menu_kind k)

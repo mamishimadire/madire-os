@@ -176,6 +176,7 @@ const int16_t icon_points2[][2] = {
     { 40, 72 }, { 72, 104 }, { 40, 72 }, { 120, 72 }, { 130, 73 }, { 140, 77 }, { 148, 84 }, { 155, 92 },
     { 159, 102 }, { 160, 112 }, { 159, 122 }, { 155, 132 }, { 148, 140 }, { 140, 147 }, { 130, 151 }, { 120, 152 },
     { 64, 152 },
+    { 40, 72 }, { 96, 128 }, { 152, 72 },                           /* chevron_down (1.5 stage 15c) */
 };
 
 const struct icon_poly icon_polys2[] = {
@@ -242,6 +243,7 @@ const struct icon_poly icon_polys2[] = {
     { 222, 2 },
     { 224, 3 },   /* restore */
     { 227, 15 },
+    { 242, 3 },   /* chevron_down (1.5 stage 15c) */
 };
 
 const struct icon_def icon_defs2[ICON_S12_COUNT] = {
@@ -265,6 +267,7 @@ const struct icon_def icon_defs2[ICON_S12_COUNT] = {
     [ICON_COPY] = { 55, 2 },
     [ICON_PASTE] = { 57, 4 },
     [ICON_RESTORE] = { 61, 2 },
+    [ICON_CHEVRON_DOWN] = { 63, 1 },
 };
 
 const uint32_t icon_points2_count = sizeof(icon_points2) / sizeof(icon_points2[0]);

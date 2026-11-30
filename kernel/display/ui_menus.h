@@ -79,6 +79,33 @@
  * that the pointer over a greyed row selects nothing (as over no row) and
  * a greyed row is never chosen. Choosing a row closes the menu and leaves
  * its action (UI_MENU_F_*) in done for the caller (ui_menus_take_done).
+ * 1.5 stage 15c (docs/plans/1.5.md, note (17)): with no menu or dialog
+ * open and no left button held:
+ *   - a right press on the M button opens the M menu (by the mouse, as
+ *     its left click), no row selected;
+ *   - after the window manager had the packet, a right press on a
+ *     window's title bar raises and focuses the window (ui_wm_activate)
+ *     and opens its window menu at the hot spot; on a taskbar button, the
+ *     taskbar button's menu of its window (raised or focused, nothing);
+ *     on the taskbar's empty part (not the M button, not a window button,
+ *     not the clock: `clock`, the caller's), the taskbar menu with its
+ *     greyed rows (Show the desktop when no window is shown and Super+D
+ *     has nothing to restore; Minimise all when no window is shown;
+ *     Restore all when Super+M kept nothing). The window menu's kind:
+ *     maximised: Window maximised; else with the maximise button: Window;
+ *     with the minimise button only: Window min only; with none: Window
+ *     close only; a taskbar button of a minimised window: Taskbar button
+ *     minimised (or its no-maximise kind); of a shown one: the window
+ *     menu. ui_menus_window_menu opens it by the keyboard (Alt+Space:
+ *     the caller's). Its rows act on that window: Minimise
+ *     (ui_wm_minimise), Maximise and Restore (unmaximise:
+ *     ui_wm_toggle_maximise), Restore of a minimised window
+ *     (ui_wm_activate), Close (ui_wm_close_menu); the taskbar menu's rows
+ *     as their shortcuts (ui_wm_shortcut: UI_SC_SHOW_DESKTOP,
+ *     UI_SC_MINIMISE_ALL, UI_SC_RESTORE_ALL); nothing if the window was
+ *     closed meanwhile. Their open lines are a Files menu's (greyed and
+ *     ticked rows). This PC's and the locations' menus open through
+ *     ui_menus_open_at (files_app.c) and leave their row in done.
  */
 
 #include <stdbool.h>
@@ -146,6 +173,8 @@ struct ui_menus {
     bool restart;               /* Restart pressed in the dialog */
     bool shutdown;              /* 1.5 stage 6: Shut down pressed in the dialog */
     uint8_t desk_greyed;        /* 1.5 stage 15b: the desktop menu's greyed rows when it opens (the caller's) */
+    struct ui_window *menu_win; /* 1.5 stage 15c: the window menu's window (or none) */
+    struct rect clock;          /* 1.5 stage 15c: the taskbar's clock (no menu there; the caller's) */
     struct ui_menus_event ev[UI_MENUS_EVENTS];
     uint32_t n_ev;
     uint32_t lost_ev;
@@ -182,5 +211,10 @@ void ui_menus_clear_events(struct ui_menus *m);
 /* 1.5 stage 9b: a Super key shortcut closes an open menu first (the
  * reason UI_WHY_WINDOWS); nothing if no menu is open. */
 void ui_menus_close(struct ui_menus *m);
+
+/* 1.5 stage 15c: window w's menu at (x, y) (the rules above; `task`: from
+ * its taskbar button), by the keyboard or the mouse; nothing if a menu or
+ * the dialog is open or w is not open. */
+void ui_menus_window_menu(struct ui_menus *m, struct ui_window *w, int32_t x, int32_t y, bool by_key, bool task);
 
 #endif

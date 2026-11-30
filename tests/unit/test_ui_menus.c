@@ -284,7 +284,12 @@ static void test_desktop_menu(void)
     ui_wm_open(&wm, &about);
     right(436, 300);                                /* on a window: nothing */
     CHECK(!mn.menu_open);
-    right(500, 740);                                /* on the taskbar: nothing */
+    /* 1.5 stage 15c (CHANGED: was "on the taskbar: nothing"): the taskbar's
+     * empty part opens the taskbar menu (About shown: Show the desktop and
+     * Minimise all live, Restore all greyed: Super+M kept nothing). */
+    right(500, 740);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASKBAR && mn.menu.greyed == 0x04);
+    CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
     CHECK(!mn.menu_open);
     right(100, 100);
     CHECK(same_rect(mn.menu.r, 100, 100, 264, 242));

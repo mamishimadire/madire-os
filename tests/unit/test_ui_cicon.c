@@ -106,9 +106,10 @@ static void test_stroke2(void)
     }
     CHECK_EQ(next_poly, icon_polys2_count);
     CHECK_EQ(next_point, icon_points2_count);
-    CHECK_EQ(icon_points2_count, 242);      /* T4: counted from the table by hand (1.5 stage 13: 177 + 65) */
-    CHECK_EQ(icon_polys2_count, 63);        /* 51 + cut 4, copy 2, paste 4, restore 2 */
-    CHECK_EQ(ICON_S12_COUNT, 20);           /* 16 + cut, copy, paste, restore */
+    /* 1.5 stage 15c (CHANGED: the This PC tree's chevron_down, 3 points in 1 polyline). */
+    CHECK_EQ(icon_points2_count, 245);      /* T4: counted from the table by hand (1.5 stage 13: 177 + 65; 15c: + 3) */
+    CHECK_EQ(icon_polys2_count, 64);        /* 51 + cut 4, copy 2, paste 4, restore 2; chevron_down 1 */
+    CHECK_EQ(ICON_S12_COUNT, 21);           /* 16 + cut, copy, paste, restore; chevron_down */
     CHECK_EQ(UI_SICON_END - UI_SICON_FIRST, ICON_S12_COUNT);
     CHECK(UI_SICON_FIRST >= UI_ICON_COUNT && UI_SICON_END <= UI_CICON_FIRST);
     CHECK_EQ(UI_ICON_COUNT, ICON_STROKED + 1);

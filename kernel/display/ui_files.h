@@ -157,6 +157,24 @@
 #include "kernel/display/ui_widget.h"
 #include "kernel/files/files_core.h"
 
+/*
+ * 1.5 stage 15c (docs/plans/1.5.md, note (17)):
+ *   - the This PC tree: This PC's row in the sidebar shows a chevron (16 dp,
+ *     `text.muted`) at d(28) before the row's right end, centred down: the
+ *     chevron (folded) or chevron_down (unfolded); the chevron's target is
+ *     the row's last d(36) (UF_TREE). Unfolded, the storage areas that open
+ *     (tree_n of them: the memory, a disk) are rows below This PC, place
+ *     UI_FILES_PLACES + j at ui_files_place_rect's place, each with its
+ *     colour icon (16 dp) at d(28) and its name in `text` at d(52), cut with
+ *     "..." to d(8) before the row's right end; never the current place;
+ *   - a card's info panel (panel_card): the card's colour icon (48 dp) at
+ *     (c.x + d(24), c.y + d(24)); the rows Name, Type, Mounted at, Used,
+ *     Free, Total as the item panel's rows (six of them); the card's bar
+ *     (d(200) x d(8), radius d(4): its track `border`, its used part
+ *     `accent`, `text.muted` when read-only) at c.x + d(96), d(10) into the
+ *     d(28) row d(8) below the last row; Close (as the item panel's) at
+ *     (c.x + d(96), that row's bottom + d(8)): panel_close_card.
+ */
 #define UI_FILES_W_DP     720
 #define UI_FILES_H_DP     480
 #define UI_FILES_MIN_W_DP 480
@@ -174,7 +192,8 @@ enum ui_files_part {
     UF_NONE, UF_BACK, UF_FORWARD, UF_UP, UF_LIST, UF_GRID, UF_NEWFOLDER, UF_NEWFILE, UF_OPEN, UF_RENAME,
     UF_HIDDEN, UF_CLOSE, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH, UF_RESTORE, UF_RESTORE_ALL, UF_EMPTY, UF_TDELETE,
     UF_ASK_CANCEL, UF_ASK_OK, UF_BUTTONS,               /* the buttons above */
-    UF_PATH = UF_BUTTONS, UF_PLACE, UF_CONTENT, UF_PANEL, UF_BAR, UF_STATUS
+    UF_PATH = UF_BUTTONS, UF_PLACE, UF_CONTENT, UF_PANEL, UF_BAR, UF_STATUS,
+    UF_TREE                                             /* 1.5 stage 15c: This PC's chevron */
 };
 
 /* 1.5 stage 13: a square button (its icon only, a tooltip after a rest). */
@@ -185,6 +204,8 @@ extern const int ui_files_place_icons[UI_FILES_PLACES];       /* the sidebar's s
 extern const int ui_files_button_icons[UF_BUTTONS];
 extern const char *const ui_files_button_labels[UF_BUTTONS];     /* by part (texts for the text buttons) */
 extern const char *const ui_files_panel_labels[4];               /* Name, Size, Type, Modified */
+/* 1.5 stage 15c: a This PC card's info panel: Name, Type, Mounted at, Used, Free, Total. */
+extern const char *const ui_files_card_panel_labels[6];
 extern const char *const ui_files_tip_texts[UF_BUTTONS];         /* Back (Alt+Left) ... (the owner, S12) */
 
 #define UI_FILES_LIVE_TEXT   "Live mode: files are kept in memory only and are lost at restart."
@@ -209,6 +230,7 @@ struct ui_files_layout {
                                              * rows' buttons (1.5 stage 13; the view chooses one) and the
                                              * question panel's */
     struct rect panel_close;                /* in the info panel's content */
+    struct rect panel_close_card;           /* 1.5 stage 15c: in a card's info panel */
     int32_t x0, iw;
 };
 
@@ -245,6 +267,15 @@ struct ui_files_view {
     struct rect band;
     bool drop_on;                           /* a drag would drop into place drop_place */
     int32_t drop_place;
+    /* 1.5 stage 15c (note (17)): the This PC tree (unfolded: tree_n storage areas under This PC, places
+     * UI_FILES_PLACES on) and a card's info panel (UI_FILES_PANEL with panel_card). */
+    bool tree_open;
+    uint32_t tree_n;
+    int tree_icon[UI_FILES_CARDS];
+    const char *tree_name[UI_FILES_CARDS];
+    bool panel_card;
+    const struct ui_files_card *panel_cardp;
+    const char *panel_card_values[6];
 };
 
 /* Esc in the window (the owner's condition on the Esc rule, S12): the

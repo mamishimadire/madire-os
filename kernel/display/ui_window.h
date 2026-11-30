@@ -227,7 +227,8 @@ enum ui_wm_event_kind {
     UI_EV_MINIMISE, UI_EV_RESTORE, UI_EV_MAXIMISE, UI_EV_UNMAXIMISE, UI_EV_CLOSE_MIDDLE, UI_EV_MIN_STATE,
     UI_EV_MAX_STATE, UI_EV_TASK_STATE, UI_EV_SWITCH_SELECT, UI_EV_SWITCH_CHOSEN, UI_EV_SWITCH_CANCEL,
     UI_EV_RESIZE,               /* 1.5 stage 9 */
-    UI_EV_SNAP, UI_EV_UNSNAP, UI_EV_SHORTCUT, UI_EV_CLOSE_KEY     /* 1.5 stage 9b */
+    UI_EV_SNAP, UI_EV_UNSNAP, UI_EV_SHORTCUT, UI_EV_CLOSE_KEY,    /* 1.5 stage 9b */
+    UI_EV_CLOSE_MENU            /* 1.5 stage 15c: a window menu's Close (ui_wm_close_menu) */
 };
 
 struct ui_wm_event {
@@ -422,5 +423,9 @@ bool ui_wm_snap(struct ui_wm *m, struct ui_window *w, uint32_t side);
 
 /* Carries out shortcut sc (the rules above); returns the windows it changed. */
 uint32_t ui_wm_shortcut(struct ui_wm *m, enum ui_wm_shortcut sc);
+
+/* 1.5 stage 15c: closes w (a window menu's Close; UI_EV_CLOSE_MENU), as the
+ * close button does; nothing if w is not open. */
+void ui_wm_close_menu(struct ui_wm *m, struct ui_window *w);
 
 #endif

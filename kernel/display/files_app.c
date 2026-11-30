@@ -190,6 +190,7 @@ static char fa_card_names[UI_FILES_CARDS][64];
 static char fa_card_figs[UI_FILES_CARDS][FILES_USAGE_TEXT];
 static const char *fa_card_open[UI_FILES_CARDS];
 static uint32_t fa_ncards;
+static char fa_card_short[UI_FILES_CARDS][32];  /* 1.5 stage 15c: the tree's names: "Memory", the disk's label */
 enum fa_press { FA_PRESS_NONE, FA_PRESS_ITEM, FA_PRESS_SPACE };
 static enum fa_press fa_press;
 static int32_t fa_press_x, fa_press_y, fa_press_i;
@@ -242,8 +243,24 @@ static bool fa_dpress_defer, fa_dband, fa_dband_add, fa_drag_desk;
 static int32_t fa_dband_ax, fa_dband_ay, fa_dband_bx, fa_dband_by;
 static uint8_t fa_dband_base[DESK_ICONS_MAX];
 static struct ui_list_clicks fa_dclicks;
-enum fa_msrc { FA_MSRC_FILES, FA_MSRC_DESKTOP };
+enum fa_msrc { FA_MSRC_FILES, FA_MSRC_DESKTOP,
+               FA_MSRC_PC_CARD, FA_MSRC_PC_SPACE, FA_MSRC_LOC };   /* 1.5 stage 15c: This PC's, a location's */
 static enum fa_msrc fa_menu_src;
+/* 1.5 stage 15c (note (17)): a This PC card's menu (its card); a location's
+ * (a sidebar place or a path bar part: its view and path, the parent and
+ * the name its Properties select); the This PC tree (unfolded, its rows:
+ * the cards that open); a card's info panel (its card, its values). */
+static int32_t fa_msrc_card = -1;
+static enum files_view fa_msrc_view;
+static char fa_msrc_path[FILES_PATH_MAX + 1];
+static char fa_loc_parent[FILES_PATH_MAX + 1];
+static char fa_loc_name[FILES_NAME_MAX + 1];
+static bool fa_tree_open;
+static uint32_t fa_tree_n;
+static int32_t fa_tree_card[UI_FILES_CARDS];
+static int32_t fa_cp_card = -1;
+static char fa_cp_vals[6][64];
+static bool fa_home_writable;           /* the desktop's (1.5 stage 15b), declared again here for the Trash place */
 static int32_t fa_dmenu_icon = -1;      /* the icon a desktop menu was opened on, or -1 */
 /* The desktop's dialog (D3; ui_deskdraw.h): a question of the actions
  * (Cancel and the action's label) or a message (OK), modal while open; a
@@ -825,6 +842,18 @@ static void fa_update_view(void)
     }
     v->cards = fa_cards;
     v->ncards = fa_ncards;
+    v->tree_open = fa_tree_open;        /* 1.5 stage 15c: the This PC tree */
+    v->tree_n = fa_tree_open ? fa_tree_n : 0;
+    for (uint32_t j = 0; j < fa_tree_n && j < UI_FILES_CARDS; j++) {
+        v->tree_icon[j] = fa_cards[fa_tree_card[j]].icon;
+        v->tree_name[j] = fa_card_short[fa_tree_card[j]];
+    }
+    v->panel_card = v->mode == UI_FILES_PANEL && v->thispc && fa_cp_card >= 0 && fa_cp_card < (int32_t)fa_ncards;
+    v->panel_cardp = v->panel_card ? &fa_cards[fa_cp_card] : 0;
+    for (int k = 0; k < 6; k++)
+        v->panel_card_values[k] = fa_cp_vals[k];
+    if (v->panel_card)
+        v->panel_icon = fa_cards[fa_cp_card].icon;
     v->drop_on = fa_drag && fa_drop != FILES_DROP_NO && fa_drop_place >= 0;
     v->drop_place = fa_drop_place;
     fa_m->list.drop = fa_drag && (fa_drop == FILES_DROP_MOVE || fa_drop == FILES_DROP_COPY) ? fa_drop_item : -1;
@@ -904,6 +933,17 @@ static void fa_log_state(void)
                      cd->bar ? 1u : 0u, cd->ro ? 1u : 0u, (ull)cd->used, (ull)cd->total, cd->name);
         }
     }
+    if (v->tree_open) {                 /* 1.5 stage 15c: one line (no other line inside it) */
+        char tl[160];
+        uint32_t tk = (uint32_t)ksnprintf(tl, sizeof(tl), "files: tree %u", v->tree_n);
+        for (uint32_t j = 0; j < v->tree_n && j < UI_FILES_CARDS && tk < sizeof(tl); j++)
+            tk += (uint32_t)ksnprintf(tl + tk, sizeof(tl) - tk, " %s|%s",
+                                      v->tree_icon[j] == UI_ICON_MEMORY ? "memory" : "disk", v->tree_name[j]);
+        kserialf("%s\n", tl);
+    }
+    if (v->panel_card)
+        kserialf("files: cardpanel %d %s|%s|%s|%s|%s|%s\n", fa_cp_card, fa_cp_vals[0], fa_cp_vals[1], fa_cp_vals[2],
+                 fa_cp_vals[3], fa_cp_vals[4], fa_cp_vals[5]);
     if (v->band_on)
         kserialf("files: band %d %d %d %d\n", v->band.x, v->band.y, v->band.w, v->band.h);
     if (l->drop >= 0 || v->drop_on)
@@ -1282,6 +1322,7 @@ static void fa_pc_read(void)
     fa_copy(fa_card_names[n], sizeof(fa_card_names[n]), disk ? "Memory: /, /tmp" : "Memory (Live): /, /tmp");
     files_usage_text(ram_used, budget, fa_card_figs[n]);
     fa_card_set(n, UI_ICON_MEMORY, true, false, ram_used, budget);
+    fa_copy(fa_card_short[n], sizeof(fa_card_short[n]), "Memory");
     fa_card_open[n++] = "/";
     if (disk) {
         ksnprintf(fa_card_names[n], sizeof(fa_card_names[n]), "Disk %u '%s': /home%s", dfok ? df.port : 0u,
@@ -1290,6 +1331,10 @@ static void fa_pc_read(void)
         uint64_t used = dfok && df.blocks >= df.blocks_free ? (df.blocks - df.blocks_free) * df.block_size : 0;
         files_usage_text(used, total, fa_card_figs[n]);
         fa_card_set(n, UI_ICON_DISK, dfok, !rw, used, total);
+        if (dfok && df.label[0])
+            fa_copy(fa_card_short[n], sizeof(fa_card_short[n]), df.label);
+        else
+            ksnprintf(fa_card_short[n], sizeof(fa_card_short[n]), "Disk %u", dfok ? df.port : 0u);
         fa_card_open[n++] = "/home";
     } else {
         fa_copy(fa_card_names[n], sizeof(fa_card_names[n]), "No disk in use");
@@ -1304,6 +1349,11 @@ static void fa_pc_read(void)
         fa_card_open[n++] = 0;
     }
     fa_ncards = n;
+    /* 1.5 stage 15c: the tree's rows, the cards that open (no dead rows). */
+    fa_tree_n = 0;
+    for (uint32_t k = 0; k < n && k < UI_FILES_CARDS; k++)
+        if (fa_card_open[k])
+            fa_tree_card[fa_tree_n++] = (int32_t)k;
 }
 
 /* The This PC view (the history's current entry): its cards read, no
@@ -2972,6 +3022,129 @@ void files_app_stop(const char *why)
         fa_m->view.mode = UI_FILES_LIST;
 }
 
+/* 1.5 stage 15c (note (17)): This PC's menus: card k's (Open, Properties)
+ * or, with k < 0, the empty space's (Refresh). */
+static void fa_pc_menu(int32_t k, int32_t x, int32_t y, bool by_key)
+{
+    fa_menu_src = k >= 0 ? FA_MSRC_PC_CARD : FA_MSRC_PC_SPACE;
+    fa_msrc_card = k;
+    fa_changed();
+    if (fa_env.menu)
+        fa_env.menu(k >= 0 ? UI_MENU_PC_CARD : UI_MENU_PC_SPACE, x, y, by_key, 0, 0);
+}
+
+static struct files_ops_state fa_desk_state(void);  /* 1.5 stage 15b's, below */
+
+/* path's parent and name for a location's Properties (fa_loc_parent,
+ * fa_loc_name); false for "/" (no parent). */
+static bool fa_loc_split(const char *path)
+{
+    uint32_t pl = fa_len(path), off = files_ops_name_off(path, pl), par = files_ops_parent_len(path, pl);
+    if (pl <= 1 || off >= pl || par > FILES_PATH_MAX || pl - off > FILES_NAME_MAX)
+        return false;
+    for (uint32_t i = 0; i < par; i++)
+        fa_loc_parent[i] = path[i];
+    fa_loc_parent[par ? par : 1] = '\0';
+    if (!par)
+        fa_loc_parent[0] = '/';
+    for (uint32_t i = off; i < pl; i++)
+        fa_loc_name[i - off] = path[i];
+    fa_loc_name[pl - off] = '\0';
+    return true;
+}
+
+/* A location's menu: sidebar place k (the Trash's: Open, Empty Trash; This
+ * PC's: Open; a folder's: Open, Properties), a tree row (its card's menu)
+ * or path bar part k (Open where it jumps, Properties if it has a parent;
+ * the folder shown: Properties only); nothing where no row could work. */
+static void fa_loc_menu(enum ui_files_part part, int32_t k, int32_t x, int32_t y)
+{
+    struct ui_files_view *v = &fa_m->view;
+    enum ui_menu_kind mk;
+    uint8_t greyed = 0;
+    if (part == UF_PLACE && k >= UI_FILES_PLACES) {             /* a tree row: its card */
+        int32_t j = k - UI_FILES_PLACES;
+        if (!fa_tree_open || j < 0 || (uint32_t)j >= fa_tree_n)
+            return;
+        fa_pc_menu(fa_tree_card[j], x, y, false);
+        return;
+    }
+    if (part == UF_PLACE) {
+        if (k < 0 || k >= UI_FILES_PLACES)
+            return;
+        fa_msrc_view = k == 7 ? FILES_VIEW_TRASH : k == 8 ? FILES_VIEW_THISPC : FILES_VIEW_FOLDER;
+        fa_copy(fa_msrc_path, sizeof(fa_msrc_path), k == 7 ? FA_TFILES : k == 8 ? "/" : fa_place_paths[k]);
+        if (k == 7) {
+            struct files_ops_state st = fa_desk_state();
+            st.writable = fa_home_writable;
+            mk = UI_MENU_PLACE_TRASH;
+            greyed = files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st);
+        } else {
+            mk = k == 8 ? UI_MENU_LOC_OPEN : UI_MENU_LOC;
+        }
+    } else {
+        enum files_view hv;
+        const char *p;
+        uint32_t pl;
+        if (k < 0 || k >= (int32_t)fa_m->pb.n || k >= (int32_t)FILES_PB_MAX ||
+            !files_history_current(&fa_m->hist, &hv, &p, &pl) || hv != FILES_VIEW_FOLDER || v->thispc || v->trash)
+            return;
+        uint32_t t = fa_m->pb.part[k].target;
+        bool shown = t == 0 || t >= pl;             /* the folder shown */
+        uint32_t len = shown ? pl : t;
+        if (len > FILES_PATH_MAX)
+            return;
+        for (uint32_t i = 0; i < len; i++)
+            fa_msrc_path[i] = p[i];
+        fa_msrc_path[len] = '\0';
+        fa_msrc_view = FILES_VIEW_FOLDER;
+        bool root = len == 1 && fa_msrc_path[0] == '/';
+        if (shown && root)
+            return;                     /* "/" shown: neither row could work */
+        mk = shown ? UI_MENU_LOC_PROPS : root ? UI_MENU_LOC_OPEN : UI_MENU_LOC;
+    }
+    fa_menu_src = FA_MSRC_LOC;
+    fa_changed();
+    if (fa_env.menu)
+        fa_env.menu(mk, x, y, false, greyed, 0);
+}
+
+/* 1.5 stage 15c: card k's info panel (Properties): its name, type, mount
+ * points and figures. */
+static void fa_pc_props(int32_t k)
+{
+    if (k < 0 || k >= (int32_t)fa_ncards || !fa_card_open[k])
+        return;
+    const struct ui_files_card *cd = &fa_cards[k];
+    bool memory = cd->icon == UI_ICON_MEMORY, disk = ext2_disk_mounted();
+    fa_copy(fa_cp_vals[0], sizeof(fa_cp_vals[0]), cd->name);
+    fa_copy(fa_cp_vals[1], sizeof(fa_cp_vals[1]), memory ? "Memory (RAM filesystem)"
+                                                           : cd->ro ? "ext2 (read-only)" : "ext2");
+    fa_copy(fa_cp_vals[2], sizeof(fa_cp_vals[2]), memory ? (disk ? "/, /tmp" : "/, /tmp, /home") : "/home");
+    char t[FILES_SIZE_TEXT];
+    files_size_text(cd->used, t);
+    fa_copy(fa_cp_vals[3], sizeof(fa_cp_vals[3]), t);
+    files_size_text(cd->total >= cd->used ? cd->total - cd->used : 0, t);
+    fa_copy(fa_cp_vals[4], sizeof(fa_cp_vals[4]), t);
+    files_size_text(cd->total, t);
+    fa_copy(fa_cp_vals[5], sizeof(fa_cp_vals[5]), t);
+    fa_cp_card = k;
+    fa_m->view.card_sel = k;
+    fa_m->view.mode = UI_FILES_PANEL;
+    klogf("Files: This PC: Properties of '%s'\n", cd->name);
+}
+
+/* 1.5 stage 15c: the This PC tree folded or unfolded (unfolded: the
+ * storage areas read again). */
+static void fa_tree_toggle(void)
+{
+    fa_tree_open = !fa_tree_open;
+    if (fa_tree_open)
+        fa_pc_read();
+    klogf("Files: This PC tree %s (%u storage areas that open)\n", fa_tree_open ? "unfolded" : "folded",
+          fa_tree_open ? fa_tree_n : 0u);
+}
+
 void files_app_right(struct ui_window *top, int32_t x, int32_t y)
 {
     if (!fa_m || top != fa_env.files || fa_env.files->minimised)
@@ -2979,14 +3152,29 @@ void files_app_right(struct ui_window *top, int32_t x, int32_t y)
     struct ui_files_view *v = &fa_m->view;
     if (v->mode != UI_FILES_LIST || v->renaming || fa_reading || fa_job != FA_JOB_NONE)
         return;
-    if (v->thispc || fa_drag || fa_band)    /* 1.5 stage 14b: no menu in This PC or during a drag */
+    if (fa_drag || fa_band)                 /* 1.5 stage 14b: no menu during a drag */
         return;
     struct ui_files_layout lay;
     int32_t index = -1;
     ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v->bar != UI_FILES_BAR_NONE, &lay);
     fa_m->list.r = lay.content;
-    if (ui_files_hit(&lay, v, fa_env.scale, fa_env.fonts->regular, x, y, &index) != UF_CONTENT)
+    enum ui_files_part part = ui_files_hit(&lay, v, fa_env.scale, fa_env.fonts->regular, x, y, &index);
+    /* 1.5 stage 15c (note (17)): a sidebar place, a tree row, a path bar
+     * part, This PC's cards and space. */
+    if (part == UF_PLACE || part == UF_PATH) {
+        fa_loc_menu(part, index, x, y);
         return;
+    }
+    if (part != UF_CONTENT)
+        return;
+    if (v->thispc) {
+        if (index >= 0 && index < (int32_t)fa_ncards && !fa_card_open[index])
+            return;                     /* a card that opens nothing: no menu */
+        if (index >= 0)
+            v->card_sel = index;
+        fa_pc_menu(index, x, y, false);
+        return;
+    }
     struct ui_list *l = &fa_m->list;
     int32_t i = ui_list_item_at(l, x, y);
     if (i >= (int32_t)fa_m->folder.n)
@@ -3008,6 +3196,8 @@ void files_app_right(struct ui_window *top, int32_t x, int32_t y)
 }
 
 static void fa_desk_menu(enum ui_menu_action a);  /* 1.5 stage 15b: the desktop's menus' rows, below */
+static void fa_files_show(enum files_view view, const char *path, const char *select, bool panel);
+static void fa_desk_empty(bool by_key);
 
 void files_app_menu(enum ui_menu_action a)
 {
@@ -3018,6 +3208,26 @@ void files_app_menu(enum ui_menu_action a)
     }
     if (!fa_m || fa_m->view.mode != UI_FILES_LIST || fa_reading || fa_job != FA_JOB_NONE)
         return;
+    /* 1.5 stage 15c (note (17)): This PC's and the locations' rows. */
+    if (fa_menu_src != FA_MSRC_FILES) {
+        enum fa_msrc src = fa_menu_src;
+        fa_menu_src = FA_MSRC_FILES;
+        fa_count_status();
+        if (src == FA_MSRC_PC_CARD && a == UI_MENU_F_OPEN)
+            fa_pc_open(fa_msrc_card);
+        else if (src == FA_MSRC_PC_CARD && a == UI_MENU_F_PROPERTIES)
+            fa_pc_props(fa_msrc_card);
+        else if (src == FA_MSRC_PC_SPACE && a == UI_MENU_F_REFRESH)
+            fa_refresh();
+        else if (src == FA_MSRC_LOC && a == UI_MENU_F_OPEN)
+            fa_go(fa_msrc_view, fa_msrc_path);
+        else if (src == FA_MSRC_LOC && a == UI_MENU_F_PROPERTIES && fa_loc_split(fa_msrc_path))
+            fa_files_show(FILES_VIEW_FOLDER, fa_loc_parent, fa_loc_name, true);
+        else if (src == FA_MSRC_LOC && a == UI_MENU_F_EMPTY)
+            fa_desk_empty(false);
+        fa_changed();
+        return;
+    }
     fa_update_view();
     fa_count_status();
     switch (a) {
@@ -3571,6 +3781,18 @@ static void fa_files_pointer(bool on, int32_t x, int32_t y, bool down, bool up, 
             }
         } else if (part == UF_PATH && !fa_reading && !v->renaming && v->mode == UI_FILES_LIST && fa_job == FA_JOB_NONE) {
             fa_press_path = index;
+        } else if (part == UF_TREE && !fa_reading && !v->renaming && v->mode != UI_FILES_ASK &&
+                   fa_job == FA_JOB_NONE) {
+            fa_tree_toggle();           /* 1.5 stage 15c: the This PC tree */
+            changed = true;
+        } else if (part == UF_PLACE && index >= UI_FILES_PLACES && !fa_reading && !v->renaming &&
+                   v->mode != UI_FILES_ASK && fa_job == FA_JOB_NONE) {
+            int32_t j = index - UI_FILES_PLACES;        /* a tree row: its card's root */
+            if (fa_tree_open && (uint32_t)j < fa_tree_n) {
+                fa_count_status();
+                fa_pc_open(fa_tree_card[j]);
+            }
+            changed = true;
         } else if (part == UF_PLACE && index >= 0 && index < UI_FILES_PLACES && !fa_reading && !v->renaming &&
                    v->mode != UI_FILES_ASK && fa_job == FA_JOB_NONE) {
             fa_count_status();
@@ -3857,6 +4079,29 @@ static bool fa_files_key(const struct key_event *e)
     }
     if (fa_reading || fa_job != FA_JOB_NONE)    /* 1.5 stage 13: and while an action runs */
         return e->keycode != KEY_ESC;
+    if (v->thispc) {                    /* 1.5 stage 15c: the menus and Properties by the keyboard */
+        bool menu_key = (e->keycode == KEY_MENU && !(e->flags & (KEY_CTRL | KEY_ALT))) ||
+                        (e->keycode == KEY_F10 && (e->flags & KEY_SHIFT) && !(e->flags & (KEY_CTRL | KEY_ALT)));
+        int32_t c = v->card_sel;
+        bool opens = c >= 0 && c < (int32_t)fa_ncards && fa_card_open[c];
+        if (menu_key) {
+            struct ui_files_layout lay;
+            ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v->bar != UI_FILES_BAR_NONE, &lay);
+            if (opens) {                /* below the card's name */
+                struct rect cr = ui_files_card_rect(&lay, fa_env.scale, c);
+                fa_pc_menu(c, cr.x + ui_px(68, fa_env.scale), cr.y + cr.h, true);
+            } else if (c < 0) {         /* the content's top left */
+                fa_pc_menu(-1, lay.content.x + ui_px(8, fa_env.scale), lay.content.y + ui_px(8, fa_env.scale), true);
+            }
+            return true;
+        }
+        if (alt && (e->keycode == KEY_ENTER || e->keycode == KEY_KP_ENTER)) {
+            if (opens)
+                fa_pc_props(c);
+            fa_changed();
+            return true;
+        }
+    }
     if (v->thispc && !alt && e->keycode != KEY_BACKSPACE && e->keycode != KEY_ESC) {
         /* 1.5 stage 14b: This PC: Up, Down, Home and End choose a card,
          * Enter opens it; nothing else. */

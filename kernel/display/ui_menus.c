@@ -6,6 +6,7 @@
 
 static void menus_dlg_states(struct ui_menus *m);
 static void menus_update_m(struct ui_menus *m);
+static uint8_t menus_taskbar_greyed(const struct ui_menus *m);     /* 1.5 stage 15c */
 
 void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about, struct ui_window *console,
                    struct rect m_cell, const struct ui_fonts *f)
@@ -29,6 +30,8 @@ void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about
     m->restart = false;
     m->shutdown = false;
     m->desk_greyed = 0;                 /* 1.5 stage 15b */
+    m->menu_win = 0;                    /* 1.5 stage 15c */
+    m->clock = (struct rect){ 0, 0, 0, 0 };
     m->n_ev = 0;
     m->lost_ev = 0;
 }
@@ -176,6 +179,32 @@ static void menus_choose(struct ui_menus *m, int row, bool by_key)
     if (e)
         e->row = row;
     menus_close(m, UI_WHY_CHOSEN);
+    /* 1.5 stage 15c: the window menus' rows act on the menu's window (if
+     * it is still open), the taskbar menu's as their shortcuts. */
+    struct ui_window *w = m->menu_win;
+    m->menu_win = 0;
+    if (a >= UI_MENU_W_RESTORE && a <= UI_MENU_W_UNMINIMISE) {
+        if (!w || !w->open)
+            return;
+        if (a == UI_MENU_W_MINIMISE)
+            ui_wm_minimise(m->wm, w);
+        else if (a == UI_MENU_W_MAXIMISE || a == UI_MENU_W_RESTORE) {
+            if (w->minimised)
+                ui_wm_activate(m->wm, w);   /* a minimised window's Maximise: shown first */
+            ui_wm_toggle_maximise(m->wm, w);
+        }
+        else if (a == UI_MENU_W_UNMINIMISE)
+            ui_wm_activate(m->wm, w);
+        else
+            ui_wm_close_menu(m->wm, w);
+        return;
+    }
+    if (a >= UI_MENU_T_SHOW_DESKTOP && a <= UI_MENU_T_RESTORE_ALL) {
+        ui_wm_shortcut(m->wm, a == UI_MENU_T_SHOW_DESKTOP ? UI_SC_SHOW_DESKTOP
+                              : a == UI_MENU_T_MIN_ALL    ? UI_SC_MINIMISE_ALL
+                                                          : UI_SC_RESTORE_ALL);
+        return;
+    }
     if (a == UI_MENU_ABOUT || a == UI_MENU_CONSOLE) {
         if (ui_wm_open(m->wm, a == UI_MENU_ABOUT ? m->about : m->console))
             m->done = a;
@@ -192,6 +221,7 @@ void ui_menus_open_at(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_
     /* 1.5 stage 15b: also the desktop menu (by the keyboard on the desktop). */
     if (m->menu_open || m->dlg_open || (k < UI_MENU_FILES_ITEM && k != UI_MENU_DESKTOP) || k >= UI_MENU_KINDS)
         return;
+    m->menu_win = 0;                    /* 1.5 stage 15c: ui_menus_window_menu sets it after */
     uint32_t s = m->wm->scale;
     struct rect r = ui_menu_place_kind(k, s, m->wm->width, m->wm->bar_y, x, y);
     ui_menu_init(&m->menu, k, s, r);
@@ -354,13 +384,61 @@ void ui_menus_pointer(struct ui_menus *m, int32_t x, int32_t y, bool down, bool 
     } else if (down && menus_over_m(m) && !m->wm->left) {
         m->left = true;
         m->press = UI_MPRESS_M;
+    } else if (right && menus_over_m(m) && !m->wm->left) {
+        menus_open(m, UI_MENU_M, false);    /* 1.5 stage 15c: as its left click */
     } else {
         ui_wm_pointer(m->wm, x, y, down, up);
         struct ui_window *w = 0;
-        if (right && !m->wm->left && ui_wm_hit(m->wm, x, y, &w) == UI_HIT_DESKTOP)
+        enum ui_hit h = right && !m->wm->left ? ui_wm_hit(m->wm, x, y, &w) : UI_HIT_BODY;
+        if (right && !m->wm->left && h == UI_HIT_DESKTOP) {
             menus_open(m, UI_MENU_DESKTOP, false);
+        } else if (right && !m->wm->left && h == UI_HIT_TITLE && w) {    /* 1.5 stage 15c */
+            ui_wm_activate(m->wm, w);
+            ui_menus_window_menu(m, w, x, y, false, false);
+        } else if (right && !m->wm->left && h == UI_HIT_TASKBUTTON && w) {
+            ui_menus_window_menu(m, w, x, y, false, true);
+        } else if (right && !m->wm->left && h == UI_HIT_TASKBAR && !ui_rect_contains(m->clock, x, y)) {
+            ui_menus_open_at(m, UI_MENU_TASKBAR, x, y, false, menus_taskbar_greyed(m), 0);
+        }
     }
     menus_update_m(m);
+}
+
+/* 1.5 stage 15c: the taskbar menu's greyed rows (the rules in ui_menus.h). */
+static uint8_t menus_taskbar_greyed(const struct ui_menus *m)
+{
+    uint32_t shown = 0;
+    for (uint32_t i = 0; i < m->wm->n; i++)
+        if (m->wm->order[i] && !m->wm->order[i]->minimised)
+            shown++;
+    uint8_t g = 0;
+    if (!shown && !m->wm->shown_valid)
+        g |= 1u << 0;
+    if (!shown)
+        g |= 1u << 1;
+    if (!m->wm->minall_n)
+        g |= 1u << 2;
+    return g;
+}
+
+void ui_menus_window_menu(struct ui_menus *m, struct ui_window *w, int32_t x, int32_t y, bool by_key, bool task)
+{
+    if (m->menu_open || m->dlg_open || !w || !w->open)
+        return;
+    enum ui_menu_kind k;
+    if (task && w->minimised)
+        k = (w->buttons & UI_WIN_MAXIMISE) && !w->maximised ? UI_MENU_TASK_MIN : UI_MENU_TASK_MIN_NOMAX;
+    else if (w->maximised)
+        k = UI_MENU_WIN_MAX;
+    else if (w->buttons & UI_WIN_MAXIMISE)
+        k = UI_MENU_WIN;
+    else if (w->buttons & UI_WIN_MINIMISE)
+        k = UI_MENU_WIN_MIN;
+    else
+        k = UI_MENU_WIN_CLOSE;
+    ui_menus_open_at(m, k, x, y, by_key, 0, 0);
+    if (m->menu_open && m->menu.kind == k)
+        m->menu_win = w;
 }
 
 void ui_menus_close(struct ui_menus *m)
