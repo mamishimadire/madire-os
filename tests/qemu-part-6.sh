@@ -1288,8 +1288,8 @@ if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
         to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $D15_D" \
         "wait:files: desk field 10 2 1 New Folder" "type:Kept{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Kept'" \
         "wait:$(d15_read 3 empty)" fsync \
-        to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File' made in $D15_D" \
-        "wait:files: desk field 8 0 1 New File" "type:plan.txt{ret}" "wait:Files: desktop: 'New File' renamed to 'plan.txt'" \
+        to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
+        "wait:files: desk field 12 4 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
         "wait:$(d15_read 4 empty)" fsync \
         to:dicon@2 click "kseq:f2" fsync "type:memo.txt{ret}" "wait:Files: desktop: 'note.txt' renamed to 'memo.txt'" \
         "wait:$(d15_read 4 empty)" fsync \
@@ -1325,8 +1325,8 @@ echo "      L on disk: Desktop [$D15_LDESK] Kept [$D15_LKEPT] Documents [$D15_LD
 if [ "$D15_LOK" -eq 1 ] && f14_order "$D15_L" "$(d15_read 2 empty)" "files: desk items 2 2 exists=1 writable=1 trash=0" \
        "files: desk item 1 F note.txt" "files: desk item 2 F old.txt" \
        "Files: desktop: folder 'New Folder' made in $D15_D" "Files: desktop: 'New Folder' renamed to 'Kept'" \
-       "Files: desktop: file 'New File' made in $D15_D" "files: desk field 8 0 1 New File" \
-       "Files: desktop: 'New File' renamed to 'plan.txt'" \
+       "Files: desktop: file 'New File.txt' made in $D15_D" "files: desk field 12 4 1 New File.txt" \
+       "Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
        "Files: desktop: 'note.txt' renamed to 'memo.txt'" "Files: 1 item dropped into $D15_DOC (move)" \
        "Files: dropped 1 items into $D15_DOC (move)" "Files: 'old.txt' moved to the Trash as 'old.txt' (info file first)" \
        "$(d15_read 2 full)" && f14_ws 1 "$D15_OL" && f14_ws 2 "$D15_OL"; then
