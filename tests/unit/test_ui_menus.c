@@ -399,6 +399,95 @@ static void test_files_menus(void)
     clear();
 }
 
+/* 1.5 stage 15c (note (17)(b)): the window menus, the taskbar's menu and
+ * the M button's right press. A right press on a title bar focuses the
+ * window and opens its menu at the press, its kind by the window's buttons
+ * (About has only its close button: Close alone); a row acts on that
+ * window (Close: UI_EV_CLOSE_MENU; nothing left in done); by the keyboard
+ * (Alt+Space's call) the first row with the ring; Maximise, then the
+ * maximised window's menu (Restore first) restores it; a taskbar button's
+ * menu: Minimise for a shown window, then Restore, Maximise, Close once
+ * minimised; the empty taskbar's menu greys Restore all until Minimise all
+ * kept something, then Restore all restores it; a right press on the M
+ * button opens the M menu as its left click; the clock opens nothing. */
+static void test_s15c_window_menus(void)
+{
+    setup();
+    ui_wm_set_taskbar(&wm, 44, 952);                /* one button: (44, 729) 160 wide */
+    ui_wm_open(&wm, &about);                        /* (336, 175) 352 x 377, no minimise or maximise */
+    clear();
+    right(400, 190);                                /* its title bar */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_WIN_CLOSE && mn.menu_win == &about && mn.menu.sel == -1);
+    CHECK(same_rect(mn.menu.r, 400, 190, 264, 44));
+    CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
+    CHECK(wm.focus == &about);
+    click(450, 212);                                /* Close: 194..230 */
+    CHECK(!mn.menu_open && !about.open);
+    CHECK_EQ(wevents(UI_EV_CLOSE_MENU), 1);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
+    CHECK(mn.menu_win == 0);
+    clear();
+    /* By the keyboard (Alt+Space: below the title bar's left end). */
+    console.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    ui_wm_open(&wm, &console);                      /* (191, 147) 642 x 433 */
+    clear();
+    ui_menus_window_menu(&mn, &console, 199, 179, true, false);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_WIN && mn.menu.sel == 0 && mn.menu.ring);
+    CHECK(same_rect(mn.menu.r, 199, 179, 264, 125));
+    CHECK_EQ(mn.ev[0].why, UI_WHY_KEYBOARD);
+    ui_menus_window_menu(&mn, &about, 10, 10, false, false);     /* never over an open menu */
+    CHECK(mn.menu.kind == UI_MENU_WIN && mn.menu_win == &console);
+    CHECK_EQ(key(UI_MKEY_DOWN), UI_MENUS_TAKEN);
+    CHECK_EQ(mn.menu.sel, 1);
+    CHECK_EQ(key(UI_MKEY_ENTER), UI_MENUS_TAKEN);   /* Maximise */
+    CHECK(!mn.menu_open && console.maximised);
+    CHECK_EQ(wevents(UI_EV_MAXIMISE), 1);
+    clear();
+    right(400, 16);                                 /* the maximised window's title bar */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_WIN_MAX);
+    click(450, 38);                                 /* Restore: 20..56 */
+    CHECK(!console.maximised && same_rect(console.r, 191, 147, 642, 433));
+    CHECK_EQ(wevents(UI_EV_UNMAXIMISE), 1);
+    clear();
+    /* The taskbar button's menus. */
+    struct rect tb = ui_wm_task_rect(&wm, 0);
+    right(tb.x + tb.w / 2, tb.y + tb.h / 2);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_WIN && mn.menu_win == &console);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 22);     /* Minimise */
+    CHECK(console.minimised);
+    CHECK_EQ(wevents(UI_EV_MINIMISE), 1);
+    clear();
+    right(tb.x + tb.w / 2, tb.y + tb.h / 2);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_MIN);
+    CHECK(strcmp(ui_menu_label(mn.menu.kind, 0), "Restore") == 0);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 22);     /* Restore */
+    CHECK(!console.minimised && wm.focus == &console);
+    clear();
+    /* The empty taskbar's menu; the clock opens nothing. */
+    mn.clock = (struct rect){ 970, 728, 54, 40 };
+    right(990, 748);
+    CHECK(!mn.menu_open);
+    right(500, 740);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASKBAR && mn.menu.greyed == 0x04);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 40 + 18);    /* Minimise all */
+    CHECK(console.minimised);
+    clear();
+    right(500, 740);
+    CHECK(mn.menu_open && (mn.menu.greyed & 0x06) == 0x02);  /* nothing shown; Restore all live */
+    click(mn.menu.r.x + 100, mn.menu.r.y + 76 + 18);    /* Restore all */
+    CHECK(!console.minimised);
+    clear();
+    /* The M button's right press: the M menu, as its left click. */
+    right(20, 748);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == -1);
+    CHECK(same_rect(mn.menu.r, 8, 502, 288, 218));
+    CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
+    CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
+    CHECK(!mn.menu_open);
+    clear();
+}
+
 static void test_keyboard(void)
 {
     setup();
@@ -690,6 +779,7 @@ int main(void)
     RUN(test_outside);
     RUN(test_desktop_menu);
     RUN(test_files_menus);          /* 1.5 stage 13 */
+    RUN(test_s15c_window_menus);    /* 1.5 stage 15c */
     RUN(test_keyboard);
     RUN(test_windows_key_routing);
     RUN(test_dialog_keys);

@@ -908,7 +908,7 @@ else
 fi
 echo "      [1.5] This PC, pointers, box selection, drag and drop (part 6): $(( $(date +%s) - F14_T0 )) s (report only)"
 
-# ---- [1.5] The desktop's icons, menus and dialog (stage 15b) ----
+section "[1.5] The desktop's icons, menus and dialog: Live boots J1-J3, K (no memory for Files) and Disk boot L (test=desktop, 1024x768x32; stage 15b)"
 # docs/plans/1.5.md, C6b, C7, notes (12)(a), (14), (16) and the S15b
 # decisions D1-D9. Five boots at 1024x768 (desktoplog, mouselog), each
 # screen against tests/desktop_ref.py (the icons and the dialog drawn from
@@ -1077,8 +1077,8 @@ D15_O2=$DT_OUT
 grep -E "^(Files: |Desktop: |files: (drag start|desk items))" "$D15_J2" | grep -vE '^Files: read /home/user: ' | head -n 60 | sed 's/^/      /'
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D15_O2" | sed 's/^/      J2: /'
 if f14_order "$D15_J2" "desktop: menu M: Files chosen" "desktop: menu M closed (a row chosen)" "Desktop: the M menu opened Files" \
-       "desktop: open Files at (152, 124) 720x480" && ! grep -qxF "desktop: shortcut Super+E" "$D15_J2" && f14_ws 1 "$D15_O2"; then
-    pass "[1.5] Desktop (D9): the M menu's Files row opens the Files window as Super+E does (152, 124) 720x480, the desktop's icons beside it (the screen pixel for pixel)"
+       "desktop: open Files at (152, 88) 720x552" && ! grep -qxF "desktop: shortcut Super+E" "$D15_J2" && f14_ws 1 "$D15_O2"; then
+    pass "[1.5] Desktop (D9): the M menu's Files row opens the Files window as Super+E does (152, 88) 720x552, the desktop's icons beside it (the screen pixel for pixel)"
 else
     fail "[1.5] Desktop: the M menu's Files row: $(grep -E '^(desktop: menu M|Desktop: the M menu|desktop: open Files)' "$D15_J2" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D15_O2" | tr '\n' ' ')"
 fi
@@ -1368,3 +1368,210 @@ else
     fail "[1.5] Desktop: the disk's check or boot L's lines: state ${D15_LSTATE:-?}, e2fsck -fn exit $D15_LFRC${D15_LFX:+ ($D15_LFX)} $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D15_OL" | tr '\n' ' ')"
 fi
 echo "      [1.5] the desktop's icons, menus and dialog (part 6): $(( $(date +%s) - D15_T0 )) s (report only)"
+
+section "[1.5] Right-click everywhere and the This PC tree: Live boot M1, Disk boot M2 with a CD drive (test=desktop, 1024x768x32; stage 15c)"
+# docs/plans/1.5.md, note (17)(b). Two boots at 1024x768 (desktoplog,
+# mouselog), each screen against tests/desktop_ref.py (Files drawn from the
+# kernel's "files:" lines, its tree from "files: tree" and a card's
+# Properties from "files: cardpanel"; the windows and every menu from the
+# model, a Files menu opened where the kernel's "opened" line says).
+# M1 (livehome): t.txt made on the desktop in the Console and moved to the
+# Trash; a right press on the M button (the M menu; Esc); Files (720x552
+# at (152, 88)); the title bar's window menu (Esc);
+# Alt+Space (the window menu by the keyboard), Maximise; the maximised
+# window's menu, Restore; the taskbar button's menu, Minimise; the
+# minimised button's menu, Restore; the empty taskbar's menu (Restore all
+# greyed), Minimise all, the button's click; the This PC tree unfolded (two
+# rows: Memory, No disk in use); a right press on No disk in use (no menu);
+# the Memory row opens /; Documents' menu in the sidebar, Properties (Files
+# at /home/user, Documents' info panel; Esc); Documents opened, the path
+# bar's menus (Documents shown: Properties alone, Esc; Home: Open, Properties,
+# Open); the Trash place's menu, Empty Trash (the desktop's dialog); This
+# PC's place menu (Open alone), Open; the memory card's menu, Properties
+# (the card's panel; Esc); This PC's space, Refresh; the tree folded; the
+# window menu's Close. M2 (Disk mode, a marked disk, an empty CD drive): the tree
+# unfolded (three rows: Memory, madire-test, CD drive); a click and a right
+# press on the CD drive's row (nothing); the disk's row opens /home; its
+# right press, the card's menu, Properties (This PC shown first, then the
+# card's panel; Esc); Alt+Space, Close. Every value below was worked out
+# from the rules.
+C15_T0=$(date +%s)
+C15_M1=$OUT/serial-rmenu15c-m1.log
+C15_M2=$OUT/serial-rmenu15c-m2.log
+C15_XY='\(-?[0-9]+, -?[0-9]+\)'
+C15_SZ='[0-9]+x[0-9]+'
+desktop_iso "rmenu15c" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$C15_M1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" \
+        "type:echo tdata > $D15_D/t.txt{ret}{wait:1}" to:min@Console click "wait:$(d15_read 1 empty)" fsync \
+        to:dicon@1 click "kseq:delete" "wait:Files: 't.txt' moved to the Trash as 't.txt' (info file first)" \
+        "wait:$(d15_read 0 full)" fsync to:m rpress rrelease fsync "kseq:esc" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:title rpress rrelease fsync wshot "kseq:esc" fsync \
+        "kseq:alt:down,spc,alt:up" fsync wshot "to:row@Maximise" click fsync \
+        to:title rpress rrelease "to:row@Restore" click fsync \
+        to:task@Files rpress rrelease "to:row@Minimise" click fsync \
+        to:task@Files rpress rrelease fsync wshot "to:row@Restore" click fsync \
+        to:tbspace rpress rrelease fsync wshot "to:row@Minimise all" click fsync to:task@Files click fsync \
+        to:ftree click "wait:Files: This PC tree unfolded (2 storage areas)" fsync to:desktop fsync wshot \
+        to:ftrow@1 rpress rrelease fsync \
+        to:ftrow@0 click "wait:Files: This PC: 'Memory (Live): /, /tmp' opened at /" \
+        "wait:Files: read /: 2 entries in 1 holds of at most 16, 2 shown" fsync \
+        to:fplace@2 rpress rrelease fmenu:mouse fsync wshot "to:row@Properties" click \
+        "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync "kseq:esc" fsync \
+        to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
+        to:fpath@1 rpress rrelease fmenu:mouse fsync "kseq:esc" fsync \
+        to:fpath@0 rpress rrelease fmenu:mouse "to:row@Open" click \
+        "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:fplace@7 rpress rrelease fmenu:mouse "to:row@Empty Trash" click fsync wshot \
+        "to:dbtn@Empty Trash" click "wait:$(d15_read 0 empty)" fsync \
+        to:fplace@8 rpress rrelease fmenu:mouse "to:row@Open" click "wait:Files: This PC: 2 storage areas" fsync \
+        to:fcard@0 rpress rrelease fmenu:mouse "to:row@Properties" click \
+        "wait:Files: This PC: Properties of 'Memory (Live): /, /tmp'" fsync to:desktop fsync wshot "kseq:esc" fsync \
+        to:fempty rpress rrelease fmenu:mouse "to:row@Refresh" click "wait:Files: Refresh: This PC read again" fsync \
+        to:ftree click "wait:Files: This PC tree folded (0 storage areas)" fsync \
+        to:title rpress rrelease "to:row@Close" click fsync
+else : > "$C15_M1"; fi
+C15_O1=$DT_OUT
+grep -E "^(Files: |files: (tree|cardpanel|panel) |desktop: menu [^:]* opened |desktop: menu [^:]*: .* chosen|desktop: (maximise|unmaximise|minimise|restore|close) Files|Desktop: dialog)" "$C15_M1" |
+    grep -vE '^Files: read /home/user: ' | head -n 70 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$C15_O1" | sed 's/^/      M1: /'
+if f14_rorder "$C15_M1" "^desktop: menu M opened by the mouse at \(8, 502\) 288x218\$" "^desktop: menu M closed \(Esc\)\$" &&
+   ! grep -qxF "desktop: M button: pressed" "$C15_M1"; then
+    pass "[1.5] Right-click (note 17): a right press on the M button opens the M menu as its left click does ((8, 502) 288x218; the button never pressed); Esc closes it"
+else
+    fail "[1.5] Right-click: the M button's right press: $(grep -E '^desktop: (menu M |M button: )' "$C15_M1" | head -n 3 | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^desktop: menu Window opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
+       "^desktop: menu Window closed \(Esc\)\$" && f14_ws 1 "$C15_O1"; then
+    pass "[1.5] Right-click (note 17): a right press on Files' title bar opens the window menu at the pointer (Minimise, Maximise, Close with Super+Down, Super+Up and Alt+F4: the screen pixel for pixel); Esc closes it"
+else
+    fail "[1.5] Right-click: the title bar's window menu: $(grep -E '^desktop: menu Window' "$C15_M1" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^desktop: menu Window opened by the keyboard at \(160, 120\) 264x125, greyed 000 ticked 000, Minimise selected\$" \
+       "^desktop: menu Window: Maximise chosen\$" "^desktop: maximise Files " \
+       "^desktop: menu Window maximised opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
+       "^desktop: menu Window maximised: Restore chosen\$" "^desktop: unmaximise Files " && f14_ws 2 "$C15_O1"; then
+    pass "[1.5] Right-click (note 17): Alt+Space opens the focused window's menu by the keyboard below its title bar's left end ((160, 120), Minimise selected with the ring: the screen pixel for pixel); Maximise maximises Files; the maximised window's menu has Restore first, which restores it"
+else
+    fail "[1.5] Right-click: Alt+Space and the maximised window's menu: $(grep -E '^desktop: (menu Window|maximise Files|unmaximise Files)' "$C15_M1" | head -n 6 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^desktop: menu Window opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
+       "^desktop: menu Window: Minimise chosen\$" "^desktop: minimise Files" \
+       "^desktop: menu Taskbar button minimised opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
+       "^desktop: menu Taskbar button minimised: Restore chosen\$" "^desktop: restore Files" && f14_ws 3 "$C15_O1"; then
+    pass "[1.5] Right-click (note 17): a taskbar button's menu follows its window: Minimise, Maximise, Close for Files shown (Minimise minimises it); Restore, Maximise, Close once minimised (the screen pixel for pixel), Restore restores it"
+else
+    fail "[1.5] Right-click: the taskbar button's menus: $(grep -E '^desktop: (menu (Window|Taskbar)|minimise Files|restore Files)' "$C15_M1" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^desktop: menu taskbar opened by the mouse at $C15_XY 304x116, greyed 001 ticked 000\$" \
+       "^desktop: menu taskbar: Minimise all chosen\$" "^desktop: minimise Files" "^desktop: restore Files" &&
+   f14_ws 4 "$C15_O1"; then
+    pass "[1.5] Right-click (note 17): a right press on the empty taskbar opens its menu (Show the desktop Super+D, Minimise all Super+M, Restore all Super+Shift+M greyed with nothing minimised by Minimise all: the screen pixel for pixel); Minimise all minimises Files, its button restores it"
+else
+    fail "[1.5] Right-click: the taskbar's menu: $(grep -E '^desktop: (menu taskbar|minimise Files|restore Files)' "$C15_M1" | tail -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$C15_M1" "Files: This PC tree unfolded (2 storage areas)" "files: tree 2 memory|Memory disk|No disk in use" \
+       "Files: This PC: 'Memory (Live): /, /tmp' opened at /" "Files: read /: 2 entries in 1 holds of at most 16, 2 shown" \
+       "Files: This PC tree folded (0 storage areas)" &&
+   [ "$(grep -c '^desktop: menu This PC card opened ' "$C15_M1")" -eq 1 ] && f14_ws 5 "$C15_O1"; then
+    pass "[1.5] This PC tree (note 17): a click on This PC's chevron unfolds the tree in Live mode: Memory and No disk in use as 24 dp rows under This PC, the chevron down (the window 720x552: the screen pixel for pixel); a right press on No disk in use opens no menu; a click on Memory opens / as its card does; a second click on the chevron folds it"
+else
+    fail "[1.5] This PC tree in Live mode: $(grep -E '^(Files: This PC|files: tree |desktop: menu This PC card opened)' "$C15_M1" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^desktop: menu location opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu location: Properties chosen\$" "^Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown\$" \
+       "^files: panel D 0 [0-9]+ Documents\$" && f14_ws 6 "$C15_O1"; then
+    pass "[1.5] Right-click (note 17): a sidebar place's menu (Open, Properties: the screen pixel for pixel); Properties of Documents opens Files at /home/user with Documents' info panel"
+else
+    fail "[1.5] Right-click: a place's menu: $(grep -E '^(desktop: menu location|files: panel )' "$C15_M1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown\$" \
+       "^desktop: menu location properties only opened by the mouse at $C15_XY 264x44, greyed 0 ticked 0\$" \
+       "^desktop: menu location properties only closed \(Esc\)\$" \
+       "^desktop: menu location opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu location: Open chosen\$" "^Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown\$" \
+       "^desktop: menu location open only opened by the mouse at $C15_XY 264x44, greyed 0 ticked 0\$" \
+       "^desktop: menu location open only: Open chosen\$" "^Files: This PC: 2 storage areas\$"; then
+    pass "[1.5] Right-click (note 17): the path bar's menus: on the folder shown (Documents) Properties alone; on a part that jumps (Home) Open and Properties, Open goes there; This PC's place in the sidebar has Open alone, which opens This PC"
+else
+    fail "[1.5] Right-click: the path bar's and This PC place's menus: $(grep -E '^desktop: menu location' "$C15_M1" | tail -n 6 | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^desktop: menu Trash place opened by the mouse at $C15_XY 264x80, greyed 00 ticked 00\$" \
+       "^desktop: menu Trash place: Empty Trash chosen\$" \
+       "^Desktop: dialog: 'Empty the Trash\? 1 item will be +deleted permanently\.' \(Cancel, Empty Trash\)\$" \
+       "^Desktop: dialog closed \(Empty Trash\)\$" "^Files: desktop: $D15_D read: 0 items \(0 shown\), the Trash empty\$" &&
+   f14_ws 7 "$C15_O1"; then
+    pass "[1.5] Right-click (note 17): the Trash place's menu in the sidebar (Open, Empty Trash live with the Trash full); Empty Trash asks in the desktop's dialog (the screen pixel for pixel) and empties the Trash"
+else
+    fail "[1.5] Right-click: the Trash place's Empty Trash: $(grep -E '^(desktop: menu Trash place|Desktop: dialog)' "$C15_M1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 7 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^desktop: menu This PC card opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu This PC card: Properties chosen\$" "^Files: This PC: Properties of 'Memory \(Live\): /, /tmp'\$" \
+       "^files: cardpanel 0 Memory \(Live\): /, /tmp\|Memory \(RAM filesystem\)\|/, /tmp, /home\|[0-9.]+ [KMG]?i?B\|[0-9.]+ [KMG]?i?B\|[0-9.]+ [KMG]?i?B\$" &&
+   f14_ws 8 "$C15_O1"; then
+    pass "[1.5] Right-click (note 17): This PC's memory card's menu (Open, Properties); Properties shows the card's info panel (Name, Type 'Memory (RAM filesystem)', Mounted at '/, /tmp, /home', Used, Free, Total, its bar: the screen pixel for pixel)"
+else
+    fail "[1.5] Right-click: a card's Properties: $(grep -E '^(desktop: menu This PC card|Files: This PC: Prop|files: cardpanel )' "$C15_M1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 8 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M1" "^desktop: menu This PC space opened by the mouse at $C15_XY 264x44, greyed 0 ticked 0\$" \
+       "^desktop: menu This PC space: Refresh chosen\$" "^Files: Refresh: This PC read again\$" \
+       "^Files: This PC: 2 storage areas\$" \
+       "^desktop: menu Window: Close chosen\$" "^desktop: close Files \(its menu\)\$" && f14_health "$C15_M1" "$C15_O1"; then
+    pass "[1.5] Right-click (note 17): This PC's empty space has Refresh (the cards read again); the window menu's Close closes Files ('its menu'); boot M1's window and menu lines equal the model's, every packet exact, no panic"
+else
+    fail "[1.5] Right-click: Refresh, Close or boot M1's lines: $(grep -E '^(desktop: menu This PC space|Files: Refresh|desktop: close Files)' "$C15_M1" | tr '\n' ' ') $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
+fi
+C15_W=$OUT/rmenu15c
+rm -rf "${C15_W:?}" && mkdir -p "$C15_W/tree/user"
+for d in Desktop Documents Downloads Pictures Music Videos; do mkdir -p "$C15_W/tree/user/$d"; done
+C15_OK=1
+disk_mkfs "$C15_W/fs.img" 24576 1024 256 256 "$C15_W/tree" > "$C15_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$C15_W/fs.img" "$C15_W/disk.img" > /dev/null 2>&1 || C15_OK=0
+DT_OUT=""
+if [ -n "${F14_DISO:-}" ] && [ "$C15_OK" -eq 1 ]; then
+    DT_DISK="$C15_W/disk.img" DT_CD=1 DT_UNTIL="" desktop_boot "$C15_M2" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
+        "type:x" to:min@Console click \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:ftree click "wait:Files: This PC tree unfolded (3 storage areas)" fsync to:desktop fsync wshot \
+        to:ftrow@2 click fsync to:ftrow@2 rpress rrelease fsync \
+        to:ftrow@1 click "wait:Files: This PC: '$F14_DISK' opened at /home" \
+        "wait:Files: read /home: 2 entries in 1 holds of at most 16, 2 shown" fsync \
+        to:ftrow@1 rpress rrelease fmenu:mouse "to:row@Properties" click "wait:Files: This PC: Properties of '$F14_DISK'" \
+        fsync to:desktop fsync wshot "kseq:esc" fsync \
+        "kseq:alt:down,spc,alt:up" fsync "to:row@Close" click fsync
+else : > "$C15_M2"; fi
+C15_O2=$DT_OUT
+grep -E "^(Files: |files: (tree|cardpanel) |desktop: menu [^:]* opened |desktop: menu [^:]*: .* chosen|desktop: close Files|ahci: port 1)" "$C15_M2" |
+    grep -vE '^Files: read /home/user: ' | head -n 30 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$C15_O2" | sed 's/^/      M2: /'
+if f14_order "$C15_M2" "Files: This PC tree unfolded (3 storage areas)" "files: tree 3 memory|Memory disk|madire-test cd|CD drive" &&
+   f14_ws 1 "$C15_O2"; then
+    pass "[1.5] This PC tree (note 17): in Disk mode with a CD drive the tree has three 24 dp rows (Memory, madire-test by its label, CD drive), all inside the sidebar of the default window 720x552 above the status bar (the screen pixel for pixel)"
+else
+    fail "[1.5] This PC tree in Disk mode: $(grep -E '^(Files: This PC tree|files: tree )' "$C15_M2" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$C15_O2" | tr '\n' ' ')"
+fi
+if ! grep -qE "^Files: This PC: 'CD drive" "$C15_M2" && [ "$(grep -c '^desktop: menu This PC card opened ' "$C15_M2")" -eq 1 ] &&
+   f14_order "$C15_M2" "Files: This PC tree unfolded (3 storage areas)" "Files: This PC: '$F14_DISK' opened at /home" \
+       "Files: read /home: 2 entries in 1 holds of at most 16, 2 shown"; then
+    pass "[1.5] This PC tree (note 17): the CD drive's row opens nothing on a click and has no menu on a right press (as its card); a click on the disk's row opens /home as its card does"
+else
+    fail "[1.5] This PC tree: the CD drive's and the disk's rows: $(grep -E "^(Files: This PC|desktop: menu This PC card opened)" "$C15_M2" | head -n 6 | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M2" "^desktop: menu This PC card opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu This PC card: Properties chosen\$" "^Files: This PC: 3 storage areas\$" \
+       "^Files: This PC: Properties of 'Disk 0 'madire-test': /home'\$" \
+       "^files: cardpanel 1 Disk 0 'madire-test': /home\|ext2\|/home\|[0-9.]+ [KMG]?i?B\|[0-9.]+ [KMG]?i?B\|[0-9.]+ [KMG]?i?B\$" &&
+   f14_ws 2 "$C15_O2"; then
+    pass "[1.5] This PC tree (note 17): a right press on the disk's row gives its card's menu; Properties while /home is shown goes to This PC first, then shows the card's info panel (Type ext2, Mounted at /home, Used, Free, Total, its bar: the screen pixel for pixel)"
+else
+    fail "[1.5] This PC tree: the disk row's Properties: $(grep -E '^(desktop: menu This PC card|Files: This PC|files: cardpanel )' "$C15_M2" | tail -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$C15_O2" | tr '\n' ' ')"
+fi
+if f14_rorder "$C15_M2" "^desktop: menu Window opened by the keyboard at \(160, 120\) 264x125, greyed 000 ticked 000, Minimise selected\$" \
+       "^desktop: menu Window: Close chosen\$" "^desktop: close Files \(its menu\)\$" && f14_health "$C15_M2" "$C15_O2"; then
+    pass "[1.5] Right-click (note 17): in Disk mode Alt+Space's window menu closes Files with Close; boot M2's window and menu lines equal the model's, every packet exact, no panic"
+else
+    fail "[1.5] Right-click: Alt+Space's Close or boot M2's lines: $(grep -E '^desktop: (menu Window|close Files)' "$C15_M2" | tr '\n' ' ') $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$C15_O2" | tr '\n' ' ')"
+fi
+echo "      [1.5] right-click everywhere and the This PC tree (part 6): $(( $(date +%s) - C15_T0 )) s (report only)"

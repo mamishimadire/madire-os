@@ -162,11 +162,17 @@
  *   - the This PC tree: This PC's row in the sidebar shows a chevron (16 dp,
  *     `text.muted`) at d(28) before the row's right end, centred down: the
  *     chevron (folded) or chevron_down (unfolded); the chevron's target is
- *     the row's last d(36) (UF_TREE). Unfolded, the storage areas that open
- *     (tree_n of them: the memory, a disk) are rows below This PC, place
- *     UI_FILES_PLACES + j at ui_files_place_rect's place, each with its
- *     colour icon (16 dp) at d(28) and its name in `text` at d(52), cut with
- *     "..." to d(8) before the row's right end; never the current place;
+ *     the row's last d(36) (UF_TREE); folded when the desktop starts.
+ *     Unfolded, every storage area (tree_n of them, at most 3: the memory,
+ *     the disk or "No disk in use", the CD drive) is a row below This PC,
+ *     place UI_FILES_PLACES + j at ui_files_tree_rect(j): d(24) high,
+ *     from This PC's bottom down (the owner's decision: the three rows fit
+ *     the default window, UI_FILES_H_DP 552); each with its colour icon
+ *     (16 dp) at d(28) and its name in `text` at d(52), both centred down,
+ *     the name cut with "..." to d(8) before the row's right end; drawn and
+ *     hit inside the sidebar only (never over the status bar); never the
+ *     current place; a row whose card opens nothing has no click and no
+ *     menu (files_app.c);
  *   - a card's info panel (panel_card): the card's colour icon (48 dp) at
  *     (c.x + d(24), c.y + d(24)); the rows Name, Type, Mounted at, Used,
  *     Free, Total as the item panel's rows (six of them); the card's bar
@@ -176,7 +182,7 @@
  *     (c.x + d(96), that row's bottom + d(8)): panel_close_card.
  */
 #define UI_FILES_W_DP     720
-#define UI_FILES_H_DP     480
+#define UI_FILES_H_DP     552     /* 1.5 stage 15c: 480 -> 552, the This PC tree's three rows fit */
 #define UI_FILES_MIN_W_DP 480
 #define UI_FILES_MIN_H_DP 320
 #define UI_FILES_PLACES   9
@@ -293,6 +299,10 @@ void ui_files_count_text(uint32_t n, const char *free_text, char *out, uint32_t 
 
 /* A place's rectangle in the sidebar (k 0 to UI_FILES_PLACES - 1). */
 struct rect ui_files_place_rect(const struct ui_files_layout *lay, uint32_t s, int32_t k);
+
+/* 1.5 stage 15c: the This PC tree's row j (24 dp high, from This PC's
+ * bottom down). */
+struct rect ui_files_tree_rect(const struct ui_files_layout *lay, uint32_t s, int32_t j);
 
 /* The layout for the window at r (bar: the Live or read-only bar shown). */
 void ui_files_layout(struct rect r, uint32_t s, const struct font *f, bool bar, struct ui_files_layout *out);

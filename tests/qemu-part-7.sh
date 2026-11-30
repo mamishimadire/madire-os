@@ -13,6 +13,9 @@
 # and du (1.0 stage 9). Each section boots or builds what it reads itself
 # (no file or variable from another part; the storage sections' host tools
 # are built for this part by the Makefile's test-shard rule).
+# In stage 15c (docs/plans/1.5.md, note (17)(b)) part 1's [0.9] threadleak
+# section moved here unchanged, at the end, with one check of its own log's
+# exit-line stack peaks (part 1's check over every exit line no longer reads it).
 
 # ---- 1.4 stage 2: the test-image tools ----
 
@@ -2792,3 +2795,33 @@ grep -q "^end-of-fs9-test$" "$LOG" && [ "$w" -le 79 ]
 ck $? "[1.0] stage 9 file session: every console line at most 79 characters"
 reject "$LOG" "PANIC|events dropped|Screen output from thread|Unexpected IRQ" \
                                                       "[1.0] stage 9 file session: no panic, dropped key, screen-rule violation or self-check"
+
+section "[0.9] 2000 threads created and freed; per-thread stack peaks (test=threadleak)"
+thread_diag threadleak 40
+grep -E "^Thread churn test: (stack peak|2000 threads|exit codes)" "$LOG" | sed 's/^/      /'
+expect "$LOG" "^Thread churn test: stack peak reported per thread: .*: OK$" \
+                                                      "[0.9] threadleak: a thread over 8 KiB deep reports a peak of 8192..16383 bytes"
+expect "$LOG" "^Thread 1 'deep' exited: code [0-9]+, stack peak (8[2-9][0-9]{2}|9[0-9]{3}|1[0-5][0-9]{3}|16[0-2][0-9]{2}|163[0-7][0-9]|1638[0-3]) of 16384$" \
+                                                      "[0.9] threadleak: its exit line shows that peak"
+expect "$LOG" "^Thread churn test: 2000 threads created and freed: 2000 created \([0-9]+ joined, [0-9]+ detached reaped\), 0 create failures: OK$" \
+                                                      "[0.9] threadleak: 2000 threads created, run and freed (joined and detached)"
+expect "$LOG" "^Thread churn test: exit codes and limits: 0 wrong exit codes; .*: OK$" \
+                                                      "[0.9] threadleak: every exit code right, never over the limits"
+expect "$LOG" "^Thread churn test: heap unchanged: .*: OK$" "[0.9] threadleak: heap use unchanged"
+expect "$LOG" "^Thread churn test: everything returned: free pages ([0-9]+) -> \1, stack slots in use 0, live threads 1: OK$" \
+                                                      "[0.9] threadleak: free pages, stack slots and threads exactly as before"
+count_lines "$LOG" "^Thread [0-9]+ 'churn' exited" 0  "[0.9] threadleak: no exit line per churn thread (logging off)"
+expect "$LOG" "^Thread churn test: PASS \("           "[0.9] threadleak: PASS"
+diag_clean threadleak
+# 1.5 stage 15c: threadleak's exit lines, as part 1's "[0.9] every exit line" check reads the others.
+leak_ok=0; leak_bad=0
+while read -r p; do
+    if [ "$p" -gt 0 ] && [ "$p" -lt 16384 ]; then leak_ok=$((leak_ok + 1)); else leak_bad=$((leak_bad + 1)); fi
+done < <(grep -oE "^Thread [0-9]+ '[^']*' exited: code -?[0-9]+, stack peak [0-9]+ of 16384$" "$LOG" |
+         grep -oE 'stack peak [0-9]+' | grep -oE '[0-9]+')
+echo "      $leak_ok exit lines in range, $leak_bad out of range"
+if [ "$leak_ok" -ge 1 ] && [ "$leak_bad" -eq 0 ]; then
+    pass "[0.9] threadleak: every exit line: 0 < stack peak < 16384 ($leak_ok threads)"
+else
+    fail "[0.9] threadleak: exit-line stack peaks: $leak_ok in range, $leak_bad out of range"
+fi

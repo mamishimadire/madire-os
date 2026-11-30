@@ -236,6 +236,13 @@ struct rect ui_files_place_rect(const struct ui_files_layout *lay, uint32_t s, i
                           h };
 }
 
+struct rect ui_files_tree_rect(const struct ui_files_layout *lay, uint32_t s, int32_t j)
+{
+    struct rect pc = ui_files_place_rect(lay, s, UI_FILES_PLACES - 1);
+    int32_t h = ui_px(24, s);
+    return (struct rect){ pc.x, pc.y + pc.h + j * h, pc.w, h };
+}
+
 struct rect ui_files_field_rect(const struct ui_list *l, uint32_t i)
 {
     uint32_t s = l->scale;
@@ -315,10 +322,14 @@ enum ui_files_part ui_files_hit(const struct ui_files_layout *lay, const struct 
             *index = UI_FILES_PLACES - 1;
             return UF_TREE;
         }
-        int32_t places = UI_FILES_PLACES + (v->tree_open ? (int32_t)v->tree_n : 0);
-        for (int32_t k = 0; k < places; k++)
+        for (int32_t k = 0; k < UI_FILES_PLACES; k++)
             if (ui_rect_contains(ui_files_place_rect(lay, s, k), x, y)) {
                 *index = k;
+                return UF_PLACE;
+            }
+        for (int32_t j = 0; v->tree_open && j < (int32_t)v->tree_n && j < UI_FILES_CARDS; j++)
+            if (ui_rect_contains(ui_files_tree_rect(lay, s, j), x, y)) {
+                *index = UI_FILES_PLACES + j;
                 return UF_PLACE;
             }
         return UF_NONE;
@@ -490,7 +501,7 @@ static void files_side(const struct ui_canvas *c, const struct ui_files_layout *
     }
     /* 1.5 stage 15c: the This PC tree's rows (unfolded). */
     for (uint32_t j = 0; v->tree_open && j < v->tree_n && j < UI_FILES_CARDS; j++) {
-        struct rect it = ui_files_place_rect(lay, s, UI_FILES_PLACES + (int32_t)j);
+        struct rect it = ui_files_tree_rect(lay, s, (int32_t)j);
         if (it.y >= (int64_t)sd.y + sd.h)
             break;
         int32_t d28 = ui_px(28, s), d52 = ui_px(52, s);

@@ -584,6 +584,100 @@ static void test_thispc(void)
     CHECK_EQ(at(100, 229), UI_SURFACE);
 }
 
+/* 1.5 stage 15c (note (17)(b); the owner's decisions: 24 dp rows, the
+ * window 720 x 552 dp, the tree clipped to the sidebar): This PC's chevron
+ * (its last 36 dp: UF_TREE); the tree's rows from This PC's bottom, 24 dp
+ * each, hit only while unfolded, only as many as tree_n and only inside the
+ * sidebar; in the 720 x 480 window the rows lie below the sidebar's bottom
+ * (450), nothing hits and nothing is drawn over the status line; a card's
+ * info panel has its own Close (panel_close_card). */
+static void test_tree(void)
+{
+    static const char *const names[3] = { "Memory", "madire-test", "CD drive" };
+    struct ui_files_layout l, t;
+    struct ui_files_view v;
+    int32_t i = -1;
+    memset(&v, 0, sizeof(v));
+    v.mode = UI_FILES_LIST;
+    ui_files_layout((struct rect){ 0, 0, 720, 552 }, 4, &blank, true, &t);
+    CHECK(same_rect(t.side, 1, 141, 168, 381));                     /* 309 + 72 */
+    CHECK(same_rect(ui_files_place_rect(&t, 4, UI_FILES_PLACES - 1), 1, 414, 168, 32));
+    CHECK(same_rect(ui_files_tree_rect(&t, 4, 0), 1, 446, 168, 24));
+    CHECK(same_rect(ui_files_tree_rect(&t, 4, 2), 1, 494, 168, 24));
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 150, 430, &i), UF_TREE);   /* the chevron's 36 dp */
+    CHECK_EQ(i, UI_FILES_PLACES - 1);
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 100, 430, &i), UF_PLACE);  /* This PC itself */
+    CHECK_EQ(i, UI_FILES_PLACES - 1);
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 100, 450, &i), UF_NONE);   /* folded: no rows */
+    v.tree_open = true;
+    v.tree_n = 3;
+    for (int k = 0; k < 3; k++) {
+        v.tree_icon[k] = k == 0 ? UI_ICON_MEMORY : k == 1 ? UI_ICON_DISK : UI_ICON_CD;
+        v.tree_name[k] = names[k];
+    }
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 100, 450, &i), UF_PLACE);
+    CHECK_EQ(i, UI_FILES_PLACES);
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 100, 480, &i), UF_PLACE);
+    CHECK_EQ(i, UI_FILES_PLACES + 1);
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 100, 517, &i), UF_PLACE);
+    CHECK_EQ(i, UI_FILES_PLACES + 2);
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 100, 519, &i), UF_NONE);   /* below the third row, in the sidebar */
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 150, 450, &i), UF_PLACE);  /* a row's right end: the row */
+    v.tree_n = 2;                                                       /* no CD drive: no third row */
+    CHECK_EQ(ui_files_hit(&t, &v, 4, &blank, 100, 500, &i), UF_NONE);
+    v.tree_n = 3;
+    /* The 720 x 480 window: the sidebar ends at 450; the rows are cut there. */
+    ui_files_layout((struct rect){ 0, 0, 720, 480 }, 4, &blank, true, &l);
+    CHECK(same_rect(l.side, 1, 141, 168, 309));
+    CHECK_EQ(ui_files_hit(&l, &v, 4, &blank, 100, 448, &i), UF_PLACE); /* row 0's top, still in the sidebar */
+    CHECK_EQ(i, UI_FILES_PLACES);
+    CHECK(ui_files_hit(&l, &v, 4, &blank, 100, 460, &i) != UF_PLACE); /* row 0 under the status line */
+    CHECK(ui_files_hit(&l, &v, 4, &blank, 100, 475, &i) != UF_PLACE);
+    /* Drawn: the status line's part under the sidebar is the same folded or
+     * unfolded (each row's icon and name start 4 dp down, at 450 or later). */
+    static struct ui_files_card cards[3] = {
+        { "Memory: /, /tmp", "", UI_ICON_MEMORY, true, false, 1, 2 },
+        { "Disk 0 'madire-test': /home", "", UI_ICON_DISK, true, false, 1, 2 },
+        { "CD drive: not used", "", UI_ICON_CD, false, false, 0, 0 },
+    };
+    static uint32_t before[30][168];
+    struct files_pathbar pb;
+    files_pathbar(FILES_VIEW_THISPC, "/", 1, ui_files_path_cells(&l, 4, &blank), &pb);
+    v.pb = &pb;
+    v.thispc = true;
+    v.cards = cards;
+    v.ncards = 3;
+    v.card_sel = v.card_hover = -1;
+    v.place = 8;
+    v.bar = UI_FILES_BAR_LIVE;
+    v.tree_open = false;
+    setup();
+    ui_files_draw(&cv, (struct rect){ 0, 0, 720, 480 }, 4, &fonts, &v);
+    for (int y = 0; y < 30; y++)
+        for (int x = 0; x < 168; x++)
+            before[y][x] = at(1 + x, 450 + y);
+    v.tree_open = true;
+    setup();
+    ui_files_draw(&cv, (struct rect){ 0, 0, 720, 480 }, 4, &fonts, &v);
+    int differ = 0;
+    for (int y = 0; y < 30; y++)
+        for (int x = 0; x < 168; x++)
+            differ += at(1 + x, 450 + y) != before[y][x];
+    CHECK_EQ(differ, 0);
+    CHECK_EQ(at(140, 446), UI_SURFACE);                 /* row 0's visible strip (446..449): the sidebar's fill */
+    /* A card's info panel: its Close below the six rows and the bar's row;
+     * the item panel's Close place is the panel there. */
+    CHECK(same_rect(l.panel_close_card, 266, 377, 64, 32));
+    CHECK(same_rect(l.panel_close, 266, 321, 64, 32));
+    v.mode = UI_FILES_PANEL;
+    v.panel_card = true;
+    CHECK_EQ(ui_files_hit(&l, &v, 4, &blank, 290, 390, &i), UF_CLOSE);
+    CHECK_EQ(ui_files_hit(&l, &v, 4, &blank, 290, 330, &i), UF_PANEL);
+    v.panel_card = false;
+    CHECK_EQ(ui_files_hit(&l, &v, 4, &blank, 290, 330, &i), UF_CLOSE);
+    CHECK_EQ(ui_files_hit(&l, &v, 4, &blank, 290, 390, &i), UF_PANEL);
+}
+
 static void test_band_frame(void)
 {
     struct ui_files_view v;
@@ -621,6 +715,7 @@ static void test_band_frame(void)
 int main(void)
 {
     printf("test_ui_files\n");
+    RUN(test_tree);                 /* 1.5 stage 15c */
     RUN(test_thispc);               /* 1.5 stage 14b */
     RUN(test_band_frame);
     RUN(test_layout_s13);           /* 1.5 stage 13 */

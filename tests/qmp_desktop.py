@@ -66,6 +66,11 @@ windows themselves):
                   a point of the Files window: a button by its label (its
                   centre), place K of the sidebar, part K of the path bar,
                   item I of the list or grid, the content below its items;
+    to:ftree, to:ftrow@J, to:tbspace  (1.5 stage 15c) This PC's chevron
+                  in the sidebar, the This PC tree's row J (the kernel's
+                  "files: tree" line), the empty taskbar (between the last
+                  window button and the clock); kseq:alt:down,spc,alt:up opens
+                  the focused window's menu by the keyboard;
     to:fcard@K, to:ffield  (1.5 stage 14b) This PC's card K, the rename
                   field (its centre); press, a to: step and release drag
                   with the left button held (a band, a drag and drop), and
@@ -370,11 +375,27 @@ WIN_EVENT = re.compile(r"^desktop: (open|raise|focus|drag|close|minimise|restore
 MENU_EVENT = re.compile(r"^desktop: (menu|dialog|M button)[ :]")      # 1.3 stage 5
 # 1.5 stage 13: a Files menu's "opened" line (desktop.c's).
 # 1.5 stage 15b: the desktop menu and the desktop icons' menus too.
-FILES_MENU_OPEN = re.compile(r"^desktop: menu ((?:Files|Trash) (?:item|space)|desktop|Desktop item|Trash icon) opened by "
+# 1.5 stage 15c (note (17)): the window, taskbar, This PC and location menus too.
+FILES_MENU_OPEN = re.compile(r"^desktop: menu ((?:Files|Trash) (?:item|space)|desktop|Desktop item|Trash icon|"
+                             r"Window(?: maximised| min only| close only)?|"
+                             r"Taskbar button minimised(?: no maximise)?|taskbar|This PC (?:card|space)|"
+                             r"location(?: open only| properties only)?|Trash place) opened by "
                              r"(the mouse|the keyboard) "
                              r"at \((-?\d+), (-?\d+)\) (\d+)x(\d+), greyed ([01]+) ticked ([01]+)")
 # 1.5 stage 14b: desktop.c's pointer lines (desktoplog).
 POINTER_KIND = re.compile(r"^desktop: pointer ([a-z-]+) (?:at \(-?\d+, -?\d+\)|\(.*\))$")
+
+
+def files_tree_line(ln):
+    """1.5 stage 15c: files_app.c's "files: tree N icon|name ..." line as
+    [(icon, name bytes)]; a name may hold spaces ("No disk in use"), so
+    the line is cut at each " memory|", " disk|" or " cd|"."""
+    parts = re.split(r" (memory|disk|cd)\|", ln[len("files: tree "):])
+    n = int(parts[0])
+    rows = [(parts[i], parts[i + 1].encode("latin-1")) for i in range(1, len(parts) - 1, 2)]
+    if len(rows) != n:
+        raise RuntimeError("a files: tree line with %d rows for %d: %r" % (len(rows), n, ln))
+    return rows
 
 
 def parse_state(text):
@@ -531,7 +552,16 @@ class Windows:
                 labels = [lab.decode() for lab in desktop_ref.DIALOG_LABELS]
                 c = desktop_ref.dialog_button(mn.dlg["r"], self.s, labels.index(where[4:]))
             return c[0] + c[2] // 2, c[1] + c[3] // 2
-        if where.split("@")[0] in ("fbtn", "fplace", "fpath", "fitem", "fempty", "fcard", "ffield"):  # 1.5 stage 12; 14b
+        if where == "tbspace":                          # 1.5 stage 15c: the empty taskbar
+            k = len(self.wm.order)
+            x0 = desktop_ref.task_rect(self.wm, k)[0] if k else self.wm.task_x0
+            x = (x0 + mn.clock[0]) // 2
+            y = self.wm.bar + (self.h - self.wm.bar) // 2
+            if x >= mn.clock[0] - d(16) or x < x0:
+                raise RuntimeError("no empty taskbar space (model)")
+            return x, y
+        if where.split("@")[0] in ("fbtn", "fplace", "fpath", "fitem", "fempty", "fcard", "ffield",   # 1.5 stage 12; 14b
+                                   "ftree", "ftrow"):                                                  # 1.5 stage 15c
             fw = next((w for w in self.wm.z if w["name"] == "Files"), None)
             if fw is None:
                 raise RuntimeError("no Files window (model)")
@@ -544,6 +574,16 @@ class Windows:
                 r = desktop_ref.files_card_rect(L, self.s, int(arg))
             elif part == "fplace":
                 r = desktop_ref.files_place_rect(L, self.s, int(arg))
+            elif part == "ftree":               # 1.5 stage 15c: This PC's chevron (the row's last 36 dp)
+                pc = desktop_ref.files_place_rect(L, self.s, 8)
+                r = (pc[0] + pc[2] - d(36), pc[1], d(36), pc[3])
+            elif part == "ftrow":               # 1.5 stage 15c: the tree's row J (the kernel's rows)
+                if not v.get("tree_open") or int(arg) >= len(v.get("tree") or []):
+                    raise RuntimeError("no tree row %s (kernel lines)" % arg)
+                r = desktop_ref.files_tree_rect(L, self.s, int(arg))
+                sd = L["side"]
+                if r[1] + r[3] > sd[1] + sd[3]:
+                    raise RuntimeError("tree row %s is cut by the sidebar's bottom (model)" % arg)
             elif part == "fpath":
                 t, cx, _ = v["pb"][3][int(arg)]
                 fwd = desktop_ref.font(self.s, False)[1]
@@ -694,6 +734,7 @@ class Windows:
         self.trash_cols = {}            # 1.5 stage 13: item -> (location, restorable, date)
         self.pc, self.cards = None, {}  # 1.5 stage 14b: This PC (n, sel, hover) and its cards
         self.band, self.drop = None, None   # 1.5 stage 14b: the band (x, y, w, h); the drop (item, place)
+        self.tree, self.cardpanel = None, None  # 1.5 stage 15c: [(icon, name)]; (card, [6 values])
         k = len(lines) - 1
         while k >= 0 and not lines[k].startswith("files: state "):
             k -= 1
@@ -731,6 +772,11 @@ class Windows:
                     self.band = tuple(int(v) for v in ln.split()[2:6])
                 elif ln.startswith("files: drop ") and self.drop is None and ln.split()[2].lstrip("-").isdigit():
                     self.drop = tuple(int(v) for v in ln.split()[2:4])
+                elif ln.startswith("files: tree ") and self.tree is None:     # 1.5 stage 15c
+                    self.tree = files_tree_line(ln)
+                elif ln.startswith("files: cardpanel ") and self.cardpanel is None:
+                    k, _, rest = ln[len("files: cardpanel "):].partition(" ")
+                    self.cardpanel = (int(k), [x.encode("latin-1") for x in rest.split("|")])
                 j -= 1
         i = len(lines) - 1
         while i >= 0 and not lines[i].startswith("files: items "):
@@ -807,6 +853,11 @@ class Windows:
             n, sel, hover = self.pc
             v.update({"thispc": True, "card_sel": sel, "card_hover": hover,
                       "cards": [self.cards[k] for k in range(n) if k in self.cards]})
+        if self.tree is not None:       # 1.5 stage 15c: the This PC tree unfolded (folded: no line)
+            v.update({"tree_open": True, "tree": self.tree})
+        if self.cardpanel is not None and v.get("mode") == "panel" and self.cardpanel[0] in self.cards:
+            cd = self.cards[self.cardpanel[0]]  # 1.5 stage 15c: a card's Properties
+            v.update({"panel_card": cd, "panel_icon": cd["icon"], "panel_card_values": self.cardpanel[1]})
         if self.band is not None:       # 1.5 stage 14b: the band, on the screen
             v["band"] = self.band
         if self.drop is not None:       # 1.5 stage 14b: the drop target (an item, or a sidebar place)
@@ -932,6 +983,13 @@ class Windows:
             alt = bool(mods & {"alt", "alt_r"}) and not mods & {"ctrl", "ctrl_r"}
             if qcode == "tab" and pressed and alt:
                 self.wm.switch_step(bool(mods & {"shift", "shift_r"}))
+                return "taken"
+            # 1.5 stage 15c (note (17)): Alt+Space, the focused window's menu by the keyboard.
+            if qcode == "spc" and alt and not self.wm.switching and self.wm.focus is not None:
+                if pressed:
+                    f = self.wm.focus
+                    self.menus.window_menu(f, f["r"][0] + desktop_ref.px(8, self.s),
+                                           f["r"][1] + desktop_ref.px(32, self.s), True, False)
                 return "taken"
             if self.wm.switching:
                 if qcode == "tab":

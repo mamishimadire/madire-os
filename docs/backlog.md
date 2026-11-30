@@ -104,6 +104,7 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | Mouse integration (absolute pointer, no capture), optional | - | the owner, 2026-11-30 (S15e of the first draft dropped: the PS/2 mouse works on the owner's other laptop) |
 | Task Manager (process list window: name, memory, end task) | the window interface (v1.7) | the owner, 2026-11-30 |
 | Taskbar settings | Madire Settings (v1.7) | the owner, 2026-11-30 |
+| Files sidebar scrolls when places and the This PC tree don't fit (later, with USB storage) | USB storage | the owner, 2026-11-30 (1.5 S15c) |
 | A friendlier `cd` error hint in the Console ("Did you mean 'Documents'?") | - | note (13) |
 | Several Files windows | memory per window | plan section N |
 | Typed names outside printable ASCII | keyboard layouts | plan section N; risk 57 |

@@ -851,19 +851,6 @@ expect "$LOG" "^Scheduler self-test: longest turn taken by thread [0-9]+ '[^']+'
 LT=$(grep -m1 -E "^Scheduler self-test: longest turn: [0-9]+ ticks" "$LOG" | sed -nE 's/.*longest turn: ([0-9]+) ticks.*/\1/p')
 owner_check "self-test" "Scheduler self-test" "$LT"
 
-# diag_clean <label>: no panic, no mismatch, System ready afterwards, and the
-# longest-turn metric (0.9 known limitation of the deferred switch) logged.
-diag_clean() {
-    reject "$LOG" "PANIC|MISMATCH"                    "[0.9] $1: no panic, no mismatch"
-    expect "$LOG" "System ready\."                     "[0.9] $1: System ready afterwards"
-    expect "$LOG" ": longest turn: [0-9]+ ticks \(slice 5\); highest thread stack peak: [0-9]+ of 16384 bytes$" \
-                                                      "[0.9] $1: longest turn and highest stack peak logged"
-    grep -E ": longest turn: " "$LOG" | tail -1 | sed 's/^/      /'
-    local lt
-    lt=$(grep -E ": longest turn: [0-9]+ ticks" "$LOG" | tail -1 | sed -nE 's/.*: longest turn: ([0-9]+) ticks.*/\1/p')
-    owner_check "$1" ".*" "$lt"
-}
-
 section "[0.9] Cooperative context switches (test=threads)"
 thread_diag threads 15
 expect "$LOG" "^Thread test: create: 8 threads: OK$"  "[0.9] threads: 8 threads created"
@@ -1029,27 +1016,10 @@ expect "$LOG" "^Frame threads test: everything returned: free pages ([0-9]+) -> 
 expect "$LOG" "^Frame threads test: PASS \("          "[0.9] framethreads: PASS"
 diag_clean framethreads
 
-section "[0.9] 2000 threads created and freed; per-thread stack peaks (test=threadleak)"
-thread_diag threadleak 40
-grep -E "^Thread churn test: (stack peak|2000 threads|exit codes)" "$LOG" | sed 's/^/      /'
-expect "$LOG" "^Thread churn test: stack peak reported per thread: .*: OK$" \
-                                                      "[0.9] threadleak: a thread over 8 KiB deep reports a peak of 8192..16383 bytes"
-expect "$LOG" "^Thread 1 'deep' exited: code [0-9]+, stack peak (8[2-9][0-9]{2}|9[0-9]{3}|1[0-5][0-9]{3}|16[0-2][0-9]{2}|163[0-7][0-9]|1638[0-3]) of 16384$" \
-                                                      "[0.9] threadleak: its exit line shows that peak"
-expect "$LOG" "^Thread churn test: 2000 threads created and freed: 2000 created \([0-9]+ joined, [0-9]+ detached reaped\), 0 create failures: OK$" \
-                                                      "[0.9] threadleak: 2000 threads created, run and freed (joined and detached)"
-expect "$LOG" "^Thread churn test: exit codes and limits: 0 wrong exit codes; .*: OK$" \
-                                                      "[0.9] threadleak: every exit code right, never over the limits"
-expect "$LOG" "^Thread churn test: heap unchanged: .*: OK$" "[0.9] threadleak: heap use unchanged"
-expect "$LOG" "^Thread churn test: everything returned: free pages ([0-9]+) -> \1, stack slots in use 0, live threads 1: OK$" \
-                                                      "[0.9] threadleak: free pages, stack slots and threads exactly as before"
-count_lines "$LOG" "^Thread [0-9]+ 'churn' exited" 0  "[0.9] threadleak: no exit line per churn thread (logging off)"
-expect "$LOG" "^Thread churn test: PASS \("           "[0.9] threadleak: PASS"
-diag_clean threadleak
-
 section "[0.9] Every thread's exit line has a stack peak below the stack size"
 peaks_ok=0; peaks_bad=0
-for l in boot threads join ifstate preempt preemptoff sleep heapthreads framethreads threadleak \
+# 1.5 stage 15c: threadleak's exit lines are checked in part 7, with its section.
+for l in boot threads join ifstate preempt preemptoff sleep heapthreads framethreads \
          pingpongpreempt pingpongbad; do
     while read -r p; do
         if [ "$p" -gt 0 ] && [ "$p" -lt 16384 ]; then peaks_ok=$((peaks_ok + 1)); else peaks_bad=$((peaks_bad + 1)); fi

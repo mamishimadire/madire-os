@@ -1742,7 +1742,7 @@ else
 fi
 echo "      [1.5] the S14 static section: $(( $(date +%s) - W14_T0 )) s (report only)"
 
-# ---- [1.5] The desktop's icons and its dialog (stage 15b) ----
+section "[1.5] The desktop's icons and its dialog against tests/desktop_ref.py, and their contrast check (stage 15b)"
 # build/desktopdump draws the desktop's icons (ui_deskdraw.h) for a Desktop
 # folder of six items (a folder, text files, a file, a link, a name longer
 # than its cell, a name with a byte above 127 and a control byte) on bg.deep:
@@ -1806,3 +1806,67 @@ else
     fail "[1.5] contrast: a colour pair of the S15b scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
 fi
 echo "      [1.5] the S15b static section: $(( $(date +%s) - W15_T0 )) s (report only)"
+
+section "[1.5] The right-click menus, the This PC tree and a card's Properties against tests/desktop_ref.py, and their contrast check (stage 15c)"
+# docs/plans/1.5.md, note (17)(b). build/desktopdump draws, with
+# desktop_ref.py drawing the same from the rules: files_tree (This PC in
+# Disk mode, the tree unfolded: Memory, madire-test and CD drive, 24 dp
+# rows under This PC, the chevron down; the Files window 720 x 552 dp),
+# files_cardpanel (the disk card's Properties: its colour icon, Name, Type,
+# Mounted at, Used, Free, Total, its bar and Close) and, over the taskbar
+# (09:41), the new menus: rmenu_win (the window menu, the ring on Minimise),
+# rmenu_winmax (a maximised window's: Restore, Minimise, Close; Minimise
+# selected), rmenu_taskmin (a minimised window's taskbar button menu,
+# Close selected), rmenu_taskbar (the empty taskbar's: Restore all
+# greyed), rmenu_pccard (a This PC card's: Open, Properties selected) and
+# rmenu_loc (a sidebar place's: Open, Properties). Five modes, both pixel
+# formats; the colour pairs checked against the Design Guide's section 12
+# table (their own pairs file).
+W15C_T0=$(date +%s)
+PAIRS15C=$OUT/desktop-pairs-rmenus15c.txt
+rm -f "$PAIRS15C"
+desktop15c_static() {   # desktop15c_static <W> <H> <bytes per pixel> <scene>
+    local a=$OUT/desktop-c-$1x$2-$4.ppm b=$OUT/desktop-py-$1x$2-$4.ppm t0 n what
+    rm -f "$a" "$b"
+    DESKTOP_PAIRS=$PAIRS15C "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
+    t0=$(date +%s)
+    python3 "$DREF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
+    n=$(python3 - "$a" "$b" <<'PYEOF' 2>&1
+import sys
+a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+print("same" if a == b and len(a) > 100 else
+      "%d bytes differ" % sum(x != y for x, y in zip(a, b)) if len(a) == len(b) else "sizes differ")
+PYEOF
+)
+    echo "      $1x$2x$(($3 * 8)), scene $4: $n (the reference in $(( $(date +%s) - t0 )) s)"
+    case $4 in
+        files_tree) what="the This PC tree unfolded (Memory, madire-test and CD drive in 24 dp rows under This PC, the chevron down, inside the sidebar; the window 720x552 dp)" ;;
+        files_cardpanel) what="a This PC card's Properties (the disk's colour icon, Name, Type, Mounted at, Used, Free, Total, its bar and Close)" ;;
+        rmenu_win) what="the window menu (Minimise, Maximise, Close with their shortcuts; the ring on Minimise)" ;;
+        rmenu_winmax) what="a maximised window's menu (Restore, Minimise, Close; Minimise selected)" ;;
+        rmenu_taskmin) what="a minimised window's taskbar button menu (Restore, Maximise, Close; Close selected)" ;;
+        rmenu_taskbar) what="the empty taskbar's menu (Show the desktop, Minimise all, Restore all greyed)" ;;
+        rmenu_pccard) what="a This PC card's menu (Open, Properties selected)" ;;
+        *) what="a sidebar place's menu (Open, Properties)" ;;
+    esac
+    if [ "$n" = same ]; then
+        pass "[1.5] the scene $4 at $1x$2x$(($3 * 8)): $what equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.5] the $4 scene at $1x$2x$(($3 * 8)): $n"
+    fi
+}
+for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
+    for scene in files_tree files_cardpanel rmenu_win rmenu_winmax rmenu_taskmin rmenu_taskbar rmenu_pccard rmenu_loc; do
+        # shellcheck disable=SC2086
+        desktop15c_static $mode $scene
+    done
+done
+CONTRAST15C=$(python3 "$DREF" --contrast "$PAIRS15C" 2>&1)
+printf '%s\n' "$CONTRAST15C" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$CONTRAST15C" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   printf '%s\n' "$CONTRAST15C" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 8 scenes \(files_cardpanel files_tree rmenu_loc rmenu_pccard rmenu_taskbar rmenu_taskmin rmenu_win rmenu_winmax\)$'; then
+    pass "[1.5] contrast: every colour pair the new menus (their rows, shortcuts, greyed rows, selection and ring), the This PC tree (its 24 dp rows' names and icons) and a card's Properties draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h"
+else
+    fail "[1.5] contrast: a colour pair of the S15c scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
+fi
+echo "      [1.5] the S15c static section: $(( $(date +%s) - W15C_T0 )) s (report only)"

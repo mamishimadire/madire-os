@@ -1,13 +1,14 @@
 #!/bin/bash
-# scripts/static-t2.sh <source folder>: T2 for part static's 1.5 stage 15b
+# scripts/static-t2.sh <source folder>: T2 for part static's 1.5 stage 15c
 # checks (never evidence; the owner runs it by hand in the Kali VM after
 # scripts/kali-trial.sh, on the folder that script printed, its src/; or
 # scripts/remote-regress.ps1 -Target Kali -Trial -StaticT2 runs it).
 # It builds build/desktopdump there, extracts the section "[1.5] The
-# desktop's icons and its dialog (stage 15b)" from tests/qemu-part-static.sh
-# unchanged except its mode and scene lists (one mode, 1024x768x32, three
-# scenes: desk_selected, desk_drop, desk_ask) and its contrast check's scene
-# list (those three), and runs it three times in three new folders, each
+# right-click menus, the This PC tree and a card's Properties ... (stage
+# 15c)" from tests/qemu-part-static.sh unchanged except its mode and scene
+# lists (one mode, 1024x768x32, three scenes: files_tree, rmenu_win,
+# rmenu_taskbar) and its contrast check's scene list (those three), and
+# runs it three times in three new folders, each
 # with a wrapper in place of build/desktopdump:
 #   good    the tool's own output;
 #   broken  one byte of each picture changed, and a colour pair that is no
@@ -17,7 +18,8 @@
 # Expected: good passes the three scene checks and the contrast check;
 # broken and anchor fail all four. It installs and deletes nothing outside
 # the new folders. (1.5 stage 14b's version proved the hand pointer and
-# files_band the same way: run 46279174610's trial.)
+# files_band the same way: run 46279174610's trial; 1.5 stage 15b's
+# desk_selected, desk_drop and desk_ask: the trials of 0b09369 and 3925dd4.)
 set -u
 export PYTHONDONTWRITEBYTECODE=1        # no bytecode cache in the source tree (the trial's final hash check)
 SRC=${1:?usage: bash static-t2.sh <source folder>}
@@ -30,17 +32,17 @@ make build/desktopdump > build/static-t2-make.log 2>&1 ||
     { echo "static-t2: the host tool did not build (build/static-t2-make.log)" >&2; exit 1; }
 T2=$PWD/build/static-t2-$(date +%Y%m%d-%H%M%S)
 mkdir "$T2" || exit 2                   # no -p: never reuse a folder
-sed -n '/^# ---- \[1\.5\] The desktop.s icons and its dialog (stage 15b) ----$/,/^echo "      \[1\.5\] the S15b static section: /p' \
+sed -n '/^section "\[1\.5\] The right-click menus, the This PC tree and a card.s Properties .*(stage 15c)"$/,/^echo "      \[1\.5\] the S15c static section: /p' \
     tests/qemu-part-static.sh |
     sed 's/^for mode in "800 600 4" .*; do$/for mode in "1024 768 4"; do/;
-         s/^    for scene in desk_icons desk_selected .*; do$/    for scene in desk_selected desk_drop desk_ask; do/' |
+         s/^    for scene in files_tree files_cardpanel .*; do$/    for scene in files_tree rmenu_win rmenu_taskbar; do/' |
     python3 -c 'import sys
 s = sys.stdin.read()
-old = r"distinct pairs from 8 scenes \(desk_ask desk_band desk_drop desk_full desk_icons desk_message desk_rename desk_selected\)"
-sys.stdout.write(s.replace(old, r"distinct pairs from 3 scenes \(desk_ask desk_drop desk_selected\)"))' > "$T2/section.sh"
+old = r"distinct pairs from 8 scenes \(files_cardpanel files_tree rmenu_loc rmenu_pccard rmenu_taskbar rmenu_taskmin rmenu_win rmenu_winmax\)"
+sys.stdout.write(s.replace(old, r"distinct pairs from 3 scenes \(files_tree rmenu_taskbar rmenu_win\)"))' > "$T2/section.sh"
 grep -q '^for mode in "1024 768 4"; do$' "$T2/section.sh" &&
-    grep -q '^    for scene in desk_selected desk_drop desk_ask; do$' "$T2/section.sh" &&
-    grep -qF 'distinct pairs from 3 scenes \(desk_ask desk_drop desk_selected\)' "$T2/section.sh" ||
+    grep -q '^    for scene in files_tree rmenu_win rmenu_taskbar; do$' "$T2/section.sh" &&
+    grep -qF 'distinct pairs from 3 scenes \(files_tree rmenu_taskbar rmenu_win\)' "$T2/section.sh" ||
     { echo "static-t2: the section's mode, scene or contrast scene list was not found" >&2; exit 1; }
 REAL_D=$PWD/build/desktopdump
 for c in good broken anchor; do
@@ -69,15 +71,15 @@ EOF
     ) > "$T2/$c/checks.txt" 2>&1
 done
 echo "static-t2 result (never evidence): $T2"
-SC='(the scene desk_(selected|drop|ask) at|the desk_(selected|drop|ask) scene at)'
+SC='(the scene (files_tree|rmenu_win|rmenu_taskbar) at|the (files_tree|rmenu_win|rmenu_taskbar) scene at)'
 for c in good broken anchor; do
     s=$(grep -E "^(PASS|FAIL) \[1\.5\] $SC" "$T2/$c/checks.txt" | cut -c1-4 | tr '\n' ' ')
-    k=$(grep -E '^(PASS|FAIL) \[1\.5\] contrast: .*(desktop.s icons|S15b scenes)' "$T2/$c/checks.txt" | cut -c1-4)
-    echo "case $c: scenes desk_selected, desk_drop, desk_ask 1024x768x32 ${s:-NONE}; contrast ${k:-NONE}"
+    k=$(grep -E '^(PASS|FAIL) \[1\.5\] contrast: .*(the new menus|S15c scenes)' "$T2/$c/checks.txt" | cut -c1-4)
+    echo "case $c: scenes files_tree, rmenu_win, rmenu_taskbar 1024x768x32 ${s:-NONE}; contrast ${k:-NONE}"
 done
-G=$(grep -cE "^PASS \[1\.5\] ($SC|contrast: every colour pair the desktop.s icons)" "$T2/good/checks.txt")
-B=$(grep -cE "^FAIL \[1\.5\] ($SC|contrast: a colour pair of the S15b scenes)" "$T2/broken/checks.txt")
-A=$(grep -cE "^FAIL \[1\.5\] ($SC|contrast: a colour pair of the S15b scenes)" "$T2/anchor/checks.txt")
+G=$(grep -cE "^PASS \[1\.5\] ($SC|contrast: every colour pair the new menus)" "$T2/good/checks.txt")
+B=$(grep -cE "^FAIL \[1\.5\] ($SC|contrast: a colour pair of the S15c scenes)" "$T2/broken/checks.txt")
+A=$(grep -cE "^FAIL \[1\.5\] ($SC|contrast: a colour pair of the S15c scenes)" "$T2/anchor/checks.txt")
 if [ "$G" -eq 4 ] && [ "$B" -eq 4 ] && [ "$A" -eq 4 ]; then
     echo "STATIC T2: PASS (good passes all four; broken and anchor fail all four)"
 else

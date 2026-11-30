@@ -249,7 +249,8 @@ static enum fa_msrc fa_menu_src;
 /* 1.5 stage 15c (note (17)): a This PC card's menu (its card); a location's
  * (a sidebar place or a path bar part: its view and path, the parent and
  * the name its Properties select); the This PC tree (unfolded, its rows:
- * the cards that open); a card's info panel (its card, its values). */
+ * every card, note (17)(b); folded at the start, kept to the power-off);
+ * a card's info panel (its card, its values). */
 static int32_t fa_msrc_card = -1;
 static enum files_view fa_msrc_view;
 static char fa_msrc_path[FILES_PATH_MAX + 1];
@@ -938,7 +939,10 @@ static void fa_log_state(void)
         uint32_t tk = (uint32_t)ksnprintf(tl, sizeof(tl), "files: tree %u", v->tree_n);
         for (uint32_t j = 0; j < v->tree_n && j < UI_FILES_CARDS && tk < sizeof(tl); j++)
             tk += (uint32_t)ksnprintf(tl + tk, sizeof(tl) - tk, " %s|%s",
-                                      v->tree_icon[j] == UI_ICON_MEMORY ? "memory" : "disk", v->tree_name[j]);
+                                      v->tree_icon[j] == UI_ICON_MEMORY ? "memory"
+                                      : v->tree_icon[j] == UI_ICON_CD   ? "cd"
+                                                                        : "disk",
+                                      v->tree_name[j]);
         kserialf("%s\n", tl);
     }
     if (v->panel_card)
@@ -1340,20 +1344,23 @@ static void fa_pc_read(void)
         fa_copy(fa_card_names[n], sizeof(fa_card_names[n]), "No disk in use");
         fa_card_figs[n][0] = '\0';
         fa_card_set(n, UI_ICON_DISK, false, false, 0, 0);
+        fa_copy(fa_card_short[n], sizeof(fa_card_short[n]), "No disk in use");
         fa_card_open[n++] = 0;
     }
     if (ahci_has_atapi()) {
         fa_copy(fa_card_names[n], sizeof(fa_card_names[n]), "CD drive: not used");
         fa_card_figs[n][0] = '\0';
         fa_card_set(n, UI_ICON_CD, false, false, 0, 0);
+        fa_copy(fa_card_short[n], sizeof(fa_card_short[n]), "CD drive");
         fa_card_open[n++] = 0;
     }
     fa_ncards = n;
-    /* 1.5 stage 15c: the tree's rows, the cards that open (no dead rows). */
+    /* 1.5 stage 15c (note (17)(b)): the tree's rows, every card (the
+     * memory, the disk or "No disk in use", the CD drive); a row whose
+     * card opens nothing has no click and no menu, as its card. */
     fa_tree_n = 0;
     for (uint32_t k = 0; k < n && k < UI_FILES_CARDS; k++)
-        if (fa_card_open[k])
-            fa_tree_card[fa_tree_n++] = (int32_t)k;
+        fa_tree_card[fa_tree_n++] = (int32_t)k;
 }
 
 /* The This PC view (the history's current entry): its cards read, no
@@ -1435,7 +1442,7 @@ static void fa_read_current(void)
  * desktop reads its folder again too. */
 static void fa_refresh(void)
 {
-    klogf("Files: Refresh: %s read again\n", fa_m->path);
+    klogf("Files: Refresh: %s read again\n", fa_m->view.thispc ? "This PC" : fa_m->path);    /* 1.5 stage 15c */
     fa_read_current();
     fa_dwant = true;
 }
@@ -3064,8 +3071,8 @@ static void fa_loc_menu(enum ui_files_part part, int32_t k, int32_t x, int32_t y
     uint8_t greyed = 0;
     if (part == UF_PLACE && k >= UI_FILES_PLACES) {             /* a tree row: its card */
         int32_t j = k - UI_FILES_PLACES;
-        if (!fa_tree_open || j < 0 || (uint32_t)j >= fa_tree_n)
-            return;
+        if (!fa_tree_open || j < 0 || (uint32_t)j >= fa_tree_n || !fa_card_open[fa_tree_card[j]])
+            return;                     /* a row whose card opens nothing: no menu */
         fa_pc_menu(fa_tree_card[j], x, y, false);
         return;
     }
@@ -3115,6 +3122,11 @@ static void fa_pc_props(int32_t k)
 {
     if (k < 0 || k >= (int32_t)fa_ncards || !fa_card_open[k])
         return;
+    if (!fa_m->view.thispc) {           /* from a tree row while a folder is shown: This PC first */
+        fa_go(FILES_VIEW_THISPC, "/");
+        if (k >= (int32_t)fa_ncards || !fa_card_open[k])
+            return;
+    }
     const struct ui_files_card *cd = &fa_cards[k];
     bool memory = cd->icon == UI_ICON_MEMORY, disk = ext2_disk_mounted();
     fa_copy(fa_cp_vals[0], sizeof(fa_cp_vals[0]), cd->name);
@@ -3141,7 +3153,7 @@ static void fa_tree_toggle(void)
     fa_tree_open = !fa_tree_open;
     if (fa_tree_open)
         fa_pc_read();
-    klogf("Files: This PC tree %s (%u storage areas that open)\n", fa_tree_open ? "unfolded" : "folded",
+    klogf("Files: This PC tree %s (%u storage areas)\n", fa_tree_open ? "unfolded" : "folded",
           fa_tree_open ? fa_tree_n : 0u);
 }
 
@@ -3788,8 +3800,8 @@ static void fa_files_pointer(bool on, int32_t x, int32_t y, bool down, bool up, 
         } else if (part == UF_PLACE && index >= UI_FILES_PLACES && !fa_reading && !v->renaming &&
                    v->mode != UI_FILES_ASK && fa_job == FA_JOB_NONE) {
             int32_t j = index - UI_FILES_PLACES;        /* a tree row: its card's root */
-            if (fa_tree_open && (uint32_t)j < fa_tree_n) {
-                fa_count_status();
+            if (fa_tree_open && (uint32_t)j < fa_tree_n && fa_card_open[fa_tree_card[j]]) {
+                fa_count_status();      /* a row whose card opens nothing: no click */
                 fa_pc_open(fa_tree_card[j]);
             }
             changed = true;

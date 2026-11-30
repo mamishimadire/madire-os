@@ -350,9 +350,116 @@ static void test_files_menus(void)
     free(u.pixels);
 }
 
+/* 1.5 stage 15c (note (17)(b)): the window menus, the taskbar's, This PC's
+ * and the locations' menus: their sizes, rows, labels, hints, actions and
+ * icons; placement by their own size; a row's rectangle and the divider;
+ * the keyboard over the taskbar menu's greyed Restore all. */
+static void test_s15c_menus(void)
+{
+    int32_t w = 0, h = 0;
+    ui_menu_size(UI_MENU_WIN, 4, &w, &h);
+    CHECK(w == 264 && h == 125);
+    ui_menu_size(UI_MENU_WIN, 8, &w, &h);
+    CHECK(w == 528 && h == 250);
+    ui_menu_size(UI_MENU_WIN_MIN, 4, &w, &h);
+    CHECK(w == 264 && h == 89);
+    ui_menu_size(UI_MENU_WIN_CLOSE, 4, &w, &h);
+    CHECK(w == 264 && h == 44);
+    ui_menu_size(UI_MENU_TASK_MIN_NOMAX, 4, &w, &h);
+    CHECK(w == 264 && h == 89);
+    ui_menu_size(UI_MENU_TASKBAR, 4, &w, &h);
+    CHECK(w == 304 && h == 116);
+    ui_menu_size(UI_MENU_TASKBAR, 8, &w, &h);
+    CHECK(w == 608 && h == 232);
+    ui_menu_size(UI_MENU_PC_SPACE, 4, &w, &h);
+    CHECK(w == 264 && h == 44);
+    ui_menu_size(UI_MENU_PLACE_TRASH, 4, &w, &h);
+    CHECK(w == 264 && h == 80);
+    CHECK_EQ(ui_menu_rows(UI_MENU_WIN), 3);
+    CHECK_EQ(ui_menu_rows(UI_MENU_WIN_MAX), 3);
+    CHECK_EQ(ui_menu_rows(UI_MENU_WIN_MIN), 2);
+    CHECK_EQ(ui_menu_rows(UI_MENU_WIN_CLOSE), 1);
+    CHECK_EQ(ui_menu_rows(UI_MENU_TASK_MIN), 3);
+    CHECK_EQ(ui_menu_rows(UI_MENU_TASK_MIN_NOMAX), 2);
+    CHECK_EQ(ui_menu_rows(UI_MENU_TASKBAR), 3);
+    CHECK_EQ(ui_menu_rows(UI_MENU_PC_CARD), 2);
+    CHECK_EQ(ui_menu_rows(UI_MENU_PC_SPACE), 1);
+    CHECK_EQ(ui_menu_rows(UI_MENU_LOC), 2);
+    CHECK_EQ(ui_menu_rows(UI_MENU_LOC_OPEN), 1);
+    CHECK_EQ(ui_menu_rows(UI_MENU_LOC_PROPS), 1);
+    CHECK_EQ(ui_menu_rows(UI_MENU_PLACE_TRASH), 2);
+    /* The window menus: each row only where the window has that button. */
+    CHECK(strcmp(ui_menu_label(UI_MENU_WIN, 0), "Minimise") == 0 &&
+          strcmp(ui_menu_label(UI_MENU_WIN, 1), "Maximise") == 0 &&
+          strcmp(ui_menu_label(UI_MENU_WIN, 2), "Close") == 0);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_WIN, 0), "Super+Down") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_WIN, 1), "Super+Up") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_WIN, 2), "Alt+F4") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_WIN, 0), UI_MENU_W_MINIMISE);
+    CHECK_EQ(ui_menu_action(UI_MENU_WIN, 1), UI_MENU_W_MAXIMISE);
+    CHECK_EQ(ui_menu_action(UI_MENU_WIN, 2), UI_MENU_W_CLOSE);
+    CHECK_EQ(ui_menu_icon(UI_MENU_WIN, 2), UI_ICON_CLOSE);
+    CHECK(strcmp(ui_menu_label(UI_MENU_WIN_MAX, 0), "Restore") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_WIN_MAX, 0), UI_MENU_W_RESTORE);
+    CHECK_EQ(ui_menu_icon(UI_MENU_WIN_MAX, 0), UI_ICON_UNMAXIMISE);
+    CHECK(ui_menu_hint(UI_MENU_WIN_MAX, 1) == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_WIN_MIN, 1), "Close") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_WIN_CLOSE, 0), UI_MENU_W_CLOSE);
+    CHECK(strcmp(ui_menu_label(UI_MENU_TASK_MIN, 0), "Restore") == 0 &&
+          strcmp(ui_menu_label(UI_MENU_TASK_MIN, 1), "Maximise") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASK_MIN, 0), UI_MENU_W_UNMINIMISE);
+    CHECK(ui_menu_hint(UI_MENU_TASK_MIN, 0) == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_TASK_MIN_NOMAX, 1), "Close") == 0);
+    /* The taskbar's menu. */
+    CHECK(strcmp(ui_menu_label(UI_MENU_TASKBAR, 0), "Show the desktop") == 0 &&
+          strcmp(ui_menu_label(UI_MENU_TASKBAR, 2), "Restore all") == 0);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_TASKBAR, 1), "Super+M") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_TASKBAR, 2), "Super+Shift+M") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASKBAR, 0), UI_MENU_T_SHOW_DESKTOP);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASKBAR, 1), UI_MENU_T_MIN_ALL);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASKBAR, 2), UI_MENU_T_RESTORE_ALL);
+    CHECK_EQ(ui_menu_icon(UI_MENU_TASKBAR, 0), UI_ICON_PLACE_DESKTOP);
+    /* This PC and the locations. */
+    CHECK(strcmp(ui_menu_label(UI_MENU_PC_CARD, 1), "Properties") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_PC_CARD, 1), "Alt+Enter") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_PC_CARD, 0), UI_MENU_F_OPEN);
+    CHECK_EQ(ui_menu_action(UI_MENU_PC_CARD, 1), UI_MENU_F_PROPERTIES);
+    CHECK(strcmp(ui_menu_label(UI_MENU_PC_SPACE, 0), "Refresh") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_PC_SPACE, 0), "F5") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_PC_SPACE, 0), UI_MENU_F_REFRESH);
+    CHECK(ui_menu_hint(UI_MENU_LOC, 0) == 0 && ui_menu_hint(UI_MENU_LOC, 1) == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_LOC, 1), UI_MENU_F_PROPERTIES);
+    CHECK(strcmp(ui_menu_label(UI_MENU_LOC_OPEN, 0), "Open") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_LOC_PROPS, 0), "Properties") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_LOC_PROPS, 0), UI_MENU_F_PROPERTIES);
+    CHECK(strcmp(ui_menu_label(UI_MENU_PLACE_TRASH, 1), "Empty Trash") == 0 &&
+          ui_menu_hint(UI_MENU_PLACE_TRASH, 0) == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_PLACE_TRASH, 1), UI_MENU_F_EMPTY);
+    /* Placement by the kind's own size: (1000, 700) moved to 1024 - 304, 728 - 116. */
+    CHECK(same_rect(ui_menu_place_kind(UI_MENU_TASKBAR, 4, 1024, 728, 1000, 700), 720, 612, 304, 116));
+    CHECK(same_rect(ui_menu_place_kind(UI_MENU_WIN, 4, 1024, 728, 160, 120), 160, 120, 264, 125));
+    /* The window menu's rows: Close at 85 dp; the divider at 80 dp hits no row. */
+    struct ui_menu m;
+    ui_menu_init(&m, UI_MENU_WIN, 4, (struct rect){ 100, 100, 264, 125 });
+    CHECK(same_rect(ui_menu_row_rect(&m, 2), 101, 185, 262, 36));
+    CHECK_EQ(ui_menu_row_at(&m, 200, 182), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 200, 186), 2);
+    /* The taskbar menu with Restore all greyed (0x04): Down from none gives
+     * Show the desktop, Up gives Minimise all, Down from Minimise all wraps
+     * past Restore all to Show the desktop. */
+    ui_menu_init(&m, UI_MENU_TASKBAR, 4, (struct rect){ 100, 100, 304, 116 });
+    m.greyed = 0x04;
+    CHECK_EQ(ui_menu_next(&m, 1), 0);
+    CHECK_EQ(ui_menu_next(&m, -1), 1);
+    m.sel = 1;
+    CHECK_EQ(ui_menu_next(&m, 1), 0);
+    CHECK(!ui_menu_row_live(&m, 2) && ui_menu_row_live(&m, 1));
+}
+
 int main(void)
 {
     printf("test_ui_menu\n");
+    RUN(test_s15c_menus);           /* 1.5 stage 15c */
     RUN(test_files_menus);          /* 1.5 stage 13 */
     RUN(test_sizes_and_rows);
     RUN(test_placement);

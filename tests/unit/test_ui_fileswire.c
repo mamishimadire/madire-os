@@ -795,6 +795,125 @@ static void test_drag_wired(void)
     fw_atapi = false;
 }
 
+/* 1.5 stage 15c (note (17)(b); the owner's decisions on the tree): a menu
+ * row chosen as desktop.c chooses it (a click on row `row` of the open
+ * menu, then files_app_menu with the action the menus left in done). */
+static void fw_choose(int row)
+{
+    struct rect mr = ui_menu_row_rect(&fw_mn.menu, row);
+    ui_menus_pointer(&fw_mn, mr.x + 50, mr.y + 10, true, false, false);
+    ui_menus_pointer(&fw_mn, mr.x + 50, mr.y + 10, false, true, false);
+    CHECK(!fw_mn.menu_open);
+    files_app_menu(ui_menus_take_done(&fw_mn));
+    fw_settle();
+    fw_clear();
+}
+
+/* 1.5 stage 15c: the window 720 x 552 at (152, 88); the This PC tree
+ * folded at first, unfolded by the chevron with every card as a row (Live:
+ * Memory, No disk in use; Disk mode with a CD drive: Memory, the disk, CD
+ * drive); a row whose card opens nothing has no menu and no click; a row
+ * that opens has its card's menu, whose Properties shows This PC first,
+ * then the card's panel (the memory's values; Esc closes it); This PC's
+ * space: Refresh; the sidebar's menus (the Trash, This PC: Open alone, a
+ * folder: Open, Properties); the path bar's (the folder shown: Properties
+ * alone; Home: Open, Properties; none in This PC). */
+static void test_s15c_wired(void)
+{
+    fw_settle();
+    fw_clear();
+    CHECK(fw_files_win.open && !fw_mn.menu_open && fa_m->view.mode == UI_FILES_LIST);
+    CHECK(fw_files_win.r.x == 152 && fw_files_win.r.y == 88 && fw_files_win.r.w == 720 && fw_files_win.r.h == 552);
+    CHECK(!fa_m->view.tree_open && !fa_tree_open);
+    struct ui_files_layout lay = fw_layout();
+    struct rect pc = ui_files_place_rect(&lay, 4, UI_FILES_PLACES - 1);
+    fw_click(pc.x + pc.w - 10, pc.y + pc.h / 2);                 /* the chevron */
+    CHECK(fa_m->view.tree_open && fa_m->view.tree_n == 2);
+    CHECK(fa_m->view.tree_icon[0] == UI_ICON_MEMORY && strcmp(fa_m->view.tree_name[0], "Memory") == 0);
+    CHECK(fa_m->view.tree_icon[1] == UI_ICON_DISK && strcmp(fa_m->view.tree_name[1], "No disk in use") == 0);
+    CHECK(!fa_m->view.thispc && fa_same(fa_m->path, "/"));   /* the folder shown stays */
+    /* No disk in use: no menu, no click. */
+    struct rect r1 = ui_files_tree_rect(&lay, 4, 1), r0 = ui_files_tree_rect(&lay, 4, 0);
+    fw_menu_calls = 0;
+    files_app_right(&fw_files_win, r1.x + 60, r1.y + 12);
+    CHECK_EQ(fw_menu_calls, 0);
+    CHECK(!fw_mn.menu_open);
+    fw_click(r1.x + 60, r1.y + 12);
+    fw_settle();
+    CHECK(!fa_m->view.thispc && fa_same(fa_m->path, "/"));
+    /* Memory: its card's menu; Properties while / is shown: This PC, then the panel. */
+    fw_right(r0.x + 60, r0.y + 12);
+    fw_opened(UI_MENU_PC_CARD, false);
+    fw_choose(1);
+    CHECK(fa_m->view.thispc && fa_m->view.mode == UI_FILES_PANEL && fa_m->view.panel_card);
+    CHECK(fa_cp_card == 0 && fa_m->view.panel_cardp == &fa_cards[0] && fa_m->view.panel_icon == UI_ICON_MEMORY);
+    CHECK(strcmp(fa_cp_vals[0], "Memory (Live): /, /tmp") == 0);
+    CHECK(strcmp(fa_cp_vals[1], "Memory (RAM filesystem)") == 0 && strcmp(fa_cp_vals[2], "/, /tmp, /home") == 0);
+    CHECK(fa_m->view.tree_open);                                /* kept */
+    struct key_event esc = { KEY_ESC, 0, KEY_PRESSED, 0 };
+    CHECK(files_app_key(&fw_files_win, &esc));
+    CHECK(fa_m->view.mode == UI_FILES_LIST && fa_m->view.thispc && !fa_m->view.panel_card);
+    fw_clear();
+    /* This PC's space: Refresh (the cards read again, This PC kept). */
+    lay = fw_layout();
+    fw_right(lay.content.x + 30, lay.content.y + lay.content.h - 6);
+    fw_opened(UI_MENU_PC_SPACE, false);
+    fw_choose(0);
+    CHECK(fa_m->view.thispc && fa_m->view.mode == UI_FILES_LIST && fa_ncards == 2);
+    /* The path bar in This PC: no menu. */
+    fw_menu_calls = 0;
+    files_app_right(&fw_files_win, lay.path.x + ui_px(32, 4) + 4, lay.path.y + lay.path.h / 2);
+    CHECK_EQ(fw_menu_calls, 0);
+    /* The sidebar's menus. */
+    struct rect p7 = ui_files_place_rect(&lay, 4, 7), p8 = ui_files_place_rect(&lay, 4, 8);
+    struct rect p2 = ui_files_place_rect(&lay, 4, 2);
+    fw_right(p7.x + 40, p7.y + 16);
+    fw_opened(UI_MENU_PLACE_TRASH, false);
+    fw_close();
+    fw_right(p8.x + 40, p8.y + 16);
+    fw_opened(UI_MENU_LOC_OPEN, false);
+    fw_close();
+    fw_right(p2.x + 40, p2.y + 16);
+    fw_opened(UI_MENU_LOC, false);
+    fw_choose(0);                                               /* Open: Documents */
+    CHECK(!fa_m->view.thispc && fa_same(fa_m->path, "/home/user/Documents"));
+    /* The path bar: Home > Documents. */
+    CHECK_EQ(fa_m->pb.n, 2);
+    lay = fw_layout();
+    int32_t tx = lay.path.x + ui_px(32, 4), ty = lay.path.y + lay.path.h / 2;
+    fw_right(tx + (int32_t)fa_m->pb.part[1].x * 8 + 4, ty);
+    fw_opened(UI_MENU_LOC_PROPS, false);
+    fw_close();
+    fw_right(tx + (int32_t)fa_m->pb.part[0].x * 8 + 4, ty);
+    fw_opened(UI_MENU_LOC, false);
+    fw_choose(0);                                               /* Open: Home */
+    CHECK(!fa_m->view.thispc && fa_same(fa_m->path, "/home/user"));
+    /* Disk mode with a CD drive: folded, then unfolded again (the cards read again). */
+    fw_disk = true;
+    fw_atapi = true;
+    lay = fw_layout();
+    fw_click(pc.x + pc.w - 10, pc.y + pc.h / 2);
+    CHECK(!fa_m->view.tree_open && fa_m->view.tree_n == 0);
+    fw_click(pc.x + pc.w - 10, pc.y + pc.h / 2);
+    CHECK(fa_m->view.tree_open && fa_m->view.tree_n == 3);
+    CHECK(strcmp(fa_m->view.tree_name[0], "Memory") == 0 && strcmp(fa_m->view.tree_name[1], "Disk 0") == 0);
+    CHECK(fa_m->view.tree_icon[2] == UI_ICON_CD && strcmp(fa_m->view.tree_name[2], "CD drive") == 0);
+    struct rect r2 = ui_files_tree_rect(&lay, 4, 2);
+    fw_menu_calls = 0;
+    files_app_right(&fw_files_win, r2.x + 60, r2.y + 12);       /* the CD drive: no menu */
+    CHECK_EQ(fw_menu_calls, 0);
+    fw_right(r1.x + 60, r1.y + 12);                             /* the disk: its card's menu */
+    fw_opened(UI_MENU_PC_CARD, false);
+    fw_close();
+    /* As the next test expects: Live, folded, at Home. */
+    fw_click(pc.x + pc.w - 10, pc.y + pc.h / 2);
+    CHECK(!fa_tree_open);
+    fw_disk = false;
+    fw_atapi = false;
+    fw_settle();
+    fw_clear();
+}
+
 /* 1.5 stage 15b (the kernel-hook rule: every hook proven wired as the
  * kernel wires it): the desktop's icons as desktop.c drives them.
  * files_app_start mapped the shared memory before any window; the Desktop
@@ -929,6 +1048,7 @@ int main(void)
     RUN(test_trash_menus);
     RUN(test_copy_writes);
     RUN(test_drag_wired);               /* 1.5 stage 14b */
+    RUN(test_s15c_wired);               /* 1.5 stage 15c */
     RUN(test_desktop_wired);            /* 1.5 stage 15b */
     return unit_report("test_ui_fileswire");
 }

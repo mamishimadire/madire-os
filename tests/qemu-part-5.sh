@@ -1642,9 +1642,9 @@ if [ "$(grep -c "^Files: memory for Files and the desktop's icons mapped when th
    [ -n "$F12_START" ] && [ "${F12_P:-0}" -ge 240 ] && [ "${F12_P:-999}" -le 256 ] && [ "${F12_DP:-0}" -ge 1 ] &&
    [ "${F12_DP:-99}" -le 32 ] && [ -n "$F12_OPEN" ] &&
    f12_order "$F12_A" "Files: memory for Files and the desktop's icons mapped when the desktop starts: $F12_P pages of free RAM at 0xfffffd00c0000000 and $F12_DP at 0xfffffd00c0140000, zeroed once; ${F12_START##*zeroed once; }" \
-       "desktop: shortcut Super+E" "desktop: open Files at (152, 124) 720x480" \
+       "desktop: shortcut Super+E" "desktop: open Files at (152, 88) 720x552" \
        "Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" && f12_ws 1 "$F12_AOUT"; then
-    pass "[1.5] Files: Super+E opens the Files window (152, 124) 720x480 at Home: its memory mapped once when the desktop started, at VM_FILES_BASE ($F12_P pages, at most 256) and the desktop icons' at VM_DESKF_BASE ($F12_DP pages, at most 32), zeroed once, 2 page tables added; the open zeroes the window's part; the six home folders read in one hold, the Live bar; the screen equals the reference pixel for pixel"
+    pass "[1.5] Files: Super+E opens the Files window (152, 88) 720x552 at Home: its memory mapped once when the desktop started, at VM_FILES_BASE ($F12_P pages, at most 256) and the desktop icons' at VM_DESKF_BASE ($F12_DP pages, at most 32), zeroed once, 2 page tables added; the open zeroes the window's part; the six home folders read in one hold, the Live bar; the screen equals the reference pixel for pixel"
 else
     fail "[1.5] Files: Super+E: ${F12_START:-no start line} ${F12_OPEN:-no opened line} $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$F12_AOUT" | tr '\n' ' ')"
 fi

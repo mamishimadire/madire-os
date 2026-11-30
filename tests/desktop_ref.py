@@ -387,10 +387,12 @@ ICONS.update({
     "paste": [[(9, 5), (6, 5), (6, 21), (18, 21), (18, 5), (15, 5)], box(9, 3, 15, 7), [(9, 12), (15, 12)],
               [(9, 16), (15, 16)]],
     "restore": [[(9, 5), (5, 9), (9, 13)], [(5, 9)] + arc(15, 14, 5, 0, 180, 15) + [(8, 19)]],
+    # 1.5 stage 15c: the This PC tree's unfolded chevron.
+    "chevron_down": [[(5, 9), (12, 16), (19, 9)]],
 })
 S12_ICON_ORDER = ["new_folder", "new_file", "open", "rename", "list", "grid", "check", "place_home", "place_desktop",
                   "place_documents", "place_downloads", "place_pictures", "place_music", "place_videos",
-                  "place_trash", "place_thispc", "cut", "copy", "paste", "restore"]
+                  "place_trash", "place_thispc", "cut", "copy", "paste", "restore", "chevron_down"]
 ICON_ORDER = ["M", "console", "about", "restart", "calculator", "close", "plus", "minus", "times", "divide",
               "backspace", "chevron", "minimise", "maximise", "unmaximise", "power", "back", "forward", "up"]
 
@@ -2512,7 +2514,7 @@ FILES_RO = b"/home is read-only: changes can't be saved."
 FILES_NOMEM = b"Not enough memory to open Files."
 FILES_NOAPP = b"No app can open this file yet."
 FILES_TEXT_MAX = 320
-FILES_W, FILES_H = 720, 480         # dp
+FILES_W, FILES_H = 720, 552         # dp (1.5 stage 15c: 480 -> 552, the This PC tree's rows fit)
 VIEWER_W, VIEWER_H = 640, 480
 VIEWER_MAX = 65536
 VIEWER_CUT = b"Only the first 64 KiB are shown."
@@ -2574,6 +2576,8 @@ def files_layout(r, s, bar):
     my = c[1] + d(24) + 4 * d(28) + d(8)
     b[UF_CLOSE] = (c[0] + d(96), my + d(28) + d(8), len(FILES_BUTTONS[UF_CLOSE]) * f[1] + 2 * d(12), d(32))
     L["panel_close"] = b[UF_CLOSE]
+    cy = c[1] + d(24) + 6 * d(28) + d(8)     # 1.5 stage 15c: a card's panel: six rows and the bar's row
+    L["panel_close_card"] = (c[0] + d(96), cy + d(28) + d(8), len(FILES_BUTTONS[UF_CLOSE]) * f[1] + 2 * d(12), d(32))
     ay, ax = c[1] + d(88), c[0] + d(24)     # 1.5 stage 13: the question panel's buttons
     b[UF_ASK_CANCEL] = (ax, ay, d(96), d(32))
     b[UF_ASK_OK] = (ax + d(96) + d(8), ay, d(128), d(32))
@@ -2616,6 +2620,19 @@ def files_badge_draw(scr, tok, r, s, ic, t):
     text(scr, f, r[0] + px(32, s), r[1] + (r[3] - f[2]) // 2, files_badge_text(t, s), tok["text"])
 
 
+FILES_CARD_PANEL_LABELS = [b"Name", b"Type", b"Mounted at", b"Used", b"Free", b"Total"]   # 1.5 stage 15c
+
+
+def files_card_bar(scr, tok, bar, s, cd):
+    """1.5 stage 15c (ui_files.c's files_card_bar): a card's bar, its track
+    and its used part (the cards' and a card's panel's)."""
+    import files_ref
+    fill_round(scr, bar, px(4, s), 15, tok["border"])
+    used = files_ref.bar_fill(cd["used"], cd["total"], bar[2])
+    if used > 0:
+        fill_round(scr, (bar[0], bar[1], used, bar[3]), px(4, s), 15, tok["text.muted" if cd["ro"] else "accent"])
+
+
 def files_cards(scr, tok, L, s, v):
     """1.5 stage 14b: the This PC view's cards (ui_files.c's files_cards)."""
     import files_ref
@@ -2633,11 +2650,7 @@ def files_cards(scr, tok, L, s, v):
             files_text(scr, f, r[0] + x68, r[1] + (r[3] - fh) // 2, room, cd["name"], tok["text"])
             continue
         files_text(scr, f, r[0] + x68, r[1] + d8, room, cd["name"], tok["text"])
-        bar = (r[0] + x68, r[1] + px(30, s), bw, d8)
-        fill_round(scr, bar, px(4, s), 15, tok["border"])
-        used = files_ref.bar_fill(cd["used"], cd["total"], bw)
-        if used > 0:
-            fill_round(scr, (bar[0], bar[1], used, bar[3]), px(4, s), 15, tok["text.muted" if cd["ro"] else "accent"])
+        files_card_bar(scr, tok, (r[0] + x68, r[1] + px(30, s), bw, d8), s, cd)
         files_text(scr, f, r[0] + x68, r[1] + px(44, s), room, files_ref.usage_text(cd["used"], cd["total"]).encode(),
                    tok["text" if hover else "text.muted"])
 
@@ -2650,6 +2663,12 @@ def files_path_cells(L, s):
 def files_place_rect(L, s, k):
     sd = L["side"]
     return (sd[0], sd[1] + px(8, s) + k * px(32, s) + (px(9, s) if k >= 7 else 0), sd[2], px(32, s))
+
+
+def files_tree_rect(L, s, j):
+    """1.5 stage 15c (ui_files_tree_rect): the This PC tree's row j, 24 dp high."""
+    pc = files_place_rect(L, s, 8)
+    return (pc[0], pc[1] + pc[3] + j * px(24, s), pc[2], px(24, s))
 
 
 def files_field_rect(lv, i):
@@ -2682,13 +2701,20 @@ def files_hit(L, v, s, x, y):
                     return "path", k
         return None, -1
     if inside(L["side"]):
+        pc = files_place_rect(L, s, 8)          # 1.5 stage 15c: This PC's chevron, then the tree's rows
+        if inside((pc[0] + pc[2] - px(36, s), pc[1], px(36, s), pc[3])):
+            return "tree", 8
         for k in range(9):
             if inside(files_place_rect(L, s, k)):
                 return "place", k
+        for j in range(min(len(v.get("tree") or []), 3) if v.get("tree_open") else 0):
+            if inside(files_tree_rect(L, s, j)):
+                return "place", 9 + j
         return None, -1
     if inside(L["content"]):
         if v["mode"] == "panel":
-            return (UF_CLOSE, -1) if inside(L["panel_close"]) else ("panel", -1)
+            close = L["panel_close_card"] if v.get("panel_card") else L["panel_close"]
+            return (UF_CLOSE, -1) if inside(close) else ("panel", -1)
         if v["mode"] == "ask":
             for i in (UF_ASK_CANCEL, UF_ASK_OK):
                 if inside(L["button"][i]):
@@ -2834,6 +2860,15 @@ def files_draw(scr, tok, r, s, v):
                 # 1.5 stage 14b: every place is a place now (Trash since stage 13)
                 icon(scr, FILES_PLACE_ICONS[k], it[0] + d(12), it[1] + (it[3] - ip) // 2, ip, tok["accent"])
                 text(scr, f, it[0] + d(36), it[1] + (it[3] - fh) // 2, FILES_PLACES[k], tok["text"])
+                if k == 8:                      # 1.5 stage 15c: This PC's chevron
+                    icon(scr, "chevron_down" if v.get("tree_open") else "chevron", it[0] + it[2] - d(28),
+                         it[1] + (it[3] - ip) // 2, ip, tok["text.muted"])
+            for j, (ic, name) in enumerate((v.get("tree") or [])[:3] if v.get("tree_open") else []):
+                it = files_tree_rect(L, s, j)       # 1.5 stage 15c: the tree's rows (24 dp)
+                if it[1] >= sd[1] + sd[3]:
+                    break
+                icon(scr, ic, it[0] + d(28), it[1] + (it[3] - ip) // 2, ip, tok["text"])
+                files_text(scr, f, it[0] + d(52), it[1] + (it[3] - fh) // 2, it[2] - d(52) - d(8), name, tok["text"])
         scr.clip = cv
     c = L["content"]
     if v["mode"] == "panel":
@@ -2843,14 +2878,24 @@ def files_draw(scr, tok, r, s, v):
                 icon(scr, v["panel_icon"], c[0] + d(24), c[1] + d(24), d(48), tok["text"])
             lx, vx = c[0] + d(96), c[0] + d(192)
             room = c[0] + c[2] - d(16) - vx
-            for k in range(4):
+            cd = v.get("panel_card")
+            for k in range(6 if cd else 0):     # 1.5 stage 15c: a This PC card's panel
+                ty = c[1] + d(24) + k * d(28) + (d(28) - fh) // 2
+                text(scr, f, lx, ty, FILES_CARD_PANEL_LABELS[k], tok["text.muted"])
+                files_text(scr, f, vx, ty, room, v["panel_card_values"][k], tok["text"])
+            if cd and cd["bar"]:
+                files_card_bar(scr, tok, (lx, c[1] + d(24) + 6 * d(28) + d(8) + d(10), d(200), d(8)), s, cd)
+            if cd:
+                files_button(scr, tok, v, L["panel_close_card"], UF_CLOSE, s, f)
+            for k in range(0 if cd else 4):
                 ty = c[1] + d(24) + k * d(28) + (d(28) - fh) // 2
                 text(scr, f, lx, ty, FILES_PANEL_LABELS[k], tok["text.muted"])
                 files_text(scr, f, vx, ty, room, v["panel_values"][k], tok["text"])
             my = c[1] + d(24) + 4 * d(28) + d(8)
-            if not v.get("panel_has_app"):
+            if not cd and not v.get("panel_has_app"):
                 text(scr, f, lx, my + (d(28) - fh) // 2, FILES_NOAPP, tok["text"])
-            files_button(scr, tok, v, L["panel_close"], UF_CLOSE, s, f)
+            if not cd:
+                files_button(scr, tok, v, L["panel_close"], UF_CLOSE, s, f)
         scr.clip = cv
     elif v["mode"] == "ask":                    # 1.5 stage 13: the question panel
         scr.clip = meet(cv, c)
@@ -3119,7 +3164,7 @@ def scene_files_grid(scr, tok, s):
     ring, no rename field, no hover, press or tooltip; List and Grid
     marked by the view drawn (a stale List flag set on purpose must not
     show)."""
-    r = (px(16, s), px(16, s), px(FILES_W, s), px(FILES_H, s))
+    r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
     v = scene_files_view(r, s)
     lv = v["list"]
     lv.view, lv.cursor, lv.ring = "grid", 3, True
@@ -3133,13 +3178,14 @@ def scene_files_grid(scr, tok, s):
 
 
 def scene_files(scr, tok, s):
-    """tests/desktopdump.c's files scene: the Files window at (16, 16) dp,
-    720 x 480 dp, active: the Live bar, the path Home > Documents, Forward
+    """tests/desktopdump.c's files scene: the Files window at (16, 4) dp
+    (1.5 stage 15c: (16, 16) before; 4 + 552 fits above 800x600's taskbar),
+    FILES_W x FILES_H dp, active: the Live bar, the path Home > Documents, Forward
     greyed, List chosen, Show hidden files on, New File on hover, Open
     pressed, the tooltip of Back, Documents the current place, seven items
     (folders, a hidden file, text files, a link, a file), two selected, the
     rename field on the fifth."""
-    r = (px(16, s), px(16, s), px(FILES_W, s), px(FILES_H, s))
+    r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
     v = scene_files_view(r, s)
     files_window(scr, tok, s, r, True, "normal", v)
     return "the window %dx%d, %d path cells" % (r[2], r[3], files_path_cells(files_layout(r, s, True), s))
@@ -3155,6 +3201,35 @@ FILES_S13_SCENES = ("files_trash", "files_ask", "files_rename_sel", "files_menu_
 # the badge). tests/desktopdump.c's scene_files_s14 draws the same.
 FILES_S14_SCENES = ("files_thispc", "files_thispc_cd", "files_thispc_ro", "files_band", "files_band_grid",
                     "files_drag")
+FILES_S15C_SCENES = ("files_tree", "files_cardpanel")     # 1.5 stage 15c
+
+# 1.5 stage 15c (note (17)): the right-click menus' scenes on the taskbar
+# (tests/desktopdump.c's scene_rmenus): kind, the point it opens at (from
+# the screen's right edge and the taskbar's top, in dp; None: centred
+# across), the row selected, the ring, the greyed rows.
+RMENU_SCENES = {
+    "rmenu_win": ("Window", (400, 300), 0, True, 0),
+    "rmenu_winmax": ("Window maximised", (400, 300), 1, False, 0),
+    "rmenu_taskmin": ("Taskbar button minimised", (300, 10), 2, False, 0),
+    "rmenu_taskbar": ("taskbar", (200, 10), 0, False, 4),
+    "rmenu_pccard": ("This PC card", (500, 400), 1, False, 0),
+    "rmenu_loc": ("location", (600, 200), 0, False, 0),
+}
+
+
+def scene_rmenus(scr, tok, s, name):
+    """tests/desktopdump.c's stage 15c menu scenes: the taskbar (09:41), a
+    menu of RMENU_SCENES at its point (placed as the Files menus)."""
+    W, H = scr.w, scr.h
+    bar = H - px(40, s)
+    kind, (dx, dy), sel, ring, greyed = RMENU_SCENES[name]
+    menu = menu_new(kind, s, menu_place_at(s, W, bar, W - px(dx, s), bar - px(dy, s), kind), greyed)
+    menu["sel"], menu["ring"] = sel, ring
+    taskbar(scr, tok, FIXED_CLOCK, "normal")
+    menu_draw(scr, tok, menu)
+    return "the %s menu at (%d, %d) %dx%d, row %d selected%s" % ((kind,) + menu["r"] + (sel, ", the ring on" if ring else ""))
+
+
 S14_CARDS = {
     "files_thispc": ([(b"Memory (Live): /, /tmp", "memory", True, False, 4194304, 67108864),
                       (b"No disk in use", "disk", False, False, 0, 0)], -1, 0),
@@ -3169,7 +3244,7 @@ S14_CARDS = {
 def scene_files_s14(scr, tok, s, name):
     """tests/desktopdump.c's S14 scenes (FILES_S14_SCENES)."""
     import files_ref
-    r = (px(16, s), px(16, s), px(FILES_W, s), px(FILES_H, s))
+    r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
     v = scene_files_view(r, s)
     L = files_layout(r, s, True)
     lv = v["list"]
@@ -3177,9 +3252,11 @@ def scene_files_s14(scr, tok, s, name):
     for it in lv.items:
         it[5] = False
     extra = "the window %dx%d" % (r[2], r[3])
-    if name.startswith("files_thispc"):
-        cards, sel, hover = S14_CARDS[name]
-        bar = {"files_thispc": "live", "files_thispc_cd": "none", "files_thispc_ro": "ro"}[name]
+    if name.startswith("files_thispc") or name in FILES_S15C_SCENES:
+        # 1.5 stage 15c: files_tree and files_cardpanel on files_thispc_cd's This PC (Disk mode).
+        key = "files_thispc_cd" if name in FILES_S15C_SCENES else name
+        cards, sel, hover = S14_CARDS[key]
+        bar = {"files_thispc": "live", "files_thispc_cd": "none", "files_thispc_ro": "ro"}[key]
         L = files_layout(r, s, bar != "none")
         v["enabled"] = [True] * UF_BUTTONS
         for p in (UF_FORWARD, UF_UP, UF_LIST, UF_GRID):
@@ -3192,6 +3269,17 @@ def scene_files_s14(scr, tok, s, name):
                   "tip": UF_OPEN if name == "files_thispc_ro" else 0,
                   "pb": files_ref.pathbar(files_ref.V_THISPC, b"/", files_path_cells(L, s))})
         extra += ", %d cards" % len(cards)
+        if name == "files_tree":            # 1.5 stage 15c: the tree unfolded (every card, note (17)(b))
+            v.update({"tree_open": True,
+                      "tree": [("memory", b"Memory"), ("disk", b"madire-test"), ("cd", b"CD drive")]})
+            extra += ", the tree unfolded (3 rows)"
+        elif name == "files_cardpanel":     # 1.5 stage 15c: the disk card's Properties
+            cd = v["cards"][1]
+            v.update({"mode": "panel", "panel_card": cd, "panel_icon": "disk",
+                      "panel_card_values": [cd["name"], b"ext2", b"/home", files_ref.size_text(cd["used"]).encode(),
+                                            files_ref.size_text(cd["total"] - cd["used"]).encode(),
+                                            files_ref.size_text(cd["total"]).encode()]})
+            extra += ", the disk card's panel"
     elif name in ("files_band", "files_band_grid"):
         c = L["content"]
         if name == "files_band":
@@ -3244,7 +3332,7 @@ def scene_files_s13(scr, tok, s, name):
     files_menu_item and files_menu_space scenes: the files scene's window
     changed as each says (the menus drawn above it at (300, 200) dp)."""
     import files_ref
-    r = (px(16, s), px(16, s), px(FILES_W, s), px(FILES_H, s))
+    r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
     v = scene_files_view(r, s)
     L = files_layout(r, s, True)
     if name in ("files_trash", "files_ask"):
@@ -3322,6 +3410,45 @@ MENU_DEFS = {
                      "icons": ["open", "cut", "copy", "paste", "rename", "place_trash", "about"],
                      "actions": ["f_open", "f_cut", "f_copy", "f_paste", "f_rename", "f_trash", "f_properties"],
                      "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+V", b"F2", b"Delete", b"Alt+Enter"]},
+    # 1.5 stage 15c (note (17)): the window menus, the taskbar's, This PC's, the locations'.
+    "Window": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+               "labels": [b"Minimise", b"Maximise", b"Close"], "icons": ["minimise", "maximise", "close"],
+               "actions": ["w_minimise", "w_maximise", "w_close"], "hints": [b"Super+Down", b"Super+Up", b"Alt+F4"]},
+    "Window maximised": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                         "labels": [b"Restore", b"Minimise", b"Close"], "icons": ["unmaximise", "minimise", "close"],
+                         "actions": ["w_restore", "w_minimise", "w_close"], "hints": [b"Super+Down", None, b"Alt+F4"]},
+    "Window min only": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                        "labels": [b"Minimise", b"Close"], "icons": ["minimise", "close"],
+                        "actions": ["w_minimise", "w_close"], "hints": [b"Super+Down", b"Alt+F4"]},
+    "Window close only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Close"],
+                          "icons": ["close"], "actions": ["w_close"], "hints": [b"Alt+F4"]},
+    "Taskbar button minimised": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                                 "labels": [b"Restore", b"Maximise", b"Close"], "icons": ["restore", "maximise", "close"],
+                                 "actions": ["w_unminimise", "w_maximise", "w_close"], "hints": [None, None, None]},
+    "Taskbar button minimised no maximise": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                                             "labels": [b"Restore", b"Close"], "icons": ["restore", "close"],
+                                             "actions": ["w_unminimise", "w_close"], "hints": [None, None]},
+    "taskbar": {"w": 304, "h": 116, "header": False, "rows": [4, 40, 76], "dividers": [],
+                "labels": [b"Show the desktop", b"Minimise all", b"Restore all"],
+                "icons": ["place_desktop", "minimise", "restore"],
+                "actions": ["t_show_desktop", "t_min_all", "t_restore_all"],
+                "hints": [b"Super+D", b"Super+M", b"Super+Shift+M"]},
+    "This PC card": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                     "labels": [b"Open", b"Properties"], "icons": ["open", "about"],
+                     "actions": ["f_open", "f_properties"], "hints": [b"Enter", b"Alt+Enter"]},
+    "This PC space": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Refresh"],
+                      "icons": [None], "actions": ["f_refresh"], "hints": [b"F5"]},
+    "location": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                 "labels": [b"Open", b"Properties"], "icons": ["open", "about"],
+                 "actions": ["f_open", "f_properties"], "hints": [None, None]},
+    "location open only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Open"],
+                           "icons": ["open"], "actions": ["f_open"], "hints": [None]},
+    "location properties only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [],
+                                 "labels": [b"Properties"], "icons": ["about"], "actions": ["f_properties"],
+                                 "hints": [None]},
+    "Trash place": {"w": 264, "h": 80, "header": False, "rows": [4, 40], "dividers": [],
+                    "labels": [b"Open", b"Empty Trash"], "icons": ["open", "place_trash"],
+                    "actions": ["f_open", "f_empty"], "hints": [None, None]},
     "Trash icon": {"w": 264, "h": 80, "header": False, "rows": [4, 40], "dividers": [],
                    "labels": [b"Open", b"Empty Trash"], "icons": ["open", "place_trash"],
                    "actions": ["f_open", "f_empty"], "hints": [b"Enter", None]},
@@ -3503,7 +3630,11 @@ def dialog_draw(scr, tok, s, dlg):
 
 MENU_NAMES = {"M": "M", "desktop": "desktop", "Files item": "Files item", "Files space": "Files space",
               "Trash item": "Trash item", "Trash space": "Trash space",        # 1.5 stage 13
-              "Desktop item": "Desktop item", "Trash icon": "Trash icon"}      # 1.5 stage 15b
+              "Desktop item": "Desktop item", "Trash icon": "Trash icon",      # 1.5 stage 15b
+              **{k: k for k in ("Window", "Window maximised", "Window min only", "Window close only",
+                                "Taskbar button minimised", "Taskbar button minimised no maximise", "taskbar",
+                                "This PC card", "This PC space", "location", "location open only",
+                                "location properties only", "Trash place")}}       # 1.5 stage 15c
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
        "mouse": "the mouse", "key": "the Windows key", "esc": "Esc", "outside": "a click outside",
        "windows": "the Windows key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
@@ -3593,6 +3724,11 @@ class Menus:
         # kernel's Desktop folder and clipboard; desktop.c's desk_greyed).
         self.desk_greyed = lambda: 0
         self.icon_at = lambda x, y: False
+        # 1.5 stage 15c: the window menu's window; the clock's box (no menu there).
+        self.menu_win = None
+        L = layout(wm.w, wm.h)
+        f = L["font"]
+        self.clock = (L["clock"][0], L["clock"][1], 5 * f[1], f[2])
 
     def ev(self, line):
         self.events.append("desktop: " + line)
@@ -3634,6 +3770,7 @@ class Menus:
         # 1.5 stage 15b: the desktop menu and the desktop icons' menus too (never the M menu).
         if self.menu or self.dlg or kind not in MENU_DEFS or kind == "M":
             return
+        self.menu_win = None                    # 1.5 stage 15c: window_menu sets it after
         s = self.wm.s
         r = menu_place_at(s, self.wm.w, self.wm.bar, x, y, kind)
         self.menu = menu_new(kind, s, r, greyed, ticked)
@@ -3644,6 +3781,38 @@ class Menus:
 
     def wm_follows(self):
         self.wm.pointer(self.x, self.y)
+
+    def window_menu(self, win, x, y, by_key, task):
+        """1.5 stage 15c (ui_menus_window_menu): window win's menu, its kind
+        by the window's state and buttons."""
+        if self.menu or self.dlg or win is None or win not in self.wm.z:
+            return
+        if task and win["minimised"]:
+            kind = "Taskbar button minimised" if "max" in win["buttons"] and not win["maximised"] else \
+                "Taskbar button minimised no maximise"
+        elif win["maximised"]:
+            kind = "Window maximised"
+        elif "max" in win["buttons"]:
+            kind = "Window"
+        elif "min" in win["buttons"]:
+            kind = "Window min only"
+        else:
+            kind = "Window close only"
+        self.open_files(kind, x, y, by_key, 0, 0)
+        if self.menu and self.menu["kind"] == kind:
+            self.menu_win = win
+
+    def taskbar_greyed(self):
+        """1.5 stage 15c (menus_taskbar_greyed)."""
+        shown = sum(1 for w in self.wm.order if not w["minimised"])
+        g = 0
+        if not shown and self.wm.shown is None:
+            g |= 1
+        if not shown:
+            g |= 2
+        if not self.wm.minall:
+            g |= 4
+        return g
 
     def close_menu(self, why):
         if not self.menu:
@@ -3678,6 +3847,25 @@ class Menus:
         action = d["actions"][row]
         self.ev("menu %s: %s chosen" % (self.name(), d["labels"][row].decode()))
         self.close_menu("chosen")
+        win, self.menu_win = self.menu_win, None
+        if action.startswith("w_"):             # 1.5 stage 15c: the window menus' rows
+            if win is None or win not in self.wm.z:
+                return
+            if action == "w_minimise":
+                self.wm.minimise(win)
+            elif action in ("w_maximise", "w_restore"):
+                if win["minimised"]:
+                    self.wm.activate(win)
+                self.wm.toggle_max(win)
+            elif action == "w_unminimise":
+                self.wm.activate(win)
+            else:
+                self.wm.close(win, "its menu")
+            return
+        if action.startswith("t_"):             # the taskbar menu's rows, as their shortcuts
+            self.wm.shortcut({"t_show_desktop": "show_desktop", "t_min_all": "minimise_all",
+                              "t_restore_all": "restore_all"}[action])
+            return
         if action in ("about", "console"):
             self.wm_open("About" if action == "about" else "Console")
             self.done = action
@@ -3799,12 +3987,22 @@ class Menus:
                 self.release()
         elif down and self.over_m() and not self.wm.left:
             self.left, self.press = True, "m"
+        elif right and self.over_m() and not self.wm.left:
+            self.open_menu("M", False)              # 1.5 stage 15c: as its left click
         else:
             self.wm.pointer(x, y, down, up, double)
             # 1.5 stage 15b: a right press on a desktop icon opens the icon's
             # menu (files_app.c, through ui_menus_open_at), not this one.
-            if right and not self.wm.left and self.wm.hit(x, y)[0] == "desktop" and not self.icon_at(x, y):
+            part, win = self.wm.hit(x, y) if right and not self.wm.left else (None, None)
+            if part == "desktop" and not self.icon_at(x, y):
                 self.open_menu("desktop", False)
+            elif part == "title" and win is not None:      # 1.5 stage 15c
+                self.wm.activate(win)
+                self.window_menu(win, x, y, False, False)
+            elif part == "taskbutton" and win is not None:
+                self.window_menu(win, x, y, False, True)
+            elif part == "taskbar" and not WM.inside(self.clock, x, y):
+                self.open_files("taskbar", x, y, False, self.taskbar_greyed(), 0)
         self.update_m()
 
     def middle(self, x, y):
@@ -4251,6 +4449,8 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           **{n: (lambda scr, tok, s, n=n: scene_files_s13(scr, tok, s, n)) for n in FILES_S13_SCENES},  # 13
           **{n: (lambda scr, tok, s, n=n: scene_files_s14(scr, tok, s, n)) for n in FILES_S14_SCENES},  # 14b
           "storageicons": scene_storageicons,                                                     # 14b
+          **{n: (lambda scr, tok, s, n=n: scene_files_s14(scr, tok, s, n)) for n in FILES_S15C_SCENES},  # 15c
+          **{n: (lambda scr, tok, s, n=n: scene_rmenus(scr, tok, s, n)) for n in RMENU_SCENES},          # 15c
           **{n: (lambda scr, tok, s, n=n: scene_desk(scr, tok, s, n)) for n in DESK_SCENES},       # 15b
           "prims": scene_prims, "icons": scene_icons, "widgets": scene_widgets, "background": scene_background,
           "taskbar": scene_taskbar, "windows": scene_windows, "windows_exposed": scene_windows,

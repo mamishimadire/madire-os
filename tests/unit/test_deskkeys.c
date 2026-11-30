@@ -149,6 +149,27 @@ static void test_alt_f4(void)
     CHECK_EQ(key(&k, KEY_F4, 0, true, KEY_ALT, &none, 0), DK_TAKEN);   /* no window focused: nothing */
 }
 
+/* 1.5 stage 15c (note (17)(a)): Alt+Space (the focused window's menu,
+ * desktop.c's) is never a shortcut here: passed on with or without a
+ * window, a menu or Alt+Tab (desktop.c decides), its release too; with
+ * Super held it is a key with no meaning (taken, no M menu after). */
+static void test_alt_space(void)
+{
+    struct deskkeys k;
+    struct deskkeys_ctx sw = { false, false, true, true }, menu = { true, false, false, true };
+    struct deskkeys_ctx none = { false, false, false, false };
+    deskkeys_init(&k, 0);
+    CHECK_EQ(key(&k, KEY_SPACE, ' ', true, KEY_ALT, &plain, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_SPACE, ' ', false, KEY_ALT, &plain, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_SPACE, ' ', true, KEY_ALT, &menu, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_SPACE, ' ', true, KEY_ALT, &sw, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_SPACE, ' ', true, KEY_ALT, &none, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_LGUI, 0, true, 0, &plain, 0), DK_TAKEN);
+    CHECK_EQ(key(&k, KEY_SPACE, ' ', true, KEY_ALT, &plain, 0), DK_TAKEN);
+    CHECK_EQ(key(&k, KEY_SPACE, ' ', false, KEY_ALT, &plain, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_LGUI, 0, false, 0, &plain, 0), DK_TAKEN);      /* no menu after another key */
+}
+
 /* A dropped key event clears the Super state first (the owner's safety
  * rule): a lost Super release never leaves every key taken. */
 static void test_dropped_event_resets(void)
@@ -192,6 +213,7 @@ int main(void)
     RUN(test_shortcuts);
     RUN(test_dialog);
     RUN(test_alt_f4);
+    RUN(test_alt_space);            /* 1.5 stage 15c */
     RUN(test_dropped_event_resets);
     return unit_report("test_deskkeys");
 }

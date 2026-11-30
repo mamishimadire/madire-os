@@ -1001,7 +1001,8 @@ static const char *const files_scene_names[7] = { "files", "files_grid", "files_
 static const char *const dump_trash_titles[4] = { "Name", "", "Original location", "Deleted" };
 static uint16_t files_menu_scratch[UI_ABOUT_SCRATCH];
 
-/* The Files window at (16, 16) dp, 720 x 480 dp, active (desktop_ref.py's
+/* The Files window at (16, 4) dp (1.5 stage 15c: (16, 16) before; 4 + 552
+ * fits above 800x600's taskbar), UI_FILES_W_DP x UI_FILES_H_DP, active (desktop_ref.py's
  * scene_files: the same view). 1.5 stage 13: `variant` (FS_*); files and
  * files_grid as in 1.5 stage 12. */
 static int scene_files(struct ui_canvas *c, int variant)
@@ -1026,7 +1027,7 @@ static int scene_files(struct ui_canvas *c, int variant)
     static struct ui_window w;
     if (!ui_fonts_for_scale(S, &files_scene_fonts))
         return 1;
-    struct rect r = { d(16), d(16), d(720), d(480) };
+    struct rect r = { d(16), d(4), d(UI_FILES_W_DP), d(UI_FILES_H_DP) };    /* 1.5 stage 15c */
     struct ui_files_layout lay;
     ui_files_layout(r, S, files_scene_fonts.regular, true, &lay);
     for (int i = 0; i < 7; i++) {
@@ -1152,8 +1153,9 @@ static int scene_files(struct ui_canvas *c, int variant)
  * drive, a card selected; read-only, a card hovered and Open's tooltip), box
  * selection in the list and the grid, a drag (the drop target row and the
  * badge); desktop_ref.py's scene_files_s14 draws the same views. */
-static const char *const files14_names[6] = { "files_thispc", "files_thispc_cd", "files_thispc_ro", "files_band",
-                                              "files_band_grid", "files_drag" };
+static const char *const files14_names[8] = { "files_thispc", "files_thispc_cd", "files_thispc_ro", "files_band",
+                                              "files_band_grid", "files_drag",
+                                              "files_tree", "files_cardpanel" };     /* 1.5 stage 15c */
 
 static int scene_files_s14(struct ui_canvas *c, int variant)
 {
@@ -1180,11 +1182,13 @@ static int scene_files_s14(struct ui_canvas *c, int variant)
     const struct font *fr = files_scene_fonts.regular;
     struct ui_files_view *v = &files_scene_view;
     memset(v, 0, sizeof(*v));
-    bool thispc = variant <= 2;
-    enum ui_files_bar bar = variant == 1 ? UI_FILES_BAR_NONE : variant == 2 ? UI_FILES_BAR_RO : UI_FILES_BAR_LIVE;
+    /* 1.5 stage 15c: files_tree and files_cardpanel on files_thispc_cd's This PC (Disk mode). */
+    bool thispc = variant <= 2 || variant >= 6;
+    int dv = variant >= 6 ? 1 : variant;
+    enum ui_files_bar bar = dv == 1 ? UI_FILES_BAR_NONE : dv == 2 ? UI_FILES_BAR_RO : UI_FILES_BAR_LIVE;
     if (!thispc)
         bar = UI_FILES_BAR_LIVE;
-    struct rect r = { d(16), d(16), d(720), d(480) };
+    struct rect r = { d(16), d(4), d(UI_FILES_W_DP), d(UI_FILES_H_DP) };    /* 1.5 stage 15c */
     struct ui_files_layout lay;
     ui_files_layout(r, S, fr, bar != UI_FILES_BAR_NONE, &lay);
     for (int i = 0; i < 7; i++) {
@@ -1227,29 +1231,55 @@ static int scene_files_s14(struct ui_canvas *c, int variant)
         };
         static const uint32_t counts[3] = { 2, 3, 2 };
         static const int32_t sels[3] = { -1, 1, 1 }, hovers[3] = { 0, -1, 0 };
-        for (uint32_t k = 0; k < counts[variant]; k++) {
-            files_usage_text(defs[variant][k].used, defs[variant][k].total, figs[k]);
-            cards[k].name = defs[variant][k].name;
+        for (uint32_t k = 0; k < counts[dv]; k++) {
+            files_usage_text(defs[dv][k].used, defs[dv][k].total, figs[k]);
+            cards[k].name = defs[dv][k].name;
             cards[k].figures = figs[k];
-            cards[k].icon = defs[variant][k].icon;
-            cards[k].bar = defs[variant][k].bar;
-            cards[k].ro = defs[variant][k].ro;
-            cards[k].used = defs[variant][k].used;
-            cards[k].total = defs[variant][k].total;
+            cards[k].icon = defs[dv][k].icon;
+            cards[k].bar = defs[dv][k].bar;
+            cards[k].ro = defs[dv][k].ro;
+            cards[k].used = defs[dv][k].used;
+            cards[k].total = defs[dv][k].total;
         }
         for (int i = 0; i < UF_BUTTONS; i++)
             v->enabled[i] = true;
         v->enabled[UF_FORWARD] = v->enabled[UF_UP] = v->enabled[UF_LIST] = v->enabled[UF_GRID] = false;
-        v->card_sel = sels[variant];
-        v->card_hover = hovers[variant];
+        v->card_sel = sels[dv];
+        v->card_hover = hovers[dv];
         v->enabled[UF_OPEN] = v->card_sel >= 0 && cards[v->card_sel].bar;   /* a card that opens: the ones with a bar */
         v->thispc = true;
         v->cards = cards;
-        v->ncards = counts[variant];
+        v->ncards = counts[dv];
         v->place = 8;
         v->status = "";
         v->tip = variant == 2 ? UF_OPEN : UF_NONE;
         files_pathbar(FILES_VIEW_THISPC, "/", 1, ui_files_path_cells(&lay, S, fr), &pb);
+        if (variant == 6) {             /* 1.5 stage 15c: the tree unfolded (every card, note (17)(b)) */
+            static const char *const tnames[3] = { "Memory", "madire-test", "CD drive" };
+            v->tree_open = true;
+            v->tree_n = 3;
+            v->tree_icon[0] = UI_ICON_MEMORY;
+            v->tree_icon[1] = UI_ICON_DISK;
+            v->tree_icon[2] = UI_ICON_CD;
+            v->tree_name[0] = tnames[0];
+            v->tree_name[1] = tnames[1];
+            v->tree_name[2] = tnames[2];
+        } else if (variant == 7) {      /* 1.5 stage 15c: the disk card's Properties */
+            static char cvals[3][FILES_SIZE_TEXT];
+            files_size_text(cards[1].used, cvals[0]);
+            files_size_text(cards[1].total - cards[1].used, cvals[1]);
+            files_size_text(cards[1].total, cvals[2]);
+            v->mode = UI_FILES_PANEL;
+            v->panel_card = true;
+            v->panel_cardp = &cards[1];
+            v->panel_icon = UI_ICON_DISK;
+            v->panel_card_values[0] = cards[1].name;
+            v->panel_card_values[1] = "ext2";
+            v->panel_card_values[2] = "/home";
+            v->panel_card_values[3] = cvals[0];
+            v->panel_card_values[4] = cvals[1];
+            v->panel_card_values[5] = cvals[2];
+        }
     } else if (variant == 3 || variant == 4) {
         struct rect cr = lay.content;
         int32_t ax, bx;
@@ -1396,6 +1426,56 @@ static int scene_desk(struct ui_canvas *c, int32_t W, int32_t H, int variant)
     return 0;
 }
 
+/* 1.5 stage 15c (note (17)): the right-click menus on the taskbar (09:41):
+ * a menu of each new kind at its point (dx, dy dp from the screen's right
+ * edge and the taskbar's top; placed as the Files menus), its row
+ * selected, the ring, the greyed rows; desktop_ref.py's RMENU_SCENES. */
+static const struct {
+    const char *name;
+    enum ui_menu_kind kind;
+    int32_t dx, dy;
+    int sel;
+    bool ring;
+    uint8_t greyed;
+} rmenus[6] = {
+    { "rmenu_win", UI_MENU_WIN, 400, 300, 0, true, 0 },
+    { "rmenu_winmax", UI_MENU_WIN_MAX, 400, 300, 1, false, 0 },
+    { "rmenu_taskmin", UI_MENU_TASK_MIN, 300, 10, 2, false, 0 },
+    { "rmenu_taskbar", UI_MENU_TASKBAR, 200, 10, 0, false, 4 },
+    { "rmenu_pccard", UI_MENU_PC_CARD, 500, 400, 1, false, 0 },
+    { "rmenu_loc", UI_MENU_LOC, 600, 200, 0, false, 0 },
+};
+
+static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const char *name)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    int32_t W = (int32_t)s->width;
+    int k = -1;
+    for (int i = 0; i < 6; i++)
+        if (strcmp(name, rmenus[i].name) == 0)
+            k = i;
+    if (k < 0)
+        return 2;
+    struct ui_menu menu;
+    ui_menu_init(&menu, rmenus[k].kind, sc,
+                 ui_menu_place_kind(rmenus[k].kind, sc, W, l.bar.y, W - ui_px(rmenus[k].dx, sc),
+                                    l.bar.y - ui_px(rmenus[k].dy, sc)));
+    menu.sel = rmenus[k].sel;
+    menu.ring = rmenus[k].ring;
+    menu.greyed = rmenus[k].greyed;
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    desktop_draw_taskbar_m(s, &l, (struct rect){ 0, 0, W, (int32_t)s->height }, "09:41", UI_M_NORMAL);
+    bool whole = ui_menu_draw(&c, &menu, &f, menu_scratch, UI_ABOUT_SCRATCH);
+    printf("SCENE %s: scale %u %%, the menu at (%d, %d) %dx%d, row %d selected%s\n", name, sc * 25, menu.r.x,
+           menu.r.y, menu.r.w, menu.r.h, menu.sel, menu.ring ? ", the ring on" : "");
+    return whole ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 6) {
@@ -1478,6 +1558,12 @@ int main(int argc, char **argv)
         rc = scene_fileicons(&c, (int32_t)w);
     } else if (strcmp(argv[4], "storageicons") == 0) {            /* 1.5 stage 14b */
         rc = scene_storageicons(&c, (int32_t)w);
+    } else if (strncmp(argv[4], "rmenu_", 6) == 0) {              /* 1.5 stage 15c */
+        rc = scene_rmenus(&s, &cl, argv[4]);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
     } else if (strncmp(argv[4], "desk_", 5) == 0) {               /* 1.5 stage 15b */
         rc = 2;
         for (int k = 0; k < 8; k++)
@@ -1492,7 +1578,7 @@ int main(int argc, char **argv)
         for (int k = 0; k < 7; k++)
             if (strcmp(argv[4], files_scene_names[k]) == 0)
                 rc = scene_files(&c, k);
-        for (int k = 0; k < 6; k++)
+        for (int k = 0; k < 8; k++)
             if (strcmp(argv[4], files14_names[k]) == 0)
                 rc = scene_files_s14(&c, k);
         if (rc == 2) {

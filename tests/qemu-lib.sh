@@ -181,6 +181,20 @@ thread_diag() {
     boot "$LOG" "$2" -m 32M -kernel "$KERNEL" -append "test=$1"
 }
 
+# 1.5 stage 15c: moved unchanged from part 1 (part 7's threadleak section uses it too).
+# diag_clean <label>: no panic, no mismatch, System ready afterwards, and the
+# longest-turn metric (0.9 known limitation of the deferred switch) logged.
+diag_clean() {
+    reject "$LOG" "PANIC|MISMATCH"                    "[0.9] $1: no panic, no mismatch"
+    expect "$LOG" "System ready\."                     "[0.9] $1: System ready afterwards"
+    expect "$LOG" ": longest turn: [0-9]+ ticks \(slice 5\); highest thread stack peak: [0-9]+ of 16384 bytes$" \
+                                                      "[0.9] $1: longest turn and highest stack peak logged"
+    grep -E ": longest turn: " "$LOG" | tail -1 | sed 's/^/      /'
+    local lt
+    lt=$(grep -E ": longest turn: [0-9]+ ticks" "$LOG" | tail -1 | sed -nE 's/.*: longest turn: ([0-9]+) ticks.*/\1/p')
+    owner_check "$1" ".*" "$lt"
+}
+
 # expect_lines <log> <description> <start regex> <regex>...: the lines right
 # after the first line matching <start>, ignoring "key:" event lines, must
 # match the regexes one by one. (The regexes go through the environment, so
