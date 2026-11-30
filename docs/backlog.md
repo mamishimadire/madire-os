@@ -43,7 +43,19 @@ Started in 1.5 stage 13 (2026-11-20).
 | S15 (done in 15b, not yet tested) | Refresh: a Refresh row in the empty-desktop menu and in Files' empty-space menu, and F5 in Files and on the desktop (the folder read again; no disk writes) | S13 | the owner, 2026-11-26 |
 | S15 (done in 15b, not yet tested) | Drag between the desktop and Files in both directions, and onto the desktop's Trash icon | S14 | note (14); the owner, 2026-11-26 |
 | S15 (done in 15b, not yet tested) | One clipboard shared by Files and the desktop, so the desktop's Paste works with Files closed (S13 keeps it in Files' memory) | S13 | the owner's S13 approval, Q8; the owner, 2026-11-26 |
-| S16 | The full run that uploads the ISO for S17; the VirtualBox `desktop` and `storage` groups and the Kali Trash check prepared | S15 | plan row S16 |
+| S15c | Right-click everywhere, the rule (note (17)): every area shows a working menu or nothing, never a row that cannot work yet; the Menu key and Shift+F10 open the same menu at the focused item; Alt+Space the window menu | S15 | note (17); the owner, 2026-11-30 |
+| S15c | The window menu (a title bar, Alt+Space): Restore, Minimise, Maximise, Close, as the window's buttons allow; a taskbar window button's menu (the same rows); the empty taskbar's menu: Show the desktop, Minimise all, Restore all; the M button's right press opens the M menu | S15 | note (17); the owner, 2026-11-30 |
+| S15c | This PC's menus: a card that opens: Open, Properties (the name, the type ext2 or memory, the mount points, used, free and total with the bar); the empty space: Refresh | S14, S15 | note (17); the owner, 2026-11-30 |
+| S15c | The This PC tree: the sidebar's This PC with a chevron unfolds its storage areas as rows (open on a click, the card's menu on a right press) | S14 | note (17); the owner, 2026-11-30 |
+| S15c | Files' sidebar and path bar menus: a place: Open, Properties; the Trash: Open, Empty Trash; This PC: Open; a path bar part: Open, Properties | S15 | note (17); the owner, 2026-11-30 |
+| S15c | Tooling: part 1's threadleak section moved whole to part 7; S15b's part static and part 6 sections under their own headers | - | note (17); the owner, 2026-11-30 |
+| S15d | A text clipboard (4 KiB, separate from the file clipboard); the text fields' selection (Shift with the arrows, Home, End, a drag, a double click, Ctrl+A), Ctrl+X, Ctrl+C, Ctrl+V and the menu Cut, Copy, Paste, Delete, Select all | S15c | note (17); the owner, 2026-11-30 |
+| S15d | The Console window: a selection of its cells by a drag, Copy, Paste (the line being edited only, never Enter, never logged), Select all, Ctrl+Shift+C and Ctrl+Shift+V | S15c | note (17); the owner, 2026-11-30 |
+| S15d | The Text Viewer: a selection by a drag, Copy, Select all, Ctrl+C, Ctrl+A; the About window: Copy (its values) | S15c | note (17); the owner, 2026-11-30 |
+| S15e | The M panel: the M menu as a grid of pinned tiles (the apps Files, Console, About, then pinned folders and files), Power at the bottom right, arrow-key grid navigation; nothing that cannot work yet | S15d | note (17); the owner, 2026-11-30 |
+| S15e | Pinning: Pin to M panel and Unpin from M panel (desktop icons, Files items, the panel's tiles); pinned folders open in Files, files in their viewer, never run; the pins in /home/user/.config/madire/pins (at most 32, 4 KiB, strict path and size checks; kept in Disk mode); a pin whose item is gone dropped (no dead tiles) | S15d | note (17); the owner, 2026-11-30 |
+| S15f | Pin to taskbar: Pin to taskbar and Unpin from taskbar (desktop icons, Files items, M panel tiles, taskbar buttons); pinned apps, folders and files as taskbar buttons that open them, never run; the pins in /home/user/.config/madire/taskbar-pins (at most 16, 2 KiB, strict path and size checks; kept in Disk mode); a gone item dropped; a running pinned app on its pinned button; no pins at first | S15e | note (17); the owner, 2026-11-30 |
+| S16 | The full run that uploads the ISO for S17; the VirtualBox `desktop` and `storage` groups and the Kali Trash check prepared; part static may need rebalancing if a measured run after S15f puts it above 85% (note (17)) | S15f | plan row S16; the owner, 2026-11-30 |
 | S16 | Cleanup: `tests/checks.sh` says "kernel not built (MAKE EXIT n)" when the kernel is missing | - | the owner, S12 |
 | S16 | Cleanup: the unit loop runs every suite (it stops at the first failing one today) | - | S8 notes |
 | S16 | Cleanup: `ui_button_draw`'s colour-pair recorder ignores the clip (make it clip-aware or document it) | - | S8 notes |
@@ -87,12 +99,17 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | The path bar's chevrons as icons; typing a path into the path bar | - | the owner, S12; plan section N |
 | A Properties window (1.5 has the read-only info panel) | - | plan C5 and section N |
 | Recent and frequent items, local only, with Clear history | - | the owner, 2026-11-20 |
+| The CD card's Eject (This PC) | CD media | note (17); the owner, 2026-11-30 |
+| The Console's Clear row in its menu | a clear safe from the desktop's thread | note (17); the owner, 2026-11-30 |
+| Mouse integration (absolute pointer, no capture), optional | - | the owner, 2026-11-30 (S15e of the first draft dropped: the PS/2 mouse works on the owner's other laptop) |
+| Task Manager (process list window: name, memory, end task) | the window interface (v1.7) | the owner, 2026-11-30 |
+| Taskbar settings | Madire Settings (v1.7) | the owner, 2026-11-30 |
 | A friendlier `cd` error hint in the Console ("Did you mean 'Documents'?") | - | note (13) |
 | Several Files windows | memory per window | plan section N |
 | Typed names outside printable ASCII | keyboard layouts | plan section N; risk 57 |
 | Watching folders for changes made elsewhere; saved desktop icon positions | - | plan section N |
 | Per-volume `.Trash-$uid` folders; the `directorysizes` cache | more disks | plan section N |
-| View and Sort by on the desktop (Refresh moved to S15, the owner, 2026-11-26); the taskbar's own menu | - | plan section N (the owner's screenshots) |
+| View and Sort by on the desktop (Refresh moved to S15, the owner, 2026-11-26; the taskbar's own menu moved to S15c, note (17)) | - | plan section N (the owner's screenshots) |
 
 ## 4. The Console
 
