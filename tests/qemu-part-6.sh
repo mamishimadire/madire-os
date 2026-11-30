@@ -1303,7 +1303,7 @@ if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
         to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
 else : > "$D15_L"; fi
 D15_OL=$DT_OUT
-grep -E "^(Files: |Desktop: |Power: |ext2: save before power-off|Saving files)" "$D15_L" | grep -vE '^Files: read /home/user: ' |
+grep -E "^(Files: |Desktop: |Power: |ext2: save before power-off|ACPI: )" "$D15_L" | grep -vE '^Files: read /home/user: ' |
     head -n 40 | sed 's/^/      /'
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D15_OL" | sed 's/^/      L: /'
 D15_P=$D15_W/part.img
@@ -1334,16 +1334,21 @@ if [ "$D15_LOK" -eq 1 ] && f14_order "$D15_L" "$(d15_read 2 empty)" "files: desk
 else
     fail "[1.5] Desktop: the Disk-mode actions: $(grep -E "^(Files: desktop: |Files: (1 item|dropped) |Files: 'old\.txt')" "$D15_L" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN [12] |qmp_desktop)' <<< "$D15_OL" | tr '\n' ' ')"
 fi
-if [ "$D15_LOK" -eq 1 ] && awk '
+# The power dialog's path (desktop.c, power.h): no console line ("Saving
+# files..." is the Console's poweroff -y only); the ACPI: line as part
+# static's power-off checks match it (PW_ACPI).
+D15_ACPI='^ACPI: RSDP at 0x[0-9a-f]+ \(revision [0-9]+\), (RSDT|XSDT) at 0x[0-9a-f]+ \([0-9]+ entries\), FADT at 0x[0-9a-f]+ \([0-9]+ bytes\), DSDT at 0x[0-9a-f]+ \([0-9]+ bytes\); _S5 SLP_TYPa [0-7], SLP_TYPb [0-7]; PM1a_CNT 0x[0-9a-f]+, PM1b_CNT (0x[0-9a-f]+|none); SCI_EN (set|set after ACPI_ENABLE 0x[0-9a-f]+ to SMI_CMD 0x[0-9a-f]+)$'
+if [ "$D15_LOK" -eq 1 ] && RE="$D15_ACPI" awk '
         $0 == "desktop: dialog Power: Shut down chosen" && !c { c = NR }
-        $0 == "Power: shutting down (Disk mode)" && c && !p { p = NR }
+        $0 == "Desktop: Shut down chosen in the power dialog: shutting down" && c && !k { k = NR }
+        $0 == "Power: shutting down (Disk mode)" && k && !p { p = NR }
         /^ext2: save before power-off: done in [0-9]+ ms \([0-9]+ saves, [0-9]+ writes; 0 open files with no name left forgotten first\); the volume marked clean$/ { s++; if (p && !sn) sn = NR }
-        $0 == "Saving files... done." && sn && !d { d = NR }
-        END { exit !(c && p && sn && d && s == 1) }' "$D15_L" && [ "$DT_EXITED" = yes ] &&
+        $0 ~ ENVIRON["RE"] { a++; if (sn && !an) an = NR }
+        END { exit !(c && k && p && sn && an && s == 1 && a == 1) }' "$D15_L" && [ "$DT_EXITED" = yes ] &&
    [ "$(grep -c '^boot32: start$' "$D15_L")" -eq 1 ]; then
-    pass "[1.5] Desktop (Disk mode): Shut down in the power dialog saves before the power-off ('the volume marked clean', 'Saving files... done.') and QEMU exits by itself; booted once"
+    pass "[1.5] Desktop (Disk mode): Shut down in the power dialog: 'Shut down chosen', the desktop's line, 'Power: shutting down (Disk mode)', the save before power-off once ('the volume marked clean'), then one ACPI: line; QEMU exits by itself; booted once"
 else
-    fail "[1.5] Desktop: the Disk-mode shutdown: QEMU exited by itself: $DT_EXITED; $(grep -E '^(desktop: dialog Power: Shut down chosen|Power: |ext2: save before power-off|Saving files)' "$D15_L" | tr '\n' ' ')"
+    fail "[1.5] Desktop: the Disk-mode shutdown: QEMU exited by itself: $DT_EXITED; $(grep -E '^(desktop: dialog Power: Shut down chosen|Desktop: Shut down chosen|Power: |ext2: save before power-off|ACPI: )' "$D15_L" | tr '\n' ' ')"
 fi
 if [ "$D15_LOK" -eq 1 ] && [ "$D15_LDESK" = "Kept plan.txt 0 " ] && [ -z "$D15_LKEPT" ] && [ "$D15_LDOCS" = "memo.txt 6 " ]; then
     pass "[1.5] Desktop (Disk mode): after the power-off the disk holds the desktop's changes (debugfs: Desktop holds the empty folder Kept and the empty file plan.txt; Documents holds memo.txt, 6 bytes)"
