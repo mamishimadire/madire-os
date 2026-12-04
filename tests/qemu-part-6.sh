@@ -1407,7 +1407,7 @@ if [ -n "$DT_ISO" ]; then
         "type:echo tdata > $D15_D/t.txt{ret}{wait:1}" to:min@Console click "wait:$(d15_read 1 empty)" fsync \
         to:dicon@1 click "kseq:delete" "wait:Files: 't.txt' moved to the Trash as 't.txt' (info file first)" \
         "wait:$(d15_read 0 full)" fsync to:m rpress rrelease fsync "kseq:esc" fsync \
-        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown" fsync \
         to:title rpress rrelease fsync wshot "kseq:esc" fsync \
         "kseq:alt:down,spc,alt:up" fsync wshot "to:row@Maximise" click fsync \
         to:title rpress rrelease "to:row@Restore" click fsync \
@@ -1419,11 +1419,11 @@ if [ -n "$DT_ISO" ]; then
         to:ftrow@0 click "wait:Files: This PC: 'Memory (Live): /, /tmp' opened at /" \
         "wait:Files: read /: 2 entries in 1 holds of at most 16, 2 shown" fsync \
         to:fplace@2 rpress rrelease fmenu:mouse fsync wshot "to:row@Properties" click \
-        "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync "kseq:esc" fsync \
+        "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown" fsync "kseq:esc" fsync \
         to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
         to:fpath@1 rpress rrelease fmenu:mouse fsync "kseq:esc" fsync \
         to:fpath@0 rpress rrelease fmenu:mouse "to:row@Open" click \
-        "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown" fsync \
         to:fplace@7 rpress rrelease fmenu:mouse "to:row@Empty Trash" click fsync wshot \
         "to:dbtn@Empty Trash" click "wait:$(d15_read 0 empty)" fsync \
         to:fplace@8 rpress rrelease fmenu:mouse "to:row@Open" click "wait:Files: This PC: 2 storage areas" fsync \
@@ -1481,7 +1481,7 @@ else
     fail "[1.5] This PC tree in Live mode: $(grep -E '^(Files: This PC|files: tree |desktop: menu This PC card opened)' "$C15_M1" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
 fi
 if f14_rorder "$C15_M1" "^desktop: menu location opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
-       "^desktop: menu location: Properties chosen\$" "^Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown\$" \
+       "^desktop: menu location: Properties chosen\$" "^Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown\$" \
        "^files: panel D 0 [0-9]+ Documents\$" && f14_ws 6 "$C15_O1"; then
     pass "[1.5] Right-click (note 17): a sidebar place's menu (Open, Properties: the screen pixel for pixel); Properties of Documents opens Files at /home/user with Documents' info panel"
 else
@@ -1491,7 +1491,7 @@ if f14_rorder "$C15_M1" "^Files: read $D15_DOC: 0 entries in 1 holds of at most 
        "^desktop: menu location properties only opened by the mouse at $C15_XY 264x44, greyed 0 ticked 0\$" \
        "^desktop: menu location properties only closed \(Esc\)\$" \
        "^desktop: menu location opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
-       "^desktop: menu location: Open chosen\$" "^Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown\$" \
+       "^desktop: menu location: Open chosen\$" "^Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown\$" \
        "^desktop: menu location open only opened by the mouse at $C15_XY 264x44, greyed 0 ticked 0\$" \
        "^desktop: menu location open only: Open chosen\$" "^Files: This PC: 2 storage areas\$"; then
     pass "[1.5] Right-click (note 17): the path bar's menus: on the folder shown (Documents) Properties alone; on a part that jumps (Home) Open and Properties, Open goes there; This PC's place in the sidebar has Open alone, which opens This PC"

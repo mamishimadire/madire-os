@@ -90,6 +90,15 @@ struct fa_mem {
     char slot[TRASH_NAME_MAX + 1];
     char ask1[FILES_OPS_LINE_MAX], ask2[FILES_OPS_LINE_MAX], ask_label[FILES_OPS_LABEL_MAX];
     char drop_path[FILES_PATH_MAX + 1];
+    /* 1.5 stage 15c (after run 47380325769: the owner's decision, out of
+     * .bss): a location menu's path, a location's parent and name for its
+     * Properties, the tree's short names, a card's panel values; through
+     * the names below (fa_msrc_path ...), used only while fa_m is mapped. */
+    char msrc_path[FILES_PATH_MAX + 1];
+    char loc_parent[FILES_PATH_MAX + 1];
+    char loc_name[FILES_NAME_MAX + 1];
+    char card_short[UI_FILES_CARDS][32];
+    char cp_vals[6][64];
 };
 
 #define FA_WINDOW_BYTES ((uint32_t)offsetof(struct fa_mem, scratch))
@@ -190,7 +199,8 @@ static char fa_card_names[UI_FILES_CARDS][64];
 static char fa_card_figs[UI_FILES_CARDS][FILES_USAGE_TEXT];
 static const char *fa_card_open[UI_FILES_CARDS];
 static uint32_t fa_ncards;
-static char fa_card_short[UI_FILES_CARDS][32];  /* 1.5 stage 15c: the tree's names: "Memory", the disk's label */
+/* 1.5 stage 15c: the tree's names ("Memory", the disk's label): in Files' memory (struct fa_mem). */
+#define fa_card_short (fa_m->card_short)
 enum fa_press { FA_PRESS_NONE, FA_PRESS_ITEM, FA_PRESS_SPACE };
 static enum fa_press fa_press;
 static int32_t fa_press_x, fa_press_y, fa_press_i;
@@ -253,14 +263,14 @@ static enum fa_msrc fa_menu_src;
  * a card's info panel (its card, its values). */
 static int32_t fa_msrc_card = -1;
 static enum files_view fa_msrc_view;
-static char fa_msrc_path[FILES_PATH_MAX + 1];
-static char fa_loc_parent[FILES_PATH_MAX + 1];
-static char fa_loc_name[FILES_NAME_MAX + 1];
+#define fa_msrc_path (fa_m->msrc_path)  /* in Files' memory (struct fa_mem), as the four below */
+#define fa_loc_parent (fa_m->loc_parent)
+#define fa_loc_name (fa_m->loc_name)
 static bool fa_tree_open;
 static uint32_t fa_tree_n;
 static int32_t fa_tree_card[UI_FILES_CARDS];
 static int32_t fa_cp_card = -1;
-static char fa_cp_vals[6][64];
+#define fa_cp_vals (fa_m->cp_vals)
 static bool fa_home_writable;           /* the desktop's (1.5 stage 15b), declared again here for the Trash place */
 static int32_t fa_dmenu_icon = -1;      /* the icon a desktop menu was opened on, or -1 */
 /* The desktop's dialog (D3; ui_deskdraw.h): a question of the actions
@@ -1313,6 +1323,8 @@ static void fa_card_set(uint32_t k, int icon, bool bar, bool ro, uint64_t used, 
  * AHCI scan found an ATAPI device. */
 static void fa_pc_read(void)
 {
+    if (!fa_m)                          /* 1.5 stage 15c: the short names are in Files' memory */
+        return;
     fd_vfs_acquire();
     const struct ramfs *fs = vfs_ramfs();
     uint64_t budget = (uint64_t)fs->budget_pages * VM_PAGE_SIZE;
@@ -3046,6 +3058,8 @@ static struct files_ops_state fa_desk_state(void);  /* 1.5 stage 15b's, below */
  * fa_loc_name); false for "/" (no parent). */
 static bool fa_loc_split(const char *path)
 {
+    if (!fa_m)                          /* 1.5 stage 15c: fa_loc_parent and fa_loc_name are in Files' memory */
+        return false;
     uint32_t pl = fa_len(path), off = files_ops_name_off(path, pl), par = files_ops_parent_len(path, pl);
     if (pl <= 1 || off >= pl || par > FILES_PATH_MAX || pl - off > FILES_NAME_MAX)
         return false;
@@ -3066,6 +3080,8 @@ static bool fa_loc_split(const char *path)
  * the folder shown: Properties only); nothing where no row could work. */
 static void fa_loc_menu(enum ui_files_part part, int32_t k, int32_t x, int32_t y)
 {
+    if (!fa_m)                          /* fa_msrc_path is in Files' memory */
+        return;
     struct ui_files_view *v = &fa_m->view;
     enum ui_menu_kind mk;
     uint8_t greyed = 0;
@@ -3120,6 +3136,8 @@ static void fa_loc_menu(enum ui_files_part part, int32_t k, int32_t x, int32_t y
  * points and figures. */
 static void fa_pc_props(int32_t k)
 {
+    if (!fa_m)                          /* fa_cp_vals is in Files' memory */
+        return;
     if (k < 0 || k >= (int32_t)fa_ncards || !fa_card_open[k])
         return;
     if (!fa_m->view.thispc) {           /* from a tree row while a folder is shown: This PC first */
