@@ -99,7 +99,22 @@ struct fa_mem {
     char loc_name[FILES_NAME_MAX + 1];
     char card_short[UI_FILES_CARDS][32];
     char cp_vals[6][64];
+    /* 1.5 stage 15d (note (17)(c); the owner: no new big statics, .bss
+     * unchanged): the text clipboard (4 KiB, separate from `clip`), the
+     * Console window's selection, the rename fields' double click, the
+     * text drag held (FA_TDRAG_*), whether the items dragged hold a
+     * protected folder, the path the protected-folder rule looks at. Copy
+     * as path builds its text in scratch2. */
+    struct ui_textclip textclip;
+    char ppath[FILES_PATH_MAX + 1];
+    struct files_app_csel csel;
+    struct ui_list_clicks fclicks;
+    uint8_t tdrag;
+    bool drag_prot;
 };
+
+enum { FA_TDRAG_NONE, FA_TDRAG_FIELD, FA_TDRAG_DFIELD, FA_TDRAG_VIEWER };
+_Static_assert(FILES_PATH_MAX + 1u >= UI_TEXTCLIP_MAX, "Copy as path's text fits scratch2");
 
 #define FA_WINDOW_BYTES ((uint32_t)offsetof(struct fa_mem, scratch))
 
@@ -254,7 +269,8 @@ static int32_t fa_dband_ax, fa_dband_ay, fa_dband_bx, fa_dband_by;
 static uint8_t fa_dband_base[DESK_ICONS_MAX];
 static struct ui_list_clicks fa_dclicks;
 enum fa_msrc { FA_MSRC_FILES, FA_MSRC_DESKTOP,
-               FA_MSRC_PC_CARD, FA_MSRC_PC_SPACE, FA_MSRC_LOC };   /* 1.5 stage 15c: This PC's, a location's */
+               FA_MSRC_PC_CARD, FA_MSRC_PC_SPACE, FA_MSRC_LOC,     /* 1.5 stage 15c: This PC's, a location's */
+               FA_MSRC_FIELD, FA_MSRC_DFIELD, FA_MSRC_VIEWER };    /* 1.5 stage 15d: the text menus' */
 static enum fa_msrc fa_menu_src;
 /* 1.5 stage 15c (note (17)): a This PC card's menu (its card); a location's
  * (a sidebar place or a path bar part: its view and path, the parent and
@@ -634,6 +650,71 @@ static bool fa_exists(void *ctx, const char *path)
     return fa_fs_lstat(ctx, path) != FILES_K_NONE;
 }
 
+/* ---- 1.5 stage 15d: the protected folders (files_core.h's rule) and the
+ * text clipboard (files_app.h) ---- */
+
+/* files_mount_fn: path is "/" or a mount point. */
+static bool fa_is_mount(void *ctx, const char *path)
+{
+    (void)ctx;
+    fd_vfs_acquire();
+    bool m = vfs_is_mount_path(vfs_root(), path);
+    fd_vfs_release();
+    return m;
+}
+
+/* dir/name is a protected folder (its path in fa_m->ppath). */
+static bool fa_protected_in(const char *dir, const char *name)
+{
+    if (!fa_m || !fa_join(fa_m->ppath, dir, name))
+        return false;
+    return files_protected(fa_m->ppath, fa_len(fa_m->ppath), fa_is_mount, 0);
+}
+
+/* The message for refusing action a on the protected item `name`, in
+ * Files' status line or the desktop's dialog (desk). */
+static void fa_status(const char *text, bool error);
+static void fa_dlg_message(const char *text);   /* 1.5 stage 15b: the desktop's dialog, below */
+static void fa_protected_say(const char *name, enum files_prot_act a, bool desk)
+{
+    char msg[FILES_OPS_LINE_MAX];
+    files_protected_msg(msg, sizeof(msg), name, fa_len(name), a);
+    klogf("Files: %s\n", msg);
+    if (desk)
+        fa_dlg_message(msg);
+    else
+        fa_status(msg, true);
+}
+
+struct ui_textclip *files_app_textclip(void)
+{
+    return fa_m ? &fa_m->textclip : 0;
+}
+
+struct files_app_csel *files_app_console_sel(void)
+{
+    return fa_m ? &fa_m->csel : 0;
+}
+
+bool files_app_text_copied(const char *text, uint32_t n, const char *from)
+{
+    if (!fa_m) {
+        klogf("Desktop: no text clipboard (no memory for Files): nothing copied (%s)\n", from);
+        return false;
+    }
+    if (!ui_textclip_set(&fa_m->textclip, text, n)) {
+        klogf("Desktop: text not copied: %u bytes, more than 4 KiB (%s): the text clipboard unchanged\n", n, from);
+        return false;
+    }
+    klogf("Desktop: text copied: %u bytes (%s)\n", n, from);
+    return true;
+}
+
+uint32_t files_app_text_line(char *out, uint32_t max)
+{
+    return fa_m ? ui_textclip_first_line(fa_m->textclip.buf, fa_m->textclip.len, out, max) : 0u;
+}
+
 /* Renames from to `to` only if `to` is free, both in one hold (nothing can
  * take the name between): -FS_EEXIST if it is taken. */
 static int fa_rename_free(const char *from, const char *to)
@@ -788,10 +869,24 @@ static uint32_t fa_nrestorable(void)
     return n;
 }
 
+/* 1.5 stage 15d: the first protected folder selected (its index), or -1;
+ * the Trash view's items never are (they are the Trash's own). */
+static int32_t fa_first_protected(void)
+{
+    if (fa_m->view.trash)
+        return -1;
+    for (uint32_t i = 0; i < fa_m->folder.n && i < fa_m->list.n; i++)
+        if (fa_m->items[i].selected && fa_m->folder.e[i].kind == FILES_K_DIR &&
+            fa_protected_in(fa_m->path, files_entry_name(&fa_m->folder, i)))
+            return (int32_t)i;
+    return -1;
+}
+
 /* 1.5 stage 13: what the menus and the buttons see (files_ops.h). */
 static struct files_ops_state fa_ops_state(void)
 {
-    struct files_ops_state st = { fa_nsel(), 0, 0, fa_writable, !files_clip_empty(&fa_m->clip), fa_writable };
+    struct files_ops_state st = { fa_nsel(), 0, 0, fa_writable, !files_clip_empty(&fa_m->clip), fa_writable, 0 };
+    st.protected_sel = fa_first_protected() >= 0 ? 1u : 0u;     /* 1.5 stage 15d: any (the rows only ask that) */
     if (fa_m->view.trash) {
         st.restorable = fa_nrestorable();
         st.in_trash = fa_m->folder.n;
@@ -820,17 +915,18 @@ static void fa_update_view(void)
     v->enabled[UF_LIST] = v->enabled[UF_GRID] = v->enabled[UF_HIDDEN] = idle;
     v->enabled[UF_NEWFOLDER] = v->enabled[UF_NEWFILE] = idle && fa_writable && !v->trash;
     v->enabled[UF_OPEN] = idle && fa_target() >= 0 && !v->trash;
-    v->enabled[UF_RENAME] = idle && fa_writable && fa_target() >= 0 && !v->trash;
     v->enabled[UF_CLOSE] = v->mode == UI_FILES_PANEL;
     /* 1.5 stage 13: the menus' rules (files_ops_greyed) for the buttons too. */
     struct files_ops_state st = fa_ops_state();
+    v->enabled[UF_RENAME] = idle && fa_writable && fa_target() >= 0 && !v->trash &&
+                            !st.protected_sel;      /* 1.5 stage 15d: never a protected folder */
     uint8_t gi = files_ops_greyed(FILES_OPS_MENU_ITEM, &st), gs = files_ops_greyed(FILES_OPS_MENU_SPACE, &st);
     uint8_t gt = files_ops_greyed(FILES_OPS_MENU_TRASH_ITEM, &st);
     uint8_t gts = files_ops_greyed(FILES_OPS_MENU_TRASH_SPACE, &st);
     v->enabled[UF_CUT] = idle && !v->trash && !(gi & (1u << 1));
     v->enabled[UF_COPY] = idle && !v->trash && !(gi & (1u << 2));
     v->enabled[UF_PASTE] = idle && !v->trash && !(gs & (1u << 2));
-    v->enabled[UF_TRASH] = idle && !v->trash && !(gi & (1u << 5));
+    v->enabled[UF_TRASH] = idle && !v->trash && !(gi & (1u << 6));     /* 1.5 stage 15d: row 6 */
     v->enabled[UF_RESTORE] = idle && v->trash && !(gt & (1u << 0));
     v->enabled[UF_TDELETE] = idle && v->trash && !(gt & (1u << 1));
     v->enabled[UF_RESTORE_ALL] = idle && v->trash && !(gts & (1u << 0));
@@ -1541,10 +1637,23 @@ static void fa_new(bool folder)
     fa_read(fa_m->scratch2);
 }
 
+/* 1.5 stage 15d: a protected folder among the selection: the message
+ * (refusing action a), true; else false. */
+static bool fa_refuse_protected(enum files_prot_act a)
+{
+    int32_t i = fa_first_protected();
+    if (i < 0)
+        return false;
+    fa_protected_say(files_entry_name(&fa_m->folder, (uint32_t)i), a, false);
+    return true;
+}
+
 static void fa_rename_start(void)
 {
     int32_t i = fa_target();
     if (i < 0 || !fa_writable)
+        return;
+    if (fa_refuse_protected(FILES_PROT_RENAME))     /* 1.5 stage 15d */
         return;
     ui_textfield_set(&fa_m->field, files_entry_name(&fa_m->folder, (uint32_t)i));
     ui_textfield_select_all(&fa_m->field);      /* 1.5 stage 13 (D1): the whole name selected */
@@ -1843,6 +1952,20 @@ static bool fa_walk_step(enum files_walk_result *res)
 static const char *const fa_trash_dirs[5] = { FILES_HOME "/.local", FILES_HOME "/.local/share", TRASH_DIR, FA_TFILES,
                                               FA_TINFO };
 
+/* 1.5 stage 15d: the action's item fa_m->jsrc is a protected folder: its
+ * message, the action stopped (what was done stays done); true. */
+static bool fa_job_protected(const char *name, enum files_prot_act a)
+{
+    if (!files_protected(fa_m->jsrc, fa_len(fa_m->jsrc), fa_is_mount, 0))
+        return false;
+    char msg[FILES_OPS_LINE_MAX];
+    files_protected_msg(msg, sizeof(msg), name, fa_len(name), a);
+    klogf("Files: %s\n", msg);
+    fa_status(msg, true);
+    fa_job_fail();
+    return true;
+}
+
 static void fa_step_trash(void)
 {
     const char *name = files_entry_name(fa_jf, fa_jitem);
@@ -1860,6 +1983,8 @@ static void fa_step_trash(void)
             fa_job_fail();
             return;
         }
+        if (fa_job_protected(files_entry_name(fa_jf, fa_jitem), FILES_PROT_DELETE))
+            return;                     /* 1.5 stage 15d: never a protected folder (the menus grey it first) */
         fa_jk = 1;
         fa_step = fa_jdirs_made >= 5 ? FA_ST_SLOT : FA_ST_DIRS;
         return;
@@ -1996,6 +2121,8 @@ static void fa_step_delete(void)
             fa_job_fail();
             return;
         }
+        if (!fa_jtrash && fa_job_protected(name, FILES_PROT_DELETE))
+            return;                     /* 1.5 stage 15d */
         fa_step = FA_ST_WALK;
         return;
     case FA_ST_WALK:                       /* a link removed as an entry, never followed */
@@ -2076,6 +2203,8 @@ static void fa_step_paste(void)
         }
         off = files_ops_name_off(fa_m->jsrc, pl);
         name = fa_m->jsrc + off;
+        if (fa_jmove && fa_job_protected(name, FILES_PROT_MOVE))
+            return;                     /* 1.5 stage 15d: a protected folder is copied, never moved */
         uint32_t dl = fa_len(fa_m->jdir);
         if (files_ops_into_itself(fa_m->jsrc, pl, fa_m->jdir, dl)) {
             fa_name_msg("Can't paste", name, " into itself.");
@@ -2515,11 +2644,69 @@ static void fa_ask_answer(bool yes)
 
 /* ---- starting the actions ---- */
 
+/* ---- 1.5 stage 15d: Copy as path (note (17)(c)) ---- */
+
+/* The path text in scratch2 (len bytes, n paths) into the text clipboard;
+ * the log never holds the paths. */
+static void fa_paths_copied(uint32_t n, uint32_t len)
+{
+    if (ui_textclip_set(&fa_m->textclip, fa_m->scratch2, len))
+        klogf("Files: Copy as path: %u path%s, %u bytes in the text clipboard\n", n, n == 1 ? "" : "s", len);
+}
+
+/* More than 4 KiB: nothing copied, the clipboard unchanged, the message. */
+static void fa_paths_too_long(bool desk)
+{
+    klogf("Files: Copy as path refused: the paths are more than 4 KiB: the text clipboard unchanged\n");
+    if (desk)
+        fa_dlg_message("The paths are too long to copy (4 KiB at most).");
+    else
+        fa_status("The paths are too long to copy (4 KiB at most).", true);
+}
+
+/* One path (a card's mount point, a place, a path bar part). */
+static void fa_copy_one_path(const char *path)
+{
+    uint32_t len = 0;
+    if (!fa_m)
+        return;
+    if (!ui_textclip_path_add(fa_m->scratch2, UI_TEXTCLIP_MAX, &len, path, fa_len(path))) {
+        fa_paths_too_long(false);
+        return;
+    }
+    fa_paths_copied(1, len);
+}
+
+/* Files' selected items (the order shown), one path a line. */
+static void fa_copy_path(void)
+{
+    uint32_t n = 0, len = 0;
+    if (!fa_m || fa_m->view.trash)
+        return;
+    for (uint32_t i = 0; i < fa_m->folder.n && i < fa_m->list.n; i++) {
+        if (!fa_m->items[i].selected)
+            continue;
+        if (!fa_join(fa_m->scratch, fa_m->path, files_entry_name(&fa_m->folder, i)) ||
+            !ui_textclip_path_add(fa_m->scratch2, UI_TEXTCLIP_MAX, &len, fa_m->scratch, fa_len(fa_m->scratch))) {
+            fa_paths_too_long(false);
+            return;
+        }
+        n++;
+    }
+    if (n == 0) {
+        klogf("Files: Copy as path: nothing selected: nothing copied\n");
+        return;
+    }
+    fa_paths_copied(n, len);
+}
+
 /* Cut or Copy: every selected item (at most 64, Q-multi-select). */
 static void fa_clip_set(bool cut)
 {
     uint32_t n = fa_nsel();
     if (n == 0 || fa_m->view.trash || (cut && !fa_writable))
+        return;
+    if (cut && fa_refuse_protected(FILES_PROT_MOVE))    /* 1.5 stage 15d: a protected folder is never cut */
         return;
     if (n > FILES_CLIP_MAX) {
         fa_status("Only 64 items can be cut or copied at once.", true);
@@ -2586,6 +2773,8 @@ static void fa_delete(bool permanently, bool by_key)
     uint32_t n = fa_nsel();
     if (n == 0 || !fa_writable)
         return;
+    if (fa_refuse_protected(FILES_PROT_DELETE))     /* 1.5 stage 15d: the whole action refused */
+        return;
     fa_src_files();                     /* 1.5 stage 15b: Files' action (or question) */
     int32_t first = -1;
     bool all_trashable = true;
@@ -2651,6 +2840,111 @@ static void fa_select_all(void)
         fa_m->items[i].selected = false;
 }
 
+/* ---- 1.5 stage 15d: the text fields' and the Text Viewer's menus and
+ * keys (note (17)(c)) ---- */
+
+/* A rename field's menu at (x, y): Cut, Copy and Delete greyed with
+ * nothing selected, Paste with no first line in the clipboard, Select all
+ * in an empty field. */
+static void fa_field_menu(const struct ui_textfield *t, enum fa_msrc src, int32_t x, int32_t y, bool by_key)
+{
+    uint16_t a, b;
+    char one;
+    uint8_t g = 0;
+    if (!ui_textfield_selection(t, &a, &b))
+        g |= (1u << 0) | (1u << 1) | (1u << 3);
+    if (!fa_m || ui_textclip_first_line(fa_m->textclip.buf, fa_m->textclip.len, &one, 1) == 0)
+        g |= 1u << 2;
+    if (t->len == 0)
+        g |= 1u << 4;
+    fa_menu_src = src;
+    if (fa_env.menu)
+        fa_env.menu(UI_MENU_FIELD, x, y, by_key, g, 0);
+}
+
+/* The Text Viewer's menu at (x, y): Copy greyed with nothing selected or
+ * more than 4 KiB selected, Select all with nothing to select. */
+static void fa_viewer_menu(int32_t x, int32_t y, bool by_key)
+{
+    if (!fa_v)
+        return;
+    uint32_t a, b;
+    uint8_t g = 0;
+    if (!ui_viewer_selection(&fa_v->v, &a, &b) || b - a > UI_TEXTCLIP_MAX || !fa_m)
+        g |= 1u << 0;
+    if (fa_vreading || fa_v->v.len == 0)
+        g |= 1u << 1;
+    fa_menu_src = FA_MSRC_VIEWER;
+    if (fa_env.menu)
+        fa_env.menu(UI_MENU_VIEWER, x, y, by_key, g, 0);
+}
+
+/* Ctrl+X, Ctrl+C, Ctrl+V and Ctrl+A (no Shift, no Alt) pressed: the field's
+ * row; else UI_MENU_NONE. */
+static enum ui_menu_action fa_field_ctrl(const struct key_event *e)
+{
+    if (!(e->flags & KEY_PRESSED) || !(e->flags & KEY_CTRL) || (e->flags & (KEY_ALT | KEY_SHIFT)) ||
+        e->keycode != KEY_CHAR)
+        return UI_MENU_NONE;
+    char c = e->ascii;
+    if (c >= 1 && c <= 26)
+        c = (char)(c + 'a' - 1);        /* a control code, as conskeys.c reads it */
+    if (c >= 'A' && c <= 'Z')
+        c = (char)(c + 'a' - 'A');
+    return c == 'x' ? UI_MENU_E_CUT : c == 'c' ? UI_MENU_E_COPY : c == 'v' ? UI_MENU_E_PASTE
+         : c == 'a' ? UI_MENU_E_SELECT_ALL : UI_MENU_NONE;
+}
+
+/* The Menu key or Shift+F10 (no Ctrl, no Alt) pressed. */
+static bool fa_menu_key(const struct key_event *e)
+{
+    if (!(e->flags & KEY_PRESSED) || (e->flags & (KEY_CTRL | KEY_ALT)))
+        return false;
+    return e->keycode == KEY_MENU || (e->keycode == KEY_F10 && (e->flags & KEY_SHIFT));
+}
+
+/* A field's row a (a key or its menu) on field t: the result for the
+ * caller (redraw on UI_TF_CHANGED or UI_TF_REFUSED); logged by its bytes,
+ * never its text (the field's own state line shows the field). */
+static enum ui_tf_result fa_field_do(struct ui_textfield *t, enum ui_menu_action a)
+{
+    uint16_t sa, sb;
+    bool any = ui_textfield_selection(t, &sa, &sb);
+    uint16_t before = t->len;
+    enum ui_tf_result r = UI_TF_NONE;
+    switch (a) {
+    case UI_MENU_E_CUT:
+        if (!any || !fa_m)
+            break;
+        r = ui_textfield_cut(t, &fa_m->textclip);
+        if (r == UI_TF_CHANGED)
+            klogf("Desktop: text cut: %u bytes (a rename field)\n", (uint32_t)(sb - sa));
+        break;
+    case UI_MENU_E_COPY:
+        if (any)
+            (void)files_app_text_copied(t->buf + sa, (uint32_t)(sb - sa), "a rename field");
+        break;
+    case UI_MENU_E_PASTE:
+        if (!fa_m)
+            break;
+        r = ui_textfield_paste(t, &fa_m->textclip);
+        if (r != UI_TF_NONE)
+            klogf("Desktop: text pasted: %u bytes now in a rename field of %u%s\n", (uint32_t)t->len, (uint32_t)before,
+                  r == UI_TF_REFUSED ? " (the field is full: the rest left out)" : "");
+        break;
+    case UI_MENU_E_DELETE:
+        r = ui_textfield_delete(t);
+        break;
+    case UI_MENU_E_SELECT_ALL:
+        ui_textfield_select_all(t);
+        r = UI_TF_CHANGED;
+        break;
+    default:
+        break;
+    }
+    return r;
+}
+
 /* A Files menu opened (D5): the item's or the empty space's. */
 static void fa_open_menu(bool item, int32_t x, int32_t y, bool by_key)
 {
@@ -2707,6 +3001,8 @@ static void fa_open_viewer(const char *path, const char *name, uint64_t size)
     fa_v->v.len = 0;
     fa_v->v.top = 0;
     fa_v->v.sb = UI_SB_NORMAL;
+    fa_v->v.sel = false;                /* 1.5 stage 15d: nothing selected */
+    fa_v->v.sel_anchor = fa_v->v.sel_end = 0;
     fa_v->v.cut = size > UI_VIEWER_MAX;
     fa_vreading = true;
     fa_vread_t0 = fa_now;               /* 1.5 stage 14b: the busy pointer after FA_BUSY_TICKS */
@@ -2842,6 +3138,48 @@ void files_app_live_home(void)
     }
     klogf("Files fill test: /home/user/Many with %u empty files (test option filesfill)%s\n", files,
           fr == 0 ? "" : ": stopped by an error");
+}
+
+/* 1.5 stage 15d (the owner's bug report): Disk mode's standard folders
+ * made again when missing (files_app.h); Live mode makes them all at the
+ * start (files_app_live_home). A disk with no /home/user is left as it
+ * is (logged): its home is not a Madire home (a test disk, a disk made
+ * elsewhere), and nothing is written to it. */
+void files_app_home_repair(bool rw)
+{
+    static const char *const fa_home_dirs[7] = {
+        FILES_HOME, FILES_HOME "/Desktop", FILES_HOME "/Documents", FILES_HOME "/Downloads",
+        FILES_HOME "/Pictures", FILES_HOME "/Music", FILES_HOME "/Videos",
+    };
+    uint32_t made = 0, missing = 0;
+    if (fa_fs_lstat(0, FILES_HOME) != FILES_K_DIR) {
+        klogf("home: Disk mode: no folder " FILES_HOME " on this disk: the standard folders not made (nothing "
+              "changed)\n");
+        return;
+    }
+    for (uint32_t i = 1; i < 7; i++) {
+        enum files_kind k = fa_fs_lstat(0, fa_home_dirs[i]);
+        if (k == FILES_K_DIR)
+            continue;
+        if (k != FILES_K_NONE) {
+            klogf("home: %s is not a folder: not made again (nothing changed)\n", fa_home_dirs[i]);
+            continue;
+        }
+        missing++;
+        if (!rw) {
+            klogf("home: %s is missing: not made again (the disk is read-only)\n", fa_home_dirs[i]);
+            continue;
+        }
+        int r = fa_create(fa_home_dirs[i], true);
+        if (r == 0) {
+            made++;
+            klogf("home: %s was missing: made again\n", fa_home_dirs[i]);
+        } else {
+            klogf("home: %s is missing: not made again (error %d)\n", fa_home_dirs[i], -r);
+        }
+    }
+    if (missing)
+        klogf("home: Disk mode: %u standard folders missing, %u made again\n", missing, made);
 }
 
 static void fa_desk_read_start(void);  /* 1.5 stage 15b: the desktop's icons, below */
@@ -3124,7 +3462,8 @@ static void fa_loc_menu(enum ui_files_part part, int32_t k, int32_t x, int32_t y
         bool root = len == 1 && fa_msrc_path[0] == '/';
         if (shown && root)
             return;                     /* "/" shown: neither row could work */
-        mk = shown ? UI_MENU_LOC_PROPS : root ? UI_MENU_LOC_OPEN : UI_MENU_LOC;
+        /* 1.5 stage 15d: the path bar's own kinds, with Copy address (the part pressed) */
+        mk = shown ? UI_MENU_PATH_SHOWN : root ? UI_MENU_LOC_OPEN : UI_MENU_PATH_PART;
     }
     fa_menu_src = FA_MSRC_LOC;
     fa_changed();
@@ -3177,9 +3516,21 @@ static void fa_tree_toggle(void)
 
 void files_app_right(struct ui_window *top, int32_t x, int32_t y)
 {
+    /* 1.5 stage 15d: the Text Viewer's text: its menu. */
+    if (fa_v && top == fa_env.viewer && !fa_env.viewer->minimised) {
+        if (ui_rect_contains(ui_viewer_area(&fa_v->v, fa_env.viewer->r, fa_env.scale), x, y))
+            fa_viewer_menu(x, y, false);
+        return;
+    }
     if (!fa_m || top != fa_env.files || fa_env.files->minimised)
         return;
     struct ui_files_view *v = &fa_m->view;
+    /* 1.5 stage 15d: the rename field: its menu (the field stays open). */
+    if (v->renaming && v->mode == UI_FILES_LIST && fa_m->list.cursor < fa_m->list.n &&
+        ui_rect_contains(ui_files_field_rect(&fa_m->list, fa_m->list.cursor), x, y)) {
+        fa_field_menu(&fa_m->field, FA_MSRC_FIELD, x, y, false);
+        return;
+    }
     if (v->mode != UI_FILES_LIST || v->renaming || fa_reading || fa_job != FA_JOB_NONE)
         return;
     if (fa_drag || fa_band)                 /* 1.5 stage 14b: no menu during a drag */
@@ -3229,11 +3580,40 @@ static void fa_desk_menu(enum ui_menu_action a);  /* 1.5 stage 15b: the desktop'
 static void fa_files_show(enum files_view view, const char *path, const char *select, bool panel);
 static void fa_desk_empty(bool by_key);
 
+static void fa_viewer_copy(void);           /* 1.5 stage 15d: with the Text Viewer's pointer, below */
+static void fa_viewer_select_all(void);
+
 void files_app_menu(enum ui_menu_action a)
 {
     if (fa_menu_src == FA_MSRC_DESKTOP) {
         fa_menu_src = FA_MSRC_FILES;
         fa_desk_menu(a);
+        return;
+    }
+    /* 1.5 stage 15d: a rename field's rows (Files' or the desktop's), the
+     * Text Viewer's. */
+    if (fa_menu_src == FA_MSRC_FIELD || fa_menu_src == FA_MSRC_DFIELD) {
+        bool desk = fa_menu_src == FA_MSRC_DFIELD;
+        fa_menu_src = FA_MSRC_FILES;
+        if (desk ? !(fa_d && fa_drenaming) : !(fa_m && fa_m->view.renaming))
+            return;                     /* the field closed meanwhile */
+        struct ui_textfield *tf = desk ? &fa_d->field : &fa_m->field;
+        struct rect fr = desk ? ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor)
+                              : ui_files_field_rect(&fa_m->list, fa_m->list.cursor);
+        if (fa_field_do(tf, a) != UI_TF_NONE)
+            ui_textfield_fit(tf, ui_textfield_cols(fr, fa_env.scale, fa_env.fonts->regular));
+        if (desk)
+            fa_desk_changed();
+        else
+            fa_changed();
+        return;
+    }
+    if (fa_menu_src == FA_MSRC_VIEWER) {
+        fa_menu_src = FA_MSRC_FILES;
+        if (a == UI_MENU_E_COPY)
+            fa_viewer_copy();
+        else if (a == UI_MENU_E_SELECT_ALL)
+            fa_viewer_select_all();
         return;
     }
     if (!fa_m || fa_m->view.mode != UI_FILES_LIST || fa_reading || fa_job != FA_JOB_NONE)
@@ -3247,6 +3627,11 @@ void files_app_menu(enum ui_menu_action a)
             fa_pc_open(fa_msrc_card);
         else if (src == FA_MSRC_PC_CARD && a == UI_MENU_F_PROPERTIES)
             fa_pc_props(fa_msrc_card);
+        else if (src == FA_MSRC_PC_CARD && a == UI_MENU_F_COPY_PATH && fa_msrc_card >= 0 &&
+                 fa_msrc_card < (int32_t)fa_ncards && fa_card_open[fa_msrc_card])
+            fa_copy_one_path(fa_card_open[fa_msrc_card]);   /* 1.5 stage 15d: the mount point Open goes to */
+        else if (src == FA_MSRC_LOC && a == UI_MENU_F_COPY_PATH)
+            fa_copy_one_path(fa_msrc_path);     /* 1.5 stage 15d: a place's path, a path bar part's address */
         else if (src == FA_MSRC_PC_SPACE && a == UI_MENU_F_REFRESH)
             fa_refresh();
         else if (src == FA_MSRC_LOC && a == UI_MENU_F_OPEN)
@@ -3268,6 +3653,9 @@ void files_app_menu(enum ui_menu_action a)
     case UI_MENU_F_CUT:
     case UI_MENU_F_COPY:
         fa_clip_set(a == UI_MENU_F_CUT);
+        break;
+    case UI_MENU_F_COPY_PATH:           /* 1.5 stage 15d */
+        fa_copy_path();
         break;
     case UI_MENU_F_PASTE:
         fa_paste(fa_menu_item);
@@ -3463,7 +3851,7 @@ static bool fa_drag_target(bool on, int32_t x, int32_t y)
     struct files_drop_in in = { fa_drop_kind, dir, fa_len(dir), fa_m->drop_path, fa_len(fa_m->drop_path), fa_drag_n,
                                 fa_drag_name, 0, fa_drag_ctrl, fa_drop_same,
                                 fa_drag_desk ? fa_dwritable : fa_writable, fa_drop_writable,
-                                !fa_drag_desk && v->trash };
+                                !fa_drag_desk && v->trash, fa_m->drag_prot };
     enum files_drop_why why = FILES_DW_OK;
     enum files_drop d = files_ops_drop(&in, &why);
     /* 1.5 stage 15b: the desktop's target icon marked while a drop there would do something. */
@@ -3552,6 +3940,7 @@ static void fa_drag_start(bool on, int32_t x, int32_t y)
     fa_drag = true;
     fa_drag_desk = false;               /* 1.5 stage 15b: Files' items */
     fa_drag_n = n;
+    fa_m->drag_prot = fa_first_protected() >= 0;    /* 1.5 stage 15d: copied, never moved */
     fa_drag_ctrl = (fa_mods & KEY_CTRL) != 0;
     fa_drop = FILES_DROP_NO;
     fa_drop_why = FILES_DW_NOWHERE;
@@ -3578,6 +3967,8 @@ static void fa_drag_start(bool on, int32_t x, int32_t y)
 static void fa_desk_delete(bool permanently, bool by_key);     /* 1.5 stage 15b, below */
 static void fa_desk_show_msg(void);
 
+static const char *fa_desk_protected(bool say, enum files_prot_act a);     /* 1.5 stage 15d, below */
+
 static void fa_drop_go(void)
 {
     enum files_drop d = fa_drop;
@@ -3590,6 +3981,12 @@ static void fa_drop_go(void)
         klogf("Files: drop refused (%s): nothing changed\n", files_ops_drop_why_word(why));
         if (fa_env.logging)
             kserialf("files: drop no (%s)\n", files_ops_drop_why_word(why));
+        if (why == FILES_DW_PROTECTED) {        /* 1.5 stage 15d: the message names the folder */
+            if (desk)
+                (void)fa_desk_protected(true, FILES_PROT_MOVE);
+            else
+                (void)fa_refuse_protected(FILES_PROT_MOVE);
+        }
         return;
     }
     if (d == FILES_DROP_TRASH) {
@@ -3869,10 +4266,32 @@ static void fa_files_pointer(bool on, int32_t x, int32_t y, bool down, bool up, 
                     }
                 }
             } else {
-                ui_textfield_click(&fa_m->field, ui_files_field_rect(l, l->cursor), s, f, x);
+                /* 1.5 stage 15d: a double click selects a word; a press
+                 * places the cursor and starts a drag selection. */
+                struct rect fr = ui_files_field_rect(l, l->cursor);
+                if (ui_list_double(&fa_m->fclicks, now * 10u, x, y, 0, s)) {
+                    ui_textfield_word(&fa_m->field, fr, s, f, x);
+                } else {
+                    ui_textfield_click(&fa_m->field, fr, s, f, x);
+                    fa_m->tdrag = FA_TDRAG_FIELD;
+                }
             }
             changed = true;
         }
+    }
+    /* 1.5 stage 15d: a drag in the rename field selects (the cursor
+     * follows the pointer while the button is held). */
+    if (!down && fa_m->tdrag == FA_TDRAG_FIELD) {
+        if (v->renaming) {
+            struct rect fr = ui_files_field_rect(&fa_m->list, fa_m->list.cursor);
+            uint16_t pos = fa_m->field.pos;
+            ui_textfield_drag(&fa_m->field, fr, s, f, x);
+            ui_textfield_fit(&fa_m->field, ui_textfield_cols(fr, s, f));
+            if (fa_m->field.pos != pos)
+                changed = true;
+        }
+        if (up || !v->renaming)
+            fa_m->tdrag = FA_TDRAG_NONE;
     }
     /* 1.5 stage 14b: with the button held, a press becomes a drag or a
      * band past d(4); a drag follows the pointer (its target, the badge);
@@ -3961,6 +4380,23 @@ static void fa_viewer_pointer(bool on, int32_t x, int32_t y, bool down, bool up)
             fa_vchanged();
         return;
     }
+    /* 1.5 stage 15d: a drag in the text selects (the end follows the
+     * pointer while the button is held). */
+    if (fa_m && fa_m->tdrag == FA_TDRAG_VIEWER && !down) {
+        uint32_t e = ui_viewer_offset_at(vv, r, s, f, x, y);
+        bool changed = e != vv->sel_end;
+        vv->sel_end = e;
+        vv->sel = vv->sel_end != vv->sel_anchor;
+        if (up) {
+            fa_m->tdrag = FA_TDRAG_NONE;
+            uint32_t a, b;
+            if (ui_viewer_selection(vv, &a, &b))
+                klogf("Text Viewer: %u bytes selected (from %u)\n", b - a, a);
+        }
+        if (changed)
+            fa_vchanged();
+        return;
+    }
     if (!down || !on)
         return;
     enum ui_sb_hit h = ui_scrollbar_hit(sb, lines, page, vv->top, s, x, y);
@@ -3969,9 +4405,47 @@ static void fa_viewer_pointer(bool on, int32_t x, int32_t y, bool down, bool up)
         vv->sb = UI_SB_DRAG;
     } else if (h == UI_SB_HIT_ABOVE || h == UI_SB_HIT_BELOW) {
         ui_viewer_scroll(vv, r, s, f, h == UI_SB_HIT_ABOVE ? -(int32_t)page : (int32_t)page);
+    } else if (ui_rect_contains(ui_viewer_area(vv, r, s), x, y) && !fa_vreading) {
+        /* 1.5 stage 15d: a press in the text: the selection cleared, a drag starts here */
+        vv->sel_anchor = vv->sel_end = ui_viewer_offset_at(vv, r, s, f, x, y);
+        vv->sel = false;
+        if (fa_m)
+            fa_m->tdrag = FA_TDRAG_VIEWER;
     } else {
         return;
     }
+    fa_vchanged();
+}
+
+/* 1.5 stage 15d: the Text Viewer's Copy (the selection as shown; more than
+ * 4 KiB: nothing copied) and Select all. */
+static void fa_viewer_copy(void)
+{
+    if (!fa_v || !fa_m)
+        return;
+    uint32_t n = ui_viewer_copy_text(&fa_v->v, fa_m->scratch2, UI_TEXTCLIP_MAX);
+    if (n == 0) {
+        klogf("Text Viewer: Copy: nothing selected\n");
+        return;
+    }
+    if (n > UI_TEXTCLIP_MAX) {
+        uint32_t a, b;
+        (void)ui_viewer_selection(&fa_v->v, &a, &b);
+        klogf("Desktop: text not copied: %u bytes, more than 4 KiB (the Text Viewer): the text clipboard unchanged\n",
+              b - a);
+        return;
+    }
+    (void)files_app_text_copied(fa_m->scratch2, n, "the Text Viewer");
+}
+
+static void fa_viewer_select_all(void)
+{
+    if (!fa_v || fa_vreading || fa_v->v.len == 0)
+        return;
+    fa_v->v.sel_anchor = 0;
+    fa_v->v.sel_end = fa_v->v.len;
+    fa_v->v.sel = true;
+    klogf("Text Viewer: all %u bytes selected\n", fa_v->v.len);
     fa_vchanged();
 }
 
@@ -4080,7 +4554,16 @@ static bool fa_files_key(const struct key_event *e)
         return true;
     }
     if (v->renaming) {
-        enum ui_tf_result r = ui_textfield_key(&fa_m->field, e);
+        /* 1.5 stage 15d: Ctrl+X, C, V and A are the field's (the text
+         * clipboard; never the items'); the Menu key and Shift+F10 open its
+         * menu below the field's left end. */
+        if (fa_menu_key(e)) {
+            struct rect fr = ui_files_field_rect(&fa_m->list, fa_m->list.cursor);
+            fa_field_menu(&fa_m->field, FA_MSRC_FIELD, fr.x, fr.y + fr.h, true);
+            return true;
+        }
+        enum ui_menu_action fop = fa_field_ctrl(e);
+        enum ui_tf_result r = fop != UI_MENU_NONE ? fa_field_do(&fa_m->field, fop) : ui_textfield_key(&fa_m->field, e);
         if (r == UI_TF_SUBMIT)
             fa_rename_submit();
         else if (r == UI_TF_CANCEL)
@@ -4176,6 +4659,8 @@ static bool fa_files_key(const struct key_event *e)
         fa_update_view();
         if (v->enabled[UF_RENAME])
             fa_button(UF_RENAME);
+        else if (!v->trash && fa_writable && fa_target() >= 0)
+            (void)fa_refuse_protected(FILES_PROT_RENAME);   /* 1.5 stage 15d: greyed by a protected folder */
         fa_changed();
         return true;
     }
@@ -4195,8 +4680,13 @@ static bool fa_files_key(const struct key_event *e)
         if (c >= 'A' && c <= 'Z')
             c = (char)(c + 'a' - 'A');
         fa_update_view();
-        if (c == 'x' && v->enabled[UF_CUT])
+        if (c == 'c' && shift) {
+            if (!v->trash)
+                fa_copy_path();         /* 1.5 stage 15d: Ctrl+Shift+C, Copy as path */
+        } else if (c == 'x' && v->enabled[UF_CUT])
             fa_clip_set(true);
+        else if (c == 'x' && !v->trash && fa_writable && fa_nsel())
+            (void)fa_refuse_protected(FILES_PROT_MOVE);     /* 1.5 stage 15d: greyed by a protected folder */
         else if (c == 'c' && v->enabled[UF_COPY])
             fa_clip_set(false);
         else if (c == 'v' && v->enabled[UF_PASTE])
@@ -4210,6 +4700,8 @@ static bool fa_files_key(const struct key_event *e)
         fa_update_view();
         if (v->trash ? v->enabled[UF_TDELETE] : (v->enabled[UF_TRASH] || (shift && fa_nsel() && fa_writable)))
             fa_delete(shift, true);
+        else if (!v->trash && fa_nsel() && fa_writable)
+            (void)fa_refuse_protected(FILES_PROT_DELETE);   /* 1.5 stage 15d: greyed by a protected folder */
         fa_changed();
         return true;
     }
@@ -4261,6 +4753,26 @@ static bool fa_viewer_key(const struct key_event *e)
 {
     if (!(e->flags & KEY_PRESSED))
         return true;
+    /* 1.5 stage 15d: Ctrl+C copies the selection, Ctrl+A selects all; the
+     * Menu key and Shift+F10 open its menu at the text's top left. */
+    if ((e->flags & KEY_CTRL) && !(e->flags & (KEY_ALT | KEY_SHIFT)) && e->keycode == KEY_CHAR) {
+        char c = e->ascii;
+        if (c >= 1 && c <= 26)
+            c = (char)(c + 'a' - 1);
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c + 'a' - 'A');
+        if (c == 'c')
+            fa_viewer_copy();
+        else if (c == 'a')
+            fa_viewer_select_all();
+        return true;
+    }
+    if ((e->keycode == KEY_MENU && !(e->flags & (KEY_CTRL | KEY_ALT))) ||
+        (e->keycode == KEY_F10 && (e->flags & KEY_SHIFT) && !(e->flags & (KEY_CTRL | KEY_ALT)))) {
+        struct rect a = ui_viewer_area(&fa_v->v, fa_env.viewer->r, fa_env.scale);
+        fa_viewer_menu(a.x + ui_px(8, fa_env.scale), a.y + ui_px(8, fa_env.scale), true);
+        return true;
+    }
     struct ui_viewer *vv = &fa_v->v;
     struct rect r = fa_env.viewer->r;
     uint32_t s = fa_env.scale;
@@ -4913,11 +5425,54 @@ static void fa_desk_rename_begin(void)
     fa_drenaming = true;
 }
 
+/* 1.5 stage 15d: the first protected folder among the desktop's
+ * selection (its name), or null; with `a`, its message in the dialog. */
+static const char *fa_desk_protected(bool say, enum files_prot_act a)
+{
+    if (!fa_d)
+        return 0;
+    struct files_folder *f = fa_dfolder();
+    for (uint32_t j = 0; j < f->n && j + 1u < fa_di.n; j++)
+        if (fa_di.sel[j + 1u] && f->e[j].kind == FILES_K_DIR && fa_protected_in(FA_DESKTOP, files_entry_name(f, j))) {
+            if (say)
+                fa_protected_say(files_entry_name(f, j), a, true);
+            return files_entry_name(f, j);
+        }
+    return 0;
+}
+
 static void fa_desk_rename_start(void)
 {
     if (!fa_d || fa_job != FA_JOB_NONE || fa_drenaming)
         return;
+    if (fa_di.cursor > 0 && fa_di.sel[fa_di.cursor] && fa_desk_protected(true, FILES_PROT_RENAME))
+        return;                         /* 1.5 stage 15d */
     fa_desk_rename_begin();
+}
+
+/* 1.5 stage 15d: Copy as path of the desktop's selected items (the Trash
+ * icon is no item), one path a line. */
+static void fa_desk_copy_path(void)
+{
+    uint32_t n = 0, len = 0;
+    if (!fa_d || !fa_m)
+        return;
+    struct files_folder *f = fa_dfolder();
+    for (uint32_t j = 0; j < f->n && j + 1u < fa_di.n; j++) {
+        if (!fa_di.sel[j + 1u])
+            continue;
+        if (!fa_join(fa_m->scratch, FA_DESKTOP, files_entry_name(f, j)) ||
+            !ui_textclip_path_add(fa_m->scratch2, UI_TEXTCLIP_MAX, &len, fa_m->scratch, fa_len(fa_m->scratch))) {
+            fa_paths_too_long(true);
+            return;
+        }
+        n++;
+    }
+    if (n == 0) {
+        klogf("Files: desktop: Copy as path: nothing selected: nothing copied\n");
+        return;
+    }
+    fa_paths_copied(n, len);
 }
 
 /* Enter in the rename field (or a click elsewhere): the name checked
@@ -4959,6 +5514,8 @@ static void fa_desk_clip(bool cut)
 {
     uint32_t n = desk_icons_nitems(&fa_di);
     if (!fa_d || n == 0 || (cut && !fa_dwritable) || fa_job != FA_JOB_NONE)
+        return;
+    if (cut && fa_desk_protected(true, FILES_PROT_MOVE))     /* 1.5 stage 15d */
         return;
     if (n > FILES_CLIP_MAX) {
         fa_dlg_message("Only 64 items can be cut or copied at once.");
@@ -5012,6 +5569,8 @@ static void fa_desk_delete(bool permanently, bool by_key)
     uint32_t n = desk_icons_nitems(&fa_di);
     if (!fa_d || n == 0 || !fa_dwritable || fa_job != FA_JOB_NONE)
         return;
+    if (fa_desk_protected(true, FILES_PROT_DELETE))     /* 1.5 stage 15d: the whole action refused */
+        return;
     fa_src_desk();
     struct files_folder *f = fa_dfolder();
     const char *name = 0;
@@ -5052,7 +5611,8 @@ static struct files_ops_state fa_desk_state(void)
 {
     bool w = fa_d && fa_dwritable;
     struct files_ops_state st = { desk_icons_nitems(&fa_di), 0, fa_trash_n, w,
-                                  fa_m && !files_clip_empty(&fa_m->clip), w };
+                                  fa_m && !files_clip_empty(&fa_m->clip), w, 0 };
+    st.protected_sel = fa_desk_protected(false, FILES_PROT_DELETE) ? 1u : 0u;     /* 1.5 stage 15d */
     return st;
 }
 
@@ -5118,6 +5678,9 @@ static void fa_desk_menu(enum ui_menu_action a)
         case UI_MENU_F_COPY:
             fa_desk_clip(a == UI_MENU_F_CUT);
             break;
+        case UI_MENU_F_COPY_PATH:       /* 1.5 stage 15d */
+            fa_desk_copy_path();
+            break;
         case UI_MENU_F_PASTE:
             fa_desk_paste(fa_dmenu_folder_on ? icon : -1);
             break;
@@ -5151,6 +5714,12 @@ static void fa_desk_menu(enum ui_menu_action a)
 
 bool files_app_desk_right(int32_t x, int32_t y)
 {
+    /* 1.5 stage 15d: the desktop's rename field: its menu. */
+    if (fa_drenaming && fa_d && fa_di.cursor > 0 &&
+        ui_rect_contains(ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), x, y)) {
+        fa_field_menu(&fa_d->field, FA_MSRC_DFIELD, x, y, false);
+        return true;
+    }
     int32_t i = desk_icons_at(&fa_di, x, y);
     if (i < 0 || fa_drenaming)
         return false;
@@ -5172,6 +5741,10 @@ void files_app_desk_space(void)
 
 bool files_app_desk_icon_at(int32_t x, int32_t y)
 {
+    /* 1.5 stage 15d: the rename field counts as its icon (its menu, not the desktop's). */
+    if (fa_drenaming && fa_d && fa_di.cursor > 0 &&
+        ui_rect_contains(ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), x, y))
+        return true;
     return desk_icons_at(&fa_di, x, y) >= 0;
 }
 
@@ -5211,7 +5784,14 @@ bool files_app_desk_key(const struct key_event *e)
         return true;
     }
     if (fa_drenaming) {
-        enum ui_tf_result r = ui_textfield_key(&fa_d->field, e);
+        /* 1.5 stage 15d: the field's Ctrl keys and menu, as Files' field. */
+        if (fa_menu_key(e)) {
+            struct rect fr = ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor);
+            fa_field_menu(&fa_d->field, FA_MSRC_DFIELD, fr.x, fr.y + fr.h, true);
+            return true;
+        }
+        enum ui_menu_action fop = fa_field_ctrl(e);
+        enum ui_tf_result r = fop != UI_MENU_NONE ? fa_field_do(&fa_d->field, fop) : ui_textfield_key(&fa_d->field, e);
         if (r == UI_TF_SUBMIT)
             fa_desk_rename_submit();
         else if (r == UI_TF_CANCEL)
@@ -5261,7 +5841,9 @@ bool files_app_desk_key(const struct key_event *e)
             c = (char)(c + 'a' - 1);    /* a control code, as conskeys.c reads it */
         if (c >= 'A' && c <= 'Z')
             c = (char)(c + 'a' - 'A');
-        if (c == 'x' || c == 'c')
+        if (c == 'c' && shift)
+            fa_desk_copy_path();        /* 1.5 stage 15d: Ctrl+Shift+C, Copy as path */
+        else if (c == 'x' || c == 'c')
             fa_desk_clip(c == 'x');
         else if (c == 'v')
             fa_desk_paste(-1);
@@ -5319,6 +5901,7 @@ static void fa_desk_drag_start(int32_t x, int32_t y)
     fa_drag = true;
     fa_drag_desk = true;
     fa_drag_n = n;
+    fa_m->drag_prot = fa_desk_protected(false, FILES_PROT_MOVE) != 0;     /* 1.5 stage 15d */
     fa_drag_ctrl = (fa_mods & KEY_CTRL) != 0;
     fa_drop = FILES_DROP_NO;
     fa_drop_why = FILES_DW_NOWHERE;
@@ -5352,8 +5935,15 @@ void files_app_desk_pointer(int32_t x, int32_t y, bool down, bool up, uint8_t mo
     }
     if (down && fa_over_desk) {
         if (fa_drenaming && ui_rect_contains(ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), x, y)) {
-            ui_textfield_click(&fa_d->field, ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), s,
-                               fa_env.fonts->regular, x);
+            /* 1.5 stage 15d: a double click selects a word; a press starts a drag selection. */
+            struct rect fr = ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor);
+            if (fa_m && ui_list_double(&fa_m->fclicks, now * 10u, x, y, 1, s)) {
+                ui_textfield_word(&fa_d->field, fr, s, fa_env.fonts->regular, x);
+            } else {
+                ui_textfield_click(&fa_d->field, fr, s, fa_env.fonts->regular, x);
+                if (fa_m)
+                    fa_m->tdrag = FA_TDRAG_DFIELD;
+            }
             fa_desk_changed();
             return;
         }
@@ -5378,6 +5968,18 @@ void files_app_desk_pointer(int32_t x, int32_t y, bool down, bool up, uint8_t mo
             }
         }
         changed = true;
+    }
+    if (!down && fa_m && fa_m->tdrag == FA_TDRAG_DFIELD) {     /* 1.5 stage 15d: the field's drag */
+        if (fa_drenaming && fa_d) {
+            struct rect fr = ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor);
+            uint16_t pos = fa_d->field.pos;
+            ui_textfield_drag(&fa_d->field, fr, s, fa_env.fonts->regular, x);
+            ui_textfield_fit(&fa_d->field, ui_textfield_cols(fr, s, fa_env.fonts->regular));
+            if (fa_d->field.pos != pos)
+                changed = true;
+        }
+        if (up || !fa_drenaming)
+            fa_m->tdrag = FA_TDRAG_NONE;
     }
     if (!down) {
         if (fa_dpress != FA_PRESS_NONE) {

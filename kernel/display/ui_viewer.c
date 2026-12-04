@@ -129,6 +129,8 @@ void ui_viewer_draw(const struct ui_canvas *c, const struct ui_viewer *v, struct
     if (!ui_rect_empty(tc.clip) && v->buf) {
         uint32_t off = ui_viewer_line_start(v->buf, v->len, cols, v->top);
         char one[2] = { 0, 0 };
+        uint32_t sa, sb;
+        bool any = ui_viewer_selection(v, &sa, &sb);       /* 1.5 stage 15d */
         for (uint32_t k = 0; off < v->len; k++) {
             int64_t ty = (int64_t)a.y + d8 + (int64_t)k * fh;
             if (ty >= (int64_t)a.y + a.h)
@@ -136,17 +138,80 @@ void ui_viewer_draw(const struct ui_canvas *c, const struct ui_viewer *v, struct
             uint32_t next, n = ui_viewer_next(v->buf, v->len, off, cols, &next), col = 0;
             for (uint32_t i = 0; i < n && off + i < v->len; i++) {
                 uint8_t b = v->buf[off + i];
+                uint32_t w = b == '\t' ? 8u - col % 8u : 1u;
+                /* 1.5 stage 15d: a selected byte's columns on `accent` */
+                bool in = any && off + i >= sa && off + i < sb;
+                if (in)
+                    ui_fill(&tc, (struct rect){ a.x + d8 + (int32_t)col * fw, (int32_t)ty, (int32_t)w * fw, fh },
+                            UI_ACCENT);
                 if (b == '\t') {
-                    col += 8u - col % 8u;
+                    col += w;
                     continue;
                 }
                 one[0] = ui_viewer_shown(b);
                 if (one[0] != ' ')
-                    ui_text(&tc, fr, a.x + d8 + (int32_t)col * fw, (int32_t)ty, one, UI_TEXT);
+                    ui_text(&tc, fr, a.x + d8 + (int32_t)col * fw, (int32_t)ty, one, in ? UI_TEXT_ON_ACCENT : UI_TEXT);
                 col++;
             }
             off = next;
         }
     }
     ui_scrollbar_draw(&cv, ui_viewer_sb(v, r, s), lines, page, v->top, v->sb, s);
+}
+
+/* ---- 1.5 stage 15d: the selection ---- */
+
+bool ui_viewer_selection(const struct ui_viewer *v, uint32_t *a, uint32_t *b)
+{
+    uint32_t an = v->sel_anchor > v->len ? v->len : v->sel_anchor;
+    uint32_t en = v->sel_end > v->len ? v->len : v->sel_end;
+    if (!v->sel || an == en) {
+        *a = 0;
+        *b = 0;
+        return false;
+    }
+    *a = an < en ? an : en;
+    *b = an < en ? en : an;
+    return true;
+}
+
+uint32_t ui_viewer_offset_at(const struct ui_viewer *v, struct rect r, uint32_t s, const struct font *f, int32_t x,
+                             int32_t y)
+{
+    if (!v->buf || v->len == 0)
+        return 0;
+    struct rect a = ui_viewer_area(v, r, s);
+    int32_t d8 = ui_px(8, s), fh = (int32_t)f->height, fw = (int32_t)f->width;
+    uint32_t cols = ui_viewer_cols(v, r, s, f);
+    int64_t dy = (int64_t)y - a.y - d8;
+    int64_t row = dy < 0 || fh <= 0 ? 0 : dy / fh;
+    uint64_t line = (uint64_t)v->top + (uint64_t)row;
+    uint32_t off = ui_viewer_line_start(v->buf, v->len, cols, line > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)line);
+    if (off >= v->len)
+        return v->len;
+    int64_t dx = (int64_t)x - a.x - d8;
+    int64_t tc = dx <= 0 || fw <= 0 ? 0 : dx;           /* pixels into the line */
+    uint32_t next, n = ui_viewer_next(v->buf, v->len, off, cols, &next), col = 0;
+    for (uint32_t i = 0; i < n && off + i < v->len; i++) {
+        uint32_t w = v->buf[off + i] == '\t' ? 8u - col % 8u : 1u;
+        /* the boundary before byte i if x is in its left half */
+        if (tc < ((int64_t)col * 2 + w) * fw / 2)
+            return off + i;
+        col += w;
+    }
+    return off + n;
+}
+
+uint32_t ui_viewer_copy_text(const struct ui_viewer *v, char *out, uint32_t max)
+{
+    uint32_t a, b;
+    if (!ui_viewer_selection(v, &a, &b))
+        return 0;
+    if (b - a > max)
+        return max + 1u;
+    for (uint32_t i = a; i < b; i++) {
+        uint8_t c = v->buf[i];
+        out[i - a] = c == '\n' || c == '\t' ? (char)c : ui_viewer_shown(c);
+    }
+    return b - a;
 }

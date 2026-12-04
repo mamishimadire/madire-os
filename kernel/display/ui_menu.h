@@ -118,6 +118,27 @@
  *     Properties (89 dp); Location open only: Open (44 dp); Location
  *     properties only: Properties (44 dp); Trash place: Open, Empty Trash
  *     from 4 and 40 dp (80 dp).
+ * 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)), 264 dp wide, no header:
+ *   - Files item and Desktop item (323 dp): Open, Cut, Copy, Copy as path
+ *     (no icon, "Ctrl+Shift+C"), Paste, Rename, Move to Trash, Properties
+ *     from 4, 49, 85, 121, 157, 202, 238, 283 dp; dividers at 44, 197, 278;
+ *   - This PC card: Open ("Enter"), Copy as path, Properties
+ *     ("Alt+Enter") from 4, 40, 85 dp, a divider at 80 (125 dp); Location
+ *     (a sidebar place): Open, Copy as path, Properties, the same places;
+ *   - Path bar part (a part that jumps): Open, Copy address, Properties
+ *     as the card's places (125 dp); Path bar folder shown: Copy address,
+ *     a divider at 44, Properties from 49 dp (89 dp);
+ *   - Field (a rename field): Cut ("Ctrl+X"), Copy ("Ctrl+C"), Paste
+ *     ("Ctrl+V"), Delete ("Delete", no icon) from 4, 40, 76, 112 dp, a
+ *     divider at 152, Select all ("Ctrl+A", no icon) from 157 dp (197 dp);
+ *   - Console window: Copy ("Ctrl+Shift+C"), Paste ("Ctrl+Shift+V") from
+ *     4 and 40 dp, a divider at 80, Select all (no icon) from 85 dp (125
+ *     dp);
+ *   - Text Viewer: Copy ("Ctrl+C") from 4 dp, a divider at 44, Select all
+ *     ("Ctrl+A") from 49 dp (89 dp);
+ *   - About window: Copy from 4 dp (44 dp).
+ * Copy as path and Copy address leave UI_MENU_F_COPY_PATH, the text rows
+ * UI_MENU_E_* in done (ui_menus.h) for the caller.
  */
 
 #include <stdbool.h>
@@ -126,7 +147,7 @@
 #include "kernel/display/ui_draw.h"
 #include "kernel/display/ui_font.h"
 
-#define UI_MENU_ROWS_MAX 7          /* 1.5 stage 13: 3 -> 7 (the Files item menu) */
+#define UI_MENU_ROWS_MAX 8          /* 1.5 stage 13: 3 -> 7 (the Files item menu); 1.5 stage 15d: 8 */
 
 enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILES_SPACE, UI_MENU_TRASH_ITEM,
                     UI_MENU_TRASH_SPACE,
@@ -136,6 +157,10 @@ enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILE
                     UI_MENU_WIN, UI_MENU_WIN_MAX, UI_MENU_WIN_MIN, UI_MENU_WIN_CLOSE, UI_MENU_TASK_MIN,
                     UI_MENU_TASK_MIN_NOMAX, UI_MENU_TASKBAR, UI_MENU_PC_CARD, UI_MENU_PC_SPACE, UI_MENU_LOC,
                     UI_MENU_LOC_OPEN, UI_MENU_LOC_PROPS, UI_MENU_PLACE_TRASH,
+                    /* 1.5 stage 15d (note (17)(c)): the path bar's (a part that jumps, the folder shown), a text
+                     * field's, the Console window's, the Text Viewer's, the About window's */
+                    UI_MENU_PATH_PART, UI_MENU_PATH_SHOWN, UI_MENU_FIELD, UI_MENU_CONSOLE_WIN, UI_MENU_VIEWER,
+                    UI_MENU_ABOUT_WIN,
                     UI_MENU_KINDS };
 enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
                       /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
@@ -149,7 +174,11 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                       /* 1.5 stage 15c: the window menus' rows (ui_menus.c acts on the menu's window) and the
                        * taskbar menu's (as Super+D, Super+M and Super+Shift+M) */
                       UI_MENU_W_RESTORE, UI_MENU_W_MINIMISE, UI_MENU_W_MAXIMISE, UI_MENU_W_CLOSE,
-                      UI_MENU_W_UNMINIMISE, UI_MENU_T_SHOW_DESKTOP, UI_MENU_T_MIN_ALL, UI_MENU_T_RESTORE_ALL };
+                      UI_MENU_W_UNMINIMISE, UI_MENU_T_SHOW_DESKTOP, UI_MENU_T_MIN_ALL, UI_MENU_T_RESTORE_ALL,
+                      /* 1.5 stage 15d: Copy as path (and Copy address), for files_app; the text rows (a field's,
+                       * the Console's, the Text Viewer's, the About window's), for their owner */
+                      UI_MENU_F_COPY_PATH, UI_MENU_E_CUT, UI_MENU_E_COPY, UI_MENU_E_PASTE, UI_MENU_E_DELETE,
+                      UI_MENU_E_SELECT_ALL };
 
 /* The M button's states (the Design Guide, section 10; desktop_core.h draws them). */
 enum ui_m_state { UI_M_NORMAL, UI_M_HOVER, UI_M_PRESSED, UI_M_OPEN };

@@ -19,22 +19,58 @@ void ui_textfield_set(struct ui_textfield *t, const char *text)
     t->pos = n;
     t->first = 0;
     t->sel = false;
+    t->anchor = n;
 }
 
 void ui_textfield_select_all(struct ui_textfield *t)
 {
     t->sel = t->len > 0;
     t->pos = t->len;
+    t->anchor = 0;                      /* 1.5 stage 15d */
 }
 
-/* 1.5 stage 13: the selected text removed (the field empty). */
+bool ui_textfield_selection(const struct ui_textfield *t, uint16_t *a, uint16_t *b)
+{
+    uint16_t an = t->anchor > t->len ? t->len : t->anchor;
+    if (!t->sel || an == t->pos) {
+        *a = t->pos;
+        *b = t->pos;
+        return false;
+    }
+    *a = an < t->pos ? an : t->pos;
+    *b = an < t->pos ? t->pos : an;
+    return true;
+}
+
+/* 1.5 stage 13: the selected text removed (the field empty); 1.5 stage
+ * 15d: the selected bytes, the cursor at their place. */
 static void tf_drop_selection(struct ui_textfield *t)
 {
-    t->len = 0;
-    t->pos = 0;
-    t->first = 0;
-    t->buf[0] = '\0';
+    uint16_t a, b;
+    if (ui_textfield_selection(t, &a, &b)) {
+        for (uint16_t i = b; i <= t->len; i++)      /* the NUL too */
+            t->buf[a + (i - b)] = t->buf[i];
+        t->len = (uint16_t)(t->len - (b - a));
+    }
+    t->pos = a;
+    t->anchor = a;
+    if (t->first > a)
+        t->first = a;
+    t->buf[t->len] = '\0';
     t->sel = false;
+}
+
+/* 1.5 stage 15d: Shift with a moving key: the cursor to pos, the anchor
+ * kept (set at the cursor first when nothing was selected). */
+static enum ui_tf_result tf_extend(struct ui_textfield *t, uint16_t pos)
+{
+    if (!t->sel)
+        t->anchor = t->pos;
+    if (pos == t->pos)
+        return UI_TF_NONE;
+    t->pos = pos;
+    t->sel = t->pos != t->anchor;
+    return UI_TF_CHANGED;
 }
 
 static enum ui_tf_result tf_insert(struct ui_textfield *t, char ch)
@@ -48,6 +84,7 @@ static enum ui_tf_result tf_insert(struct ui_textfield *t, char ch)
     t->buf[t->pos] = ch;
     t->len++;
     t->pos++;
+    t->anchor = t->pos;
     t->buf[t->len] = '\0';
     return UI_TF_CHANGED;
 }
@@ -66,6 +103,7 @@ static enum ui_tf_result tf_move(struct ui_textfield *t, uint16_t pos)
     if (pos == t->pos)
         return UI_TF_NONE;
     t->pos = pos;
+    t->anchor = pos;
     return UI_TF_CHANGED;
 }
 
@@ -84,21 +122,34 @@ enum ui_tf_result ui_textfield_key(struct ui_textfield *t, const struct key_even
     default:
         break;
     }
-    if (t->sel) {                       /* 1.5 stage 13 (D1): the whole text selected */
+    if (e->flags & KEY_SHIFT) {         /* 1.5 stage 15d: Shift extends the selection */
+        switch (e->keycode) {
+        case KEY_LEFT:
+            return tf_extend(t, t->pos ? (uint16_t)(t->pos - 1) : 0);
+        case KEY_RIGHT:
+            return tf_extend(t, t->pos < t->len ? (uint16_t)(t->pos + 1) : t->len);
+        case KEY_HOME:
+            return tf_extend(t, 0);
+        case KEY_END:
+            return tf_extend(t, t->len);
+        default:
+            break;
+        }
+    }
+    uint16_t sa, sb;
+    if (ui_textfield_selection(t, &sa, &sb)) {  /* 1.5 stage 13 (D1); 1.5 stage 15d: any selection */
         switch (e->keycode) {
         case KEY_BACKSPACE:
         case KEY_DELETE:
             tf_drop_selection(t);
             return UI_TF_CHANGED;
         case KEY_LEFT:
-        case KEY_HOME:
-            t->sel = false;
-            t->pos = 0;
-            return UI_TF_CHANGED;
         case KEY_RIGHT:
+        case KEY_HOME:
         case KEY_END:
             t->sel = false;
-            t->pos = t->len;
+            t->pos = e->keycode == KEY_LEFT ? sa : e->keycode == KEY_RIGHT ? sb : e->keycode == KEY_HOME ? 0 : t->len;
+            t->anchor = t->pos;
             return UI_TF_CHANGED;
         default:
             break;
@@ -168,6 +219,75 @@ void ui_textfield_click(struct ui_textfield *t, struct rect r, uint32_t s, const
     int64_t pos = (int64_t)t->first + col;
     t->pos = (uint16_t)(pos > t->len ? t->len : pos);
     t->sel = false;
+    t->anchor = t->pos;                 /* 1.5 stage 15d: a drag selects from here */
+}
+
+void ui_textfield_drag(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f, int32_t x)
+{
+    uint16_t an = t->anchor > t->len ? t->len : t->anchor;    /* set by the click */
+    int64_t rel = (int64_t)x - r.x - ui_px(8, s), w = f->width;
+    int64_t col = rel <= 0 || w == 0 ? 0 : (rel + w / 2) / w;
+    int64_t pos = (int64_t)t->first + col;
+    t->pos = (uint16_t)(pos > t->len ? t->len : pos);
+    t->anchor = an;
+    t->sel = t->pos != t->anchor;
+}
+
+void ui_textfield_word(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f, int32_t x)
+{
+    int64_t rel = (int64_t)x - r.x - ui_px(8, s), w = f->width;
+    int64_t col = rel <= 0 || w == 0 ? 0 : rel / w;
+    int64_t at = (int64_t)t->first + col;
+    if (t->len == 0) {
+        ui_textfield_click(t, r, s, f, x);
+        return;
+    }
+    if (at >= t->len)
+        at = t->len - 1;
+    uint32_t a, b;
+    ui_textclip_word(t->buf, t->len, (uint32_t)at, &a, &b);
+    t->anchor = (uint16_t)a;
+    t->pos = (uint16_t)b;
+    t->sel = b > a;
+}
+
+bool ui_textfield_copy(const struct ui_textfield *t, struct ui_textclip *c)
+{
+    uint16_t a, b;
+    if (!ui_textfield_selection(t, &a, &b))
+        return false;
+    return ui_textclip_set(c, t->buf + a, (uint32_t)(b - a));
+}
+
+enum ui_tf_result ui_textfield_cut(struct ui_textfield *t, struct ui_textclip *c)
+{
+    if (!ui_textfield_copy(t, c))
+        return UI_TF_NONE;
+    tf_drop_selection(t);
+    return UI_TF_CHANGED;
+}
+
+enum ui_tf_result ui_textfield_delete(struct ui_textfield *t)
+{
+    uint16_t a, b;
+    if (!ui_textfield_selection(t, &a, &b))
+        return UI_TF_NONE;
+    tf_drop_selection(t);
+    return UI_TF_CHANGED;
+}
+
+enum ui_tf_result ui_textfield_paste(struct ui_textfield *t, const struct ui_textclip *c)
+{
+    char line[UI_TEXTFIELD_MAX + 1];
+    /* One more byte than the field can ever hold, so "more than fits" shows. */
+    uint32_t n = ui_textclip_first_line(c->buf, c->len, line, UI_TEXTFIELD_MAX + 1u);
+    if (n == 0)
+        return UI_TF_NONE;
+    tf_drop_selection(t);
+    for (uint32_t i = 0; i < n; i++)
+        if (tf_insert(t, line[i]) == UI_TF_REFUSED)
+            return UI_TF_REFUSED;
+    return UI_TF_CHANGED;
 }
 
 void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, struct rect r, uint32_t s,
@@ -196,7 +316,15 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
         shown[n++] = ch >= 0x20 && ch <= 0x7E ? ch : '?';
     }
     shown[n] = '\0';
-    if (t->sel && n > 0) {
+    uint16_t sa = 0, sb = 0;
+    bool any = ui_textfield_selection(t, &sa, &sb);
+    int32_t s0 = any ? (int32_t)sa - (int32_t)t->first : 0, s1 = any ? (int32_t)sb - (int32_t)t->first : 0;
+    if (s0 < 0)
+        s0 = 0;
+    if (s1 > n)
+        s1 = n;
+    if (any && n > 0 && s0 == 0 && s1 == n) {
+        /* 1.5 stage 15d: every byte shown selected: stage 13's picture. */
         /* 1.5 stage 13: the selected bytes on `accent`, in text.on.accent. */
         struct rect box = { tx, ty, (int32_t)((int64_t)n * fr->width), (int32_t)fr->height };
         struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, ui_rect_inflate(r, -ui_px(2, s))) };
@@ -208,6 +336,23 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
         return;
     }
     ui_text(c, fr, tx, ty, shown, UI_TEXT);
+    if (any && s1 > s0) {
+        /* 1.5 stage 15d: a part selected: its bytes shown on the `accent`
+         * box, in text.on.accent, over the text. */
+        struct rect box = { (int32_t)((int64_t)tx + (int64_t)s0 * fr->width), ty,
+                            (int32_t)((int64_t)(s1 - s0) * fr->width), (int32_t)fr->height };
+        struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, ui_rect_inflate(r, -ui_px(2, s))) };
+        UI_TRACE_PAIR(UI_TRACE_STATE, UI_ACCENT, UI_SURFACE);
+        UI_TRACE_PAIR(UI_TRACE_TEXT, UI_TEXT_ON_ACCENT, UI_ACCENT);
+        if (!ui_rect_empty(in.clip)) {
+            ui_fill(&in, box, UI_ACCENT);
+            shown[s1] = '\0';
+            ui_text(&in, fr, box.x, ty, shown + s0, UI_TEXT_ON_ACCENT);
+        }
+        return;
+    }
+    if (any && n > 0)
+        return;                         /* a selection not shown: no cursor */
     if (focused) {
         struct rect caret = { (int32_t)((int64_t)tx + ((int64_t)t->pos - t->first) * fr->width), ty, ui_px(2, s),
                               (int32_t)fr->height };

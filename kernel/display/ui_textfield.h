@@ -33,6 +33,33 @@
  *   - Enter, Esc, Tab and every key with Ctrl or Alt keep it.
  * Only the whole text: no drag selection, no partial selection.
  *
+ * 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): a part of the text may
+ * be selected: the bytes between the anchor and the cursor ([min, max) of
+ * anchor and pos; sel is set exactly when they differ). The rules above
+ * for the whole text hold for any selection: a printable character
+ * replaces the selected bytes; Backspace and Delete remove them; Left
+ * moves the cursor to the selection's start, Right to its end, Home and
+ * End as always, each clearing it. New:
+ *   - Shift with Left, Right, Home or End moves the cursor and keeps the
+ *     anchor (set at the cursor first when nothing was selected): the
+ *     selection is what lies between them;
+ *   - a click sets the anchor and the cursor (ui_textfield_click), a drag
+ *     moves the cursor only (ui_textfield_drag), a double click selects
+ *     the word under the pointer (ui_textfield_word; ui_textclip.h's
+ *     words);
+ *   - the caller's keys Ctrl+X, Ctrl+C, Ctrl+V and Ctrl+A and the field's
+ *     menu (Cut, Copy, Paste, Delete, Select all) call ui_textfield_cut,
+ *     _copy, _paste, _delete and _select_all with the text clipboard
+ *     (ui_textclip.h); ui_textfield_key itself still consumes every key
+ *     with Ctrl or Alt (so they never reach Files' items). Paste puts the
+ *     clipboard's first line (its printable characters, never a line
+ *     break) in place of the selection, as many bytes as the field takes.
+ * The picture: the selected bytes shown sit on the `accent` box (from the
+ * first selected byte shown, as wide as the selected bytes shown), drawn
+ * in `text.on.accent`, the others in `text` as always; no cursor while a
+ * selection exists. With the whole text shown selected it is the picture
+ * of stage 13.
+ *
  * The rules of the picture (tests/desktop_ref.py draws the same):
  *   - the field in r at scale s: a rounded rectangle of radius ui_px(4, s)
  *     filled with `surface`; its edge ui_px(1, s) wide in `text.muted`,
@@ -56,6 +83,7 @@
 #include "drivers/keyboard/scancode.h"
 #include "kernel/display/ui_draw.h"
 #include "kernel/display/ui_font.h"
+#include "kernel/display/ui_textclip.h"
 
 #define UI_TEXTFIELD_MAX 255
 
@@ -64,7 +92,8 @@ struct ui_textfield {
     uint16_t len;
     uint16_t pos;                       /* the cursor, 0..len */
     uint16_t first;                     /* the first byte shown */
-    bool sel;                           /* 1.5 stage 13: the whole text selected */
+    bool sel;                           /* 1.5 stage 13: the whole text selected (15d: a selection) */
+    uint16_t anchor;                    /* 1.5 stage 15d: the selection's other end, 0..len */
 };
 
 enum ui_tf_result {
@@ -99,6 +128,37 @@ void ui_textfield_fit(struct ui_textfield *t, int32_t cols);
 /* A click at x in the field r: the cursor to the nearest byte boundary
  * shown (never past the end); the selection cleared. */
 void ui_textfield_click(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f, int32_t x);
+
+/* ---- 1.5 stage 15d: the selection and the text clipboard ---- */
+
+/* The selection [*a, *b); false (both at the cursor) if there is none. */
+bool ui_textfield_selection(const struct ui_textfield *t, uint16_t *a, uint16_t *b);
+
+/* A drag to x in the field r (the button held since a click): the cursor
+ * to the nearest byte boundary shown, the anchor kept. */
+void ui_textfield_drag(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f, int32_t x);
+
+/* A double click at x in the field r: the word under it selected (the
+ * cursor at its end); with the pointer past the text, the last word. */
+void ui_textfield_word(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f, int32_t x);
+
+/* Copy: the selected bytes into the clipboard; false (the clipboard
+ * unchanged) with nothing selected. */
+bool ui_textfield_copy(const struct ui_textfield *t, struct ui_textclip *c);
+
+/* Cut: Copy, then the selected bytes removed (UI_TF_CHANGED); UI_TF_NONE
+ * with nothing selected. */
+enum ui_tf_result ui_textfield_cut(struct ui_textfield *t, struct ui_textclip *c);
+
+/* Delete: the selected bytes removed (UI_TF_CHANGED); UI_TF_NONE with
+ * nothing selected. */
+enum ui_tf_result ui_textfield_delete(struct ui_textfield *t);
+
+/* Paste: the clipboard's first line (ui_textclip_first_line) in place of
+ * the selection, at the cursor: UI_TF_CHANGED; UI_TF_REFUSED if the field
+ * could not take all of it (what fits is kept); UI_TF_NONE (nothing
+ * changed) if the line is empty. */
+enum ui_tf_result ui_textfield_paste(struct ui_textfield *t, const struct ui_textclip *c);
 
 /* Draws the field (the rules above). */
 void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, struct rect r, uint32_t s,

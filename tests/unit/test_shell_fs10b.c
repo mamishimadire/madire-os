@@ -72,7 +72,7 @@ static int fake_cat_open(void *c, const char *p) { (void)c; (void)p; return cat_
 
 static const struct shell_files files = {
     fake_cwd_path, fake_removed, fake_path, fake_stat, fake_path, fake_path, fake_path,
-    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, NULL,
 };
 
 /* ---- the fake storage ---- */

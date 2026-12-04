@@ -8,6 +8,7 @@
 #include "drivers/vga/vga_text.h"
 #include "kernel/arch/x86/cmos.h"
 #include "kernel/arch/x86/reset.h"
+#include "kernel/console/console.h"     /* 1.5 stage 15d: the Console window's Paste */
 #include "kernel/display/compositor.h"
 #include "kernel/display/desktop_core.h"
 #include "kernel/display/deskkeys_core.h"
@@ -21,6 +22,7 @@
 #include "kernel/display/ui_console.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_menus.h"
+#include "kernel/display/ui_textclip.h"   /* 1.5 stage 15d: the text clipboard (Files' memory) */
 #include "kernel/display/ui_window.h"
 #include "kernel/fs/ext2_disk.h"
 #include "kernel/kernel.h"
@@ -209,6 +211,20 @@ static void icons_layer(void *ctx, struct surface *b, struct rect r)
         files_app_desk_paint(&c);
 }
 
+/* 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): the Console window's
+ * selection (in Files' memory: files_app_console_sel), drawn above its
+ * cells in reversed colours (ui_console.h). */
+static void desk_console_sel_paint(const struct ui_canvas *c)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    if (!cs || !cs->on || cs->anchor == cs->end)
+        return;
+    uint32_t a = cs->anchor < cs->end ? cs->anchor : cs->end, b = cs->anchor < cs->end ? cs->end : cs->anchor;
+    const struct vga_shadow *v = vga_text_shadow();
+    struct ui_console_grid g = { v->cells, v->palette, false, 0, 0 };
+    ui_console_paint_sel(c, console_win.w.r, scale, fonts.regular, &g, a, b);
+}
+
 /* 1.3 stage 4a: the open windows, back to front: each one's surface through
  * its rounded shape, or, without a surface, the window painted here,
  * clipped to the damaged rectangle (docs/plans/1.3.md, C4, A1). */
@@ -229,6 +245,8 @@ static void windows_layer(void *ctx, struct surface *b, struct rect r)
             ui_blit_round(&c, d->w.r, &d->surf, ui_window_radius(scale), UI_CORNERS_ALL);
         else
             ui_window_draw(&c, &d->w, d->w.r, wm.focus == &d->w, d->w.close, scale, &fonts);
+        if (d == &console_win)
+            desk_console_sel_paint(&c);     /* 1.5 stage 15d: its selection, reversed */
     }
 }
 
@@ -482,7 +500,10 @@ static const char *const desk_menu_names[UI_MENU_KINDS] = { "M", "desktop", "Fil
                                                             "Taskbar button minimised no maximise", "taskbar",
                                                             "This PC card", "This PC space", "location",
                                                             "location open only", "location properties only",
-                                                            "Trash place" };
+                                                            "Trash place",
+                                                            /* 1.5 stage 15d (note (17)(c)) */
+                                                            "path bar part", "path bar folder shown", "text field",
+                                                            "Console window", "Text Viewer", "About window" };
 static const char *const desk_whys[] = { "the mouse", "the Windows key", "Esc", "a click outside", "the Windows key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard" };     /* 1.5 stage 13: UI_WHY_KEYBOARD */
@@ -918,6 +939,172 @@ static void open_about(void)
     log_events();
 }
 
+/* ---- 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): the Console
+ * window's selection, Copy, Paste and Select all; the About window's Copy.
+ * The text clipboard is Files' (files_app.h); the log never holds the
+ * text. ---- */
+
+static void desk_console_sel_damage(void)
+{
+    if (console_win.w.open && !console_win.w.minimised)
+        comp_damage(&comp, ui_console_client(console_win.w.r, scale, fonts.regular));
+}
+
+/* The left button in the Console window (`on`: its body under the
+ * pointer): a press in the grid clears the selection and starts a drag; a
+ * drag moves its end; the release ends it. */
+static void desk_console_pointer(bool on, int32_t x, int32_t y, bool down, bool up)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    if (!cs)
+        return;
+    struct rect cl = ui_console_client(console_win.w.r, scale, fonts.regular);
+    if (down && on && ui_rect_contains(cl, x, y)) {
+        bool was = cs->on;
+        cs->anchor = cs->end = (uint16_t)ui_console_boundary(console_win.w.r, scale, fonts.regular, x, y);
+        cs->on = false;
+        cs->drag = true;
+        if (was)
+            desk_console_sel_damage();
+        return;
+    }
+    if (!cs->drag || down)
+        return;
+    uint16_t e = (uint16_t)ui_console_boundary(console_win.w.r, scale, fonts.regular, x, y);
+    if (e != cs->end) {
+        cs->end = e;
+        cs->on = cs->end != cs->anchor;
+        desk_console_sel_damage();
+    }
+    if (up) {
+        cs->drag = false;
+        if (cs->on)
+            klogf("Desktop: Console window: %u cells selected\n",
+                  (uint32_t)(cs->anchor < cs->end ? cs->end - cs->anchor : cs->anchor - cs->end));
+    }
+}
+
+static void desk_console_copy(void)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    struct ui_textclip *clip = files_app_textclip();
+    if (!cs || !clip) {
+        (void)files_app_text_copied("", 0, "the Console window");     /* logs: no text clipboard */
+        return;
+    }
+    if (!cs->on || cs->anchor == cs->end) {
+        klogf("Desktop: Console window: Copy: nothing selected\n");
+        return;
+    }
+    uint32_t a = cs->anchor < cs->end ? cs->anchor : cs->end, b = cs->anchor < cs->end ? cs->end : cs->anchor;
+    const struct vga_shadow *v = vga_text_shadow();
+    struct ui_console_grid g = { v->cells, v->palette, false, 0, 0 };
+    uint32_t n = ui_console_text(&g, a, b, clip->buf, UI_TEXTCLIP_MAX);
+    (void)files_app_text_copied(clip->buf, n, "the Console window");
+}
+
+static void desk_console_select_all(void)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    if (!cs)
+        return;
+    cs->anchor = 0;
+    cs->end = UI_CONSOLE_COLS * UI_CONSOLE_ROWS;
+    cs->on = true;
+    cs->drag = false;
+    desk_console_sel_damage();
+    klogf("Desktop: Console window: all %u cells selected\n", (uint32_t)(UI_CONSOLE_COLS * UI_CONSOLE_ROWS));
+}
+
+/* Paste: the clipboard's first line (printable characters) typed into the
+ * line being edited (console_paste), never Enter, never logged. */
+static void desk_console_paste(void)
+{
+    char line[96];
+    uint32_t n = files_app_text_line(line, sizeof(line));
+    if (n == 0) {
+        klogf("Desktop: Console window: Paste: nothing to paste\n");
+        return;
+    }
+    uint32_t typed = console_paste(line, n);
+    klogf("Desktop: Console window: Paste: %u characters typed (not logged)\n", typed);
+}
+
+/* The Console window's menu at (x, y): Copy greyed with nothing selected,
+ * Paste with nothing to paste. */
+static void desk_console_menu(int32_t x, int32_t y, bool by_key)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    char one;
+    uint8_t g = 0;
+    if (!cs || !cs->on || cs->anchor == cs->end)
+        g |= 1u << 0;
+    if (files_app_text_line(&one, 1) == 0)
+        g |= 1u << 1;
+    if (!cs)
+        g |= 1u << 2;
+    ui_menus_open_at(&desk_menus, UI_MENU_CONSOLE_WIN, x, y, by_key, g, 0);
+}
+
+/* The About window's Copy: its values in full, one "<label>: <value>" a line. */
+static void desk_about_copy(void)
+{
+    struct ui_textclip *clip = files_app_textclip();
+    if (!clip) {
+        (void)files_app_text_copied("", 0, "the About window");
+        return;
+    }
+    const char *full[UI_ABOUT_ROWS] = { MADIRE_OS_VERSION, loader_name, about_display, about_memory, about_mode };
+    uint32_t k = 0;
+    for (int i = 0; i < UI_ABOUT_ROWS; i++) {
+        const char *parts[3] = { ui_about_labels[i], ": ", full[i] };
+        if (i > 0 && k < UI_TEXTCLIP_MAX)
+            clip->buf[k++] = '\n';
+        for (int p = 0; p < 3; p++)
+            for (const char *s = parts[p]; *s && k < UI_TEXTCLIP_MAX; s++)
+                clip->buf[k++] = *s;
+    }
+    (void)files_app_text_copied(clip->buf, k, "the About window");
+}
+
+static void desk_about_menu(int32_t x, int32_t y, bool by_key)
+{
+    ui_menus_open_at(&desk_menus, UI_MENU_ABOUT_WIN, x, y, by_key, files_app_textclip() ? 0u : 1u, 0);
+}
+
+/* The keys of the focused Console or About window that are the desktop's:
+ * Ctrl+Shift+C and Ctrl+Shift+V (the Console's; pressed and released:
+ * never typed), the Menu key and Shift+F10 (the window's menu below its
+ * title bar's left end). True if taken. */
+static bool desk_text_key(struct ui_window *w, uint8_t keycode, char ascii, bool pressed, uint8_t flags)
+{
+    bool ctrl_shift = (flags & KEY_CTRL) && (flags & KEY_SHIFT) && !(flags & KEY_ALT);
+    bool menu = (keycode == KEY_MENU && !(flags & (KEY_CTRL | KEY_ALT))) ||
+                (keycode == KEY_F10 && (flags & KEY_SHIFT) && !(flags & (KEY_CTRL | KEY_ALT)));
+    char c = ascii;
+    if (c >= 1 && c <= 26)
+        c = (char)(c + 'a' - 1);        /* a control code, as conskeys.c reads it */
+    if (c >= 'A' && c <= 'Z')
+        c = (char)(c + 'a' - 'A');
+    int32_t mx = w->r.x + ui_px(8, scale), my = w->r.y + ui_window_title_h(scale);
+    if (w == &console_win.w && ctrl_shift && keycode == KEY_CHAR && (c == 'c' || c == 'v')) {
+        if (pressed && c == 'c')
+            desk_console_copy();
+        else if (pressed)
+            desk_console_paste();
+        return true;
+    }
+    if (!menu)
+        return false;
+    if (pressed) {
+        if (w == &console_win.w)
+            desk_console_menu(mx, my, true);
+        else
+            desk_about_menu(mx, my, true);
+    }
+    return true;
+}
+
 /* 1.5 stage 12: files_app's calls into the desktop. */
 static void desk_files_damage(struct rect r)
 {
@@ -1012,6 +1199,18 @@ static enum ui_menu_action desk_menu_done(void)
     else if (a == UI_MENU_FILES) {      /* 1.5 stage 15b (D9): the M menu's Files row, as Super+E */
         klogf("Desktop: the M menu opened Files\n");
         desk_open_files();
+    } else if (a >= UI_MENU_E_CUT && a <= UI_MENU_E_SELECT_ALL &&
+               (desk_menus.menu.kind == UI_MENU_CONSOLE_WIN || desk_menus.menu.kind == UI_MENU_ABOUT_WIN)) {
+        /* 1.5 stage 15d: the Console window's and the About window's rows */
+        if (desk_menus.menu.kind == UI_MENU_ABOUT_WIN)
+            desk_about_copy();
+        else if (a == UI_MENU_E_COPY)
+            desk_console_copy();
+        else if (a == UI_MENU_E_PASTE)
+            desk_console_paste();
+        else if (a == UI_MENU_E_SELECT_ALL)
+            desk_console_select_all();
+        log_events();
     } else if (a >= UI_MENU_F_OPEN) {
         files_app_menu(a);              /* 1.5 stage 13: a Files menu's row */
         log_events();
@@ -1158,6 +1357,8 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     files_app_start();
     if (!ext2_disk_mounted() && (desk_default || desk_livehome))
         files_app_live_home();
+    else if (ext2_disk_mounted())
+        files_app_home_repair(ext2_disk_rw());  /* 1.5 stage 15d: a missing standard folder made again */
     pointer_desktop();                  /* 1.3 stage 8: the default path's pointer (on already otherwise) */
     showing = true;
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)fi->width, (int32_t)fi->height });
@@ -1246,6 +1447,14 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
         files_app_desk_over(h == UI_HIT_DESKTOP);   /* 1.5 stage 15b: a drag's desktop targets */
         files_app_pointer(top, x, y, left_down, left_up, desk_mods, timer_ticks());
         log_events();
+        /* 1.5 stage 15d: the Console window's selection by a drag; its
+         * and the About window's menus on a right press in their body. */
+        desk_console_pointer(top == &console_win.w, x, y, left_down && top == &console_win.w, left_up);
+        if (right_down && !modal && top == &console_win.w &&
+            ui_rect_contains(ui_console_client(console_win.w.r, scale, fonts.regular), x, y))
+            desk_console_menu(x, y, false);
+        else if (right_down && !modal && top == &about_win.w)
+            desk_about_menu(x, y, false);
         /* 1.5 stage 15b: the desktop's icons (clicks, box selection, drags). */
         files_app_desk_pointer(x, y, left_down && h == UI_HIT_DESKTOP, left_up, desk_mods, timer_ticks());
         log_events();
@@ -1453,6 +1662,9 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
                 ui_wm_esc(&wm);
                 w->esc_closes = keep;
             }
+        } else if ((wm.focus == &console_win.w || wm.focus == &about_win.w) && !wm.switching &&
+                   desk_text_key(wm.focus, keycode, ascii, pressed, flags)) {
+            /* 1.5 stage 15d: Ctrl+Shift+C, Ctrl+Shift+V, the Menu key, Shift+F10 */
         } else if (!wm.focus && !wm.switching &&
                    files_app_desk_key(&(struct key_event){ keycode, ascii,
                                                            (uint8_t)(flags | (pressed ? KEY_PRESSED : 0)), 0 })) {

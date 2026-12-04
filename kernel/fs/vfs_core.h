@@ -149,6 +149,11 @@ void vfs_mount(struct vfs *v, const struct vfs_ops *ops, void *fs, struct vnode 
 /* The node at path. A trailing '/' asks for a folder (ENOTDIR otherwise). */
 int vfs_lookup(struct vfs *v, struct vnode *start, const char *path, struct vnode **out);
 
+/* 1.5 stage 15d: path (looked up from the root) is "/" or a mount point
+ * (a folder another filesystem is mounted on, or that filesystem's root).
+ * The caller holds the VFS lock. */
+bool vfs_is_mount_path(struct vfs *v, const char *path);
+
 /* A new file or folder (type) at path: EEXIST if the name is taken (also
  * "/", "." and ".."); EISDIR for a file whose path ends in '/'; ENOENT in a
  * removed folder; out may be NULL. */

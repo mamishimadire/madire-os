@@ -242,25 +242,29 @@ static int count_in(struct surface *u, struct rect r, uint32_t rgb)
 static void test_files_menus(void)
 {
     int32_t w = 0, h = 0;
+    /* 1.5 stage 15d (CHANGED): Copy as path, row 3: 287 -> 323 dp, the rows after it one down. */
     ui_menu_size(UI_MENU_FILES_ITEM, 4, &w, &h);
-    CHECK(w == 264 && h == 287);
+    CHECK(w == 264 && h == 323);
     ui_menu_size(UI_MENU_FILES_ITEM, 8, &w, &h);
-    CHECK(w == 528 && h == 574);
+    CHECK(w == 528 && h == 646);
     ui_menu_size(UI_MENU_FILES_SPACE, 4, &w, &h);
     CHECK(w == 264 && h == 206);        /* 1.5 stage 15b (CHANGED): Refresh, 170 -> 206 dp */
     ui_menu_size(UI_MENU_TRASH_ITEM, 4, &w, &h);
     CHECK(w == 264 && h == 134);
     ui_menu_size(UI_MENU_TRASH_SPACE, 4, &w, &h);
     CHECK(w == 264 && h == 125);
-    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_ITEM), 7);
+    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_ITEM), 8);
     CHECK_EQ(ui_menu_rows(UI_MENU_FILES_SPACE), 5);
     CHECK_EQ(ui_menu_rows(UI_MENU_TRASH_ITEM), 3);
     CHECK_EQ(ui_menu_rows(UI_MENU_TRASH_SPACE), 3);
-    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 5), "Move to Trash") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 6), "Properties") == 0);
-    CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_ITEM, 6), "Alt+Enter") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 6), "Move to Trash") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 7), "Properties") == 0);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_ITEM, 7), "Alt+Enter") == 0);
     CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_ITEM, 0), "Enter") == 0);
-    CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_ITEM, 3), "Ctrl+V") == 0);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_ITEM, 4), "Ctrl+V") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 3), "Copy as path") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_FILES_ITEM, 3), "Ctrl+Shift+C") == 0);
+    CHECK_EQ(ui_menu_icon(UI_MENU_FILES_ITEM, 3), UI_ICON_NONE);
     CHECK(ui_menu_hint(UI_MENU_FILES_SPACE, 0) == 0);
     CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_SPACE, 2), "Ctrl+V") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_FILES_SPACE, 3), "Refresh") == 0);
@@ -271,7 +275,8 @@ static void test_files_menus(void)
     CHECK(strcmp(ui_menu_label(UI_MENU_TRASH_SPACE, 0), "Restore all") == 0);
     CHECK(ui_menu_hint(UI_MENU_M, 0) == 0 && ui_menu_hint(UI_MENU_DESKTOP, 1) == 0);     /* none before */
     CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 0), UI_MENU_F_OPEN);
-    CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 5), UI_MENU_F_TRASH);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 6), UI_MENU_F_TRASH);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 3), UI_MENU_F_COPY_PATH);
     CHECK_EQ(ui_menu_action(UI_MENU_FILES_SPACE, 3), UI_MENU_F_REFRESH);
     CHECK_EQ(ui_menu_action(UI_MENU_FILES_SPACE, 4), UI_MENU_F_HIDDEN);
     CHECK_EQ(ui_menu_action(UI_MENU_TRASH_ITEM, 0), UI_MENU_F_RESTORE);
@@ -281,12 +286,12 @@ static void test_files_menus(void)
     CHECK_EQ(ui_menu_icon(UI_MENU_FILES_SPACE, 4), UI_ICON_NONE);
     /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's. */
     ui_menu_size(UI_MENU_DESK_ITEM, 4, &w, &h);
-    CHECK(w == 264 && h == 287);
+    CHECK(w == 264 && h == 323);        /* 1.5 stage 15d (CHANGED): with Copy as path */
     ui_menu_size(UI_MENU_DESK_TRASH, 4, &w, &h);
     CHECK(w == 264 && h == 80);
-    CHECK_EQ(ui_menu_rows(UI_MENU_DESK_ITEM), 7);
+    CHECK_EQ(ui_menu_rows(UI_MENU_DESK_ITEM), 8);
     CHECK_EQ(ui_menu_rows(UI_MENU_DESK_TRASH), 2);
-    for (int r = 0; r < 7; r++) {
+    for (int r = 0; r < 8; r++) {
         CHECK(strcmp(ui_menu_label(UI_MENU_DESK_ITEM, r), ui_menu_label(UI_MENU_FILES_ITEM, r)) == 0);
         CHECK_EQ(ui_menu_action(UI_MENU_DESK_ITEM, r), ui_menu_action(UI_MENU_FILES_ITEM, r));
     }
@@ -299,35 +304,36 @@ static void test_files_menus(void)
     /* Placement by the menu's own size; the rows. */
     struct ui_menu m;
     ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, ui_menu_place_kind(UI_MENU_FILES_ITEM, 4, 1024, 728, 1000, 700));
-    CHECK(same_rect(m.r, 1024 - 264, 728 - 287, 264, 287));
+    CHECK(same_rect(m.r, 1024 - 264, 728 - 323, 264, 323));
     CHECK(m.greyed == 0 && m.ticked == 0);
     CHECK(same_rect(ui_menu_row_rect(&m, 5), m.r.x + 1, m.r.y + 202, 262, 36));
     CHECK_EQ(ui_menu_row_at(&m, m.r.x + 100, m.r.y + 46), -1);        /* the divider at 44 dp */
     /* The keyboard skips greyed rows. */
-    m.greyed = 0x77;                    /* nothing selected: only Paste */
-    CHECK_EQ(ui_menu_next(&m, 1), 3);
-    CHECK_EQ(ui_menu_next(&m, -1), 3);
-    m.sel = 3;
-    CHECK_EQ(ui_menu_next(&m, 1), 3);
-    CHECK(ui_menu_row_live(&m, 3) && !ui_menu_row_live(&m, 0) && !ui_menu_row_live(&m, 7));
-    m.greyed = 0x7F;
+    m.greyed = 0xEF;                    /* nothing selected: only Paste (1.5 stage 15d: row 4) */
+    CHECK_EQ(ui_menu_next(&m, 1), 4);
+    CHECK_EQ(ui_menu_next(&m, -1), 4);
+    m.sel = 4;
+    CHECK_EQ(ui_menu_next(&m, 1), 4);
+    CHECK(ui_menu_row_live(&m, 4) && !ui_menu_row_live(&m, 0) && !ui_menu_row_live(&m, 7) &&
+          !ui_menu_row_live(&m, 8));
+    m.greyed = 0xFF;
     m.sel = -1;
     CHECK_EQ(ui_menu_next(&m, 1), -1);
     CHECK_EQ(ui_menu_next(&m, -1), -1);
     m.greyed = 0x02;                    /* Cut greyed: Open -> Copy */
     m.sel = 0;
     CHECK_EQ(ui_menu_next(&m, 1), 2);
-    CHECK_EQ(ui_menu_next(&m, -1), 6);
+    CHECK_EQ(ui_menu_next(&m, -1), 7);
     /* The picture: a greyed row's label muted, a live row's in text; the
      * hint right-aligned 16 dp before the right; the tick. */
     struct ui_fonts f4 = fonts_for(4);
     struct surface u = screen(800, 600, 4);
     struct ui_canvas cu;
     ui_canvas_init(&cu, &u);
-    ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, (struct rect){ 100, 100, 264, 287 });
-    m.greyed = 1u << 3;                 /* Paste */
+    ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, (struct rect){ 100, 100, 264, 323 });
+    m.greyed = 1u << 4;                 /* Paste (1.5 stage 15d: row 4, from 157 dp) */
     CHECK(ui_menu_draw(&cu, &m, &f4, scratch, UI_ABOUT_SCRATCH));
-    struct rect lab0 = { 144, 104 + 10, 40, 16 }, lab3 = { 144, 221 + 10, 40, 16 };
+    struct rect lab0 = { 144, 104 + 10, 40, 16 }, lab3 = { 144, 257 + 10, 40, 16 };
     CHECK(count_in(&u, lab0, UI_TEXT) > 0 && count_in(&u, lab0, UI_TEXT_MUTED) == 0);
     CHECK(count_in(&u, lab3, UI_TEXT_MUTED) > 0 && count_in(&u, lab3, UI_TEXT) == 0);
     struct rect hint0 = { 100 + 264 - 16 - 40, 104 + 10, 40, 16 };          /* "Enter": 5 cells */
@@ -382,9 +388,9 @@ static void test_s15c_menus(void)
     CHECK_EQ(ui_menu_rows(UI_MENU_TASK_MIN), 3);
     CHECK_EQ(ui_menu_rows(UI_MENU_TASK_MIN_NOMAX), 2);
     CHECK_EQ(ui_menu_rows(UI_MENU_TASKBAR), 3);
-    CHECK_EQ(ui_menu_rows(UI_MENU_PC_CARD), 2);
+    CHECK_EQ(ui_menu_rows(UI_MENU_PC_CARD), 3);          /* 1.5 stage 15d (CHANGED): Copy as path */
     CHECK_EQ(ui_menu_rows(UI_MENU_PC_SPACE), 1);
-    CHECK_EQ(ui_menu_rows(UI_MENU_LOC), 2);
+    CHECK_EQ(ui_menu_rows(UI_MENU_LOC), 3);              /* 1.5 stage 15d (CHANGED): Copy as path */
     CHECK_EQ(ui_menu_rows(UI_MENU_LOC_OPEN), 1);
     CHECK_EQ(ui_menu_rows(UI_MENU_LOC_PROPS), 1);
     CHECK_EQ(ui_menu_rows(UI_MENU_PLACE_TRASH), 2);
@@ -420,15 +426,42 @@ static void test_s15c_menus(void)
     CHECK_EQ(ui_menu_action(UI_MENU_TASKBAR, 2), UI_MENU_T_RESTORE_ALL);
     CHECK_EQ(ui_menu_icon(UI_MENU_TASKBAR, 0), UI_ICON_PLACE_DESKTOP);
     /* This PC and the locations. */
-    CHECK(strcmp(ui_menu_label(UI_MENU_PC_CARD, 1), "Properties") == 0 &&
-          strcmp(ui_menu_hint(UI_MENU_PC_CARD, 1), "Alt+Enter") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_PC_CARD, 2), "Properties") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_PC_CARD, 2), "Alt+Enter") == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_PC_CARD, 0), UI_MENU_F_OPEN);
-    CHECK_EQ(ui_menu_action(UI_MENU_PC_CARD, 1), UI_MENU_F_PROPERTIES);
+    CHECK_EQ(ui_menu_action(UI_MENU_PC_CARD, 1), UI_MENU_F_COPY_PATH);
+    CHECK_EQ(ui_menu_action(UI_MENU_PC_CARD, 2), UI_MENU_F_PROPERTIES);
     CHECK(strcmp(ui_menu_label(UI_MENU_PC_SPACE, 0), "Refresh") == 0 &&
           strcmp(ui_menu_hint(UI_MENU_PC_SPACE, 0), "F5") == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_PC_SPACE, 0), UI_MENU_F_REFRESH);
-    CHECK(ui_menu_hint(UI_MENU_LOC, 0) == 0 && ui_menu_hint(UI_MENU_LOC, 1) == 0);
-    CHECK_EQ(ui_menu_action(UI_MENU_LOC, 1), UI_MENU_F_PROPERTIES);
+    CHECK(ui_menu_hint(UI_MENU_LOC, 0) == 0 && ui_menu_hint(UI_MENU_LOC, 1) == 0 && ui_menu_hint(UI_MENU_LOC, 2) == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_LOC, 1), UI_MENU_F_COPY_PATH);
+    CHECK_EQ(ui_menu_action(UI_MENU_LOC, 2), UI_MENU_F_PROPERTIES);
+    /* 1.5 stage 15d: the path bar's menus, the text menus. */
+    ui_menu_size(UI_MENU_PATH_PART, 4, &w, &h);
+    CHECK(w == 264 && h == 125);
+    ui_menu_size(UI_MENU_PATH_SHOWN, 4, &w, &h);
+    CHECK(w == 264 && h == 89);
+    CHECK(strcmp(ui_menu_label(UI_MENU_PATH_PART, 1), "Copy address") == 0 &&
+          strcmp(ui_menu_label(UI_MENU_PATH_SHOWN, 0), "Copy address") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_PATH_SHOWN, 0), UI_MENU_F_COPY_PATH);
+    CHECK_EQ(ui_menu_action(UI_MENU_PATH_SHOWN, 1), UI_MENU_F_PROPERTIES);
+    ui_menu_size(UI_MENU_FIELD, 4, &w, &h);
+    CHECK(w == 264 && h == 197 && ui_menu_rows(UI_MENU_FIELD) == 5);
+    CHECK(strcmp(ui_menu_label(UI_MENU_FIELD, 4), "Select all") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_FIELD, 4), "Ctrl+A") == 0 && strcmp(ui_menu_hint(UI_MENU_FIELD, 3), "Delete") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_FIELD, 0), UI_MENU_E_CUT);
+    CHECK_EQ(ui_menu_action(UI_MENU_FIELD, 3), UI_MENU_E_DELETE);
+    ui_menu_size(UI_MENU_CONSOLE_WIN, 4, &w, &h);
+    CHECK(w == 264 && h == 125 && ui_menu_rows(UI_MENU_CONSOLE_WIN) == 3);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_CONSOLE_WIN, 0), "Ctrl+Shift+C") == 0 &&
+          strcmp(ui_menu_hint(UI_MENU_CONSOLE_WIN, 1), "Ctrl+Shift+V") == 0 && ui_menu_hint(UI_MENU_CONSOLE_WIN, 2) == 0);
+    ui_menu_size(UI_MENU_VIEWER, 4, &w, &h);
+    CHECK(w == 264 && h == 89 && ui_menu_rows(UI_MENU_VIEWER) == 2);
+    CHECK_EQ(ui_menu_action(UI_MENU_VIEWER, 1), UI_MENU_E_SELECT_ALL);
+    ui_menu_size(UI_MENU_ABOUT_WIN, 4, &w, &h);
+    CHECK(w == 264 && h == 44 && ui_menu_rows(UI_MENU_ABOUT_WIN) == 1);
+    CHECK_EQ(ui_menu_action(UI_MENU_ABOUT_WIN, 0), UI_MENU_E_COPY);
     CHECK(strcmp(ui_menu_label(UI_MENU_LOC_OPEN, 0), "Open") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_LOC_PROPS, 0), "Properties") == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_LOC_PROPS, 0), UI_MENU_F_PROPERTIES);

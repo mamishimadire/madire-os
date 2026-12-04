@@ -1053,9 +1053,35 @@ static enum shell_result cmd_mkdir(int argc, char **argv, const struct shell_con
     return fs_simple(argc, argv, c, o, "mkdir <path>", c->files->mkdir);
 }
 
+static void l_quoted(struct line *l, const char *s, uint32_t max);   /* below */
+
+/* 1.5 stage 15d (the owner's bug report): "<cmd>: '<path>' is a system
+ * folder and can't be <verb>." for a protected folder (shell.h). */
+static bool fs_protected(const struct shell_context *c, const char *path)
+{
+    return c->files->is_protected && c->files->is_protected(c->files->ctx, path);
+}
+
+static enum shell_result protected_error(const struct shell_output *o, const char *cmd, const char *path,
+                                         const char *verb)
+{
+    struct line l;
+    l_reset(&l);
+    l_str(&l, cmd);
+    l_str(&l, ": ");
+    l_quoted(&l, path, FS_PATH_SHOWN);
+    l_str(&l, " is a system folder and can't be ");
+    l_str(&l, verb);
+    l_char(&l, '.');
+    emit(o, &l, SHELL_ERROR);
+    return SHELL_BAD_ARGS;
+}
+
 static enum shell_result cmd_rmdir(int argc, char **argv, const struct shell_context *c,
                                    const struct shell_output *o)
 {
+    if (argc == 2 && fs_protected(c, argv[1]))      /* 1.5 stage 15d */
+        return protected_error(o, "rmdir", argv[1], "deleted");
     return fs_simple(argc, argv, c, o, "rmdir <path>", c->files->rmdir);
 }
 
@@ -1384,6 +1410,8 @@ static enum shell_result cmd_rm(int argc, char **argv, const struct shell_contex
     int r = c->files->stat(c->files->ctx, argv[1], f);
     if (r < 0)
         return fs_error(o, c, "rm", argv[1], r);
+    if (f->type == SHELL_FT_DIR && fs_protected(c, argv[1]))
+        return protected_error(o, "rm", argv[1], "deleted");    /* 1.5 stage 15d */
     if (f->type == SHELL_FT_DIR)
         return rm_folder(o, argv[1]);
     return yes ? do_rm(argv[1], c, o) : ask(o, ASK_RM, argv[1], 0);
@@ -1457,6 +1485,14 @@ static enum shell_result do_mv(const char *from, const char *to, const struct sh
                                const struct shell_output *o)
 {
     struct line l;
+    /* 1.5 stage 15d: never a protected folder moved, or replaced by a
+     * folder (an empty folder over an empty folder; a file over a folder
+     * keeps its own error); checked when it runs, also after a question. */
+    struct shell_finfo *pf = &ls_rows[0];
+    if (fs_protected(c, from))
+        return protected_error(o, "mv", from, "moved");
+    if (fs_protected(c, to) && c->files->stat(c->files->ctx, from, pf) == 0 && pf->type == SHELL_FT_DIR)
+        return protected_error(o, "mv", to, "replaced");
     int r = c->storage->rename(c->storage->ctx, from, to);
     if (r == 0)
         return SHELL_OK;

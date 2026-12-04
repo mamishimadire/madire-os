@@ -24,6 +24,7 @@
 #include "kernel/display/ui_cicon.c"
 #include "kernel/display/ui_about.c"
 #include "kernel/display/ui_textfield.c"
+#include "kernel/display/ui_textclip.c"      /* 1.5 stage 15d: the text field's clipboard rules */
 #include "kernel/display/ui_list.c"
 
 #define SW 640

@@ -36,13 +36,14 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_CONSOLE, UI_ICON_ABOUT },
       { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE, UI_MENU_ABOUT },
       { 0, 0, "Ctrl+V", "F5", 0, 0 } },
-    /* 1.5 stage 13 (note (13)): the Files menus. */
-    { 264, 287, false, 7, 3, { 4, 49, 85, 121, 166, 202, 247 }, { 44, 161, 242 },
-      { "Open", "Cut", "Copy", "Paste", "Rename", "Move to Trash", "Properties" },
-      { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH, UI_ICON_ABOUT },
-      { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_PASTE, UI_MENU_F_RENAME, UI_MENU_F_TRASH,
-        UI_MENU_F_PROPERTIES },
-      { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
+    /* 1.5 stage 13 (note (13)): the Files menus; 1.5 stage 15d (note (17)(c)): Copy as path. */
+    { 264, 323, false, 8, 3, { 4, 49, 85, 121, 157, 202, 238, 283 }, { 44, 197, 278 },
+      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties" },
+      { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH,
+        UI_ICON_ABOUT },
+      { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_COPY_PATH, UI_MENU_F_PASTE, UI_MENU_F_RENAME,
+        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES },
+      { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
     /* 1.5 stage 15b: Refresh (F5) before Show hidden files. */
     { 264, 206, false, 5, 2, { 4, 40, 85, 121, 166 }, { 80, 161 },
       { "New Folder", "New File", "Paste", "Refresh", "Show hidden files" },
@@ -55,13 +56,15 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
     { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Restore all", "Empty Trash", "Show hidden files" },
       { UI_ICON_RESTORE, UI_ICON_PLACE_TRASH, UI_ICON_NONE },
       { UI_MENU_F_RESTORE_ALL, UI_MENU_F_EMPTY, UI_MENU_F_HIDDEN }, { 0 } },
-    /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's. */
-    { 264, 287, false, 7, 3, { 4, 49, 85, 121, 166, 202, 247 }, { 44, 161, 242 },
-      { "Open", "Cut", "Copy", "Paste", "Rename", "Move to Trash", "Properties" },
-      { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH, UI_ICON_ABOUT },
-      { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_PASTE, UI_MENU_F_RENAME, UI_MENU_F_TRASH,
-        UI_MENU_F_PROPERTIES },
-      { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
+    /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows; 1.5 stage 15d: with Copy as path) and
+     * the Trash icon's. */
+    { 264, 323, false, 8, 3, { 4, 49, 85, 121, 157, 202, 238, 283 }, { 44, 197, 278 },
+      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties" },
+      { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH,
+        UI_ICON_ABOUT },
+      { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_COPY_PATH, UI_MENU_F_PASTE, UI_MENU_F_RENAME,
+        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES },
+      { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
     { 264, 80, false, 2, 0, { 4, 40 }, { 0 }, { "Open", "Empty Trash" }, { UI_ICON_OPEN, UI_ICON_PLACE_TRASH },
       { UI_MENU_F_OPEN, UI_MENU_F_EMPTY }, { "Enter", 0 } },
     /* 1.5 stage 15c (note (17)): the window menus. */
@@ -86,17 +89,36 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
     { 304, 116, false, 3, 0, { 4, 40, 76 }, { 0 }, { "Show the desktop", "Minimise all", "Restore all" },
       { UI_ICON_PLACE_DESKTOP, UI_ICON_MINIMISE, UI_ICON_RESTORE },
       { UI_MENU_T_SHOW_DESKTOP, UI_MENU_T_MIN_ALL, UI_MENU_T_RESTORE_ALL }, { "Super+D", "Super+M", "Super+Shift+M" } },
-    /* This PC: a card, the empty space. */
-    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Open", "Properties" }, { UI_ICON_OPEN, UI_ICON_ABOUT },
-      { UI_MENU_F_OPEN, UI_MENU_F_PROPERTIES }, { "Enter", "Alt+Enter" } },
+    /* This PC: a card (1.5 stage 15d: Copy as path, its mount point), the empty space. */
+    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Open", "Copy as path", "Properties" },
+      { UI_ICON_OPEN, UI_ICON_NONE, UI_ICON_ABOUT },
+      { UI_MENU_F_OPEN, UI_MENU_F_COPY_PATH, UI_MENU_F_PROPERTIES }, { "Enter", 0, "Alt+Enter" } },
     { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Refresh" }, { UI_ICON_NONE }, { UI_MENU_F_REFRESH }, { "F5" } },
-    /* A location: a sidebar place, a path bar part. */
-    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Open", "Properties" }, { UI_ICON_OPEN, UI_ICON_ABOUT },
-      { UI_MENU_F_OPEN, UI_MENU_F_PROPERTIES }, { 0 } },
+    /* A location: a sidebar place (1.5 stage 15d: with Copy as path; the path bar's have their own kinds). */
+    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Open", "Copy as path", "Properties" },
+      { UI_ICON_OPEN, UI_ICON_NONE, UI_ICON_ABOUT },
+      { UI_MENU_F_OPEN, UI_MENU_F_COPY_PATH, UI_MENU_F_PROPERTIES }, { 0 } },
     { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Open" }, { UI_ICON_OPEN }, { UI_MENU_F_OPEN }, { 0 } },
     { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Properties" }, { UI_ICON_ABOUT }, { UI_MENU_F_PROPERTIES }, { 0 } },
     { 264, 80, false, 2, 0, { 4, 40 }, { 0 }, { "Open", "Empty Trash" }, { UI_ICON_OPEN, UI_ICON_PLACE_TRASH },
       { UI_MENU_F_OPEN, UI_MENU_F_EMPTY }, { 0 } },
+    /* 1.5 stage 15d (note (17)(c)): the path bar's menus (Copy address: the part pressed). */
+    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Open", "Copy address", "Properties" },
+      { UI_ICON_OPEN, UI_ICON_NONE, UI_ICON_ABOUT },
+      { UI_MENU_F_OPEN, UI_MENU_F_COPY_PATH, UI_MENU_F_PROPERTIES }, { 0 } },
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Copy address", "Properties" }, { UI_ICON_NONE, UI_ICON_ABOUT },
+      { UI_MENU_F_COPY_PATH, UI_MENU_F_PROPERTIES }, { 0 } },
+    /* The text field's, the Console window's, the Text Viewer's, the About window's. */
+    { 264, 197, false, 5, 1, { 4, 40, 76, 112, 157 }, { 152 }, { "Cut", "Copy", "Paste", "Delete", "Select all" },
+      { UI_ICON_CUT, UI_ICON_COPY, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_NONE },
+      { UI_MENU_E_CUT, UI_MENU_E_COPY, UI_MENU_E_PASTE, UI_MENU_E_DELETE, UI_MENU_E_SELECT_ALL },
+      { "Ctrl+X", "Ctrl+C", "Ctrl+V", "Delete", "Ctrl+A" } },
+    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Copy", "Paste", "Select all" },
+      { UI_ICON_COPY, UI_ICON_PASTE, UI_ICON_NONE },
+      { UI_MENU_E_COPY, UI_MENU_E_PASTE, UI_MENU_E_SELECT_ALL }, { "Ctrl+Shift+C", "Ctrl+Shift+V", 0 } },
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Copy", "Select all" }, { UI_ICON_COPY, UI_ICON_NONE },
+      { UI_MENU_E_COPY, UI_MENU_E_SELECT_ALL }, { "Ctrl+C", "Ctrl+A" } },
+    { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Copy" }, { UI_ICON_COPY }, { UI_MENU_E_COPY }, { 0 } },
 };
 
 static const struct menu_def *menu_def(enum ui_menu_kind k)

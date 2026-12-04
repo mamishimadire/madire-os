@@ -335,22 +335,24 @@ static void test_desktop_menu(void)
 static void test_files_menus(void)
 {
     setup();
-    ui_menus_open_at(&mn, UI_MENU_FILES_ITEM, 1000, 700, false, 0x77, 0);
+    /* 1.5 stage 15d (CHANGED): the menu with Copy as path (323 dp; Paste
+     * row 4 from 157 dp; nothing selected greys 0xEF, S13's 0x77). */
+    ui_menus_open_at(&mn, UI_MENU_FILES_ITEM, 1000, 700, false, 0xEF, 0);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_FILES_ITEM && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 1024 - 264, 728 - 287, 264, 287));
-    CHECK_EQ(mn.menu.greyed, 0x77);
+    CHECK(same_rect(mn.menu.r, 1024 - 264, 728 - 323, 264, 323));
+    CHECK_EQ(mn.menu.greyed, 0xEF);
     CHECK_EQ(mn.ev[0].kind, UI_MEV_MENU_OPEN);
     CHECK_EQ(mn.ev[0].why, UI_WHY_MOUSE);
-    CHECK_EQ(mn.ev[0].greyed, 0x77);
+    CHECK_EQ(mn.ev[0].greyed, 0xEF);
     struct rect r = mn.menu.r;
     move(r.x + 100, r.y + 20);              /* over Open, greyed: nothing selected */
     CHECK_EQ(mn.menu.sel, -1);
     click(r.x + 100, r.y + 20);             /* chooses nothing; the menu stays */
     CHECK(mn.menu_open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
-    move(r.x + 100, r.y + 121 + 18);        /* over Paste, live */
-    CHECK_EQ(mn.menu.sel, 3);
-    click(r.x + 100, r.y + 121 + 18);
+    move(r.x + 100, r.y + 157 + 18);        /* over Paste, live */
+    CHECK_EQ(mn.menu.sel, 4);
+    click(r.x + 100, r.y + 157 + 18);
     CHECK(!mn.menu_open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_F_PASTE);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);

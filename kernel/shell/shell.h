@@ -184,6 +184,14 @@ struct shell_files {
      * for a folder); the console reads and prints it after SHELL_CAT. */
     int (*cat_open)(void *ctx, const char *path);
     void *ctx;
+    /* 1.5 stage 15d (the owner's bug report; files_core.h's protected
+     * folders): path names a protected folder (a mount point, /home/user
+     * and its standard folders, the Trash's storage and its parents; "/"
+     * keeps the commands' own refusals): rm and rmdir refuse it ("<cmd>:
+     * '<path>' is a system folder and can't be deleted."), mv refuses to
+     * move it ("... moved.") or to put a folder in its place ("...
+     * replaced."). May be null (none). */
+    bool (*is_protected)(void *ctx, const char *path);
 };
 
 /* "cat"'s text, one chunk at a time: bytes outside 0x20-0x7E but '\n' are

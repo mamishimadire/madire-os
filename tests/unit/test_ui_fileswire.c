@@ -40,6 +40,7 @@
 #include "kernel/display/ui_dialog.c"
 #include "kernel/display/ui_menus.c"
 #include "kernel/display/ui_textfield.c"
+#include "kernel/display/ui_textclip.c"      /* 1.5 stage 15d: the text field's clipboard rules */
 #include "kernel/display/ui_list.c"
 #include "kernel/display/ui_files.c"
 #include "kernel/display/ui_viewer.c"
@@ -844,7 +845,7 @@ static void test_s15c_wired(void)
     /* Memory: its card's menu; Properties while / is shown: This PC, then the panel. */
     fw_right(r0.x + 60, r0.y + 12);
     fw_opened(UI_MENU_PC_CARD, false);
-    fw_choose(1);
+    fw_choose(2);                       /* 1.5 stage 15d (CHANGED): Properties is row 2 after Copy as path */
     CHECK(fa_m->view.thispc && fa_m->view.mode == UI_FILES_PANEL && fa_m->view.panel_card);
     CHECK(fa_cp_card == 0 && fa_m->view.panel_cardp == &fa_cards[0] && fa_m->view.panel_icon == UI_ICON_MEMORY);
     CHECK(strcmp(fa_cp_vals[0], "Memory (Live): /, /tmp") == 0);
@@ -882,10 +883,10 @@ static void test_s15c_wired(void)
     lay = fw_layout();
     int32_t tx = lay.path.x + ui_px(32, 4), ty = lay.path.y + lay.path.h / 2;
     fw_right(tx + (int32_t)fa_m->pb.part[1].x * 8 + 4, ty);
-    fw_opened(UI_MENU_LOC_PROPS, false);
+    fw_opened(UI_MENU_PATH_SHOWN, false);       /* 1.5 stage 15d (CHANGED): the path bar's own kinds */
     fw_close();
     fw_right(tx + (int32_t)fa_m->pb.part[0].x * 8 + 4, ty);
-    fw_opened(UI_MENU_LOC, false);
+    fw_opened(UI_MENU_PATH_PART, false);
     fw_choose(0);                                               /* Open: Home */
     CHECK(!fa_m->view.thispc && fa_same(fa_m->path, "/home/user"));
     /* Disk mode with a CD drive: folded, then unfolded again (the cards read again). */

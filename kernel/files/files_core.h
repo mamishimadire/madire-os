@@ -326,4 +326,35 @@ enum files_target files_check_target(const struct files_fs *fs, const char *path
 enum files_move { FILES_MOVE_RENAME, FILES_MOVE_COPY_DELETE, FILES_MOVE_REFUSE_LINK };
 enum files_move files_move_how(enum files_kind kind, bool same_fs);
 
+/*
+ * 1.5 stage 15d (the owner's bug report, 2026-12-04; docs/plans/1.5.md,
+ * note (17)(c)): the protected folders, the one rule Files, the desktop,
+ * their actions and the Console's rm, rmdir and mv share. A protected
+ * folder can't be deleted, moved to the Trash, cut, moved, renamed or
+ * replaced; it can be opened and copied, and what is inside it stays
+ * fully usable. Protected (a canonical absolute path: no "." or ".."
+ * part, no repeated '/'; one trailing '/' is ignored):
+ *   - "/" and every mount point (is_mount says, for any other path; it
+ *     may be null: none);
+ *   - /home/user and its standard folders, the sidebar's places: Desktop,
+ *     Documents, Downloads, Pictures, Music, Videos;
+ *   - the Trash's storage /home/user/.local/share/Trash, its files and
+ *     info folders, and its parents /home/user/.local and
+ *     /home/user/.local/share.
+ */
+typedef bool (*files_mount_fn)(void *ctx, const char *path);
+bool files_protected(const char *path, uint32_t len, files_mount_fn is_mount, void *ctx);
+
+/* The fixed list above, path k (0 ..), or null past its end (the Console
+ * compares folders by their nodes: console.c). */
+const char *files_protected_path(uint32_t k);
+
+/* What was refused, for the message. */
+enum files_prot_act { FILES_PROT_DELETE, FILES_PROT_MOVE, FILES_PROT_RENAME, FILES_PROT_REPLACE };
+
+/* "<name> is a system folder and can't be deleted." (moved, renamed,
+ * replaced): name (nl bytes; "/" for the root) into out, cut to size - 1
+ * bytes, NUL-terminated (size at least 1). */
+void files_protected_msg(char *out, uint32_t size, const char *name, uint32_t nl, enum files_prot_act a);
+
 #endif

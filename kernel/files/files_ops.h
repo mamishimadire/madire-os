@@ -97,7 +97,12 @@ void files_ops_deep_text(uint32_t done, char *out);
  *   Trash icon:  Open never; Empty Trash at least one item in the Trash
  *                and a writable /home.
  * A desktop icon's menu follows the Files item menu (its state: the
- * desktop's selection, the Desktop folder). */
+ * desktop's selection, the Desktop folder).
+ * 1.5 stage 15d (note (17)(c)): the item menu's rows are Open, Cut, Copy,
+ * Copy as path (new row 3: at least one item selected), Paste (row 4),
+ * Rename (5), Move to Trash (6), Properties (7); Cut, Rename and Move to
+ * Trash also greyed while a protected folder is among the items selected
+ * (protected_sel). */
 enum files_ops_menu { FILES_OPS_MENU_ITEM, FILES_OPS_MENU_SPACE, FILES_OPS_MENU_TRASH_ITEM,
                       FILES_OPS_MENU_TRASH_SPACE, FILES_OPS_MENU_DESKTOP, FILES_OPS_MENU_DESK_TRASH };
 
@@ -108,6 +113,7 @@ struct files_ops_state {
     bool writable;              /* the folder shown (the Trash: /home) can change */
     bool clip;                  /* the clipboard holds something */
     bool paste_writable;        /* Paste's target can change (a folder item, or the folder shown) */
+    uint32_t protected_sel;     /* 1.5 stage 15d: of the items selected, the protected folders (files_core.h) */
 };
 
 uint8_t files_ops_greyed(enum files_ops_menu menu, const struct files_ops_state *st);
@@ -131,6 +137,8 @@ uint8_t files_ops_greyed(enum files_ops_menu menu, const struct files_ops_state 
  *     (FILES_DW_READONLY); a copy if Ctrl is held or it is on another
  *     filesystem (FILES_DROP_COPY); a move if the items' folder can change
  *     (FILES_DROP_MOVE), else nothing (FILES_DW_SOURCE_RO).
+ * 1.5 stage 15d: with a protected folder among the items (protected_src),
+ * the Trash and a move give nothing (FILES_DW_PROTECTED); a copy stays.
  * The items' names come from in->name (i < n; their length in *len).
  */
 #define FILES_DRAG_MAX 64u
@@ -139,7 +147,8 @@ enum files_drop_target { FILES_DT_NONE, FILES_DT_FOLDER, FILES_DT_FILE, FILES_DT
 enum files_drop { FILES_DROP_NO, FILES_DROP_MOVE, FILES_DROP_COPY, FILES_DROP_TRASH };
 enum files_drop_why {
     FILES_DW_OK, FILES_DW_NOWHERE, FILES_DW_NOT_FOLDER, FILES_DW_HERE, FILES_DW_ITSELF, FILES_DW_READONLY,
-    FILES_DW_SOURCE_RO, FILES_DW_FROM_TRASH, FILES_DW_TOO_MANY
+    FILES_DW_SOURCE_RO, FILES_DW_FROM_TRASH, FILES_DW_TOO_MANY,
+    FILES_DW_PROTECTED                  /* 1.5 stage 15d: a protected folder would move or go to the Trash */
 };
 
 struct files_drop_in {
@@ -155,13 +164,15 @@ struct files_drop_in {
     bool same_fs;                       /* the target is on the items' filesystem */
     bool src_writable, dst_writable;    /* the items' folder, the target folder can change */
     bool from_trash;                    /* the items are the Trash view's */
+    bool protected_src;                 /* 1.5 stage 15d: a protected folder is among the items */
 };
 
 enum files_drop files_ops_drop(const struct files_drop_in *in, enum files_drop_why *why);
 
 /* The words logged ("files: drag over ..."): "move", "copy", "trash", "no";
  * the reasons "ok", "nowhere", "not a folder", "here", "into itself",
- * "read-only", "source read-only", "from the Trash", "too many". */
+ * "read-only", "source read-only", "from the Trash", "too many" (1.5 stage
+ * 15d: "protected"). */
 const char *files_ops_drop_word(enum files_drop d);
 const char *files_ops_drop_why_word(enum files_drop_why w);
 

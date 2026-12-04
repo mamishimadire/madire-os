@@ -14,6 +14,7 @@
 #include "kernel/display/display.h"
 #include "kernel/display/fbcon.h"
 #include "kernel/display/fbcon_core.h"
+#include "kernel/files/files_core.h"     /* 1.5 stage 15d: the protected folders */
 #include "kernel/fs/ext2_disk.h"
 #include "kernel/fs/fs_errno.h"
 #include "kernel/fs/fsys_core.h"
@@ -515,9 +516,36 @@ static int fs_cat_open(void *ctx, const char *path)
     return r;
 }
 
+/* 1.5 stage 15d: path names a protected folder (files_core.h): a mount
+ * point, or the same folder (its node, so "..", relative paths and links on
+ * the way count) as one of the fixed list's. "/" is left to the commands'
+ * own refusals ("the root folder cannot be removed", "'/', '.' and '..'
+ * cannot move"), unchanged. */
+static bool fs_is_protected(void *ctx, const char *path)
+{
+    (void)ctx;
+    struct vfs *v = vfs_root();
+    struct vnode *n = 0, *p = 0;
+    bool prot = false;
+    fd_vfs_acquire();
+    if (v->root && vfs_lookup(v, cwd_node(), path, &n) == 0 && n && n->type == VNODE_DIR) {
+        struct vnode *e = vfs_enter(v, n);
+        if (e == v->root) {
+            fd_vfs_release();
+            return false;                   /* the root: the commands' own words */
+        }
+        prot = mount_is_point(&v->mounts, n) || mount_of(&v->mounts, e)->root == e;
+        for (uint32_t k = 0; !prot && files_protected_path(k); k++)
+            if (vfs_lookup(v, v->root, files_protected_path(k), &p) == 0 && p && vfs_enter(v, p) == e)
+                prot = true;
+    }
+    fd_vfs_release();
+    return prot;
+}
+
 static const struct shell_files files_ops = {
     fs_cwd_path, fs_cwd_removed, fs_chdir, fs_stat, fs_mkdir, fs_rmdir, fs_touch,
-    fs_list_open, fs_list_next, fs_list_close, fs_cat_open, 0,
+    fs_list_open, fs_list_next, fs_list_close, fs_cat_open, 0, fs_is_protected,
 };
 
 /* ---- rm, cp, mv, df, du and output redirection (1.0 stage 9) ---- */
@@ -1647,6 +1675,31 @@ void console_wheel(int32_t notches)
         show_view();
     else if (m == SB_MOVED)
         show_bottom();                      /* the wheel down reached the live screen */
+}
+
+uint32_t console_paste(const char *text, uint32_t n)
+{
+    if (!active || sleeping || catting || copying || awaiting_key || fg_pid)
+        return 0;
+    leave_scrollback();
+    tab_armed = false;
+    uint32_t typed = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        char ch = text[i];
+        if (ch < 0x20 || ch > 0x7E)
+            continue;                       /* never Enter, never a control key */
+        struct key_event e = { ch == ' ' ? KEY_SPACE : KEY_CHAR, ch, KEY_PRESSED, 0 };
+        enum le_result r = lineedit_key(&input, &e);
+        if (r == LE_REFUSED) {
+            klogf("console: input line full (%u characters)\n", (unsigned)LINE_MAX);
+            break;
+        }
+        if (r == LE_CHANGED)
+            typed++;
+    }
+    if (typed)
+        draw_input();
+    return typed;
 }
 
 void console_handle_key(const struct key_event *e)

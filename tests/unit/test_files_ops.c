@@ -156,51 +156,55 @@ static void fo_deep_text(void)
 
 static void fo_greyed(void)
 {
-    struct files_ops_state st = { 1, 0, 0, true, true, true };
+    struct files_ops_state st = { 1, 0, 0, true, true, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0);
-    st.selected = 0;            /* Open, Cut, Copy, Rename, Move to Trash, Properties */
-    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0x77);
+    /* 1.5 stage 15d (CHANGED: Copy as path is row 3, Paste 4, Rename 5,
+     * Move to Trash 6, Properties 7; S13's 0x77, 0x51, 0x3A, 0x08) */
+    st.selected = 0;            /* Open, Cut, Copy, Copy as path, Rename, Move to Trash, Properties */
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0xEF);
     st.selected = 2;            /* Open, Rename, Properties */
-    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0x51);
-    st = (struct files_ops_state){ 1, 0, 0, false, true, false };   /* read-only: Cut, Paste, Rename, Trash */
-    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0x3A);
-    st = (struct files_ops_state){ 1, 0, 0, true, false, true };    /* no clipboard: Paste */
-    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0x08);
-    st = (struct files_ops_state){ 0, 0, 0, true, true, true };
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0xA1);
+    st = (struct files_ops_state){ 1, 0, 0, false, true, false, 0 };   /* read-only: Cut, Paste, Rename, Trash */
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0x72);
+    st = (struct files_ops_state){ 1, 0, 0, true, false, true, 0 };    /* no clipboard: Paste */
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0x10);
+    st = (struct files_ops_state){ 1, 0, 0, true, true, true, 1 };     /* 1.5 stage 15d: a protected folder: */
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_ITEM, &st), 0x62);        /* Cut, Rename, Move to Trash */
+    st = (struct files_ops_state){ 0, 0, 0, true, true, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_SPACE, &st), 0);
     st.writable = false;        /* New Folder, New File, Paste; never Show hidden files */
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_SPACE, &st), 0x07);
-    st = (struct files_ops_state){ 0, 0, 0, true, false, true };
+    st = (struct files_ops_state){ 0, 0, 0, true, false, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_SPACE, &st), 0x04);
-    st = (struct files_ops_state){ 1, 1, 3, true, false, true };
+    st = (struct files_ops_state){ 1, 1, 3, true, false, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_ITEM, &st), 0);
     st.restorable = 0;          /* an unknown original location: Restore */
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_ITEM, &st), 0x01);
     st.writable = false;        /* /home read-only: Restore, Delete permanently */
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_ITEM, &st), 0x03);
-    st = (struct files_ops_state){ 2, 2, 3, true, false, true };     /* two: Properties */
+    st = (struct files_ops_state){ 2, 2, 3, true, false, true, 0 };     /* two: Properties */
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_ITEM, &st), 0x04);
-    st = (struct files_ops_state){ 0, 0, 3, true, false, true };
+    st = (struct files_ops_state){ 0, 0, 3, true, false, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_SPACE, &st), 0);
     st.in_trash = 0;            /* an empty Trash: Restore all, Empty Trash */
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_SPACE, &st), 0x03);
-    st = (struct files_ops_state){ 0, 0, 3, false, false, true };
+    st = (struct files_ops_state){ 0, 0, 3, false, false, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_SPACE, &st), 0x03);
     /* 1.5 stage 15b: Files space's Refresh (row 3) never greyed; the
      * desktop menu (New Folder, New File, Paste, Refresh, Open Console,
      * About Madire OS) as Files space; the Trash icon's Empty Trash. */
-    st = (struct files_ops_state){ 0, 0, 0, false, false, false };
+    st = (struct files_ops_state){ 0, 0, 0, false, false, false, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_SPACE, &st) & 0x18, 0);
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x07);
-    st = (struct files_ops_state){ 0, 0, 0, true, true, true };
+    st = (struct files_ops_state){ 0, 0, 0, true, true, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0);
     st.clip = false;            /* no clipboard: Paste */
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x04);
-    st = (struct files_ops_state){ 3, 0, 2, true, false, true };
+    st = (struct files_ops_state){ 3, 0, 2, true, false, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st), 0);
     st.in_trash = 0;            /* an empty Trash: Empty Trash; Open never */
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st), 0x02);
-    st = (struct files_ops_state){ 0, 0, 2, false, false, false };     /* /home read-only */
+    st = (struct files_ops_state){ 0, 0, 2, false, false, false, 0 };     /* /home read-only */
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st), 0x02);
 }
 
@@ -220,7 +224,7 @@ static enum files_drop fo_drop(enum files_drop_target t, const char *to, uint32_
                                bool dst_w, bool trash, enum files_drop_why *why)
 {
     struct files_drop_in in = { t, "/home/user", 10, to, to ? (uint32_t)strlen(to) : 0, n, fo_drag_name, 0, ctrl, same,
-                                src_w, dst_w, trash };
+                                src_w, dst_w, trash, false };
     return files_ops_drop(&in, why);
 }
 
@@ -265,7 +269,7 @@ static void fo_drop_rules(void)
     CHECK_EQ(w, FILES_DW_NOWHERE);          /* nothing dragged */
     /* the folder "/" as the items' folder joins without a second '/' */
     struct files_drop_in root = { FILES_DT_FOLDER, "/", 1, "/Work/x", 7, 2, fo_drag_name, 0, false, true, true, true,
-                                  false };
+                                  false, false };
     CHECK_EQ(files_ops_drop(&root, &w), FILES_DROP_NO);
     CHECK_EQ(w, FILES_DW_ITSELF);
     CHECK(strcmp(files_ops_drop_word(FILES_DROP_COPY), "copy") == 0);
@@ -280,7 +284,7 @@ static void fo_drag_limit(void)
     enum files_drop_why w;
     CHECK_EQ(FILES_DRAG_MAX, 64u);
     struct files_drop_in in = { FILES_DT_FOLDER, "/home/user", 10, "/home/user/Documents", 20, 64, 0, 0, false, true,
-                                true, true, false };
+                                true, true, false, false };
     CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_MOVE);     /* no names: nothing is inside itself */
     in.n = 65;
     CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_NO);

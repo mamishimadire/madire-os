@@ -17,6 +17,7 @@
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
 #include "kernel/display/ui_textfield.c"
+#include "kernel/display/ui_textclip.c"      /* 1.5 stage 15d: the text field's clipboard rules */
 
 #define SW 240
 #define SH 80

@@ -29,6 +29,7 @@
 #include "kernel/display/ui_about.c"
 #include "kernel/display/ui_widget.c"         /* 1.5 stage 13: the question panel's buttons */
 #include "kernel/display/ui_textfield.c"
+#include "kernel/display/ui_textclip.c"      /* 1.5 stage 15d: the text field's clipboard rules */
 #include "kernel/display/ui_list.c"
 #include "kernel/display/ui_files.c"
 #include "kernel/display/ui_viewer.c"
@@ -346,7 +347,7 @@ static void test_viewer_control_bytes(void)
     for (uint32_t r = 0; r < 16; r++)
         q_bits[0x3F * 16 + r] = 0xFF;
     static const uint8_t ctl[] = { 0x01, 0x0D, 0x1B, 0x00, 'a', 'b' };
-    struct ui_viewer v = { ctl, sizeof(ctl), false, 0, UI_SB_NORMAL };
+    struct ui_viewer v = { ctl, sizeof(ctl), false, 0, UI_SB_NORMAL, false, 0, 0 };
     setup();
     ui_viewer_draw(&cv, &v, (struct rect){ 0, 0, 400, 300 }, 4, &qfonts);
     for (int k = 0; k < 4; k++)
@@ -360,7 +361,7 @@ static void test_viewer_scroll(void)
     static uint8_t text[200];
     for (int i = 0; i < 200; i++)
         text[i] = (i % 10 == 9) ? '\n' : 'x';               /* 20 lines */
-    struct ui_viewer v = { text, sizeof(text), false, 0, UI_SB_NORMAL };
+    struct ui_viewer v = { text, sizeof(text), false, 0, UI_SB_NORMAL, false, 0, 0 };
     struct rect r = { 0, 0, 400, 300 };
     uint32_t page = ui_viewer_page(&v, r, 4, &blank);       /* (267 - 16) / 16 = 15 */
     CHECK_EQ(page, 15);

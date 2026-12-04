@@ -223,14 +223,17 @@ uint8_t files_ops_greyed(enum files_ops_menu menu, const struct files_ops_state 
     bool one = st->selected == 1, any = st->selected > 0, w = st->writable;
     uint8_t g = 0;
     switch (menu) {
-    case FILES_OPS_MENU_ITEM:   /* Open, Cut, Copy, Paste, Rename, Move to Trash, Properties */
+    case FILES_OPS_MENU_ITEM:   /* Open, Cut, Copy, Copy as path (1.5 stage 15d), Paste, Rename, Move to Trash,
+                                 * Properties; 1.5 stage 15d: Cut, Rename and Move to Trash greyed while a
+                                 * protected folder is selected */
         g |= one ? 0u : 1u << 0;
-        g |= any && w ? 0u : 1u << 1;
+        g |= any && w && !st->protected_sel ? 0u : 1u << 1;
         g |= any ? 0u : 1u << 2;
-        g |= st->clip && st->paste_writable ? 0u : 1u << 3;
-        g |= one && w ? 0u : 1u << 4;
-        g |= any && w ? 0u : 1u << 5;
-        g |= one ? 0u : 1u << 6;
+        g |= any ? 0u : 1u << 3;
+        g |= st->clip && st->paste_writable ? 0u : 1u << 4;
+        g |= one && w && !st->protected_sel ? 0u : 1u << 5;
+        g |= any && w && !st->protected_sel ? 0u : 1u << 6;
+        g |= one ? 0u : 1u << 7;
         break;
     case FILES_OPS_MENU_SPACE:  /* New Folder, New File, Paste, Refresh (1.5 stage 15b), Show hidden files */
     case FILES_OPS_MENU_DESKTOP:    /* 1.5 stage 15b: New Folder, New File, Paste, Refresh, Open Console, About */
@@ -276,6 +279,8 @@ enum files_drop files_ops_drop(const struct files_drop_in *in, enum files_drop_w
         w = FILES_DW_FROM_TRASH;
     } else if (in->target == FILES_DT_FILE) {
         w = FILES_DW_NOT_FOLDER;
+    } else if (in->target == FILES_DT_TRASH && in->protected_src) {
+        w = FILES_DW_PROTECTED;         /* 1.5 stage 15d: a protected folder never goes to the Trash */
     } else if (in->target == FILES_DT_TRASH) {
         if (in->src_writable)
             d = FILES_DROP_TRASH;
@@ -297,6 +302,8 @@ enum files_drop files_ops_drop(const struct files_drop_in *in, enum files_drop_w
                 w = FILES_DW_READONLY;
             else if (in->ctrl || !in->same_fs)
                 d = FILES_DROP_COPY;
+            else if (in->protected_src)
+                w = FILES_DW_PROTECTED;     /* 1.5 stage 15d: copied (Ctrl), never moved */
             else if (in->src_writable)
                 d = FILES_DROP_MOVE;
             else
@@ -315,7 +322,8 @@ const char *files_ops_drop_word(enum files_drop d)
 
 const char *files_ops_drop_why_word(enum files_drop_why w)
 {
-    static const char *const fo_why_words[9] = { "ok", "nowhere", "not a folder", "here", "into itself",
-                                                 "read-only", "source read-only", "from the Trash", "too many" };
-    return (uint32_t)w < 9u ? fo_why_words[w] : "nowhere";
+    static const char *const fo_why_words[10] = { "ok", "nowhere", "not a folder", "here", "into itself",
+                                                  "read-only", "source read-only", "from the Trash", "too many",
+                                                  "protected" };      /* 1.5 stage 15d */
+    return (uint32_t)w < 10u ? fo_why_words[w] : "nowhere";
 }

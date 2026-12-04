@@ -918,3 +918,53 @@ enum files_move files_move_how(enum files_kind kind, bool same_fs)
         return FILES_MOVE_RENAME;
     return kind == FILES_K_LINK ? FILES_MOVE_REFUSE_LINK : FILES_MOVE_COPY_DELETE;
 }
+
+/* ---- 1.5 stage 15d: the protected folders ---- */
+
+static const char *const fc_protected[] = {
+    FILES_HOME, FILES_HOME "/Desktop", FILES_HOME "/Documents", FILES_HOME "/Downloads", FILES_HOME "/Pictures",
+    FILES_HOME "/Music", FILES_HOME "/Videos", FILES_HOME "/.local", FILES_HOME "/.local/share",
+    FILES_HOME "/.local/share/Trash", FILES_HOME "/.local/share/Trash/files", FILES_HOME "/.local/share/Trash/info",
+};
+
+const char *files_protected_path(uint32_t k)
+{
+    return k < sizeof(fc_protected) / sizeof(fc_protected[0]) ? fc_protected[k] : 0;
+}
+
+bool files_protected(const char *path, uint32_t len, files_mount_fn is_mount, void *ctx)
+{
+    if (len > 1 && path[len - 1] == '/')
+        len--;                          /* one trailing '/' */
+    if (len == 0 || path[0] != '/')
+        return false;
+    if (len == 1)
+        return true;                    /* "/" */
+    for (uint32_t k = 0; k < sizeof(fc_protected) / sizeof(fc_protected[0]); k++) {
+        const char *p = fc_protected[k];
+        uint32_t i = 0;
+        while (i < len && p[i] && p[i] == path[i])
+            i++;
+        if (i == len && p[i] == '\0')
+            return true;
+    }
+    /* A mount point: the path as given (a trailing '/' still names the folder). */
+    return is_mount && is_mount(ctx, path);
+}
+
+void files_protected_msg(char *out, uint32_t size, const char *name, uint32_t nl, enum files_prot_act a)
+{
+    static const char *const verbs[4] = { "deleted.", "moved.", "renamed.", "replaced." };
+    const char *mid = " is a system folder and can't be ";
+    const char *verb = verbs[(uint32_t)a < 4u ? (uint32_t)a : 0u];
+    uint32_t k = 0;
+    if (size == 0)
+        return;
+    for (uint32_t i = 0; i < nl && k + 1 < size; i++)
+        out[k++] = name[i];
+    for (uint32_t i = 0; mid[i] && k + 1 < size; i++)
+        out[k++] = mid[i];
+    for (uint32_t i = 0; verb[i] && k + 1 < size; i++)
+        out[k++] = verb[i];
+    out[k] = '\0';
+}

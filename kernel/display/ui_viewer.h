@@ -54,7 +54,37 @@ struct ui_viewer {
     bool cut;                               /* the file is longer than UI_VIEWER_MAX */
     uint32_t top;                           /* the first line shown */
     enum ui_sb_state sb;
+    /* 1.5 stage 15d: the selection, the bytes between sel_anchor and
+     * sel_end (offsets; [min, max)); sel set exactly when they differ. */
+    bool sel;
+    uint32_t sel_anchor, sel_end;
 };
+
+/*
+ * 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): a selection by a drag
+ * (ui_viewer_offset_at: a press sets the anchor and the end, a drag moves
+ * the end), Select all (the whole buffer), Copy (ui_viewer_copy_text: the
+ * selected bytes as shown: printable ASCII as itself, a newline and a tab
+ * kept, every other byte as '?'; never more than 4 KiB: longer, nothing
+ * copied). The picture: a selected byte's columns (a tab's too) filled
+ * `accent` and its character drawn in `text.on.accent`, as a text field's
+ * selection.
+ */
+
+/* The byte boundary nearest (x, y) in the text area (an offset 0 .. len):
+ * the line under y (above the text: the first line shown; below the last
+ * line: len), the column nearest x in it (past its end: the line's end,
+ * before its newline). */
+uint32_t ui_viewer_offset_at(const struct ui_viewer *v, struct rect r, uint32_t s, const struct font *f, int32_t x,
+                             int32_t y);
+
+/* The selection [*a, *b); false (both 0) if there is none. */
+bool ui_viewer_selection(const struct ui_viewer *v, uint32_t *a, uint32_t *b);
+
+/* The selected bytes as shown into out (at most max): their number, or
+ * max + 1 (nothing written past max) if there are more than max; 0 with
+ * nothing selected. */
+uint32_t ui_viewer_copy_text(const struct ui_viewer *v, char *out, uint32_t max);
 
 /* The character a byte is drawn as: itself if printable ASCII, else '?'
  * (a tab and a newline are not drawn). */

@@ -200,4 +200,38 @@ void files_app_dialog_pointer(int32_t x, int32_t y, bool down, bool up);
 bool files_app_dialog_key(uint8_t keycode, bool pressed);
 void files_app_dialog_paint(const struct ui_canvas *c);
 
+/*
+ * 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): the text clipboard
+ * (ui_textclip.h) and the Console window's selection live in Files'
+ * memory (struct fa_mem's shared part: mapped once when the desktop
+ * starts, kept to the power-off; .bss unchanged); without Files' memory
+ * (filesnomem) there is no text clipboard: Copy does nothing (logged) and
+ * Paste has nothing.
+ *   - files_app_textclip: the clipboard, or null;
+ *   - files_app_text_copied: the clipboard set to n bytes of text, logged
+ *     "Desktop: text copied: <n> bytes (<from>)" (never the text); false
+ *     (logged, the clipboard unchanged) if it is longer than 4 KiB or
+ *     there is no clipboard;
+ *   - files_app_text_line: the clipboard's first line (printable
+ *     characters only, ui_textclip_first_line), at most max bytes;
+ *   - files_app_console_sel: the Console window's selection (cells 0 ..
+ *     1999 of the 80 x 25 grid, from anchor to end in reading order; drag:
+ *     the left button held since the press), or null.
+ * The protected folders (files_core.h's rule; the owner's bug report):
+ * files_app_home_repair makes the standard folders that are missing
+ * (the six in /home/user) when the desktop starts in Disk mode (rw: the
+ * disk can change), each logged; a read-only disk's missing ones are
+ * logged as not made; a disk without /home/user is left as it is (logged).
+ */
+struct ui_textclip;
+struct files_app_csel {
+    bool on, drag;
+    uint16_t anchor, end;
+};
+struct ui_textclip *files_app_textclip(void);
+bool files_app_text_copied(const char *text, uint32_t n, const char *from);
+uint32_t files_app_text_line(char *out, uint32_t max);
+struct files_app_csel *files_app_console_sel(void);
+void files_app_home_repair(bool rw);
+
 #endif
