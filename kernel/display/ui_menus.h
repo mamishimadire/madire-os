@@ -106,6 +106,22 @@
  *     closed meanwhile. Their open lines are a Files menu's (greyed and
  *     ticked rows). This PC's and the locations' menus open through
  *     ui_menus_open_at (files_app.c) and leave their row in done.
+ * 1.5 stage 15e (docs/plans/1.5.md, note (17)(d)): the M menu is the M
+ * panel (ui_menu.h). It opens as the M menu did, with the tiles
+ * panel_tiles gives (the caller drops the pins whose item is gone first),
+ * by the Windows key with the first tile (Files) selected and the ring on.
+ * While it is open the arrows move the selection through the grid
+ * (ui_menu_grid_move), Enter chooses, Esc closes; a right press on a tile,
+ * or the Menu key (UI_MKEY_MENU: also Shift+F10, the caller's) on the
+ * selected tile, closes it (UI_WHY_TILE_MENU) and opens the tile's menu
+ * (M app tile at an app, M pinned tile at a pin) at the pointer, or by the
+ * keyboard at the tile's centre with its first row selected. Choosing: an
+ * app tile (or its menu's Open) as the M menu's row did (Files leaves
+ * UI_MENU_FILES, Console and About open their windows); a pinned tile (or
+ * its menu's Open) leaves UI_MENU_M_TILE, the menu's Copy as path and
+ * Unpin from M panel their actions, with the tile in done_tile; Power...
+ * opens the dialog. The item menus' Pin row leaves UI_MENU_PIN or, shown
+ * as its alternative, UI_MENU_UNPIN.
  */
 
 #include <stdbool.h>
@@ -119,7 +135,8 @@
 #define UI_MENUS_EVENTS 16
 
 enum ui_menus_key { UI_MKEY_OTHER, UI_MKEY_UP, UI_MKEY_DOWN, UI_MKEY_ENTER, UI_MKEY_TAB, UI_MKEY_ESC,
-                    UI_MKEY_WINDOWS };
+                    UI_MKEY_WINDOWS,
+                    UI_MKEY_LEFT, UI_MKEY_RIGHT, UI_MKEY_MENU };     /* 1.5 stage 15e: the M panel's */
 enum ui_menus_route { UI_MENUS_TAKEN, UI_MENUS_TO_WM };
 
 /* What a kept left press was on. */
@@ -129,7 +146,8 @@ enum ui_menus_press { UI_MPRESS_NONE, UI_MPRESS_M, UI_MPRESS_MENU, UI_MPRESS_OUT
 /* How a menu opened or closed, or the dialog closed. */
 enum ui_menus_why { UI_WHY_MOUSE, UI_WHY_KEY, UI_WHY_ESC, UI_WHY_OUTSIDE, UI_WHY_WINDOWS, UI_WHY_M_BUTTON,
                     UI_WHY_CHOSEN, UI_WHY_CANCEL, UI_WHY_CLOSE_BUTTON,
-                    UI_WHY_KEYBOARD };          /* 1.5 stage 13: a Files menu opened by the Menu key or Shift+F10 */
+                    UI_WHY_KEYBOARD,            /* 1.5 stage 13: a Files menu opened by the Menu key or Shift+F10 */
+                    UI_WHY_TILE_MENU };         /* 1.5 stage 15e: the M panel closed for a tile's menu */
 
 enum ui_menus_ev_kind {
     UI_MEV_MENU_OPEN,           /* menu, why (mouse or key), r; with key: row 0 selected */
@@ -153,7 +171,9 @@ struct ui_menus_event {
     enum ui_menus_why why;
     int state;
     struct rect r;
-    uint8_t greyed, ticked;     /* 1.5 stage 13: the menu's, for its "opened" line */
+    uint16_t greyed, ticked;    /* 1.5 stage 13: the menu's, for its "opened" line (1.5 stage 15e: 16 bits) */
+    uint16_t alt;               /* 1.5 stage 15e: the rows showing their alternative */
+    uint8_t tiles;              /* 1.5 stage 15e: the M panel's tiles */
 };
 
 struct ui_menus {
@@ -175,6 +195,12 @@ struct ui_menus {
     uint8_t desk_greyed;        /* 1.5 stage 15b: the desktop menu's greyed rows when it opens (the caller's) */
     struct ui_window *menu_win; /* 1.5 stage 15c: the window menu's window (or none) */
     struct rect clock;          /* 1.5 stage 15c: the taskbar's clock (no menu there; the caller's) */
+    /* 1.5 stage 15e: the M panel's tiles when it opens (the caller's: it
+     * drops the pins whose item is gone first; null: the apps alone), the
+     * tile a pinned tile's choice or a tile's menu is about (for the
+     * caller: ui_menus_take_tile), the tile whose menu is open. */
+    uint32_t (*panel_tiles)(void);
+    int16_t done_tile, menu_tile;
     struct ui_menus_event ev[UI_MENUS_EVENTS];
     uint32_t n_ev;
     uint32_t lost_ev;
@@ -197,8 +223,16 @@ enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool p
  * at (x, y) (ui_menu_place_kind), with its greyed and ticked rows, by the
  * keyboard or the mouse (the rules above); nothing if a menu or the
  * dialog is open or k is not a Files menu. */
-void ui_menus_open_at(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint8_t greyed,
-                      uint8_t ticked);
+void ui_menus_open_at(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint16_t greyed,
+                      uint16_t ticked);
+/* 1.5 stage 15e: the same with the rows showing their alternative (alt). */
+void ui_menus_open_alt(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint16_t greyed,
+                       uint16_t ticked, uint16_t alt);
+
+/* 1.5 stage 15e: the tile the last UI_MENU_M_TILE, UI_MENU_F_OPEN,
+ * UI_MENU_F_COPY_PATH or UI_MENU_UNPIN left in done is about (an M panel
+ * tile, from 0), or -1; cleared. */
+int ui_menus_take_tile(struct ui_menus *m);
 
 /* The window a row opened since the last call (UI_MENU_ABOUT or
  * UI_MENU_CONSOLE; 1.5 stage 13: or the Files row chosen, UI_MENU_F_*), or

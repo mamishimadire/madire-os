@@ -48,6 +48,7 @@
 #include "kernel/display/ui_deskdraw.c"
 #include "kernel/files/files_core.c"
 #include "kernel/files/trash_core.c"
+#include "kernel/files/pins_core.c"         /* 1.5 stage 15e: the M panel's pins */
 #include "kernel/files/files_ops.c"
 #include "kernel/fs/path_core.c"
 #include "kernel/fs/mount_core.c"
@@ -305,7 +306,7 @@ static int fw_menu_calls;
 static enum ui_menu_kind fw_kind;
 static int32_t fw_x, fw_y;
 static bool fw_by_key;
-static uint8_t fw_greyed;
+static uint16_t fw_greyed, fw_alt;     /* 1.5 stage 15e: 16 rows, and the rows shown as their alternative */
 
 /* 1.5 stage 14b: the damage hook's calls and the last FW_DAMAGE_KEPT
  * rectangles it was given (the drag's badge must be one of them). */
@@ -338,7 +339,8 @@ static bool fw_open(struct ui_window *w)
 }
 
 /* As desk_files_menu: the desktop's menus open the Files menu. */
-static void fw_menu(enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint8_t greyed, uint8_t ticked)
+static void fw_menu(enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint16_t greyed, uint16_t ticked,
+                    uint16_t alt)
 {
     fw_menu_calls++;
     fw_kind = k;
@@ -346,7 +348,8 @@ static void fw_menu(enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint
     fw_y = y;
     fw_by_key = by_key;
     fw_greyed = greyed;
-    ui_menus_open_at(&fw_mn, k, x, y, by_key, greyed, ticked);
+    fw_alt = alt;
+    ui_menus_open_alt(&fw_mn, k, x, y, by_key, greyed, ticked, alt);
 }
 
 static void fw_clear(void)
@@ -1153,6 +1156,84 @@ static void test_s15d_wired(void)
     fw_clear();
 }
 
+/* 1.5 stage 15e (note (17)(d)): Pin to M panel from a desktop icon's
+ * menu (row 8), the pins file written whole (pins.new renamed over it),
+ * the row shown as Unpin from M panel once pinned, the panel's tiles (the
+ * apps, then the pin's name and icon), a pin whose item is gone dropped
+ * when the panel opens and the file saved again at once, a pins file
+ * refused whole on a bad line. */
+static void test_pins_wired(void)
+{
+    char buf[256];
+    struct vnode *n = NULL;
+    CHECK(fa_m != 0 && fa_d != 0);
+    CHECK_EQ(fa_m->pins.n, 0);                  /* no pins file at the start: the apps alone */
+    CHECK_EQ(files_app_panel_count(), 3);
+    fw_dir("/home/user/Desktop/Pinned");
+    files_app_desk_focus();
+    fw_desk_settle();
+    files_app_desk_space();
+    int32_t i = fw_desk_icon("Pinned");
+    CHECK(i > 0);
+    if (i <= 0)
+        return;
+    struct rect c = desk_icons_cell(&fa_di, i);
+    fw_clear();
+    fw_menu_calls = 0;
+    CHECK(files_app_desk_right(c.x + 40, c.y + 30));
+    fw_opened(UI_MENU_DESK_ITEM, false);
+    CHECK_EQ(fw_greyed & 0x100, 0);             /* Pin to M panel: live */
+    CHECK_EQ(fw_alt, 0);                        /* not pinned: shown as Pin */
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_DESK_ITEM, 8, fw_alt), "Pin to M panel") == 0);
+    fw_choose(8);
+    CHECK_EQ(fa_m->pins.n, 1);
+    CHECK_EQ(fw_cat(PINS_FILE, buf, sizeof(buf)), 26);
+    CHECK(strcmp(buf, "/home/user/Desktop/Pinned\n") == 0);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, PINS_FILE_NEW, &n) != 0);    /* renamed over pins */
+    /* Pinned: the row shows Unpin from M panel. */
+    i = fw_desk_icon("Pinned");
+    CHECK(i > 0);
+    if (i <= 0)
+        return;
+    c = desk_icons_cell(&fa_di, i);
+    fw_menu_calls = 0;
+    CHECK(files_app_desk_right(c.x + 40, c.y + 30));
+    fw_opened(UI_MENU_DESK_ITEM, false);
+    CHECK((fw_greyed & 0x100) == 0 && (fw_alt & 0x100) != 0);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_DESK_ITEM, 8, fw_alt), "Unpin from M panel") == 0);
+    fw_close();
+    /* The panel's tiles: the apps, then the pin. */
+    CHECK_EQ(files_app_panel_count(), 4);
+    const struct ui_menu_tile *t = files_app_panel_tiles();
+    CHECK(t != 0);
+    if (!t)
+        return;
+    CHECK(strcmp(t[0].label, "Files") == 0 && strcmp(t[2].label, "About") == 0);
+    CHECK(strcmp(t[3].label, "Pinned") == 0 && t[3].icon == UI_ICON_FOLDER);
+    files_app_panel_action(UI_MENU_M_TILE, 7);  /* no such tile: nothing */
+    CHECK_EQ(fa_m->pins.n, 1);
+    /* Its item gone: dropped when the panel opens, the file saved again. */
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/Desktop/Pinned"), 0);
+    CHECK_EQ(files_app_panel_count(), 3);
+    CHECK_EQ(fa_m->pins.n, 0);
+    CHECK_EQ(fw_cat(PINS_FILE, buf, sizeof(buf)), 0);
+    files_app_desk_focus();
+    fw_desk_settle();
+    /* Read strictly: one bad line refuses the whole file. */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, PINS_FILE), 0);
+    fw_file(PINS_FILE, "/home/user/Desktop\n/tmp/x\n");
+    fa_pins_load();
+    CHECK_EQ(fa_m->pins.n, 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, PINS_FILE), 0);
+    fw_file(PINS_FILE, "/home/user/Desktop\n");
+    fa_pins_load();
+    CHECK_EQ(fa_m->pins.n, 1);
+    CHECK_EQ(files_app_panel_count(), 4);
+    CHECK(strcmp(t[3].label, "Desktop") == 0 && t[3].icon == UI_ICON_DESKTOP);     /* a home folder's emblem */
+    pins_init(&fa_m->pins);
+    fw_clear();
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -1164,5 +1245,6 @@ int main(void)
     RUN(test_s15c_wired);               /* 1.5 stage 15c */
     RUN(test_s15d_wired);               /* 1.5 stage 15d */
     RUN(test_desktop_wired);            /* 1.5 stage 15b */
+    RUN(test_pins_wired);               /* 1.5 stage 15e */
     return unit_report("test_ui_fileswire");
 }

@@ -435,6 +435,8 @@ $(FILESDUMP_ASAN): tests/filesdump.c $(FILES_DEPS)
 filesdump: $(FILESDUMP) $(FILESDUMP_ASAN)
 $(BUILD)/unit/test_files_core: $(FILES_DEPS) | $(FILESDUMP) $(FILESDUMP_ASAN)
 $(BUILD)/unit/test_trash_core: kernel/files/trash_core.c kernel/files/trash_core.h
+# 1.5 stage 15e: the M panel's pins (the suite includes their pure core).
+$(BUILD)/unit/test_pins_core: kernel/files/pins_core.c kernel/files/pins_core.h
 # 1.5 stage 12: the Files window's suite includes the Files core (the path bar).
 $(BUILD)/unit/test_ui_files: kernel/files/files_core.c kernel/files/files_core.h
 # 1.5 stage 13: the Files actions' suite includes their pure core and the
@@ -445,6 +447,7 @@ $(BUILD)/unit/test_files_ops: kernel/files/files_ops.c kernel/files/files_ops.h 
 # cores it calls and the VFS under it (vfs_core over ramfs_core).
 $(BUILD)/unit/test_ui_fileswire: kernel/display/files_app.c kernel/files/files_ops.c kernel/files/files_ops.h \
                                  $(FILES_SRCS) kernel/files/files_core.h kernel/files/trash_core.h \
+                                 kernel/files/pins_core.c kernel/files/pins_core.h \
                                  kernel/fs/path_core.c kernel/fs/mount_core.c kernel/fs/ramfs_core.c kernel/fs/vfs_core.c
 
 toolkit: $(TOOLKIT_OBJS)

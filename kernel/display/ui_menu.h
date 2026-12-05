@@ -139,6 +139,37 @@
  *   - About window: Copy from 4 dp (44 dp).
  * Copy as path and Copy address leave UI_MENU_F_COPY_PATH, the text rows
  * UI_MENU_E_* in done (ui_menus.h) for the caller.
+ * 1.5 stage 15e (docs/plans/1.5.md, note (17)(d)): the M menu becomes the
+ * M panel (kind UI_MENU_M), a grid of tiles, `tiles` of them (the apps
+ * Files, Console and About first, UI_MENU_APPS, then the pins; at most
+ * UI_MENU_TILES_MAX), then Power... It is 556 dp wide; its header (the M
+ * and the wordmark) and its divider at 56 dp as the M menu's; tile k at
+ * (12 + 76 (k mod 7), 60 + 76 (k div 7)) dp, 76 x 76 dp; with rows =
+ * ceil(tiles / 7) and g = 60 + 76 rows: a divider at g + 4 dp, Power...
+ * across [W - 152, W - 8) dp (W the width) from g + 9 dp, 36 dp tall (as
+ * a row: its icon at 16 dp across, its label at 44 dp); the panel g + 49
+ * dp tall. A tile: its 48 dp icon at (14, 4) dp in it (an app's stroke
+ * icon in `accent`: Files' open folder, the Console's, About's; a pin's
+ * colour icon as Files shows it), its label (cut to fit 72 dp, "..."
+ * ending a cut one) centred across, from 54 dp down. The selected tile:
+ * its rectangle shrunk by 2 dp filled in `surface.active` (radius 6 dp),
+ * its `accent` bar across [24, 52) dp, down [71, 73) dp; with the focus
+ * ring, an `accent` frame 2 dp wide of radius 8 dp at the tile's edge.
+ * The selected Power...: its rectangle filled in `surface.active` (radius
+ * 4 dp), the `accent` bar and the ring as a row's. The keyboard
+ * (ui_menu_grid_move): Right and Left the next and the one before (Power...
+ * after the last tile, wrapping around), Down the tile 7 on (Power... from
+ * the last row, the first tile from Power...), Up the tile 7 back (Power...
+ * from the first row, the last tile from Power...); with nothing selected,
+ * the first tile. Placed as the M menu (8 dp from the left, 8 dp above the
+ * taskbar, never above the top). Its row k is tile k, row `tiles` Power...
+ * The tiles' menus, 264 dp wide, no header: M app tile: Open ("Enter")
+ * from 4 dp (44 dp); M pinned tile: Open ("Enter"), Copy as path from 4
+ * and 40 dp, a divider at 80, Unpin from M panel from 85 dp (125 dp).
+ * Files item and Desktop item gain row 8, Pin to M panel (no icon), after
+ * a divider at 323 dp, from 328 dp (368 dp): its alternative (the `alt`
+ * bit 8 set: what is selected is pinned) Unpin from M panel; a row's label
+ * and action are its alternative's while its `alt` bit is set.
  */
 
 #include <stdbool.h>
@@ -147,7 +178,11 @@
 #include "kernel/display/ui_draw.h"
 #include "kernel/display/ui_font.h"
 
-#define UI_MENU_ROWS_MAX 8          /* 1.5 stage 13: 3 -> 7 (the Files item menu); 1.5 stage 15d: 8 */
+#define UI_MENU_ROWS_MAX 9          /* 1.5 stage 13: 3 -> 7 (the Files item menu); 1.5 stage 15d: 8; 15e: 9 */
+#define UI_MENU_APPS 3              /* 1.5 stage 15e: the M panel's app tiles (Files, Console, About) */
+#define UI_MENU_PINS_MAX 32         /* its pins (pins_core.h's PINS_MAX) */
+#define UI_MENU_TILES_MAX (UI_MENU_APPS + UI_MENU_PINS_MAX)
+#define UI_MENU_COLS 7              /* its tiles a row */
 
 enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILES_SPACE, UI_MENU_TRASH_ITEM,
                     UI_MENU_TRASH_SPACE,
@@ -161,6 +196,7 @@ enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILE
                      * field's, the Console window's, the Text Viewer's, the About window's */
                     UI_MENU_PATH_PART, UI_MENU_PATH_SHOWN, UI_MENU_FIELD, UI_MENU_CONSOLE_WIN, UI_MENU_VIEWER,
                     UI_MENU_ABOUT_WIN,
+                    UI_MENU_M_APP, UI_MENU_M_PIN,       /* 1.5 stage 15e: the M panel's tiles' menus */
                     UI_MENU_KINDS };
 enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
                       /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
@@ -178,7 +214,17 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                       /* 1.5 stage 15d: Copy as path (and Copy address), for files_app; the text rows (a field's,
                        * the Console's, the Text Viewer's, the About window's), for their owner */
                       UI_MENU_F_COPY_PATH, UI_MENU_E_CUT, UI_MENU_E_COPY, UI_MENU_E_PASTE, UI_MENU_E_DELETE,
-                      UI_MENU_E_SELECT_ALL };
+                      UI_MENU_E_SELECT_ALL,
+                      /* 1.5 stage 15e: Pin to M panel and Unpin from M panel (the item menus' row 8, a pinned
+                       * tile's menu), and a pinned tile chosen in the M panel (ui_menus_take_tile) */
+                      UI_MENU_PIN, UI_MENU_UNPIN, UI_MENU_M_TILE };
+
+/* 1.5 stage 15e: an M panel tile as drawn: its label and its icon (an app's
+ * stroke icon, drawn in `accent`, or a colour icon). */
+struct ui_menu_tile {
+    const char *label;
+    int icon;
+};
 
 /* The M button's states (the Design Guide, section 10; desktop_core.h draws them). */
 enum ui_m_state { UI_M_NORMAL, UI_M_HOVER, UI_M_PRESSED, UI_M_OPEN };
@@ -189,7 +235,9 @@ struct ui_menu {
     struct rect r;
     int sel;                    /* the selected row, -1 for none */
     bool ring;                  /* the focus ring on the selected row */
-    uint8_t greyed, ticked;     /* 1.5 stage 13: row k is bit k */
+    uint16_t greyed, ticked;    /* 1.5 stage 13: row k is bit k (1.5 stage 15e: 16 bits, 9 rows) */
+    uint16_t alt;               /* 1.5 stage 15e: row k shows its alternative (Unpin from M panel) */
+    uint8_t tiles;              /* 1.5 stage 15e: the M panel's tiles (UI_MENU_APPS when initialised) */
 };
 
 /* The menu's rows, and each row's label, icon and action. */
@@ -201,12 +249,31 @@ enum ui_menu_action ui_menu_action(enum ui_menu_kind k, int row);
 const char *ui_menu_hint(enum ui_menu_kind k, int row);
 /* 1.5 stage 13: row `row` exists and is not greyed. */
 bool ui_menu_row_live(const struct ui_menu *m, int row);
+/* 1.5 stage 15e: menu m's rows (the M panel: its tiles and Power...), and
+ * row `row`'s label and action as shown (its alternative's while its alt
+ * bit is set; an M panel tile's label is the caller's: "" here past the
+ * apps); ui_menu_label_alt: the same from a kind and alt bits. */
+int ui_menu_count(const struct ui_menu *m);
+const char *ui_menu_label_alt(enum ui_menu_kind k, int row, uint16_t alt);
+enum ui_menu_action ui_menu_row_action(const struct ui_menu *m, int row);
 
-/* The menu's size at scale s. */
+/* The menu's size at scale s (the M panel: with its apps alone). */
 void ui_menu_size(enum ui_menu_kind k, uint32_t s, int32_t *w, int32_t *h);
+/* 1.5 stage 15e: the M panel's size with `tiles` tiles. */
+void ui_menu_panel_size(uint32_t tiles, uint32_t s, int32_t *w, int32_t *h);
 
-/* Where the M menu opens, the taskbar's top at bar_y. */
+/* Where the M menu opens, the taskbar's top at bar_y (1.5 stage 15e: the
+ * M panel with its apps alone; ui_menu_place_panel with `tiles` tiles). */
 struct rect ui_menu_place_m(uint32_t s, int32_t bar_y);
+struct rect ui_menu_place_panel(uint32_t s, int32_t bar_y, uint32_t tiles);
+
+/* 1.5 stage 15e: the M panel's selection after an arrow key (the rules
+ * above): dx -1 Left, 1 Right, dy -1 Up, 1 Down. */
+int ui_menu_grid_move(const struct ui_menu *m, int dx, int dy);
+
+/* 1.5 stage 15e: tile k of the M panel as drawn without the caller's
+ * tiles (an app's; past the apps an empty label and no icon). */
+struct ui_menu_tile ui_menu_app_tile(int k);
 
 /* Where the desktop menu opens for the hot spot (x, y) on a screen
  * `width` wide, the taskbar's top at bar_y. */
@@ -238,5 +305,9 @@ size_t ui_menu_scratch(uint32_t s, uint32_t width, uint32_t height);
  * in scratch. False if the wordmark was not drawn whole (scratch too small). */
 bool ui_menu_draw(const struct ui_canvas *c, const struct ui_menu *m, const struct ui_fonts *f, uint16_t *scratch,
                   size_t entries);
+/* 1.5 stage 15e: the same, the M panel's tiles from `tiles` (m->tiles of
+ * them; null: ui_menu_app_tile's); ui_menu_draw calls it with null. */
+bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, const struct ui_fonts *f,
+                        uint16_t *scratch, size_t entries, const struct ui_menu_tile *tiles);
 
 #endif

@@ -18,7 +18,7 @@ struct menu_def {
     bool header;
     int rows, dividers;
     int32_t row_dp[UI_MENU_ROWS_MAX];
-    int32_t div_dp[3];
+    int32_t div_dp[4];                      /* 1.5 stage 15e: 4 (the Pin row's divider) */
     const char *label[UI_MENU_ROWS_MAX];
     int icon[UI_MENU_ROWS_MAX];
     enum ui_menu_action act[UI_MENU_ROWS_MAX];
@@ -26,23 +26,24 @@ struct menu_def {
 };
 
 static const struct menu_def menu_defs[UI_MENU_KINDS] = {
-    /* 1.5 stage 15b (D9): the M menu's Files row. */
-    { 288, 218, true, 4, 2, { 61, 97, 133, 178 }, { 56, 173 }, { "About", "Console", "Files", "Power..." },
-      { UI_ICON_ABOUT, UI_ICON_CONSOLE, UI_ICON_OPEN, UI_ICON_POWER },
-      { UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_FILES, UI_MENU_POWER }, { 0 } },
+    /* 1.5 stage 15e (note (17)(d)): the M panel (its geometry below: panel_*); its apps and Power... */
+    { 556, 185, true, 4, 0, { 0 }, { 0 }, { "Files", "Console", "About", "Power..." },
+      { UI_ICON_OPEN, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_POWER },
+      { UI_MENU_FILES, UI_MENU_CONSOLE, UI_MENU_ABOUT, UI_MENU_POWER }, { 0 } },
     /* 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features. */
     { 264, 242, false, 6, 2, { 4, 40, 85, 121, 166, 202 }, { 80, 161 },
       { "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
       { UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_CONSOLE, UI_ICON_ABOUT },
       { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE, UI_MENU_ABOUT },
       { 0, 0, "Ctrl+V", "F5", 0, 0 } },
-    /* 1.5 stage 13 (note (13)): the Files menus; 1.5 stage 15d (note (17)(c)): Copy as path. */
-    { 264, 323, false, 8, 3, { 4, 49, 85, 121, 157, 202, 238, 283 }, { 44, 197, 278 },
-      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties" },
+    /* 1.5 stage 13 (note (13)): the Files menus; 1.5 stage 15d (note (17)(c)): Copy as path; 1.5 stage 15e
+     * (note (17)(d)): Pin to M panel. */
+    { 264, 368, false, 9, 4, { 4, 49, 85, 121, 157, 202, 238, 283, 328 }, { 44, 197, 278, 323 },
+      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties", "Pin to M panel" },
       { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH,
-        UI_ICON_ABOUT },
+        UI_ICON_ABOUT, UI_ICON_NONE },
       { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_COPY_PATH, UI_MENU_F_PASTE, UI_MENU_F_RENAME,
-        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES },
+        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES, UI_MENU_PIN },
       { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
     /* 1.5 stage 15b: Refresh (F5) before Show hidden files. */
     { 264, 206, false, 5, 2, { 4, 40, 85, 121, 166 }, { 80, 161 },
@@ -56,14 +57,14 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
     { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Restore all", "Empty Trash", "Show hidden files" },
       { UI_ICON_RESTORE, UI_ICON_PLACE_TRASH, UI_ICON_NONE },
       { UI_MENU_F_RESTORE_ALL, UI_MENU_F_EMPTY, UI_MENU_F_HIDDEN }, { 0 } },
-    /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows; 1.5 stage 15d: with Copy as path) and
-     * the Trash icon's. */
-    { 264, 323, false, 8, 3, { 4, 49, 85, 121, 157, 202, 238, 283 }, { 44, 197, 278 },
-      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties" },
+    /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows; 1.5 stage 15d: with Copy as path; 1.5
+     * stage 15e: Pin to M panel) and the Trash icon's. */
+    { 264, 368, false, 9, 4, { 4, 49, 85, 121, 157, 202, 238, 283, 328 }, { 44, 197, 278, 323 },
+      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties", "Pin to M panel" },
       { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH,
-        UI_ICON_ABOUT },
+        UI_ICON_ABOUT, UI_ICON_NONE },
       { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_COPY_PATH, UI_MENU_F_PASTE, UI_MENU_F_RENAME,
-        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES },
+        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES, UI_MENU_PIN },
       { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
     { 264, 80, false, 2, 0, { 4, 40 }, { 0 }, { "Open", "Empty Trash" }, { UI_ICON_OPEN, UI_ICON_PLACE_TRASH },
       { UI_MENU_F_OPEN, UI_MENU_F_EMPTY }, { "Enter", 0 } },
@@ -119,7 +120,34 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
     { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Copy", "Select all" }, { UI_ICON_COPY, UI_ICON_NONE },
       { UI_MENU_E_COPY, UI_MENU_E_SELECT_ALL }, { "Ctrl+C", "Ctrl+A" } },
     { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Copy" }, { UI_ICON_COPY }, { UI_MENU_E_COPY }, { 0 } },
+    /* 1.5 stage 15e (note (17)(d)): an M panel app tile's, a pinned tile's. */
+    { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Open" }, { UI_ICON_OPEN }, { UI_MENU_F_OPEN }, { "Enter" } },
+    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Open", "Copy as path", "Unpin from M panel" },
+      { UI_ICON_OPEN, UI_ICON_NONE, UI_ICON_NONE },
+      { UI_MENU_F_OPEN, UI_MENU_F_COPY_PATH, UI_MENU_UNPIN }, { "Enter", 0, 0 } },
 };
+
+/* 1.5 stage 15e: the rows with an alternative (shown while the menu's alt bit is set). */
+static const struct {
+    enum ui_menu_kind kind;
+    int row;
+    const char *label;
+    enum ui_menu_action act;
+} menu_alts[] = {
+    { UI_MENU_FILES_ITEM, 8, "Unpin from M panel", UI_MENU_UNPIN },
+    { UI_MENU_DESK_ITEM, 8, "Unpin from M panel", UI_MENU_UNPIN },
+};
+
+/* The M panel's geometry (dp; ui_menu.h). */
+#define PANEL_W      556
+#define PANEL_GRID_X 12
+#define PANEL_GRID_Y 60
+#define PANEL_TILE   76
+#define PANEL_ICON   48
+#define PANEL_POWER_W 144
+
+static const char *const panel_app_labels[UI_MENU_APPS] = { "Files", "Console", "About" };
+static const int panel_app_icons[UI_MENU_APPS] = { UI_ICON_OPEN, UI_ICON_CONSOLE, UI_ICON_ABOUT };
 
 static const struct menu_def *menu_def(enum ui_menu_kind k)
 {
@@ -132,9 +160,118 @@ const char *ui_menu_hint(enum ui_menu_kind k, int row)
     return row >= 0 && row < d->rows ? d->hint[row] : 0;
 }
 
+int ui_menu_count(const struct ui_menu *m)
+{
+    return m->kind == UI_MENU_M ? (int)m->tiles + 1 : menu_def(m->kind)->rows;
+}
+
 bool ui_menu_row_live(const struct ui_menu *m, int row)
 {
-    return row >= 0 && row < menu_def(m->kind)->rows && row < 8 && !(m->greyed & (1u << row));
+    if (row < 0 || row >= ui_menu_count(m))
+        return false;
+    /* 1.5 stage 15e: the M panel's rows (up to 36) are never greyed; the
+     * other menus' (at most UI_MENU_ROWS_MAX) are bits of greyed. */
+    return m->kind == UI_MENU_M || (row < 16 && !(m->greyed & (1u << row)));
+}
+
+/* 1.5 stage 15e: row `row`'s alternative in kind k (its index in menu_alts), or -1. */
+static int menu_alt(enum ui_menu_kind k, int row, uint16_t alt)
+{
+    if (row < 0 || row >= 16 || !(alt & (1u << row)))
+        return -1;
+    for (uint32_t i = 0; i < sizeof(menu_alts) / sizeof(menu_alts[0]); i++)
+        if (menu_alts[i].kind == k && menu_alts[i].row == row)
+            return (int)i;
+    return -1;
+}
+
+const char *ui_menu_label_alt(enum ui_menu_kind k, int row, uint16_t alt)
+{
+    int a = menu_alt(k, row, alt);
+    return a >= 0 ? menu_alts[a].label : ui_menu_label(k, row);
+}
+
+/* The M panel's row `row` as the kind's table has it: the apps, then
+ * Power... at row `tiles` (the pins' rows have no label or action here). */
+static int panel_def_row(const struct ui_menu *m, int row)
+{
+    if (row >= 0 && row < UI_MENU_APPS)
+        return row;
+    return row == (int)m->tiles ? UI_MENU_APPS : -1;
+}
+
+enum ui_menu_action ui_menu_row_action(const struct ui_menu *m, int row)
+{
+    if (m->kind == UI_MENU_M) {
+        int d = panel_def_row(m, row);
+        if (d >= 0)
+            return ui_menu_action(UI_MENU_M, d);
+        return row >= UI_MENU_APPS && row < (int)m->tiles ? UI_MENU_M_TILE : UI_MENU_NONE;
+    }
+    int a = menu_alt(m->kind, row, m->alt);
+    return a >= 0 ? menu_alts[a].act : ui_menu_action(m->kind, row);
+}
+
+struct ui_menu_tile ui_menu_app_tile(int k)
+{
+    if (k >= 0 && k < UI_MENU_APPS)
+        return (struct ui_menu_tile){ panel_app_labels[k], panel_app_icons[k] };
+    return (struct ui_menu_tile){ "", UI_ICON_NONE };
+}
+
+/* The M panel's rows of tiles and its grid's end g (dp). */
+static int32_t panel_grid_end(uint32_t tiles)
+{
+    uint32_t rows = tiles ? (tiles + UI_MENU_COLS - 1) / UI_MENU_COLS : 1u;
+    return PANEL_GRID_Y + PANEL_TILE * (int32_t)rows;
+}
+
+void ui_menu_panel_size(uint32_t tiles, uint32_t s, int32_t *w, int32_t *h)
+{
+    if (tiles > UI_MENU_TILES_MAX)
+        tiles = UI_MENU_TILES_MAX;
+    *w = ui_px(PANEL_W, s);
+    *h = ui_px(panel_grid_end(tiles) + 49, s);
+}
+
+struct rect ui_menu_place_panel(uint32_t s, int32_t bar_y, uint32_t tiles)
+{
+    int32_t w, h;
+    ui_menu_panel_size(tiles, s, &w, &h);
+    int32_t y = bar_y - ui_px(8, s) - h;
+    return (struct rect){ ui_px(8, s), y < 0 ? 0 : y, w, h };
+}
+
+/* The M panel's tile k (k < tiles) or Power... (k == tiles), at m's place. */
+static struct rect panel_rect(const struct ui_menu *m, int k)
+{
+    uint32_t s = m->scale;
+    if (k < 0 || k > (int)m->tiles)
+        return (struct rect){ 0, 0, 0, 0 };
+    if (k == (int)m->tiles) {
+        int32_t g = panel_grid_end(m->tiles);
+        int32_t x0 = m->r.x + ui_px(PANEL_W - 8 - PANEL_POWER_W, s), x1 = m->r.x + ui_px(PANEL_W - 8, s);
+        int32_t y0 = m->r.y + ui_px(g + 9, s), y1 = m->r.y + ui_px(g + 9 + MENU_ROW_DP, s);
+        return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
+    }
+    int32_t cx = PANEL_GRID_X + PANEL_TILE * (k % UI_MENU_COLS), cy = PANEL_GRID_Y + PANEL_TILE * (k / UI_MENU_COLS);
+    int32_t x0 = m->r.x + ui_px(cx, s), x1 = m->r.x + ui_px(cx + PANEL_TILE, s);
+    int32_t y0 = m->r.y + ui_px(cy, s), y1 = m->r.y + ui_px(cy + PANEL_TILE, s);
+    return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+int ui_menu_grid_move(const struct ui_menu *m, int dx, int dy)
+{
+    int n = (int)m->tiles, i = m->sel;          /* rows 0 .. n-1 the tiles, n Power... */
+    if (i < 0 || i > n)
+        return 0;
+    if (dx)
+        return dx > 0 ? (i + 1) % (n + 1) : (i + n) % (n + 1);
+    if (dy > 0)
+        return i == n ? 0 : i + UI_MENU_COLS < n ? i + UI_MENU_COLS : n;
+    if (dy < 0)
+        return i == n ? n - 1 : i - UI_MENU_COLS >= 0 ? i - UI_MENU_COLS : n;
+    return i;
 }
 
 int ui_menu_rows(enum ui_menu_kind k)
@@ -168,10 +305,7 @@ void ui_menu_size(enum ui_menu_kind k, uint32_t s, int32_t *w, int32_t *h)
 
 struct rect ui_menu_place_m(uint32_t s, int32_t bar_y)
 {
-    int32_t w, h;
-    ui_menu_size(UI_MENU_M, s, &w, &h);
-    int32_t y = bar_y - ui_px(8, s) - h;
-    return (struct rect){ ui_px(8, s), y < 0 ? 0 : y, w, h };
+    return ui_menu_place_panel(s, bar_y, UI_MENU_APPS);
 }
 
 struct rect ui_menu_place_at(uint32_t s, int32_t width, int32_t bar_y, int32_t x, int32_t y)
@@ -199,10 +333,14 @@ void ui_menu_init(struct ui_menu *m, enum ui_menu_kind k, uint32_t s, struct rec
     m->ring = false;
     m->greyed = 0;
     m->ticked = 0;
+    m->alt = 0;                         /* 1.5 stage 15e */
+    m->tiles = UI_MENU_APPS;
 }
 
 struct rect ui_menu_row_rect(const struct ui_menu *m, int row)
 {
+    if (m->kind == UI_MENU_M)
+        return panel_rect(m, row);      /* 1.5 stage 15e: a tile, or Power... */
     const struct menu_def *d = menu_def(m->kind);
     if (row < 0 || row >= d->rows)
         return (struct rect){ 0, 0, 0, 0 };
@@ -214,7 +352,7 @@ struct rect ui_menu_row_rect(const struct ui_menu *m, int row)
 
 int ui_menu_row_at(const struct ui_menu *m, int32_t x, int32_t y)
 {
-    for (int i = 0; i < menu_def(m->kind)->rows; i++)
+    for (int i = 0; i < ui_menu_count(m); i++)
         if (ui_rect_contains(ui_menu_row_rect(m, i), x, y))
             return i;
     return -1;
@@ -222,7 +360,7 @@ int ui_menu_row_at(const struct ui_menu *m, int32_t x, int32_t y)
 
 int ui_menu_next(const struct ui_menu *m, int dir)
 {
-    int n = menu_def(m->kind)->rows;
+    int n = ui_menu_count(m);
     int at = m->sel < 0 || m->sel >= n ? (dir > 0 ? n - 1 : 0) : m->sel;
     /* 1.5 stage 13: the next row that is not greyed (none: -1). With no
      * row greyed this is the row after (or before) the selection, wrapping
@@ -269,9 +407,116 @@ static void menu_trace(const struct ui_canvas *c, int kind, uint32_t rgb, int64_
 #endif
 }
 
+/* 1.5 stage 15e: the selected tile's or Power...'s marks (ui_menu.h). */
+static void panel_selected(const struct ui_canvas *c, const struct ui_menu *m, struct rect t, bool power)
+{
+    uint32_t s = m->scale;
+    int32_t g = ui_px(2, s);
+    menu_trace(c, UI_TRACE_CARRIED_BAR, UI_SURFACE_ACTIVE, (int64_t)t.x + t.w / 2, (int64_t)t.y + t.h / 2);
+    if (power) {
+        ui_fill_round(c, t, ui_px(4, s), UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+        int32_t inset = ui_px(4, s);
+        struct rect bar = { t.x, t.y + inset, g, t.h - 2 * inset };
+        menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
+        ui_fill(c, bar, UI_ACCENT);
+        if (m->ring) {
+            struct rect ring = { t.x + g, t.y, t.w - 2 * g, t.h };
+            menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)ring.x + ring.w / 2, ring.y);
+            ui_frame_round(c, ring, ui_px(4, s), g, UI_CORNERS_ALL, UI_ACCENT);
+        }
+        return;
+    }
+    ui_fill_round(c, ui_rect_inflate(t, -g), ui_px(6, s), UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+    int32_t bx0 = t.x + ui_px(24, s), bx1 = t.x + ui_px(52, s), by0 = t.y + ui_px(71, s), by1 = t.y + ui_px(73, s);
+    struct rect bar = { bx0, by0, bx1 - bx0, by1 - by0 };
+    menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
+    ui_fill(c, bar, UI_ACCENT);
+    if (m->ring) {
+        menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)t.x + t.w / 2, t.y);
+        ui_frame_round(c, t, ui_px(8, s), g, UI_CORNERS_ALL, UI_ACCENT);
+    }
+}
+
+/* 1.5 stage 15e: a tile's label, cut to fit max pixels ("..." ending a cut one). */
+static void panel_label(const struct ui_canvas *c, const struct font *font, struct rect t, int32_t y,
+                        int32_t max, const char *label)
+{
+    char cut[40];
+    const char *show = label;
+    uint32_t n = 0;
+    while (label[n])
+        n++;
+    if (ui_text_width(font, label) > max) {
+        uint32_t k = n < sizeof(cut) - 4 ? n : (uint32_t)sizeof(cut) - 4;
+        for (;;) {
+            for (uint32_t i = 0; i < k; i++)
+                cut[i] = label[i];
+            cut[k] = '.';
+            cut[k + 1] = '.';
+            cut[k + 2] = '.';
+            cut[k + 3] = '\0';
+            if (k == 0 || ui_text_width(font, cut) <= max)
+                break;
+            k--;
+        }
+        show = cut;
+    }
+    int32_t w = ui_text_width(font, show);
+    ui_text(c, font, t.x + (t.w - w) / 2, y, show, UI_TEXT);
+}
+
+bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, const struct ui_fonts *f,
+                        uint16_t *scratch, size_t entries, const struct ui_menu_tile *tiles)
+{
+    if (m->kind != UI_MENU_M)
+        return ui_menu_draw(c, m, f, scratch, entries);
+    uint32_t s = m->scale;
+    struct rect r = m->r;
+    int32_t R = ui_px(6, s), e = ui_px(1, s);
+    bool whole = true;
+    if (ui_rect_empty(ui_rect_intersect(c->clip, r)))
+        return true;
+    ui_fill_round(c, r, R, UI_CORNERS_ALL, UI_SURFACE);
+    int32_t P = ui_px(24, s), hy = r.y + ui_px(4, s), hh = ui_px(52, s) - ui_px(4, s);
+    ui_icon_draw(c, UI_ICON_M, r.x + ui_px(16, s), hy + (hh - P) / 2, P, UI_ACCENT);
+    struct wp_line line = menu_wordmark(s, r);
+    if (!wp_line_draw(c->s, c->clip, &line, UI_TEXT, scratch, entries))
+        whole = false;
+    int32_t g = panel_grid_end(m->tiles);
+    const int32_t divs[2] = { 56, g + 4 };
+    for (int i = 0; i < 2; i++) {
+        int32_t y0 = r.y + ui_px(divs[i], s), y1 = r.y + ui_px(divs[i] + 1, s);
+        int32_t x0 = r.x + ui_px(16, s), x1 = r.x + ui_px(PANEL_W - 16, s);
+        ui_fill(c, (struct rect){ x0, y0, x1 - x0, y1 - y0 }, UI_BORDER);
+    }
+    int32_t ip = ui_px(PANEL_ICON, s);
+    for (int k = 0; k < (int)m->tiles; k++) {
+        struct rect t = panel_rect(m, k);
+        if (ui_rect_empty(ui_rect_intersect(c->clip, t)))
+            continue;
+        if (k == m->sel)
+            panel_selected(c, m, t, false);
+        struct ui_menu_tile tile = tiles ? tiles[k] : ui_menu_app_tile(k);
+        if (tile.icon != UI_ICON_NONE)
+            ui_icon_draw(c, tile.icon, t.x + ui_px(14, s), t.y + ui_px(4, s), ip, UI_ACCENT);
+        if (tile.label)
+            panel_label(c, f->regular, t, t.y + ui_px(54, s), ui_px(72, s), tile.label);
+    }
+    struct rect pw = panel_rect(m, (int)m->tiles);
+    if (m->sel == (int)m->tiles)
+        panel_selected(c, m, pw, true);
+    int32_t sp = ui_px(16, s), ty = pw.y + (pw.h - (int32_t)f->regular->height) / 2;
+    ui_icon_draw(c, UI_ICON_POWER, pw.x + ui_px(16, s), pw.y + (pw.h - sp) / 2, sp, UI_TEXT);
+    ui_text(c, f->regular, pw.x + ui_px(44, s), ty, ui_menu_label(UI_MENU_M, UI_MENU_APPS), UI_TEXT);
+    ui_frame_round(c, r, R, e, UI_CORNERS_ALL, UI_BORDER_PANEL);
+    return whole;
+}
+
 bool ui_menu_draw(const struct ui_canvas *c, const struct ui_menu *m, const struct ui_fonts *f, uint16_t *scratch,
                   size_t entries)
 {
+    if (m->kind == UI_MENU_M)
+        return ui_menu_draw_tiles(c, m, f, scratch, entries, 0);    /* 1.5 stage 15e: the M panel */
     const struct menu_def *d = menu_def(m->kind);
     uint32_t s = m->scale;
     struct rect r = m->r;
@@ -314,7 +559,7 @@ bool ui_menu_draw(const struct ui_canvas *c, const struct ui_menu *m, const stru
         bool grey = (m->greyed >> i) & 1u, tick = (m->ticked >> i) & 1u;      /* 1.5 stage 13 */
         uint32_t fg = grey ? UI_TEXT_MUTED : UI_TEXT;
         ui_icon_draw(c, tick ? UI_ICON_CHECK : d->icon[i], r.x + ui_px(16, s), row.y + (row.h - ip) / 2, ip, fg);
-        ui_text(c, f->regular, r.x + ui_px(44, s), ty, d->label[i], fg);
+        ui_text(c, f->regular, r.x + ui_px(44, s), ty, ui_menu_label_alt(m->kind, i, m->alt), fg);  /* 15e */
         if (d->hint[i])
             ui_text(c, f->regular, r.x + ui_px(d->w_dp - 16, s) - ui_text_width(f->regular, d->hint[i]), ty,
                     d->hint[i], UI_TEXT_MUTED);

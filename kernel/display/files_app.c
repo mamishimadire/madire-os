@@ -15,6 +15,7 @@
 #include "kernel/display/ui_viewer.h"
 #include "kernel/files/files_core.h"
 #include "kernel/files/files_ops.h"
+#include "kernel/files/pins_core.h"         /* 1.5 stage 15e: the M panel's pins */
 #include "kernel/files/trash_core.h"
 #include "kernel/fs/ext2_disk.h"
 #include "kernel/fs/fs_errno.h"
@@ -111,7 +112,16 @@ struct fa_mem {
     struct ui_list_clicks fclicks;
     uint8_t tdrag;
     bool drag_prot;
+    /* 1.5 stage 15e (note (17)(d)): the M panel's pins, its tiles (the
+     * apps, then the pins: labels into pins.buf, built again when the
+     * panel opens), each pin's kind, the path the Pin row looks at. */
+    struct pins pins;
+    struct ui_menu_tile tiles[UI_MENU_TILES_MAX];
+    uint8_t pin_kind[UI_MENU_PINS_MAX];
+    char pin_path[FILES_PATH_MAX + 1];
 };
+_Static_assert(PINS_MAX == UI_MENU_PINS_MAX, "the M panel shows every pin");
+_Static_assert(FA_CHUNK >= PINS_FILE_MAX, "the pins file fits the chunk");
 
 enum { FA_TDRAG_NONE, FA_TDRAG_FIELD, FA_TDRAG_DFIELD, FA_TDRAG_VIEWER };
 _Static_assert(FILES_PATH_MAX + 1u >= UI_TEXTCLIP_MAX, "Copy as path's text fits scratch2");
@@ -675,6 +685,10 @@ static bool fa_protected_in(const char *dir, const char *name)
  * Files' status line or the desktop's dialog (desk). */
 static void fa_status(const char *text, bool error);
 static void fa_dlg_message(const char *text);   /* 1.5 stage 15b: the desktop's dialog, below */
+/* 1.5 stage 15e: the M panel's pins, at the end */
+static void fa_pin_bits(bool desk, uint16_t *greyed, uint16_t *alt);
+static void fa_pin_do(bool unpin, bool desk);
+static void fa_pins_load(void);
 static void fa_protected_say(const char *name, enum files_prot_act a, bool desk)
 {
     char msg[FILES_OPS_LINE_MAX];
@@ -2879,7 +2893,7 @@ static void fa_field_menu(const struct ui_textfield *t, enum fa_msrc src, int32_
         g |= 1u << 4;
     fa_menu_src = src;
     if (fa_env.menu)
-        fa_env.menu(UI_MENU_FIELD, x, y, by_key, g, 0);
+        fa_env.menu(UI_MENU_FIELD, x, y, by_key, g, 0, 0);
 }
 
 /* The Text Viewer's menu at (x, y): Copy greyed with nothing selected or
@@ -2896,7 +2910,7 @@ static void fa_viewer_menu(int32_t x, int32_t y, bool by_key)
         g |= 1u << 1;
     fa_menu_src = FA_MSRC_VIEWER;
     if (fa_env.menu)
-        fa_env.menu(UI_MENU_VIEWER, x, y, by_key, g, 0);
+        fa_env.menu(UI_MENU_VIEWER, x, y, by_key, g, 0, 0);
 }
 
 /* Ctrl+X, Ctrl+C, Ctrl+V and Ctrl+A (no Shift, no Alt) pressed: the field's
@@ -2977,10 +2991,13 @@ static void fa_open_menu(bool item, int32_t x, int32_t y, bool by_key)
     uint8_t ticked = 0;
     if (!item && fa_m->folder.show_hidden)
         ticked = (uint8_t)(1u << (trash ? 2 : 4));      /* Show hidden files (1.5 stage 15b: row 4, after Refresh) */
+    uint16_t g = files_ops_greyed(om, &st), alt = 0;
+    if (k == UI_MENU_FILES_ITEM)
+        fa_pin_bits(false, &g, &alt);   /* 1.5 stage 15e: Pin to M panel (row 8) */
     fa_menu_src = FA_MSRC_FILES;        /* 1.5 stage 15b: its rows are Files' */
     fa_changed();
     if (fa_env.menu)
-        fa_env.menu(k, x, y, by_key, files_ops_greyed(om, &st), ticked);
+        fa_env.menu(k, x, y, by_key, g, ticked, alt);
 }
 
 /* ---- the Text Viewer ---- */
@@ -3212,6 +3229,7 @@ void files_app_start(void)
     klogf("Files: memory for Files and the desktop's icons mapped when the desktop starts: %u pages of free RAM at "
           "0x%016llx and %u at 0x%016llx, zeroed once; %u page tables added (free pages %u -> %u)\n", FA_PAGES,
           (ull)VM_FILES_BASE, FA_DPAGES, (ull)VM_DESKF_BASE, tables + dtables, before, pmm_free_pages());
+    fa_pins_load();                     /* 1.5 stage 15e: the M panel's pins (Live mode: none yet) */
     fa_desk_read_start();
 }
 
@@ -3373,7 +3391,7 @@ static void fa_pc_menu(int32_t k, int32_t x, int32_t y, bool by_key)
     fa_msrc_card = k;
     fa_changed();
     if (fa_env.menu)
-        fa_env.menu(k >= 0 ? UI_MENU_PC_CARD : UI_MENU_PC_SPACE, x, y, by_key, 0, 0);
+        fa_env.menu(k >= 0 ? UI_MENU_PC_CARD : UI_MENU_PC_SPACE, x, y, by_key, 0, 0, 0);
 }
 
 static struct files_ops_state fa_desk_state(void);  /* 1.5 stage 15b's, below */
@@ -3454,7 +3472,7 @@ static void fa_loc_menu(enum ui_files_part part, int32_t k, int32_t x, int32_t y
     fa_menu_src = FA_MSRC_LOC;
     fa_changed();
     if (fa_env.menu)
-        fa_env.menu(mk, x, y, false, greyed, 0);
+        fa_env.menu(mk, x, y, false, greyed, 0, 0);
 }
 
 /* 1.5 stage 15c: card k's info panel (Properties): its name, type, mount
@@ -3673,6 +3691,10 @@ void files_app_menu(enum ui_menu_action a)
         break;
     case UI_MENU_F_EMPTY:
         fa_empty(false);
+        break;
+    case UI_MENU_PIN:                   /* 1.5 stage 15e */
+    case UI_MENU_UNPIN:
+        fa_pin_do(a == UI_MENU_UNPIN, false);
         break;
     default:
         break;
@@ -5628,16 +5650,17 @@ static void fa_desk_menu_at(int32_t i, int32_t x, int32_t y, bool by_key)
         fa_dmenu_folder_on = fa_dfolder()->e[i - 1].kind == FILES_K_DIR && desk_icons_nitems(&fa_di) == 1;
     }
     enum ui_menu_kind k = i == 0 ? UI_MENU_DESK_TRASH : UI_MENU_DESK_ITEM;
-    uint8_t g;
+    uint16_t g, alt = 0;
     if (i == 0) {
         st.writable = fa_home_writable;
         g = files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st);
     } else {
         g = files_ops_greyed(FILES_OPS_MENU_ITEM, &st);
+        fa_pin_bits(true, &g, &alt);    /* 1.5 stage 15e: Pin to M panel (row 8) */
     }
     fa_desk_changed();
     if (fa_env.menu)
-        fa_env.menu(k, x, y, by_key, g, 0);
+        fa_env.menu(k, x, y, by_key, g, 0, alt);
 }
 
 /* The icon a menu was opened on, found again by its name (a reading may
@@ -5691,6 +5714,10 @@ static void fa_desk_menu(enum ui_menu_action a)
             break;
         case UI_MENU_F_EMPTY:
             fa_desk_empty(false);
+            break;
+        case UI_MENU_PIN:               /* 1.5 stage 15e */
+        case UI_MENU_UNPIN:
+            fa_pin_do(a == UI_MENU_UNPIN, true);
             break;
         default:
             break;
@@ -5852,7 +5879,7 @@ bool files_app_desk_key(const struct key_event *e)
         } else {
             files_app_desk_space();
             if (fa_env.menu)
-                fa_env.menu(UI_MENU_DESKTOP, ui_px(8, s), ui_px(8, s), true, files_app_desk_greyed(), 0);
+                fa_env.menu(UI_MENU_DESKTOP, ui_px(8, s), ui_px(8, s), true, files_app_desk_greyed(), 0, 0);
         }
         return true;
     }
@@ -6048,4 +6075,335 @@ static void fa_desk_poll(void)
         fa_desk_read_hold();
     else if (fa_dwant)
         fa_desk_read_start();
+}
+
+/* ---- 1.5 stage 15e (docs/plans/1.5.md, note (17)(d)): the M panel's
+ * pins (pins_core.h; files_app.h) ---- */
+
+/* path's kind (links never followed) and a file's size; FILES_K_NONE if
+ * it is gone (no such name, or a part of the path is no folder now). */
+static enum files_kind fa_pin_stat(const char *path, uint64_t *size)
+{
+    struct vnode *n = 0;
+    enum files_kind k;
+    *size = 0;
+    fd_vfs_acquire();
+    int r = fa_lookup_locked(path, &n);
+    if (r == -FS_ENOENT || r == -FS_ENOTDIR)
+        k = FILES_K_NONE;
+    else if (r < 0)
+        k = FILES_K_ERROR;
+    else
+        k = vnode_is_link(n) ? FILES_K_LINK : n->type == VNODE_DIR ? FILES_K_DIR : FILES_K_FILE;
+    if (k == FILES_K_FILE)
+        *size = n->size;
+    fd_vfs_release();
+    return k;
+}
+
+/* Read once when the desktop starts: PINS_FILE through the chunk, refused
+ * whole (logged) if it is no regular file, over 4 KiB or has any fault. */
+static void fa_pins_load(void)
+{
+    char rb[24];
+    uint64_t size = 0, have = 0;
+    int r;
+    pins_init(&fa_m->pins);
+    fd_vfs_acquire();
+    {
+        struct vfs *v = vfs_root();
+        struct vnode *n = 0;
+        r = fa_lookup_locked(PINS_FILE, &n);
+        if (r == 0 && (n->type != VNODE_FILE || vnode_is_link(n)))
+            r = -FS_EINVAL;             /* a folder or a link is no pins file (rule SL) */
+        if (r == 0) {
+            size = n->size;
+            while (size <= PINS_FILE_MAX && have < size) {
+                int64_t got = vfs_read(v, n, have, fa_m->chunk + have, size - have);
+                if (got < 0)
+                    r = (int)got;
+                if (got <= 0)
+                    break;
+                have += (uint64_t)got;
+            }
+        }
+    }
+    fd_vfs_release();
+    if (r == -FS_ENOENT || r == -FS_ENOTDIR) {
+        klogf("M panel: no pins file (the apps alone)\n");
+        return;
+    }
+    if (r == -FS_EINVAL) {
+        klogf("M panel: the pins file was refused (not a regular file): the apps alone\n");
+        return;
+    }
+    if (r < 0) {
+        klogf("M panel: the pins file was refused (%s): the apps alone\n", fa_reason(r, rb, sizeof(rb)));
+        return;
+    }
+    if (size > PINS_FILE_MAX) {
+        klogf("M panel: the pins file was refused (%s): the apps alone\n", pins_reason(PINS_E_BIG));
+        return;
+    }
+    if (have != size) {
+        klogf("M panel: the pins file was refused (read %llu of %llu bytes): the apps alone\n", (ull)have,
+              (ull)size);
+        return;
+    }
+    enum pins_result pr = pins_parse(&fa_m->pins, (const char *)fa_m->chunk, (uint32_t)size);
+    if (pr != PINS_OK) {
+        klogf("M panel: the pins file was refused (%s): the apps alone\n", pins_reason(pr));
+        return;
+    }
+    klogf("M panel: %u pins read from " PINS_FILE "\n", fa_m->pins.n);
+}
+
+/* Saved after every change (why: for the log): the folders made if
+ * missing, pins.new written whole, renamed over pins. False (logged) if
+ * it failed: the pins are kept until the power-off. */
+static bool fa_pins_save(const char *why)
+{
+    char rb[24];
+    uint32_t len = pins_format(&fa_m->pins, (char *)fa_m->chunk, FA_CHUNK);
+    int r = fa_create(PINS_DIR1, true);
+    if (r == -FS_EEXIST)
+        r = 0;
+    if (r == 0) {
+        r = fa_create(PINS_DIR2, true);
+        if (r == -FS_EEXIST)
+            r = 0;
+    }
+    if (r == 0) {
+        r = fa_fs_unlink(0, PINS_FILE_NEW);     /* a pins.new left by a save cut short */
+        if (r == -FS_ENOENT)
+            r = 0;
+    }
+    if (r == 0)
+        r = fa_create(PINS_FILE_NEW, false);
+    if (r == 0 && len) {
+        uint32_t tries = 0;
+        do {
+            struct vfs *v = vfs_root();
+            struct vnode *n = 0;
+            int64_t put = 0;
+            fd_vfs_acquire();
+            r = fa_lookup_locked(PINS_FILE_NEW, &n);
+            if (r == 0)
+                put = vfs_write(v, n, 0, fa_m->chunk, len);
+            fd_vfs_release();
+            if (r == 0 && put != (int64_t)len)
+                r = put < 0 ? (int)put : -FS_EIO;
+        } while (ext2_disk_retry(&r, &tries));
+    }
+    if (r == 0)
+        r = fa_rename(PINS_FILE_NEW, PINS_FILE);
+    if (r < 0) {
+        klogf("M panel: the pins file not saved (%s): %s: the pins kept until the power-off\n", why,
+              fa_reason(r, rb, sizeof(rb)));
+        return false;
+    }
+    klogf("M panel: the pins file saved (%s): %u pins, %u bytes\n", why, fa_m->pins.n, len);
+    return true;
+}
+
+/* Pin i's icon: a home folder's emblem (the six folders directly in
+ * /home/user), a folder, a link, a text file or a file. */
+static int fa_pin_icon(uint32_t i)
+{
+    static const int fa_pin_home_icons[7] = {
+        UI_ICON_HOME, UI_ICON_DESKTOP, UI_ICON_DOCUMENTS, UI_ICON_DOWNLOADS, UI_ICON_PICTURES, UI_ICON_MUSIC,
+        UI_ICON_VIDEOS,
+    };
+    uint32_t len = 0, nl = 0;
+    const char *p = pins_path(&fa_m->pins, i, &len);
+    const char *name = pins_name(p, len, &nl);
+    enum files_kind k = (enum files_kind)fa_m->pin_kind[i];
+    if (k == FILES_K_DIR) {
+        if (name >= p && (size_t)(name - p) == sizeof(PINS_HOME) - 1u)   /* directly in /home/user */
+            for (int h = 1; h < 7; h++)
+                if (fa_same(name, ui_files_place_names[h]))
+                    return fa_pin_home_icons[h];
+        return UI_ICON_FOLDER;
+    }
+    if (k == FILES_K_LINK)
+        return UI_ICON_LINK;
+    if (k == FILES_K_FILE && fa_same(files_type_text(FILES_K_FILE, name, nl), "Text file"))
+        return UI_ICON_TEXTFILE;
+    return UI_ICON_FILE;
+}
+
+const struct ui_menu_tile *files_app_panel_tiles(void)
+{
+    return fa_m ? fa_m->tiles : 0;
+}
+
+uint32_t files_app_panel_count(void)
+{
+    if (!fa_m)
+        return UI_MENU_APPS;
+    uint32_t dropped = 0;
+    for (uint32_t i = 0; i < fa_m->pins.n;) {
+        uint64_t size = 0;
+        const char *p = pins_path(&fa_m->pins, i, 0);
+        enum files_kind k = fa_pin_stat(p, &size);
+        if (k == FILES_K_NONE) {
+            klogf("M panel: a pin's item is gone: '%s' dropped\n", p);
+            pins_remove(&fa_m->pins, i);
+            dropped++;
+            continue;
+        }
+        fa_m->pin_kind[i] = (uint8_t)k;
+        i++;
+    }
+    if (dropped)
+        fa_pins_save("pins whose item is gone dropped");
+    for (int k = 0; k < UI_MENU_APPS; k++)
+        fa_m->tiles[k] = ui_menu_app_tile(k);
+    for (uint32_t i = 0; i < fa_m->pins.n; i++) {
+        uint32_t len = 0, nl = 0;
+        const char *p = pins_path(&fa_m->pins, i, &len);
+        fa_m->tiles[UI_MENU_APPS + i].label = pins_name(p, len, &nl);     /* the name ends the path */
+        fa_m->tiles[UI_MENU_APPS + i].icon = fa_pin_icon(i);
+    }
+    return UI_MENU_APPS + fa_m->pins.n;
+}
+
+/* The next selected item's name from *j on (Files' or the desktop's), or
+ * null. */
+static const char *fa_pin_next(bool desk, uint32_t *j)
+{
+    if (desk) {
+        struct files_folder *f = fa_dfolder();
+        for (; *j < f->n && *j + 1u < fa_di.n; (*j)++)
+            if (fa_di.sel[*j + 1u])
+                return files_entry_name(f, (*j)++);
+        return 0;
+    }
+    for (; *j < fa_m->folder.n && *j < fa_m->list.n; (*j)++)
+        if (fa_m->items[*j].selected)
+            return files_entry_name(&fa_m->folder, (*j)++);
+    return 0;
+}
+
+/* Item `name` in dir, its path in pin_path: 0 it cannot be pinned, 1 it
+ * can, 2 it is pinned. */
+static int fa_pin_item(const char *dir, const char *name)
+{
+    if (!fa_join(fa_m->pin_path, dir, name))
+        return 0;
+    uint32_t l = fa_len(fa_m->pin_path);
+    if (pins_check(fa_m->pin_path, l) != PINS_OK)
+        return 0;
+    return pins_find(&fa_m->pins, fa_m->pin_path, l) >= 0 ? 2 : 1;
+}
+
+static void fa_pin_bits(bool desk, uint16_t *greyed, uint16_t *alt)
+{
+    uint32_t n = 0, can = 0, pinned = 0, j = 0;
+    const char *name;
+    if (fa_m && (!desk || fa_d)) {
+        const char *dir = desk ? FA_DESKTOP : fa_m->path;
+        while ((name = fa_pin_next(desk, &j)) != 0) {
+            int s = fa_pin_item(dir, name);
+            n++;
+            can += s > 0;
+            pinned += s == 2;
+        }
+    }
+    if (n == 0 || can != n)
+        *greyed = (uint16_t)(*greyed | (1u << 8));
+    else if (pinned == n)
+        *alt = (uint16_t)(*alt | (1u << 8));
+}
+
+/* Pin to M panel (or Unpin from M panel) on every selected item. */
+static void fa_pin_do(bool unpin, bool desk)
+{
+    uint32_t n = 0, done = 0, j = 0;
+    enum pins_result bad = PINS_OK;
+    const char *name;
+    if (!fa_m || (desk && !fa_d))
+        return;
+    const char *dir = desk ? FA_DESKTOP : fa_m->path;
+    while ((name = fa_pin_next(desk, &j)) != 0) {
+        int s = fa_pin_item(dir, name);
+        uint32_t l = fa_len(fa_m->pin_path);
+        n++;
+        if (unpin) {
+            int32_t i = s == 2 ? pins_find(&fa_m->pins, fa_m->pin_path, l) : -1;
+            if (i >= 0 && pins_remove(&fa_m->pins, (uint32_t)i))
+                done++;
+        } else if (s == 1) {
+            enum pins_result r = pins_add(&fa_m->pins, fa_m->pin_path, l);
+            if (r == PINS_OK)
+                done++;
+            else if (bad == PINS_OK)
+                bad = r;
+        } else if (s == 0 && bad == PINS_OK) {
+            bad = PINS_E_PLACE;
+        }
+    }
+    klogf("M panel: %s: %u of %u items %s (%s), %u pins now\n", unpin ? "Unpin from M panel" : "Pin to M panel",
+          done, n, unpin ? "unpinned" : "pinned", desk ? "the desktop" : "Files", fa_m->pins.n);
+    const char *msg = 0;
+    if (bad == PINS_E_MANY)
+        msg = "The M panel is full (32 pins at most).";
+    else if (bad == PINS_E_BIG)
+        msg = "The M panel has no room for more pins (4 KiB of paths at most).";
+    else if (bad != PINS_OK)
+        msg = "Some items can't be pinned.";
+    if (done && !fa_pins_save(unpin ? "unpinned" : "pinned") && !msg)
+        msg = "The pins could not be saved: they last until the power-off.";
+    if (msg) {
+        if (bad != PINS_OK)
+            klogf("M panel: Pin to M panel: %s\n", pins_reason(bad));
+        if (desk)
+            fa_dlg_message(msg);
+        else
+            fa_status(msg, true);
+    } else if (!desk && done) {
+        fa_status(unpin ? "Unpinned from the M panel." : "Pinned to the M panel.", false);
+    }
+}
+
+void files_app_panel_action(enum ui_menu_action a, int tile)
+{
+    int32_t i = (int32_t)tile - UI_MENU_APPS;
+    if (!fa_m || i < 0 || (uint32_t)i >= fa_m->pins.n)
+        return;
+    uint32_t len = 0, nl = 0;
+    const char *p = pins_path(&fa_m->pins, (uint32_t)i, &len);
+    if (a == UI_MENU_F_COPY_PATH) {
+        fa_copy_one_path(p);
+        return;
+    }
+    if (a == UI_MENU_UNPIN) {
+        klogf("M panel: '%s' unpinned (its tile's menu)\n", p);
+        pins_remove(&fa_m->pins, (uint32_t)i);
+        if (!fa_pins_save("unpinned"))
+            fa_dlg_message("The pins could not be saved: they last until the power-off.");
+        return;
+    }
+    if (a != UI_MENU_M_TILE)
+        return;
+    uint64_t size = 0;
+    enum files_kind k = fa_pin_stat(p, &size);
+    if (k == FILES_K_NONE) {
+        klogf("M panel: '%s' is gone: its pin dropped\n", p);
+        pins_remove(&fa_m->pins, (uint32_t)i);
+        fa_pins_save("a pin whose item is gone dropped");
+        fa_dlg_message("This item is no longer there: its pin was removed.");
+        return;
+    }
+    /* Its path out of the pins (a later change moves them), its name after. */
+    if (!fa_copy(fa_m->scratch, sizeof(fa_m->scratch), p))
+        return;
+    const char *name = pins_name(fa_m->scratch, len, &nl);
+    klogf("M panel: '%s' opened\n", fa_m->scratch);
+    if (k == FILES_K_DIR)
+        fa_files_show(FILES_VIEW_FOLDER, fa_m->scratch, 0, false);
+    else if (k == FILES_K_FILE && fa_same(files_type_text(FILES_K_FILE, name, nl), "Text file"))
+        fa_open_viewer(fa_m->scratch, name, size);
+    else if (fa_loc_split(fa_m->scratch))  /* never run: its info panel in its folder */
+        fa_files_show(FILES_VIEW_FOLDER, fa_loc_parent, fa_loc_name, true);
 }

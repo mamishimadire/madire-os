@@ -57,24 +57,39 @@ static uint16_t scratch[UI_ABOUT_SCRATCH];
 static void test_sizes_and_rows(void)
 {
     int32_t w = 0, h = 0;
-    /* 1.5 stage 15b (CHANGED: the M menu's Files row, 182 -> 218 dp; the
-     * desktop menu with the Files features, 224 x 80 -> 264 x 242 dp). */
+    /* 1.5 stage 15b (CHANGED: the desktop menu with the Files features,
+     * 224 x 80 -> 264 x 242 dp). 1.5 stage 15e (CHANGED, note (17)(d)): the
+     * M menu (288 x 218 dp) is the M panel, 556 dp wide, with its apps
+     * alone 185 dp tall (the grid's one row of 76 dp from 60 dp, Power...
+     * below); each row of 7 tiles adds 76 dp. */
     ui_menu_size(UI_MENU_M, 4, &w, &h);
-    CHECK(w == 288 && h == 218);
+    CHECK(w == 556 && h == 185);
     ui_menu_size(UI_MENU_M, 5, &w, &h);
-    CHECK(w == 360 && h == 273);
+    CHECK(w == 695 && h == 231);
+    ui_menu_panel_size(3, 4, &w, &h);
+    CHECK(w == 556 && h == 185);
+    ui_menu_panel_size(10, 4, &w, &h);
+    CHECK(w == 556 && h == 261);
+    ui_menu_panel_size(35, 4, &w, &h);                  /* the apps and 32 pins: 5 rows */
+    CHECK(w == 556 && h == 489);
+    ui_menu_panel_size(99, 4, &w, &h);                  /* never more than 35 tiles */
+    CHECK(w == 556 && h == 489);
+    ui_menu_panel_size(35, 8, &w, &h);
+    CHECK(w == 1112 && h == 978);
     ui_menu_size(UI_MENU_DESKTOP, 8, &w, &h);
     CHECK(w == 528 && h == 484);
     CHECK_EQ(ui_menu_rows(UI_MENU_M), 4);
     CHECK_EQ(ui_menu_rows(UI_MENU_DESKTOP), 6);
-    CHECK(strcmp(ui_menu_label(UI_MENU_M, 0), "About") == 0 && strcmp(ui_menu_label(UI_MENU_M, 3), "Power...") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_M, 2), "Files") == 0);
+    /* 1.5 stage 15e (CHANGED): the apps Files, Console, About (was About, Console, Files), then Power... */
+    CHECK(strcmp(ui_menu_label(UI_MENU_M, 0), "Files") == 0 && strcmp(ui_menu_label(UI_MENU_M, 3), "Power...") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M, 2), "About") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 0), "New Folder") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 3), "Refresh") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 4), "Open Console") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 5), "About Madire OS") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_M, 0), UI_MENU_FILES);     /* 1.5 stage 15e (CHANGED): Files first */
     CHECK_EQ(ui_menu_action(UI_MENU_M, 1), UI_MENU_CONSOLE);
-    CHECK_EQ(ui_menu_action(UI_MENU_M, 2), UI_MENU_FILES);
+    CHECK_EQ(ui_menu_action(UI_MENU_M, 2), UI_MENU_ABOUT);
     CHECK_EQ(ui_menu_action(UI_MENU_M, 3), UI_MENU_POWER);
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 0), UI_MENU_F_NEW_FOLDER);
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 2), UI_MENU_F_PASTE);
@@ -82,21 +97,71 @@ static void test_sizes_and_rows(void)
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 4), UI_MENU_CONSOLE);
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 5), UI_MENU_ABOUT);
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 6), UI_MENU_NONE);
-    CHECK_EQ(ui_menu_icon(UI_MENU_M, 2), UI_ICON_OPEN);
+    CHECK_EQ(ui_menu_icon(UI_MENU_M, 0), UI_ICON_OPEN);       /* 1.5 stage 15e (CHANGED): Files first */
     CHECK_EQ(ui_menu_icon(UI_MENU_M, 3), UI_ICON_POWER);
     CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 4), UI_ICON_CONSOLE);
     CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 3), UI_ICON_NONE);
     CHECK_EQ(ui_menu_icon(UI_MENU_M, 5), UI_ICON_NONE);
     CHECK(strcmp(ui_menu_hint(UI_MENU_DESKTOP, 2), "Ctrl+V") == 0 && strcmp(ui_menu_hint(UI_MENU_DESKTOP, 3), "F5") == 0);
     CHECK(ui_menu_hint(UI_MENU_DESKTOP, 4) == 0 && ui_menu_hint(UI_MENU_M, 2) == 0);
+    /* 1.5 stage 15e: the M panel's rows (its tiles, then Power...), each
+     * row's action; the tiles as drawn without the caller's. */
+    struct ui_menu p;
+    ui_menu_init(&p, UI_MENU_M, 4, ui_menu_place_m(4, 728));
+    CHECK_EQ(p.tiles, 3);
+    CHECK_EQ(ui_menu_count(&p), 4);
+    p.tiles = 10;
+    CHECK_EQ(ui_menu_count(&p), 11);
+    CHECK_EQ(ui_menu_row_action(&p, 0), UI_MENU_FILES);
+    CHECK_EQ(ui_menu_row_action(&p, 2), UI_MENU_ABOUT);
+    CHECK_EQ(ui_menu_row_action(&p, 3), UI_MENU_M_TILE);
+    CHECK_EQ(ui_menu_row_action(&p, 9), UI_MENU_M_TILE);
+    CHECK_EQ(ui_menu_row_action(&p, 10), UI_MENU_POWER);
+    CHECK_EQ(ui_menu_row_action(&p, 11), UI_MENU_NONE);
+    CHECK_EQ(ui_menu_row_action(&p, -1), UI_MENU_NONE);
+    p.tiles = 35;                                       /* every row live, past 16 too */
+    CHECK(ui_menu_row_live(&p, 20) && ui_menu_row_live(&p, 34) && ui_menu_row_live(&p, 35));
+    CHECK(!ui_menu_row_live(&p, 36) && !ui_menu_row_live(&p, -1));
+    CHECK_EQ(ui_menu_row_action(&p, 34), UI_MENU_M_TILE);
+    CHECK_EQ(ui_menu_row_action(&p, 35), UI_MENU_POWER);
+    p.greyed = 0xFFFF;                                  /* greyed bits mean nothing to the panel */
+    CHECK(ui_menu_row_live(&p, 0));
+    p.greyed = 0;
+    p.tiles = 10;
+    struct ui_menu_tile a0 = ui_menu_app_tile(0), a2 = ui_menu_app_tile(2), a3 = ui_menu_app_tile(3);
+    CHECK(strcmp(a0.label, "Files") == 0 && a0.icon == UI_ICON_OPEN);
+    CHECK(strcmp(a2.label, "About") == 0 && a2.icon == UI_ICON_ABOUT);
+    CHECK(strcmp(a3.label, "") == 0 && a3.icon == UI_ICON_NONE);
+    /* The tiles' menus. */
+    ui_menu_size(UI_MENU_M_APP, 4, &w, &h);
+    CHECK(w == 264 && h == 44 && ui_menu_rows(UI_MENU_M_APP) == 1);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M_APP, 0), "Open") == 0 && strcmp(ui_menu_hint(UI_MENU_M_APP, 0), "Enter") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_M_APP, 0), UI_MENU_F_OPEN);
+    ui_menu_size(UI_MENU_M_PIN, 4, &w, &h);
+    CHECK(w == 264 && h == 125 && ui_menu_rows(UI_MENU_M_PIN) == 3);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M_PIN, 1), "Copy as path") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M_PIN, 2), "Unpin from M panel") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_M_PIN, 0), UI_MENU_F_OPEN);
+    CHECK_EQ(ui_menu_action(UI_MENU_M_PIN, 1), UI_MENU_F_COPY_PATH);
+    CHECK_EQ(ui_menu_action(UI_MENU_M_PIN, 2), UI_MENU_UNPIN);
+    struct ui_menu q;
+    ui_menu_init(&q, UI_MENU_M_PIN, 4, (struct rect){ 100, 100, 264, 125 });
+    CHECK(same_rect(ui_menu_row_rect(&q, 2), 101, 185, 262, 36));
+    CHECK_EQ(ui_menu_row_at(&q, 200, 182), -1);     /* the divider at 80 dp */
 }
 
 static void test_placement(void)
 {
-    /* 1.5 stage 15b (CHANGED): the menus' new sizes, the same rules. */
-    CHECK(same_rect(ui_menu_place_m(4, 728), 8, 502, 288, 218));
-    CHECK(same_rect(ui_menu_place_m(8, 1360), 16, 1360 - 16 - 436, 576, 436));
-    CHECK(same_rect(ui_menu_place_m(4, 100), 8, 0, 288, 218));             /* never above the screen */
+    /* 1.5 stage 15b (CHANGED): the menus' new sizes, the same rules. 1.5
+     * stage 15e (CHANGED): the M panel's size (556 x 185 dp with its apps
+     * alone), the M menu's rules (8 dp from the left, 8 dp above the
+     * taskbar, never above the screen). */
+    CHECK(same_rect(ui_menu_place_m(4, 728), 8, 535, 556, 185));
+    CHECK(same_rect(ui_menu_place_m(8, 1360), 16, 1360 - 16 - 370, 1112, 370));
+    CHECK(same_rect(ui_menu_place_m(4, 100), 8, 0, 556, 185));             /* never above the screen */
+    CHECK(same_rect(ui_menu_place_panel(4, 728, 10), 8, 459, 556, 261));
+    CHECK(same_rect(ui_menu_place_panel(4, 560, 35), 8, 63, 556, 489));   /* 800 x 600: 35 tiles fit */
+    CHECK(same_rect(ui_menu_place_panel(4, 728, 3), 8, 535, 556, 185));
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 20), 10, 20, 264, 242));
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 900, 20), 760, 20, 264, 242));  /* moved left */
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 700), 10, 486, 264, 242));  /* moved up, above the taskbar */
@@ -110,25 +175,37 @@ static void test_rows_hit(void)
     struct ui_menu m;
     ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 728));
     CHECK(m.sel == -1 && !m.ring);
-    /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), its four rows. */
-    CHECK(same_rect(ui_menu_row_rect(&m, 0), 9, 563, 286, 36));
-    CHECK(same_rect(ui_menu_row_rect(&m, 1), 9, 599, 286, 36));
-    CHECK(same_rect(ui_menu_row_rect(&m, 2), 9, 635, 286, 36));
-    CHECK(same_rect(ui_menu_row_rect(&m, 3), 9, 680, 286, 36));
+    /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), its four rows. 1.5
+     * stage 15e (CHANGED): the M panel at (8, 535): its tiles 76 x 76 dp
+     * from (12, 60) dp, Power... 144 x 36 dp from (404, 145) dp. */
+    CHECK(same_rect(ui_menu_row_rect(&m, 0), 20, 595, 76, 76));
+    CHECK(same_rect(ui_menu_row_rect(&m, 1), 96, 595, 76, 76));
+    CHECK(same_rect(ui_menu_row_rect(&m, 2), 172, 595, 76, 76));
+    CHECK(same_rect(ui_menu_row_rect(&m, 3), 412, 680, 144, 36));
     CHECK(ui_rect_empty(ui_menu_row_rect(&m, 4)));
     CHECK(ui_rect_empty(ui_menu_row_rect(&m, -1)));
-    CHECK_EQ(ui_menu_row_at(&m, 152, 581), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 598), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 599), 1);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 653), 2);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 698), 3);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 530), -1);     /* the header */
-    CHECK_EQ(ui_menu_row_at(&m, 152, 675), -1);     /* the divider's gap */
-    CHECK_EQ(ui_menu_row_at(&m, 8, 581), -1);       /* the edge */
-    CHECK_EQ(ui_menu_row_at(&m, 294, 581), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 295, 581), -1);
-    CHECK_EQ(ui_menu_row_at(&m, 152, 717), -1);     /* the bottom padding */
+    CHECK_EQ(ui_menu_row_at(&m, 50, 620), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 95, 620), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 96, 620), 1);
+    CHECK_EQ(ui_menu_row_at(&m, 200, 620), 2);
+    CHECK_EQ(ui_menu_row_at(&m, 250, 620), -1);     /* no fourth tile */
+    CHECK_EQ(ui_menu_row_at(&m, 420, 690), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 50, 560), -1);      /* the header */
+    CHECK_EQ(ui_menu_row_at(&m, 50, 675), -1);      /* the divider's gap */
+    CHECK_EQ(ui_menu_row_at(&m, 19, 620), -1);      /* the grid's left margin */
+    CHECK_EQ(ui_menu_row_at(&m, 411, 690), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 555, 690), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 556, 690), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 420, 716), -1);     /* the bottom padding */
     CHECK_EQ(ui_menu_row_at(&m, 152, 760), -1);     /* outside */
+    /* 1.5 stage 15e: 10 tiles, two rows: tile 7 starts the second. */
+    struct ui_menu g;
+    ui_menu_init(&g, UI_MENU_M, 4, ui_menu_place_panel(4, 728, 10));
+    g.tiles = 10;
+    CHECK(same_rect(ui_menu_row_rect(&g, 7), 20, 459 + 136, 76, 76));
+    CHECK(same_rect(ui_menu_row_rect(&g, 6), 8 + 12 + 456, 459 + 60, 76, 76));
+    CHECK(same_rect(ui_menu_row_rect(&g, 10), 412, 459 + 221, 144, 36));
+    CHECK_EQ(ui_menu_row_at(&g, 30, 459 + 140), 7);
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 5, (struct rect){ 100, 100, 280, 100 });
     CHECK(same_rect(ui_menu_row_rect(&d, 0), 101, 105, 278, 45));
@@ -141,7 +218,8 @@ static void test_keyboard(void)
 {
     struct ui_menu m;
     ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 728));
-    /* 1.5 stage 15b (CHANGED): four rows in the M menu, six in the desktop menu. */
+    /* 1.5 stage 15b (CHANGED): four rows in the M menu, six in the desktop
+     * menu. 1.5 stage 15e: the M panel's three tiles and Power..., the same. */
     CHECK_EQ(ui_menu_next(&m, 1), 0);
     CHECK_EQ(ui_menu_next(&m, -1), 3);
     m.sel = 0;
@@ -150,6 +228,25 @@ static void test_keyboard(void)
     m.sel = 3;
     CHECK_EQ(ui_menu_next(&m, 1), 0);
     CHECK_EQ(ui_menu_next(&m, -1), 2);
+    /* 1.5 stage 15e: the M panel's grid (10 tiles in two rows, Power... row 10). */
+    m.tiles = 10;
+    m.sel = -1;
+    CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 0);       /* nothing selected: the first tile */
+    m.sel = 0;
+    CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 1);
+    CHECK_EQ(ui_menu_grid_move(&m, -1, 0), 10);     /* Left from the first: Power... */
+    m.sel = 10;
+    CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 0);       /* Right from Power...: the first */
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 0);       /* Down from Power...: the first */
+    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 9);      /* Up from Power...: the last */
+    m.sel = 2;
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 9);
+    m.sel = 5;
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 10);      /* no tile below: Power... */
+    m.sel = 9;
+    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 2);
+    m.sel = 1;
+    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 10);     /* Up from the first row: Power... */
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 4, ui_menu_place_at(4, 1024, 728, 0, 0));
     d.sel = 5;
@@ -184,18 +281,23 @@ static void test_picture(void)
     m.ring = true;
     CHECK(ui_menu_scratch(4, 1024, 768) <= UI_ABOUT_SCRATCH);
     CHECK(ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH));
-    /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), Console (row 1) from 599. */
-    CHECK_EQ(surface_get(&s, 8, 502), UI_BG_DEEP);             /* outside the rounded corner */
-    CHECK_EQ(surface_get(&s, 108, 502), UI_BORDER_PANEL);      /* the edge */
-    CHECK_EQ(surface_get(&s, 208, 506), UI_SURFACE);           /* the header, clear of its M and wordmark */
-    CHECK_EQ(surface_get(&s, 108, 558), UI_BORDER);            /* the divider at 56 dp */
-    CHECK_EQ(surface_get(&s, 18, 558), UI_SURFACE);            /* ... from 16 dp across */
-    CHECK_EQ(surface_get(&s, 9, 604), UI_ACCENT);              /* the selected row's bar */
-    CHECK_EQ(surface_get(&s, 9, 601), UI_SURFACE_ACTIVE);      /* ... inset 4 dp: the row's fill */
-    CHECK_EQ(surface_get(&s, 11, 614), UI_ACCENT);             /* the focus ring's left side */
-    CHECK_EQ(surface_get(&s, 150, 599), UI_ACCENT);            /* ... its top */
-    CHECK_EQ(surface_get(&s, 150, 601), UI_SURFACE_ACTIVE);
-    CHECK_EQ(surface_get(&s, 150, 574), UI_SURFACE);           /* a row not selected */
+    /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), Console (row 1) from
+     * 599. 1.5 stage 15e (CHANGED): the M panel at (8, 535), Console (tile
+     * 1) at (96, 595), 76 x 76: the same header and divider; the selected
+     * tile's fill inset 2 dp, its bar across [24, 52) dp, down [71, 73) dp,
+     * the ring at its edge; the second divider at 140 dp. */
+    CHECK_EQ(surface_get(&s, 8, 535), UI_BG_DEEP);             /* outside the rounded corner */
+    CHECK_EQ(surface_get(&s, 108, 535), UI_BORDER_PANEL);      /* the edge */
+    CHECK_EQ(surface_get(&s, 208, 539), UI_SURFACE);           /* the header, clear of its M and wordmark */
+    CHECK_EQ(surface_get(&s, 108, 591), UI_BORDER);            /* the divider at 56 dp */
+    CHECK_EQ(surface_get(&s, 18, 591), UI_SURFACE);            /* ... from 16 dp across */
+    CHECK_EQ(surface_get(&s, 130, 667), UI_ACCENT);            /* the selected tile's bar */
+    CHECK_EQ(surface_get(&s, 100, 640), UI_SURFACE_ACTIVE);    /* ... its fill */
+    CHECK_EQ(surface_get(&s, 96, 633), UI_ACCENT);             /* the focus ring's left side */
+    CHECK_EQ(surface_get(&s, 134, 595), UI_ACCENT);            /* ... its top */
+    CHECK_EQ(surface_get(&s, 134, 598), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&s, 22, 640), UI_SURFACE);            /* a tile not selected */
+    CHECK_EQ(surface_get(&s, 300, 675), UI_BORDER);            /* the divider at 140 dp */
     CHECK_EQ(surface_get(&s, 150, 719), UI_BORDER_PANEL);      /* the bottom edge */
     /* The same menu painted in tiles of 41 x 23 from (-5, -9). */
     struct surface t = screen(1024, 768, 4);
@@ -210,7 +312,8 @@ static void test_picture(void)
     /* The ring off; the desktop menu at 150 % on a 3-byte screen. */
     m.ring = false;
     ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH);
-    CHECK_EQ(surface_get(&s, 150, 599), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&s, 134, 595), UI_SURFACE);           /* 1.5 stage 15e (CHANGED): the tile's edge */
+    CHECK_EQ(surface_get(&s, 134, 598), UI_SURFACE_ACTIVE);
     struct ui_fonts f6 = fonts_for(6);
     struct surface u = screen(1280, 800, 3);
     struct ui_canvas cu;
@@ -242,18 +345,26 @@ static int count_in(struct surface *u, struct rect r, uint32_t rgb)
 static void test_files_menus(void)
 {
     int32_t w = 0, h = 0;
-    /* 1.5 stage 15d (CHANGED): Copy as path, row 3: 287 -> 323 dp, the rows after it one down. */
+    /* 1.5 stage 15d (CHANGED): Copy as path, row 3: 287 -> 323 dp, the rows
+     * after it one down. 1.5 stage 15e (CHANGED, note (17)(d)): Pin to M
+     * panel, row 8 after a divider at 323 dp: 323 -> 368 dp. */
     ui_menu_size(UI_MENU_FILES_ITEM, 4, &w, &h);
-    CHECK(w == 264 && h == 323);
+    CHECK(w == 264 && h == 368);
     ui_menu_size(UI_MENU_FILES_ITEM, 8, &w, &h);
-    CHECK(w == 528 && h == 646);
+    CHECK(w == 528 && h == 736);
     ui_menu_size(UI_MENU_FILES_SPACE, 4, &w, &h);
     CHECK(w == 264 && h == 206);        /* 1.5 stage 15b (CHANGED): Refresh, 170 -> 206 dp */
     ui_menu_size(UI_MENU_TRASH_ITEM, 4, &w, &h);
     CHECK(w == 264 && h == 134);
     ui_menu_size(UI_MENU_TRASH_SPACE, 4, &w, &h);
     CHECK(w == 264 && h == 125);
-    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_ITEM), 8);
+    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_ITEM), 9);    /* 1.5 stage 15e (CHANGED): 8 -> 9 */
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 8), "Pin to M panel") == 0);
+    CHECK(ui_menu_hint(UI_MENU_FILES_ITEM, 8) == 0 && ui_menu_icon(UI_MENU_FILES_ITEM, 8) == UI_ICON_NONE);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 8), UI_MENU_PIN);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_FILES_ITEM, 8, 0x100), "Unpin from M panel") == 0);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_FILES_ITEM, 7, 0x080), "Properties") == 0);    /* no alternative */
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_DESK_ITEM, 8, 0x100), "Unpin from M panel") == 0);
     CHECK_EQ(ui_menu_rows(UI_MENU_FILES_SPACE), 5);
     CHECK_EQ(ui_menu_rows(UI_MENU_TRASH_ITEM), 3);
     CHECK_EQ(ui_menu_rows(UI_MENU_TRASH_SPACE), 3);
@@ -286,12 +397,12 @@ static void test_files_menus(void)
     CHECK_EQ(ui_menu_icon(UI_MENU_FILES_SPACE, 4), UI_ICON_NONE);
     /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's. */
     ui_menu_size(UI_MENU_DESK_ITEM, 4, &w, &h);
-    CHECK(w == 264 && h == 323);        /* 1.5 stage 15d (CHANGED): with Copy as path */
+    CHECK(w == 264 && h == 368);        /* 1.5 stage 15d (CHANGED): with Copy as path; 15e (CHANGED): Pin */
     ui_menu_size(UI_MENU_DESK_TRASH, 4, &w, &h);
     CHECK(w == 264 && h == 80);
-    CHECK_EQ(ui_menu_rows(UI_MENU_DESK_ITEM), 8);
+    CHECK_EQ(ui_menu_rows(UI_MENU_DESK_ITEM), 9);    /* 1.5 stage 15e (CHANGED): 8 -> 9 */
     CHECK_EQ(ui_menu_rows(UI_MENU_DESK_TRASH), 2);
-    for (int r = 0; r < 8; r++) {
+    for (int r = 0; r < 9; r++) {
         CHECK(strcmp(ui_menu_label(UI_MENU_DESK_ITEM, r), ui_menu_label(UI_MENU_FILES_ITEM, r)) == 0);
         CHECK_EQ(ui_menu_action(UI_MENU_DESK_ITEM, r), ui_menu_action(UI_MENU_FILES_ITEM, r));
     }
@@ -304,33 +415,40 @@ static void test_files_menus(void)
     /* Placement by the menu's own size; the rows. */
     struct ui_menu m;
     ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, ui_menu_place_kind(UI_MENU_FILES_ITEM, 4, 1024, 728, 1000, 700));
-    CHECK(same_rect(m.r, 1024 - 264, 728 - 323, 264, 323));
+    CHECK(same_rect(m.r, 1024 - 264, 728 - 368, 264, 368));     /* 1.5 stage 15e (CHANGED): 368 dp */
+    CHECK(same_rect(ui_menu_row_rect(&m, 8), m.r.x + 1, m.r.y + 328, 262, 36));
+    CHECK_EQ(ui_menu_row_at(&m, m.r.x + 100, m.r.y + 325), -1);       /* the divider at 323 dp */
+    CHECK_EQ(ui_menu_row_action(&m, 8), UI_MENU_PIN);
+    m.alt = 0x100;                      /* what is selected is pinned: Unpin from M panel */
+    CHECK_EQ(ui_menu_row_action(&m, 8), UI_MENU_UNPIN);
+    CHECK_EQ(ui_menu_row_action(&m, 7), UI_MENU_F_PROPERTIES);
+    m.alt = 0;
     CHECK(m.greyed == 0 && m.ticked == 0);
     CHECK(same_rect(ui_menu_row_rect(&m, 5), m.r.x + 1, m.r.y + 202, 262, 36));
     CHECK_EQ(ui_menu_row_at(&m, m.r.x + 100, m.r.y + 46), -1);        /* the divider at 44 dp */
     /* The keyboard skips greyed rows. */
-    m.greyed = 0xEF;                    /* nothing selected: only Paste (1.5 stage 15d: row 4) */
+    m.greyed = 0x1EF;                   /* nothing selected: only Paste (1.5 stage 15d: row 4; 15e: Pin, 0x100) */
     CHECK_EQ(ui_menu_next(&m, 1), 4);
     CHECK_EQ(ui_menu_next(&m, -1), 4);
     m.sel = 4;
     CHECK_EQ(ui_menu_next(&m, 1), 4);
     CHECK(ui_menu_row_live(&m, 4) && !ui_menu_row_live(&m, 0) && !ui_menu_row_live(&m, 7) &&
           !ui_menu_row_live(&m, 8));
-    m.greyed = 0xFF;
+    m.greyed = 0x1FF;                   /* 1.5 stage 15e (CHANGED): 9 rows */
     m.sel = -1;
     CHECK_EQ(ui_menu_next(&m, 1), -1);
     CHECK_EQ(ui_menu_next(&m, -1), -1);
     m.greyed = 0x02;                    /* Cut greyed: Open -> Copy */
     m.sel = 0;
     CHECK_EQ(ui_menu_next(&m, 1), 2);
-    CHECK_EQ(ui_menu_next(&m, -1), 7);
+    CHECK_EQ(ui_menu_next(&m, -1), 8);              /* 1.5 stage 15e (CHANGED): Up from Open: Pin, the last */
     /* The picture: a greyed row's label muted, a live row's in text; the
      * hint right-aligned 16 dp before the right; the tick. */
     struct ui_fonts f4 = fonts_for(4);
     struct surface u = screen(800, 600, 4);
     struct ui_canvas cu;
     ui_canvas_init(&cu, &u);
-    ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, (struct rect){ 100, 100, 264, 323 });
+    ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, (struct rect){ 100, 100, 264, 368 });     /* 1.5 stage 15e: 368 */
     m.greyed = 1u << 4;                 /* Paste (1.5 stage 15d: row 4, from 157 dp) */
     CHECK(ui_menu_draw(&cu, &m, &f4, scratch, UI_ABOUT_SCRATCH));
     struct rect lab0 = { 144, 104 + 10, 40, 16 }, lab3 = { 144, 257 + 10, 40, 16 };

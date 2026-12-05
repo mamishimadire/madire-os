@@ -32,6 +32,9 @@ void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about
     m->desk_greyed = 0;                 /* 1.5 stage 15b */
     m->menu_win = 0;                    /* 1.5 stage 15c */
     m->clock = (struct rect){ 0, 0, 0, 0 };
+    m->panel_tiles = 0;                 /* 1.5 stage 15e */
+    m->done_tile = -1;
+    m->menu_tile = -1;
     m->n_ev = 0;
     m->lost_ev = 0;
 }
@@ -46,6 +49,13 @@ enum ui_menu_action ui_menus_take_done(struct ui_menus *m)
     enum ui_menu_action a = m->done;
     m->done = UI_MENU_NONE;
     return a;
+}
+
+int ui_menus_take_tile(struct ui_menus *m)
+{
+    int t = m->done_tile;
+    m->done_tile = -1;
+    return t;
 }
 
 /* A new event, filled from the menu as it is now (0 if the list is full). */
@@ -65,6 +75,8 @@ static struct ui_menus_event *menus_event(struct ui_menus *m, enum ui_menus_ev_k
     e->r = m->menu.r;
     e->greyed = m->menu.greyed;
     e->ticked = m->menu.ticked;
+    e->alt = m->menu.alt;               /* 1.5 stage 15e */
+    e->tiles = m->menu.tiles;
     return e;
 }
 
@@ -82,9 +94,16 @@ static bool menus_over_m(const struct ui_menus *m)
 static void menus_open(struct ui_menus *m, enum ui_menu_kind k, bool by_key)
 {
     uint32_t s = m->wm->scale;
-    struct rect r = k == UI_MENU_M ? ui_menu_place_m(s, m->wm->bar_y)
+    /* 1.5 stage 15e: the M panel with the caller's tiles (its pins checked first). */
+    uint32_t tiles = k == UI_MENU_M && m->panel_tiles ? m->panel_tiles() : UI_MENU_APPS;
+    if (tiles < UI_MENU_APPS)
+        tiles = UI_MENU_APPS;
+    if (tiles > UI_MENU_TILES_MAX)
+        tiles = UI_MENU_TILES_MAX;
+    struct rect r = k == UI_MENU_M ? ui_menu_place_panel(s, m->wm->bar_y, tiles)
                                    : ui_menu_place_at(s, m->wm->width, m->wm->bar_y, m->x, m->y);
     ui_menu_init(&m->menu, k, s, r);
+    m->menu.tiles = (uint8_t)tiles;
     if (k == UI_MENU_DESKTOP)
         m->menu.greyed = m->desk_greyed;    /* 1.5 stage 15b: the caller's greyed rows */
     if (by_key) {
@@ -172,9 +191,22 @@ static void menus_dlg_enter(struct ui_menus *m)
         menus_shutdown(m);
 }
 
+/* 1.5 stage 15e: an app tile chosen (or its menu's Open): as the M menu's row did. */
+static void menus_app(struct ui_menus *m, int tile)
+{
+    enum ui_menu_action a = ui_menu_action(UI_MENU_M, tile);
+    if (a == UI_MENU_ABOUT || a == UI_MENU_CONSOLE) {
+        if (ui_wm_open(m->wm, a == UI_MENU_ABOUT ? m->about : m->console))
+            m->done = a;
+    } else if (a == UI_MENU_FILES) {
+        m->done = a;
+    }
+}
+
 static void menus_choose(struct ui_menus *m, int row, bool by_key)
 {
-    enum ui_menu_action a = ui_menu_action(m->menu.kind, row);
+    enum ui_menu_action a = ui_menu_row_action(&m->menu, row);    /* 1.5 stage 15e: its alternative's too */
+    enum ui_menu_kind kind = m->menu.kind;
     struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_CHOSEN);
     if (e)
         e->row = row;
@@ -205,6 +237,29 @@ static void menus_choose(struct ui_menus *m, int row, bool by_key)
                                                           : UI_SC_RESTORE_ALL);
         return;
     }
+    /* 1.5 stage 15e: the M panel's tiles and the tiles' menus. */
+    if (kind == UI_MENU_M && row >= 0 && row < UI_MENU_APPS) {
+        menus_app(m, row);
+        return;
+    }
+    if (kind == UI_MENU_M && a == UI_MENU_M_TILE) {
+        m->done = a;
+        m->done_tile = (int16_t)row;
+        return;
+    }
+    if (kind == UI_MENU_M_APP || kind == UI_MENU_M_PIN) {
+        int tile = m->menu_tile;
+        m->menu_tile = -1;
+        if (tile < 0)
+            return;
+        if (a == UI_MENU_F_OPEN && tile < UI_MENU_APPS) {
+            menus_app(m, tile);
+            return;
+        }
+        m->done = a == UI_MENU_F_OPEN ? UI_MENU_M_TILE : a;
+        m->done_tile = (int16_t)tile;
+        return;
+    }
     if (a == UI_MENU_ABOUT || a == UI_MENU_CONSOLE) {
         if (ui_wm_open(m->wm, a == UI_MENU_ABOUT ? m->about : m->console))
             m->done = a;
@@ -215,8 +270,14 @@ static void menus_choose(struct ui_menus *m, int row, bool by_key)
     }
 }
 
-void ui_menus_open_at(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint8_t greyed,
-                      uint8_t ticked)
+void ui_menus_open_at(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint16_t greyed,
+                      uint16_t ticked)
+{
+    ui_menus_open_alt(m, k, x, y, by_key, greyed, ticked, 0);
+}
+
+void ui_menus_open_alt(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint16_t greyed,
+                       uint16_t ticked, uint16_t alt)
 {
     /* 1.5 stage 15b: also the desktop menu (by the keyboard on the desktop). */
     if (m->menu_open || m->dlg_open || (k < UI_MENU_FILES_ITEM && k != UI_MENU_DESKTOP) || k >= UI_MENU_KINDS)
@@ -227,6 +288,7 @@ void ui_menus_open_at(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32_
     ui_menu_init(&m->menu, k, s, r);
     m->menu.greyed = greyed;
     m->menu.ticked = ticked;
+    m->menu.alt = alt;                  /* 1.5 stage 15e */
     if (by_key) {
         m->menu.sel = ui_menu_next(&m->menu, 1);
         m->menu.ring = true;
@@ -343,6 +405,20 @@ static void menus_dlg_pointer(struct ui_menus *m, bool down, bool up)
     menus_dlg_states(m);
 }
 
+/* 1.5 stage 15e: the M panel closes and tile `tile`'s menu opens, at the
+ * pointer or by the keyboard at the tile's centre. */
+static void menus_tile_menu(struct ui_menus *m, int tile, bool by_key)
+{
+    if (!m->menu_open || m->menu.kind != UI_MENU_M || tile < 0 || tile >= (int)m->menu.tiles)
+        return;
+    struct rect t = ui_menu_row_rect(&m->menu, tile);
+    int32_t x = by_key ? t.x + t.w / 2 : m->x, y = by_key ? t.y + t.h / 2 : m->y;
+    menus_close(m, UI_WHY_TILE_MENU);
+    ui_menus_open_at(m, tile < UI_MENU_APPS ? UI_MENU_M_APP : UI_MENU_M_PIN, x, y, by_key, 0, 0);
+    if (m->menu_open)
+        m->menu_tile = (int16_t)tile;
+}
+
 static void menus_menu_pointer(struct ui_menus *m, bool down, bool up, bool right)
 {
     int row = ui_menu_row_at(&m->menu, m->x, m->y);
@@ -365,6 +441,10 @@ static void menus_menu_pointer(struct ui_menus *m, bool down, bool up, bool righ
         }
     } else if (right && !inside) {
         menus_close(m, UI_WHY_OUTSIDE);
+    } else if (right && m->menu.kind == UI_MENU_M && !m->left) {
+        int t = ui_menu_row_at(&m->menu, m->x, m->y);    /* 1.5 stage 15e: a tile's menu */
+        if (t >= 0 && t < (int)m->menu.tiles)
+            menus_tile_menu(m, t, false);
     }
     if (up && m->left)
         menus_release(m);
@@ -473,6 +553,17 @@ enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool p
             ui_wm_cancel(m->wm);
             menus_open(m, UI_MENU_M, true);
         }
+    } else if (m->menu_open && m->menu.kind == UI_MENU_M) {
+        /* 1.5 stage 15e: the M panel's grid, its tiles' menus. */
+        if (pressed && (k == UI_MKEY_UP || k == UI_MKEY_DOWN || k == UI_MKEY_LEFT || k == UI_MKEY_RIGHT))
+            menus_select(m, ui_menu_grid_move(&m->menu, k == UI_MKEY_LEFT ? -1 : k == UI_MKEY_RIGHT ? 1 : 0,
+                                              k == UI_MKEY_UP ? -1 : k == UI_MKEY_DOWN ? 1 : 0), true);
+        else if (pressed && k == UI_MKEY_ENTER && m->menu.sel >= 0)
+            menus_choose(m, m->menu.sel, true);
+        else if (pressed && k == UI_MKEY_ESC)
+            menus_close(m, UI_WHY_ESC);
+        else if (pressed && k == UI_MKEY_MENU)
+            menus_tile_menu(m, m->menu.sel, true);
     } else if (m->menu_open) {
         if (pressed && (k == UI_MKEY_UP || k == UI_MKEY_DOWN))
             menus_select(m, ui_menu_next(&m->menu, k == UI_MKEY_DOWN ? 1 : -1), true);

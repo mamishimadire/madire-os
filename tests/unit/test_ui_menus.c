@@ -9,7 +9,8 @@
  * does nothing else; the desktop menu on a right click on the desktop only
  * (not on a window or the taskbar), placed at the hot spot; Up, Down,
  * Enter and Esc in a menu, and every key kept while one is open; the
- * Windows key: it opens the M menu with About selected and the ring, closes
+ * Windows key: it opens the M menu with About selected and the ring (1.5
+ * stage 15e: the M panel with its first tile, Files, selected), closes
  * it, replaces the desktop menu, is never passed on (also with a window
  * focused), does nothing while the dialog is open, and lets go of a drag;
  * the dialog: Cancel focused, Tab (Cancel, Restart, Shut down; 1.5 stage
@@ -63,6 +64,11 @@ static bool same_rect(struct rect a, int32_t x, int32_t y, int32_t w, int32_t h)
  * (0, 728) 40 x 40; the M menu at (8, 502) 288 x 218 (1.5 stage 15b: its
  * Files row; CHANGED from (8, 538) 288 x 182), its rows' centres About
  * (152, 581), Console (152, 617), Files (152, 653), Power... (152, 698);
+ * 1.5 stage 15e (CHANGED, note (17)(d)): the M panel at (8, 535) 556 x 185
+ * with its apps alone, its tiles Files (20, 595), Console (96, 595), About
+ * (172, 595), each 76 x 76, Power... (412, 680) 144 x 36: points in them
+ * Files (50, 620), Console (130, 620), About (200, 620), Power... (480,
+ * 698);
  * the desktop menu 264 x 242 (1.5 stage 15b: CHANGED from 224 x 80); the About
  * window opens at (336, 175) 352 x 377, the Console window at (191, 147)
  * 642 x 433; the dialog at (332, 278) 360 x 172 (1.5 stage 6: the power
@@ -175,7 +181,8 @@ static void test_m_button(void)
     clear();
     trelease(20, 748);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == -1 && !mn.menu.ring);
-    CHECK(same_rect(mn.menu.r, 8, 502, 288, 218));
+    CHECK(same_rect(mn.menu.r, 8, 535, 556, 185));  /* 1.5 stage 15e (CHANGED): the M panel */
+    CHECK_EQ(mn.menu.tiles, 3);                     /* no panel_tiles: the apps alone */
     CHECK_EQ(mn.m_state, UI_M_OPEN);
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
     CHECK(wm.focus == 0 && wm.n_ev == 0);
@@ -202,14 +209,15 @@ static void test_rows_by_pointer(void)
     setup();
     click(20, 748);
     clear();
-    move(152, 581);
-    CHECK(mn.menu.sel == 0 && !mn.menu.ring);
+    /* 1.5 stage 15e (CHANGED): the M panel's tiles (About is tile 2). */
+    move(200, 620);
+    CHECK(mn.menu.sel == 2 && !mn.menu.ring);
     CHECK_EQ(mevents(UI_MEV_MENU_SELECT), 1);
-    move(152, 530);                                 /* the header: the pointer's selection cleared */
+    move(200, 560);                                 /* the header: the pointer's selection cleared */
     CHECK_EQ(mn.menu.sel, -1);
-    move(152, 581);
+    move(200, 620);
     clear();
-    click(152, 581);
+    click(200, 620);
     CHECK(!mn.menu_open && about.open && wm.focus == &about);
     CHECK_EQ(mevents(UI_MEV_MENU_CHOSEN), 1);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
@@ -218,25 +226,25 @@ static void test_rows_by_pointer(void)
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
     clear();
     click(20, 748);
-    click(152, 617);
+    click(130, 620);
     CHECK(console.open && wm.focus == &console && about.open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
     /* About again: raised and focused, not opened twice. */
     click(20, 748);
     clear();
-    click(152, 581);
+    click(200, 620);
     CHECK(wm.focus == &about && wm.z[wm.n - 1] == &about && wm.n == 2);
     CHECK_EQ(wevents(UI_EV_OPEN), 0);
     CHECK_EQ(wevents(UI_EV_RAISE), 1);
     clear();
     /* A press in the menu released off its rows chooses nothing. */
     click(20, 748);
-    tpress(152, 581);
-    trelease(152, 530);
+    tpress(200, 620);
+    trelease(200, 560);
     CHECK(mn.menu_open);
     clear();
-    /* 1.5 stage 15b: the Files row leaves its action for the caller. */
-    click(152, 653);
+    /* 1.5 stage 15b: the Files row leaves its action for the caller (1.5 stage 15e: the Files tile). */
+    click(50, 620);
     CHECK(!mn.menu_open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_FILES);
     clear();
@@ -336,14 +344,15 @@ static void test_files_menus(void)
 {
     setup();
     /* 1.5 stage 15d (CHANGED): the menu with Copy as path (323 dp; Paste
-     * row 4 from 157 dp; nothing selected greys 0xEF, S13's 0x77). */
-    ui_menus_open_at(&mn, UI_MENU_FILES_ITEM, 1000, 700, false, 0xEF, 0);
+     * row 4 from 157 dp; nothing selected greys 0xEF, S13's 0x77). 1.5
+     * stage 15e (CHANGED): with Pin to M panel, 368 dp (0x1EF: Pin greyed too). */
+    ui_menus_open_at(&mn, UI_MENU_FILES_ITEM, 1000, 700, false, 0x1EF, 0);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_FILES_ITEM && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 1024 - 264, 728 - 323, 264, 323));
-    CHECK_EQ(mn.menu.greyed, 0xEF);
+    CHECK(same_rect(mn.menu.r, 1024 - 264, 728 - 368, 264, 368));
+    CHECK_EQ(mn.menu.greyed, 0x1EF);
     CHECK_EQ(mn.ev[0].kind, UI_MEV_MENU_OPEN);
     CHECK_EQ(mn.ev[0].why, UI_WHY_MOUSE);
-    CHECK_EQ(mn.ev[0].greyed, 0xEF);
+    CHECK_EQ(mn.ev[0].greyed, 0x1EF);
     struct rect r = mn.menu.r;
     move(r.x + 100, r.y + 20);              /* over Open, greyed: nothing selected */
     CHECK_EQ(mn.menu.sel, -1);
@@ -483,11 +492,132 @@ static void test_s15c_window_menus(void)
     /* The M button's right press: the M menu, as its left click. */
     right(20, 748);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 8, 502, 288, 218));
+    CHECK(same_rect(mn.menu.r, 8, 535, 556, 185));  /* 1.5 stage 15e (CHANGED): the M panel */
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
     CHECK(!mn.menu_open);
     clear();
+}
+
+/* 1.5 stage 15e (note (17)(d)): the M panel with the caller's tiles
+ * (panel_tiles: 10 here, two rows), placed by them; a pinned tile chosen
+ * leaves UI_MENU_M_TILE and the tile (ui_menus_take_tile); a right press on
+ * a tile closes the panel (UI_WHY_TILE_MENU) and opens its menu at the
+ * press (M pinned tile at a pin, M app tile at an app); its Open is the
+ * tile's choice, its Copy as path and Unpin from M panel leave the tile;
+ * an app tile's Open as the app's tile; the Menu key on the selected tile
+ * by the keyboard (its first row, the ring), nothing on Power...; the item
+ * menus' Pin row, and its alternative while the caller's alt bit is set. */
+static uint32_t ten_tiles(void)
+{
+    return 10;
+}
+
+static void test_s15e_panel(void)
+{
+    setup();
+    mn.panel_tiles = ten_tiles;
+    click(20, 748);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.tiles == 10);
+    CHECK(same_rect(mn.menu.r, 8, 459, 556, 261));
+    int opens = 0;
+    for (uint32_t i = 0; i < mn.n_ev; i++)
+        if (mn.ev[i].kind == UI_MEV_MENU_OPEN) {
+            opens++;
+            CHECK_EQ(mn.ev[i].tiles, 10);
+        }
+    CHECK_EQ(opens, 1);
+    clear();
+    click(130, 620);                                /* tile 8: (96, 595), the second row's second */
+    CHECK(!mn.menu_open);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
+    CHECK_EQ(ui_menus_take_tile(&mn), 8);
+    CHECK_EQ(ui_menus_take_tile(&mn), -1);
+    clear();
+    /* A pinned tile's menu at the press: tile 5 at (400, 519). */
+    click(20, 748);
+    clear();
+    right(430, 540);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == -1);
+    CHECK(same_rect(mn.menu.r, 430, 540, 264, 125));
+    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 1);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_TILE_MENU);
+    CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
+    click(480, 540 + 40 + 18);                      /* Copy as path */
+    CHECK(!mn.menu_open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_F_COPY_PATH);
+    CHECK_EQ(ui_menus_take_tile(&mn), 5);
+    clear();
+    click(20, 748);
+    right(430, 540);
+    click(480, 540 + 4 + 18);                       /* Open: the tile's choice */
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
+    CHECK_EQ(ui_menus_take_tile(&mn), 5);
+    clear();
+    click(20, 748);
+    right(430, 540);
+    click(480, 540 + 85 + 18);                      /* Unpin from M panel */
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
+    CHECK_EQ(ui_menus_take_tile(&mn), 5);
+    clear();
+    /* An app tile's menu: Open alone, as the app's tile (Console: tile 1 at (96, 519)). */
+    click(20, 748);
+    right(130, 540);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP);
+    CHECK(same_rect(mn.menu.r, 130, 540, 264, 44));
+    click(200, 540 + 4 + 18);
+    CHECK(!mn.menu_open && console.open && wm.focus == &console);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
+    CHECK_EQ(ui_menus_take_tile(&mn), -1);
+    clear();
+    /* No menu on Power... or the header: the panel stays. */
+    click(20, 748);
+    right(480, 459 + 221 + 18);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M);
+    right(300, 480);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M);
+    key(UI_MKEY_ESC);
+    clear();
+    /* By the keyboard: the Menu key on tile 3 (248, 519) opens its menu at its centre. */
+    key(UI_MKEY_WINDOWS);
+    key(UI_MKEY_RIGHT);
+    key(UI_MKEY_RIGHT);
+    key(UI_MKEY_RIGHT);
+    CHECK_EQ(mn.menu.sel, 3);
+    clear();
+    CHECK_EQ(key(UI_MKEY_MENU), UI_MENUS_TAKEN);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == 0 && mn.menu.ring);
+    CHECK(same_rect(mn.menu.r, 248 + 38, 519 + 38, 264, 125));
+    CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_KEYBOARD);
+    CHECK_EQ(key(UI_MKEY_ENTER), UI_MENUS_TAKEN);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
+    CHECK_EQ(ui_menus_take_tile(&mn), 3);
+    clear();
+    key(UI_MKEY_WINDOWS);
+    key(UI_MKEY_LEFT);                              /* Power... */
+    CHECK_EQ(mn.menu.sel, 10);
+    key(UI_MKEY_MENU);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M);
+    key(UI_MKEY_ESC);
+    clear();
+    /* The item menus' Pin row and its alternative. */
+    ui_menus_open_alt(&mn, UI_MENU_DESK_ITEM, 100, 100, false, 0, 0, 0x100);
+    CHECK(mn.menu_open && mn.menu.alt == 0x100 && mn.ev[0].alt == 0x100);
+    CHECK(same_rect(mn.menu.r, 100, 100, 264, 368));
+    click(200, 100 + 328 + 18);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
+    clear();
+    ui_menus_open_at(&mn, UI_MENU_FILES_ITEM, 100, 100, false, 0, 0);
+    CHECK_EQ(mn.menu.alt, 0);
+    click(200, 100 + 328 + 18);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_PIN);
+    clear();
+    ui_menus_open_at(&mn, UI_MENU_FILES_ITEM, 100, 100, true, 0xFF, 0);    /* only the Pin row live */
+    CHECK_EQ(mn.menu.sel, 8);
+    key(UI_MKEY_ESC);
+    clear();
+    mn.panel_tiles = 0;
 }
 
 static void test_keyboard(void)
@@ -500,28 +630,42 @@ static void test_keyboard(void)
     CHECK_EQ(mn.m_state, UI_M_OPEN);
     CHECK_EQ(ui_menus_key(&mn, UI_MKEY_WINDOWS, false), UI_MENUS_TAKEN);
     CHECK(mn.menu_open);
-    /* 1.5 stage 15b (CHANGED): four rows (About, Console, Files, Power...). */
-    key(UI_MKEY_DOWN);
+    /* 1.5 stage 15b (CHANGED): four rows (About, Console, Files, Power...).
+     * 1.5 stage 15e (CHANGED): the M panel's grid (Files, Console, About,
+     * then Power...): Right and Left through them, wrapping around; Down
+     * from the row of tiles to Power... and back to the first; Up from
+     * Power... to the last tile. */
+    key(UI_MKEY_RIGHT);
     CHECK(mn.menu.sel == 1 && mn.menu.ring);
-    key(UI_MKEY_DOWN);
+    key(UI_MKEY_RIGHT);
     CHECK_EQ(mn.menu.sel, 2);
-    key(UI_MKEY_DOWN);
+    key(UI_MKEY_RIGHT);
+    CHECK_EQ(mn.menu.sel, 3);
+    key(UI_MKEY_RIGHT);
+    CHECK_EQ(mn.menu.sel, 0);
+    key(UI_MKEY_LEFT);
     CHECK_EQ(mn.menu.sel, 3);
     key(UI_MKEY_DOWN);
     CHECK_EQ(mn.menu.sel, 0);
+    key(UI_MKEY_DOWN);
+    CHECK_EQ(mn.menu.sel, 3);
+    key(UI_MKEY_UP);
+    CHECK_EQ(mn.menu.sel, 2);
     key(UI_MKEY_UP);
     CHECK_EQ(mn.menu.sel, 3);
     clear();
     /* The pointer off the rows keeps the keyboard's selection. */
-    move(500, 100);
+    move(700, 100);
     CHECK(mn.menu.sel == 3 && mn.menu.ring);
-    move(152, 617);
+    move(130, 620);
     CHECK(mn.menu.sel == 1 && !mn.menu.ring);
-    move(500, 100);
+    move(700, 100);
     CHECK_EQ(mn.menu.sel, -1);
     key(UI_MKEY_ENTER);                             /* none selected: nothing */
     CHECK(mn.menu_open);
-    key(UI_MKEY_UP);
+    key(UI_MKEY_UP);                                /* 1.5 stage 15e (CHANGED): none selected: the first tile */
+    CHECK(mn.menu.sel == 0 && mn.menu.ring);
+    key(UI_MKEY_LEFT);
     CHECK(mn.menu.sel == 3 && mn.menu.ring);
     key(UI_MKEY_ENTER);
     CHECK(!mn.menu_open && mn.dlg_open && mn.dlg.ring && mn.dlg.focus == UI_DLG_CANCEL);
@@ -537,6 +681,8 @@ static void test_windows_key_routing(void)
     CHECK_EQ(key(UI_MKEY_WINDOWS), UI_MENUS_TAKEN); /* never passed on, with a window focused */
     CHECK(mn.menu_open && wm.focus == &console);
     CHECK_EQ(key(UI_MKEY_OTHER), UI_MENUS_TAKEN);
+    key(UI_MKEY_RIGHT);                             /* 1.5 stage 15e (CHANGED): About is the third tile */
+    key(UI_MKEY_RIGHT);
     CHECK_EQ(key(UI_MKEY_ENTER), UI_MENUS_TAKEN);   /* About chosen */
     CHECK(about.open && wm.focus == &about);
     clear();
@@ -547,7 +693,7 @@ static void test_windows_key_routing(void)
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_WINDOWS);
     clear();
     key(UI_MKEY_WINDOWS);
-    key(UI_MKEY_DOWN);
+    key(UI_MKEY_RIGHT);                             /* 1.5 stage 15e (CHANGED): Console, the second tile */
     CHECK_EQ(key(UI_MKEY_ENTER), UI_MENUS_TAKEN);
     CHECK(wm.focus == &console);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
@@ -627,7 +773,7 @@ static void test_dialog_pointer(void)
 {
     setup();
     click(20, 748);
-    click(152, 698);
+    click(480, 698);                                /* 1.5 stage 15e (CHANGED): the M panel's Power... */
     CHECK(mn.dlg_open && !mn.dlg.ring && mn.dlg.focus == UI_DLG_CANCEL);
     CHECK_EQ(mn.m_state, UI_M_NORMAL);
     move(20, 748);
@@ -675,7 +821,7 @@ static void test_dialog_pointer(void)
     clear();
     /* Cancel by a click. */
     click(20, 748);
-    click(152, 698);
+    click(480, 698);
     clear();
     click(412, 410);
     CHECK(!mn.dlg_open && !mn.restart);
@@ -738,7 +884,7 @@ static void test_release_after_closing_key(void)
         CHECK_EQ(ui_menus_key(&mn, UI_MKEY_WINDOWS, true), UI_MENUS_TAKEN);
         CHECK_EQ(ui_menus_key(&mn, UI_MKEY_WINDOWS, false), UI_MENUS_TAKEN);
         if (k)
-            key(UI_MKEY_DOWN);                      /* Enter on Console: the focused window again */
+            key(UI_MKEY_RIGHT);                     /* Enter on Console: the focused window again (15e: tile 1) */
         clear();
         CHECK_EQ(ui_menus_key(&mn, which, true), UI_MENUS_TAKEN);
         CHECK(!mn.menu_open && wm.focus == &console);
@@ -754,6 +900,8 @@ static void test_release_after_closing_key(void)
     }
     /* Enter on About: the release goes on to the About window, which takes it. */
     key(UI_MKEY_WINDOWS);
+    key(UI_MKEY_RIGHT);                             /* 1.5 stage 15e (CHANGED): About, the third tile */
+    key(UI_MKEY_RIGHT);
     clear();
     CHECK_EQ(ui_menus_key(&mn, UI_MKEY_ENTER, true), UI_MENUS_TAKEN);
     CHECK(about.open && wm.focus == &about && wm.n == 2);
@@ -783,6 +931,7 @@ int main(void)
     RUN(test_files_menus);          /* 1.5 stage 13 */
     RUN(test_s15c_window_menus);    /* 1.5 stage 15c */
     RUN(test_keyboard);
+    RUN(test_s15e_panel);           /* 1.5 stage 15e */
     RUN(test_windows_key_routing);
     RUN(test_dialog_keys);
     RUN(test_dialog_pointer);

@@ -563,4 +563,7 @@
 # card's and the sidebar place's menus (part 6, part static's rmenu_pccard
 # and rmenu_loc), the path bar's menus' names (part 6, test_ui_fileswire).
 1.5 501
-unit-suites 122
+# Stage 15e (note (17)(d), its code commit): one unit suite added
+# (test_pins_core: the pins file's checks and parsing); the QEMU checks
+# come with the stage's tests.
+unit-suites 123

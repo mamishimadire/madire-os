@@ -71,8 +71,11 @@ struct files_app_env {
     void (*damage)(struct rect r);
     bool (*open)(struct ui_window *w);
     bool logging;
-    /* 1.5 stage 13: opens a Files menu (ui_menus_open_at) at (x, y). */
-    void (*menu)(enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint8_t greyed, uint8_t ticked);
+    /* 1.5 stage 13: opens a Files menu (ui_menus_open_at) at (x, y);
+     * 1.5 stage 15e: 16 rows' bits, and the rows shown as their
+     * alternative (alt: the Pin row as Unpin from M panel). */
+    void (*menu)(enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint16_t greyed, uint16_t ticked,
+                 uint16_t alt);
 };
 
 /* The test options: filesnomem (the last page's allocation fails on
@@ -231,5 +234,34 @@ struct ui_textclip *files_app_textclip(void);
 bool files_app_text_copied(const char *text, uint32_t n, const char *from);
 uint32_t files_app_text_line(char *out, uint32_t max);
 struct files_app_csel *files_app_console_sel(void);
+
+/*
+ * 1.5 stage 15e (docs/plans/1.5.md, note (17)(d)): the M panel's pins, in
+ * Files' memory (struct fa_mem's shared part; pins_core.h). Read once when
+ * the desktop starts (files_app_start) from PINS_FILE with the strict
+ * checks (a file over 4 KiB, not a regular file or with any fault is
+ * refused whole, logged: the apps alone); Live mode has no pins file at
+ * the start, so the apps alone. Saved after every change: the folders
+ * .config and .config/madire made if missing, pins.new written whole,
+ * then renamed over pins (logged; a failure logged with its reason, the
+ * pins kept until the power-off).
+ *   - files_app_panel_count: the panel's tiles when it opens: each pin's
+ *     item looked at (lstat, links never followed); a pin whose item is
+ *     gone is dropped and the file saved again at once (logged); the
+ *     tiles (the apps, then each pin's name and icon) built again; the
+ *     number of tiles (3 without Files' memory);
+ *   - files_app_panel_tiles: those tiles (null without Files' memory);
+ *   - files_app_panel_action: tile `tile`'s choice (UI_MENU_M_TILE: open
+ *     it: a folder in Files, a text file in the Text Viewer, anything else
+ *     as Files' info panel in its folder; never run; gone: dropped, saved,
+ *     said), its menu's Copy as path (UI_MENU_F_COPY_PATH) or Unpin from
+ *     M panel (UI_MENU_UNPIN).
+ * The desktop icon and Files item menus' Pin to M panel row (row 8):
+ * greyed unless every selected item can be pinned (pins_check); shown as
+ * Unpin from M panel when every one is pinned already.
+ */
+const struct ui_menu_tile *files_app_panel_tiles(void);
+uint32_t files_app_panel_count(void);
+void files_app_panel_action(enum ui_menu_action a, int tile);
 
 #endif
