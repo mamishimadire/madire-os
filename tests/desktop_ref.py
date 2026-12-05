@@ -3986,8 +3986,10 @@ class Menus:
         if action in ("about", "console"):
             self.wm_open("About" if action == "about" else "Console")
             self.done = action
-        elif action.startswith("f_") or action == "files":
-            self.done = action          # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files
+        elif action.startswith("f_") or action.startswith("e_") or action == "files":
+            # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files; 15d: a text menu's row
+            # (desktop.c or files_app.c acts on it; nothing here)
+            self.done = action
         else:
             self.dlg_open(by_key)
 

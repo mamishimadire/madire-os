@@ -2831,7 +2831,9 @@ section "[1.5] Protected folders: a missing standard folder made again at a Disk
 # read-write disk whose /home/user has Desktop, Documents, Downloads,
 # Pictures and Videos but no Music; a normal boot (no test= option, so
 # 1.4's D18 runs at the mount: ext2_disk_home) makes Music again and saves
-# it at once, logged; ls shows the six; then debugfs finds Music on the
+# it at once, logged (no ls: its "Desktop/" line would be a "Desktop"
+# line in a boot without the framebuffer console, part final's [1.3]
+# check); then debugfs finds Music on the
 # disk and e2fsck -fn reports nothing.
 P15_W=$OUT/protect15d
 rm -rf "${P15_W:?}" && mkdir -p "$P15_W/tree/user"
@@ -2843,7 +2845,7 @@ disk_mkfs "$P15_W/fs.img" 8192 1024 256 256 "$P15_W/tree" > "$P15_W/mkfs.txt" 2>
     disk_image mbr "$P15_W/fs.img" "$P15_IMG" > /dev/null 2>&1 || P15_OK=0
 P15_LOG=$OUT/serial-protect15d-repair.log
 T0S=$(date +%s%N)
-boot_text "$P15_LOG" 120 "System ready." "x{wait:1}ls /home/user{ret}{wait:1}echo d18-done{ret}" 0.05 $'\nd18-done\n' \
+boot_text "$P15_LOG" 120 "System ready." "x{wait:1}echo d18-done{ret}" 0.05 $'\nd18-done\n' \
     -m 128M -kernel "$KERNEL" -drive file="$P15_IMG",if=none,id=p15-disk,format=raw \
     -device ich9-ahci,id=p15-ahci,addr=0x5 -device ide-hd,drive=p15-disk,bus=p15-ahci.0
 boot_seconds "$P15_LOG" "$T0S"

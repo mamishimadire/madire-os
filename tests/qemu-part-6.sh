@@ -1725,7 +1725,7 @@ if [ -n "$DT_ISO" ]; then
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
         to:fitem@1 dclick "wait:Files: read $T15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync \
         to:fitem@0 dclick vopen:n.txt fsync \
-        "to:body@Text Viewer" press rel:-15,-103 rel:0,-103 release fsync wshot \
+        "to:body@Text Viewer" rel:16,0 press rel:0,100 release fsync wshot \
         "kseq:ctrl:down,c,ctrl:up" "wait:Desktop: text copied: 10 bytes (the Text Viewer)" \
         rpress rrelease fmenu:mouse fsync wshot "to:row@Select all" click "wait:Text Viewer: all 12 bytes selected" \
         fsync wshot "to:close@Text Viewer" click fsync \
@@ -1749,7 +1749,7 @@ grep -E "^(Files: |Text Viewer: |Desktop: text|desktop: menu [^:]* opened |viewe
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$T15_O2" | sed 's/^/      T2: /'
 if f14_order "$T15_D2" "Text Viewer: 10 bytes selected (from 2)" "Desktop: text copied: 10 bytes (the Text Viewer)" &&
    grep -qE "^viewer: state top=0 cut=0 sb=0 len=12 reading=0 sel=2,12$" "$T15_D2" && f14_ws 1 "$T15_O2"; then
-    pass "[1.5] The Text Viewer (note 17): a drag from below the text up to its first line's third column selects bytes 2 to 12 (their columns on accent: the screen pixel for pixel); Ctrl+C copies the 10 bytes as shown"
+    pass "[1.5] The Text Viewer (note 17): a drag from its first line's third column down below the text selects bytes 2 to 12 (their columns on accent: the screen pixel for pixel); Ctrl+C copies the 10 bytes as shown"
 else
     fail "[1.5] The Text Viewer's selection: $(grep -E '^(Text Viewer: [0-9]+ bytes|Desktop: text copied|viewer: state .*sel=)' "$T15_D2" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$T15_O2" | tr '\n' ' ')"
 fi
