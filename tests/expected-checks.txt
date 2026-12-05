@@ -542,5 +542,25 @@
 # Files screen (This PC's chevron, the taller window: parts static, 5 and 6
 # through tests/desktop_ref.py; the static Files scenes at (16, 4) dp) and
 # part 1's "[0.9] every exit line" check (threadleak's log read in part 7).
-1.5 447
-unit-suites 121
+# Stage 15d: 54 more (note (17)(c)): part static 36 (the scenes
+# textfield_sel, viewer_sel, console_sel, rmenu_pathbar, rmenu_field,
+# rmenu_console and rmenu_viewer in five modes, 35, and their contrast
+# check over every scene but console_sel, 1); part 6 15 (boot T1, Live:
+# Documents' menu with the protected rows greyed, Delete, Shift+Delete,
+# F2 and Ctrl+X refused, Copy as path by Ctrl+Shift+C (20 and 21 bytes),
+# the rename field's Shift selection and Ctrl+C, the field's menu, the
+# Console's Paste (never Enter, never logged before Enter), its drag
+# selection and Ctrl+Shift+C, its menu and Select all, rmdir and mv
+# refused, the About window's Copy with every line and packet, 10; boot T2,
+# Live: the Text Viewer's drag selection and Ctrl+C, its menu and Select
+# all, Documents' drags (the Trash refused, a Ctrl copy), Copy address and
+# Copy as path in the menus, the desktop icon's Ctrl+Shift+C with every
+# line and packet, 5); part 7 3 (a missing standard folder made again at a
+# Disk-mode start: the line, the disk, e2fsck). One unit suite added
+# (test_textclip). Changed, not added (listed with the stage): the Files
+# item and Desktop item menus' size and greyed bits (parts 6 and static's
+# files_menu_item; test_ui_menu, test_ui_menus, test_files_ops), This PC
+# card's and the sidebar place's menus (part 6, part static's rmenu_pccard
+# and rmenu_loc), the path bar's menus' names (part 6, test_ui_fileswire).
+1.5 501
+unit-suites 122

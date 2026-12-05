@@ -986,6 +986,23 @@ static void fa_update_view(void)
         v->band = ui_list_band_rect(&fa_m->list, fa_band_ax, fa_band_ay, fa_band_bx, fa_band_by);
 }
 
+/* 1.5 stage 15d: a field's selection for its desktoplog line: "0" none,
+ * "1" the whole text (stage 13's: the anchor at 0, the cursor at the end),
+ * else "s<anchor>" (the cursor is the line's first number). */
+static void fa_field_sel_token(const struct ui_textfield *t, char out[8])
+{
+    uint16_t a, b;
+    if (!ui_textfield_selection(t, &a, &b)) {
+        out[0] = '0';
+        out[1] = '\0';
+    } else if (t->anchor == 0 && t->pos == t->len) {
+        out[0] = '1';
+        out[1] = '\0';
+    } else {
+        ksnprintf(out, 8, "s%u", (uint32_t)t->anchor);
+    }
+}
+
 static const char *fa_part_name(enum ui_files_part p)
 {
     return p > UF_NONE && p < UF_BUTTONS ? ui_files_button_labels[p] : "-";
@@ -1015,9 +1032,12 @@ static void fa_log_state(void)
     if (!files_history_current(&fa_m->hist, &hv, &p, &pl))
         p = fa_m->path;
     kserialf("files: path %u %s\n", (uint32_t)hv, p);
-    if (v->renaming)        /* 1.5 stage 13: and whether the whole name is selected */
-        kserialf("files: field %u %u %u %s\n", (uint32_t)fa_m->field.pos, (uint32_t)fa_m->field.first,
-                 fa_m->field.sel ? 1u : 0u, fa_m->field.buf);
+    if (v->renaming) {      /* 1.5 stage 13: and whether the whole name is selected (15d: or a part) */
+        char st[8];
+        fa_field_sel_token(&fa_m->field, st);
+        kserialf("files: field %u %u %s %s\n", (uint32_t)fa_m->field.pos, (uint32_t)fa_m->field.first, st,
+                 fa_m->field.buf);
+    }
     if (v->mode == UI_FILES_ASK) {          /* 1.5 stage 13: the question panel */
         kserialf("files: ask %s\n", fa_m->ask1);
         kserialf("files: ask2 %s\n", fa_m->ask2);
@@ -2967,7 +2987,15 @@ static void fa_open_menu(bool item, int32_t x, int32_t y, bool by_key)
 
 static void fa_vlog(void)
 {
-    if (fa_env.logging && fa_v && fa_env.viewer->open)
+    uint32_t a, b;
+    bool sel = fa_v && ui_viewer_selection(&fa_v->v, &a, &b);
+    /* 1.5 stage 15d: " sel=<a>,<b>" (the bytes [a, b)) only while a selection exists */
+    if (!fa_env.logging || !fa_v || !fa_env.viewer->open)
+        return;
+    if (sel)
+        kserialf("viewer: state top=%u cut=%u sb=%u len=%u reading=%u sel=%u,%u\n", fa_v->v.top,
+                 fa_v->v.cut ? 1u : 0u, (uint32_t)fa_v->v.sb, fa_v->v.len, fa_vreading ? 1u : 0u, a, b);
+    else
         kserialf("viewer: state top=%u cut=%u sb=%u len=%u reading=%u\n", fa_v->v.top, fa_v->v.cut ? 1u : 0u,
                  (uint32_t)fa_v->v.sb, fa_v->v.len, fa_vreading ? 1u : 0u);
 }
@@ -3138,48 +3166,6 @@ void files_app_live_home(void)
     }
     klogf("Files fill test: /home/user/Many with %u empty files (test option filesfill)%s\n", files,
           fr == 0 ? "" : ": stopped by an error");
-}
-
-/* 1.5 stage 15d (the owner's bug report): Disk mode's standard folders
- * made again when missing (files_app.h); Live mode makes them all at the
- * start (files_app_live_home). A disk with no /home/user is left as it
- * is (logged): its home is not a Madire home (a test disk, a disk made
- * elsewhere), and nothing is written to it. */
-void files_app_home_repair(bool rw)
-{
-    static const char *const fa_home_dirs[7] = {
-        FILES_HOME, FILES_HOME "/Desktop", FILES_HOME "/Documents", FILES_HOME "/Downloads",
-        FILES_HOME "/Pictures", FILES_HOME "/Music", FILES_HOME "/Videos",
-    };
-    uint32_t made = 0, missing = 0;
-    if (fa_fs_lstat(0, FILES_HOME) != FILES_K_DIR) {
-        klogf("home: Disk mode: no folder " FILES_HOME " on this disk: the standard folders not made (nothing "
-              "changed)\n");
-        return;
-    }
-    for (uint32_t i = 1; i < 7; i++) {
-        enum files_kind k = fa_fs_lstat(0, fa_home_dirs[i]);
-        if (k == FILES_K_DIR)
-            continue;
-        if (k != FILES_K_NONE) {
-            klogf("home: %s is not a folder: not made again (nothing changed)\n", fa_home_dirs[i]);
-            continue;
-        }
-        missing++;
-        if (!rw) {
-            klogf("home: %s is missing: not made again (the disk is read-only)\n", fa_home_dirs[i]);
-            continue;
-        }
-        int r = fa_create(fa_home_dirs[i], true);
-        if (r == 0) {
-            made++;
-            klogf("home: %s was missing: made again\n", fa_home_dirs[i]);
-        } else {
-            klogf("home: %s is missing: not made again (error %d)\n", fa_home_dirs[i], -r);
-        }
-    }
-    if (missing)
-        klogf("home: Disk mode: %u standard folders missing, %u made again\n", missing, made);
 }
 
 static void fa_desk_read_start(void);  /* 1.5 stage 15b: the desktop's icons, below */
@@ -4925,9 +4911,12 @@ static void fa_desk_log(void)
     kserialf("files: desk state n=%u sel=%s cursor=%d ring=%u drop=%d rename=%u trash=%u band=%d,%d,%d,%d\n", fa_di.n,
              sel, fa_di.cursor, fa_di.ring ? 1u : 0u, fa_di.drop, fa_drenaming ? 1u : 0u, fa_trash_full ? 1u : 0u,
              b.x, b.y, b.w, b.h);
-    if (fa_drenaming && fa_d)
-        kserialf("files: desk field %u %u %u %s\n", (uint32_t)fa_d->field.pos, (uint32_t)fa_d->field.first,
-                 fa_d->field.sel ? 1u : 0u, fa_d->field.buf);
+    if (fa_drenaming && fa_d) {
+        char st[8];
+        fa_field_sel_token(&fa_d->field, st);
+        kserialf("files: desk field %u %u %s %s\n", (uint32_t)fa_d->field.pos, (uint32_t)fa_d->field.first, st,
+                 fa_d->field.buf);
+    }
 }
 
 /* The icons changed: their cells (now and as last drawn) and the band redrawn, logged. */

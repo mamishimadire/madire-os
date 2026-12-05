@@ -944,8 +944,17 @@ static void open_about(void)
  * The text clipboard is Files' (files_app.h); the log never holds the
  * text. ---- */
 
+/* The selection changed: its cells drawn again; desktoplog "desktop:
+ * console sel <a> <b>" (the cells [a, b) reversed; 0 0 for none), the
+ * line tests/qmp_desktop.py draws the window's selection from. */
 static void desk_console_sel_damage(void)
 {
+    struct files_app_csel *cs = files_app_console_sel();
+    if (logging && cs) {
+        uint32_t a = cs->on ? (cs->anchor < cs->end ? cs->anchor : cs->end) : 0u;
+        uint32_t b = cs->on ? (cs->anchor < cs->end ? cs->end : cs->anchor) : 0u;
+        kserialf("desktop: console sel %u %u\n", a, b);
+    }
     if (console_win.w.open && !console_win.w.minimised)
         comp_damage(&comp, ui_console_client(console_win.w.r, scale, fonts.regular));
 }
@@ -1357,8 +1366,6 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     files_app_start();
     if (!ext2_disk_mounted() && (desk_default || desk_livehome))
         files_app_live_home();
-    else if (ext2_disk_mounted())
-        files_app_home_repair(ext2_disk_rw());  /* 1.5 stage 15d: a missing standard folder made again */
     pointer_desktop();                  /* 1.3 stage 8: the default path's pointer (on already otherwise) */
     showing = true;
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)fi->width, (int32_t)fi->height });

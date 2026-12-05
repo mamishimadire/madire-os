@@ -218,10 +218,9 @@ void files_app_dialog_paint(const struct ui_canvas *c);
  *     1999 of the 80 x 25 grid, from anchor to end in reading order; drag:
  *     the left button held since the press), or null.
  * The protected folders (files_core.h's rule; the owner's bug report):
- * files_app_home_repair makes the standard folders that are missing
- * (the six in /home/user) when the desktop starts in Disk mode (rw: the
- * disk can change), each logged; a read-only disk's missing ones are
- * logged as not made; a disk without /home/user is left as it is (logged).
+ * a missing standard folder is made again at the start by what already
+ * does it (Live mode: files_app_live_home at every start; Disk mode, read
+ * write: ext2_disk_home at the mount, 1.4's D18, never on a test= boot).
  */
 struct ui_textclip;
 struct files_app_csel {
@@ -232,6 +231,5 @@ struct ui_textclip *files_app_textclip(void);
 bool files_app_text_copied(const char *text, uint32_t n, const char *from);
 uint32_t files_app_text_line(char *out, uint32_t max);
 struct files_app_csel *files_app_console_sel(void);
-void files_app_home_repair(bool rw);
 
 #endif

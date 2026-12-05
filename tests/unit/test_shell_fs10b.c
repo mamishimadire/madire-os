@@ -730,9 +730,52 @@ static void test_line_widths(void)
     CHECK(longest > 60 && longest <= 79);
 }
 
+/* ---- 1.5 stage 15d: the protected folders (the owner's bug report) ---- */
+
+/* The backend's answer (console.c's fs_is_protected): docs and e2 are
+ * protected folders here. */
+static bool fake_is_protected(void *c, const char *p)
+{
+    (void)c;
+    return strcmp(p, "docs") == 0 || strcmp(p, "e2") == 0;
+}
+
+static const struct shell_files pfiles = {
+    fake_cwd_path, fake_removed, fake_path, fake_stat, fake_path, fake_path, fake_path,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, fake_is_protected,
+};
+
+static void test_protected(void)
+{
+    reset();
+    ctx.files = &pfiles;
+    CHECK_EQ(run("rmdir docs"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: 'docs' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rmdir e1"), SHELL_OK);                 /* another folder: as before */
+    CHECK(out[0] == '\0');
+    CHECK_EQ(run("rm docs"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rm: 'docs' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rm e1"), SHELL_BAD_ARGS);              /* another folder: rm's own words */
+    CHECK(strcmp(out, "rm: 'e1': is a folder (rmdir removes folders).\n") == 0);
+    CHECK_EQ(run("mv docs x"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "mv: 'docs' is a system folder and can't be moved.\n") == 0 && calls[0] == '\0');
+    CHECK_EQ(run("mv e1 e2"), SHELL_BAD_ARGS);           /* a folder in its place: refused */
+    CHECK(strcmp(out, "mv: 'e2' is a system folder and can't be replaced.\n") == 0 && calls[0] == '\0');
+    CHECK_EQ(run("mv a.txt e2"), SHELL_OK);              /* a file onto it: the rename's own answer */
+    CHECK(strcmp(calls, "rename(a.txt,e2) ") == 0);
+    CHECK_EQ(run("mv e1 e3"), SHELL_OK);
+    CHECK(strcmp(calls, "rename(e1,e3) ") == 0);
+    /* Without the backend's answer (a null is_protected): as before. */
+    ctx.files = &files;
+    CHECK_EQ(run("rmdir docs"), SHELL_OK);
+    CHECK_EQ(run("mv docs x"), SHELL_OK);
+    CHECK(strcmp(calls, "rename(docs,x) ") == 0);
+}
+
 int main(void)
 {
     printf("shell_fs10b unit tests\n");
+    RUN(test_protected);            /* 1.5 stage 15d */
     RUN(test_without_storage_nothing_changes);
     RUN(test_help_and_suggestions);
     RUN(test_redirect_write_and_append);

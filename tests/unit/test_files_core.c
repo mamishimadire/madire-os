@@ -768,9 +768,79 @@ static void files_usage_and_bar(void)
     CHECK_EQ(files_bar_fill(66060287, 66060288, 200), 199);               /* one byte free: not full */
 }
 
+/* 1.5 stage 15d (the owner's bug report; note (17)(c)): the protected
+ * folders: "/", the mount points (is_mount), /home/user and its six, the
+ * Trash's storage with files and info and its parents; nothing inside
+ * them, no look-alike, no relative path; the message. */
+static int fc_mount_calls;
+static char fc_mount_last[64];
+
+static bool fc_is_mount(void *ctx, const char *path)
+{
+    (void)ctx;
+    fc_mount_calls++;
+    snprintf(fc_mount_last, sizeof(fc_mount_last), "%s", path);
+    return strcmp(path, "/tmp") == 0 || strcmp(path, "/home") == 0 || strcmp(path, "/tmp/") == 0;
+}
+
+static bool fc_prot(const char *p)
+{
+    return files_protected(p, (uint32_t)strlen(p), fc_is_mount, 0);
+}
+
+static void files_protected_folders(void)
+{
+    static const char *const yes[] = {
+        "/", "/home/user", "/home/user/Desktop", "/home/user/Documents", "/home/user/Downloads",
+        "/home/user/Pictures", "/home/user/Music", "/home/user/Videos", "/home/user/.local",
+        "/home/user/.local/share", "/home/user/.local/share/Trash", "/home/user/.local/share/Trash/files",
+        "/home/user/.local/share/Trash/info", "/home/user/Documents/", "/tmp", "/home", "/tmp/",
+    };
+    static const char *const no[] = {
+        "/home/user/Documents/a.txt", "/home/user/Documents/Work", "/home/user/Documentsx", "/home/user/Doc",
+        "/home/user/documents", "/home/user/Desktop/Work", "/home/user/.local/share/Trash/files/old.txt",
+        "/home/user/.local/share/Trash/expunged", "/home/user/.locals", "/home/userx", "/home/use",
+        "/tmp/gone", "home/user", "Documents", "", "/Documents",
+    };
+    for (uint32_t i = 0; i < sizeof(yes) / sizeof(yes[0]); i++)
+        CHECK(fc_prot(yes[i]));
+    for (uint32_t i = 0; i < sizeof(no) / sizeof(no[0]); i++)
+        CHECK(!fc_prot(no[i]));
+    /* The fixed list needs no mount check; another path asks is_mount once,
+     * with the path as given; without is_mount only the list counts. */
+    fc_mount_calls = 0;
+    CHECK(fc_prot("/home/user/Music"));
+    CHECK_EQ(fc_mount_calls, 0);
+    CHECK(!fc_prot("/srv"));
+    CHECK(fc_mount_calls == 1 && strcmp(fc_mount_last, "/srv") == 0);
+    CHECK(!files_protected("/tmp", 4, 0, 0));
+    CHECK(files_protected("/home/user/Videos", 17, 0, 0));
+    CHECK(files_protected("/home/user/Videos/x", 17, 0, 0));        /* len counts, not the NUL */
+    /* The list in order, then null. */
+    CHECK(strcmp(files_protected_path(0), "/home/user") == 0);
+    CHECK(strcmp(files_protected_path(11), "/home/user/.local/share/Trash/info") == 0);
+    CHECK(files_protected_path(12) == 0);
+    /* The message. */
+    char msg[128];
+    files_protected_msg(msg, sizeof(msg), "Documents", 9, FILES_PROT_DELETE);
+    CHECK(strcmp(msg, "Documents is a system folder and can't be deleted.") == 0);
+    files_protected_msg(msg, sizeof(msg), "Music", 5, FILES_PROT_MOVE);
+    CHECK(strcmp(msg, "Music is a system folder and can't be moved.") == 0);
+    files_protected_msg(msg, sizeof(msg), "tmp", 3, FILES_PROT_RENAME);
+    CHECK(strcmp(msg, "tmp is a system folder and can't be renamed.") == 0);
+    files_protected_msg(msg, sizeof(msg), "Desktop", 7, FILES_PROT_REPLACE);
+    CHECK(strcmp(msg, "Desktop is a system folder and can't be replaced.") == 0);
+    files_protected_msg(msg, 12, "Documents", 9, FILES_PROT_DELETE);    /* cut to 11 bytes */
+    CHECK(strcmp(msg, "Documents i") == 0);
+    msg[0] = 'x';
+    files_protected_msg(msg, 1, "Documents", 9, FILES_PROT_DELETE);
+    CHECK_EQ(msg[0], 0);
+}
+
 int main(void)
 {
     printf("files_core unit tests\n");
+    RUN(files_protected_folders);   /* 1.5 stage 15d */
     RUN(files_usage_and_bar);
     RUN(files_folder_add_and_limit);
     RUN(files_sort_folders_first);

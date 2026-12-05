@@ -2825,3 +2825,51 @@ if [ "$leak_ok" -ge 1 ] && [ "$leak_bad" -eq 0 ]; then
 else
     fail "[0.9] threadleak: exit-line stack peaks: $leak_ok in range, $leak_bad out of range"
 fi
+
+section "[1.5] Protected folders: a missing standard folder made again at a Disk-mode start (stage 15d)"
+# docs/plans/1.5.md, note (17)(c) (the owner's bug report): a marked
+# read-write disk whose /home/user has Desktop, Documents, Downloads,
+# Pictures and Videos but no Music; a normal boot (no test= option, so
+# 1.4's D18 runs at the mount: ext2_disk_home) makes Music again and saves
+# it at once, logged; ls shows the six; then debugfs finds Music on the
+# disk and e2fsck -fn reports nothing.
+P15_W=$OUT/protect15d
+rm -rf "${P15_W:?}" && mkdir -p "$P15_W/tree/user"
+for d in Desktop Documents Downloads Pictures Videos; do mkdir -p "$P15_W/tree/user/$d"; done
+printf 'kept\n' > "$P15_W/tree/user/Documents/kept.txt"
+P15_OK=$E10_OK
+P15_IMG=$P15_W/disk.img
+disk_mkfs "$P15_W/fs.img" 8192 1024 256 256 "$P15_W/tree" > "$P15_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$P15_W/fs.img" "$P15_IMG" > /dev/null 2>&1 || P15_OK=0
+P15_LOG=$OUT/serial-protect15d-repair.log
+T0S=$(date +%s%N)
+boot_text "$P15_LOG" 120 "System ready." "x{wait:1}ls /home/user{ret}{wait:1}echo d18-done{ret}" 0.05 $'\nd18-done\n' \
+    -m 128M -kernel "$KERNEL" -drive file="$P15_IMG",if=none,id=p15-disk,format=raw \
+    -device ich9-ahci,id=p15-ahci,addr=0x5 -device ide-hd,drive=p15-disk,bus=p15-ahci.0
+boot_seconds "$P15_LOG" "$T0S"
+grep -E '^(mount|home): ' "$P15_LOG" | sed 's/^/      /'
+if [ "$P15_OK" -eq 1 ] && e10_health "$P15_LOG" &&
+   grep -qE "^mount: ext2 'madire-test' \(port 0, partition 1\) on /home as filesystem 1, read-write; " "$P15_LOG" &&
+   grep -qE '^home: 1 folders made, 6 already there \(/home/user with Desktop, Documents, Downloads, Pictures, Music and Videos\); saved: [0-9]+ saves, [0-9]+ writes; ' "$P15_LOG" &&
+   ! grep -qE '^home: not finished: ' "$P15_LOG"; then
+    pass "[1.5] Protected folders (note 17): at a normal Disk-mode start the missing standard folder Music is made again at the mount and saved at once (\"home: 1 folders made, 6 already there\"; the five others and /home/user untouched)"
+else
+    fail "[1.5] Protected folders: the missing Music at a Disk-mode start: $(grep -E '^(mount|home): ' "$P15_LOG" | head -n 3 | tr '\n' ' ')"
+fi
+P15_FSCK=0
+e10_fsck "$P15_IMG" protect15d || P15_FSCK=1
+P15_LS=$(LC_ALL=C "$(disk_tool debugfs)" -R "ls -p /user" "$E10_W/protect15d-part.img" 2>/dev/null |
+         awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 }' | LC_ALL=C sort | tr '\n' ' ')
+P15_KEPT=$(LC_ALL=C "$(disk_tool debugfs)" -R "cat /user/Documents/kept.txt" "$E10_W/protect15d-part.img" 2>/dev/null)
+echo "      on disk: /user: [$P15_LS] kept.txt: [$P15_KEPT]"
+if [ "$P15_OK" -eq 1 ] && [ "$P15_LS" = "Desktop Documents Downloads Music Pictures Videos " ] &&
+   [ "$P15_KEPT" = kept ]; then
+    pass "[1.5] Protected folders (note 17): after the boot debugfs finds /user's six standard folders on the disk, Music among them, and Documents' kept.txt unchanged"
+else
+    fail "[1.5] Protected folders: the disk after the repair: /user [$P15_LS] kept.txt [$P15_KEPT]"
+fi
+if [ "$P15_OK" -eq 1 ] && [ "$P15_FSCK" -eq 0 ]; then
+    pass "[1.5] Protected folders (note 17): after the repair e2fsck -fn reports nothing on the partition"
+else
+    fail "[1.5] Protected folders: e2fsck -fn reported something after the repair (see the e2fsck lines above)"
+fi

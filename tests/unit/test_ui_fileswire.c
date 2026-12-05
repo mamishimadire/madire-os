@@ -1041,6 +1041,87 @@ static void test_desktop_wired(void)
     CHECK_EQ(fa_di.n, 3);
 }
 
+/* 1.5 stage 15d (note (17)(c)): Files at Home (Documents, a.txt) wired as
+ * desktop.c wires it: Documents, a protected folder, selected: its menu
+ * greys Cut, Rename and Move to Trash (Open, Copy, Copy as path and
+ * Properties live), the command bar's Cut, Rename and Delete too; Delete,
+ * Shift+Delete, F2 and Ctrl+X refused with its message, nothing done;
+ * Ctrl+Shift+C copies its path, both items' paths one a line; a.txt's
+ * rename field: Shift+Right, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A act on the
+ * text clipboard and the field only (the items' clipboard untouched), the
+ * Menu key opens the field's menu; Esc cancels. */
+static void fw_key(uint8_t code, char ascii, uint8_t mods)
+{
+    struct key_event e = { code, ascii, (uint8_t)(KEY_PRESSED | mods), 0 };
+    CHECK(files_app_key(&fw_files_win, &e));
+}
+
+static void test_s15d_wired(void)
+{
+    fw_settle();
+    fw_clear();
+    CHECK(fa_same(fa_m->path, "/home/user") && fa_m->folder.n == 2);
+    struct rect ir = ui_list_item_rect(&fa_m->list, 0);
+    fw_click(ir.x + 40, ir.y + ir.h / 2);                       /* Documents alone */
+    CHECK(fa_m->list.items[0].selected && fa_nsel() == 1);
+    fw_right(ir.x + 40, ir.y + ir.h / 2);
+    fw_opened(UI_MENU_FILES_ITEM, false);
+    CHECK((fw_greyed & 0x62) == 0x62 && (fw_greyed & 0x8D) == 0);
+    fw_close();
+    fa_update_view();
+    CHECK(!fa_m->view.enabled[UF_RENAME] && !fa_m->view.enabled[UF_TRASH] && !fa_m->view.enabled[UF_CUT] &&
+          fa_m->view.enabled[UF_COPY]);
+    fw_key(KEY_DELETE, 0, 0);
+    CHECK(fa_job == FA_JOB_NONE && fa_m->view.status_error && fa_m->view.mode == UI_FILES_LIST);
+    CHECK(strcmp(fa_m->status, "Documents is a system folder and can't be deleted.") == 0);
+    fa_m->status[0] = '\0';
+    fw_key(KEY_DELETE, 0, KEY_SHIFT);                           /* no question either */
+    CHECK(fa_m->view.mode == UI_FILES_LIST && fa_job == FA_JOB_NONE);
+    CHECK(strcmp(fa_m->status, "Documents is a system folder and can't be deleted.") == 0);
+    fw_key(KEY_F2, 0, 0);
+    CHECK(!fa_m->view.renaming && strcmp(fa_m->status, "Documents is a system folder and can't be renamed.") == 0);
+    uint32_t clip_n = fa_m->clip.n;
+    fw_ctrl('x');
+    CHECK(fa_m->clip.n == clip_n && strcmp(fa_m->status, "Documents is a system folder and can't be moved.") == 0);
+    struct vnode *n = NULL;
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Documents", &n) == 0);
+    /* Copy as path: the text clipboard, never the items' clipboard. */
+    fw_key(KEY_CHAR, 'C', KEY_CTRL | KEY_SHIFT);
+    CHECK(fa_m->textclip.len == 20 && memcmp(fa_m->textclip.buf, "/home/user/Documents", 20) == 0);
+    CHECK_EQ(fa_m->clip.n, clip_n);
+    fw_ctrl('a');
+    fw_key(KEY_CHAR, 3, KEY_CTRL | KEY_SHIFT);                  /* Ctrl+Shift+C as its control code */
+    CHECK(fa_m->textclip.len == 37 && memcmp(fa_m->textclip.buf, "/home/user/Documents\n/home/user/a.txt", 37) == 0);
+    /* a.txt's rename field: the Ctrl keys are the field's. */
+    ir = ui_list_item_rect(&fa_m->list, 1);
+    fw_click(ir.x + 40, ir.y + ir.h / 2);                       /* a.txt alone */
+    CHECK(fa_nsel() == 1 && fa_m->list.items[1].selected);
+    fw_key(KEY_F2, 0, 0);
+    CHECK(fa_m->view.renaming && fa_m->field.sel && strcmp(fa_m->field.buf, "a.txt") == 0);
+    fw_key(KEY_HOME, 0, 0);
+    fw_key(KEY_RIGHT, 0, KEY_SHIFT);                            /* "a" selected */
+    CHECK(fa_m->field.sel && fa_m->field.anchor == 0 && fa_m->field.pos == 1);
+    fw_ctrl('c');
+    CHECK(fa_m->textclip.len == 1 && fa_m->textclip.buf[0] == 'a' && fa_m->clip.n == clip_n);
+    fw_ctrl('x');
+    CHECK(strcmp(fa_m->field.buf, ".txt") == 0 && fa_m->view.renaming && fa_m->clip.n == clip_n);
+    fw_ctrl('v');
+    CHECK(strcmp(fa_m->field.buf, "a.txt") == 0 && fa_m->field.pos == 1);
+    fw_ctrl('a');
+    CHECK(fa_m->field.sel && fa_m->field.anchor == 0 && fa_m->field.pos == 5 && fa_nsel() == 1);
+    fw_menu_calls = 0;
+    fw_key(KEY_MENU, 0, 0);
+    CHECK_EQ(fw_menu_calls, 1);
+    fw_opened(UI_MENU_FIELD, true);
+    CHECK_EQ(fw_greyed, 0);                                     /* a selection, a clipboard, a text */
+    fw_close();
+    fw_key(KEY_ESC, 0, 0);
+    CHECK(!fa_m->view.renaming);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/a.txt", &n) == 0);   /* nothing renamed */
+    fw_settle();
+    fw_clear();
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -1050,6 +1131,7 @@ int main(void)
     RUN(test_copy_writes);
     RUN(test_drag_wired);               /* 1.5 stage 14b */
     RUN(test_s15c_wired);               /* 1.5 stage 15c */
+    RUN(test_s15d_wired);               /* 1.5 stage 15d */
     RUN(test_desktop_wired);            /* 1.5 stage 15b */
     return unit_report("test_ui_fileswire");
 }

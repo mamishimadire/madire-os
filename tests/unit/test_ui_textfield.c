@@ -403,6 +403,161 @@ static void tf_select_draw(void)
     CHECK_EQ(at(28, 28), UI_TEXT);
 }
 
+/* 1.5 stage 15d (note (17)(c)): a part selected by Shift with the arrows,
+ * Home and End; typed text, Backspace, Delete, Left and Right on it. */
+static enum ui_tf_result shift(struct ui_textfield *t, uint8_t code)
+{
+    struct key_event e = key(code, 0, KEY_SHIFT);
+    return ui_textfield_key(t, &e);
+}
+
+static void tf_part_keys(void)
+{
+    struct ui_textfield t;
+    uint16_t a, b;
+    ui_textfield_set(&t, "abcdef");
+    CHECK(!ui_textfield_selection(&t, &a, &b) && a == 6 && b == 6);
+    CHECK_EQ(shift(&t, KEY_LEFT), UI_TF_CHANGED);
+    CHECK_EQ(shift(&t, KEY_LEFT), UI_TF_CHANGED);
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 4 && b == 6 && t.pos == 4 && t.anchor == 6);
+    CHECK_EQ(type(&t, "X"), UI_TF_CHANGED);                 /* replaces the selected bytes */
+    CHECK(strcmp(t.buf, "abcdX") == 0 && t.pos == 5 && !t.sel);
+    CHECK_EQ(shift(&t, KEY_HOME), UI_TF_CHANGED);           /* [0, 5) */
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 0 && b == 5);
+    CHECK_EQ(press(&t, KEY_LEFT, 0), UI_TF_CHANGED);        /* to the selection's start */
+    CHECK(t.pos == 0 && !t.sel);
+    CHECK_EQ(shift(&t, KEY_LEFT), UI_TF_NONE);              /* at the start: nothing */
+    CHECK(!t.sel);
+    CHECK_EQ(shift(&t, KEY_END), UI_TF_CHANGED);            /* the whole text, as Ctrl+A */
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 0 && b == 5 && t.anchor == 0 && t.pos == 5);
+    CHECK_EQ(shift(&t, KEY_RIGHT), UI_TF_NONE);             /* at the end: nothing, kept */
+    CHECK(t.sel);
+    CHECK_EQ(shift(&t, KEY_LEFT), UI_TF_CHANGED);           /* the end moves back: [0, 4) */
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 0 && b == 4);
+    CHECK_EQ(press(&t, KEY_RIGHT, 0), UI_TF_CHANGED);       /* to the selection's end */
+    CHECK(t.pos == 4 && !t.sel);
+    /* Backspace and Delete remove the selected bytes. */
+    ui_textfield_set(&t, "hello world");
+    for (int i = 0; i < 5; i++)
+        shift(&t, KEY_LEFT);
+    CHECK_EQ(press(&t, KEY_BACKSPACE, 0), UI_TF_CHANGED);
+    CHECK(strcmp(t.buf, "hello ") == 0 && t.len == 6 && t.pos == 6 && !t.sel);
+    ui_textfield_set(&t, "abc");
+    press(&t, KEY_HOME, 0);
+    CHECK_EQ(shift(&t, KEY_RIGHT), UI_TF_CHANGED);
+    CHECK_EQ(press(&t, KEY_DELETE, 0), UI_TF_CHANGED);
+    CHECK(strcmp(t.buf, "bc") == 0 && t.pos == 0 && !t.sel);
+    /* A Shift press of a typing key types (Shift+a is 'A'), it does not select. */
+    CHECK_EQ(press(&t, KEY_END, 0), UI_TF_CHANGED);
+    struct key_event e = key(KEY_CHAR, 'A', KEY_SHIFT);
+    CHECK_EQ(ui_textfield_key(&t, &e), UI_TF_CHANGED);
+    CHECK(strcmp(t.buf, "bcA") == 0 && !t.sel);
+}
+
+/* Cut, Copy, Paste and Delete on the text clipboard. */
+static void tf_clip_ops(void)
+{
+    static struct ui_textclip c;
+    struct ui_textfield t;
+    ui_textclip_init(&c);
+    ui_textfield_set(&t, "report-2026.txt");
+    CHECK(!ui_textfield_copy(&t, &c) && c.len == 0);         /* nothing selected: unchanged */
+    CHECK_EQ(ui_textfield_cut(&t, &c), UI_TF_NONE);
+    CHECK_EQ(ui_textfield_delete(&t), UI_TF_NONE);
+    t.anchor = 7;
+    t.pos = 11;
+    t.sel = true;
+    CHECK(ui_textfield_copy(&t, &c) && c.len == 4 && memcmp(c.buf, "2026", 4) == 0);
+    CHECK(t.sel && strcmp(t.buf, "report-2026.txt") == 0);  /* Copy changes nothing */
+    CHECK_EQ(ui_textfield_cut(&t, &c), UI_TF_CHANGED);
+    CHECK(strcmp(t.buf, "report-.txt") == 0 && t.pos == 7 && !t.sel && c.len == 4);
+    CHECK_EQ(ui_textfield_paste(&t, &c), UI_TF_CHANGED);    /* at the cursor */
+    CHECK(strcmp(t.buf, "report-2026.txt") == 0 && t.pos == 11);
+    /* Paste replaces a selection and takes the first line only. */
+    CHECK(ui_textclip_set(&c, "x y\nsecond", 10));
+    ui_textfield_select_all(&t);
+    CHECK_EQ(ui_textfield_paste(&t, &c), UI_TF_CHANGED);
+    CHECK(strcmp(t.buf, "x y") == 0 && t.pos == 3 && !t.sel);
+    CHECK(ui_textclip_set(&c, "\nnothing first", 14));     /* an empty first line: nothing */
+    CHECK_EQ(ui_textfield_paste(&t, &c), UI_TF_NONE);
+    CHECK(strcmp(t.buf, "x y") == 0);
+    CHECK(ui_textclip_set(&c, "a\tb\x01" "c", 5));          /* printable only */
+    CHECK_EQ(ui_textfield_paste(&t, &c), UI_TF_CHANGED);
+    CHECK(strcmp(t.buf, "x yabc") == 0);
+    /* Delete removes the selection, the clipboard unchanged. */
+    t.anchor = 1;
+    t.pos = 3;
+    t.sel = true;
+    CHECK_EQ(ui_textfield_delete(&t), UI_TF_CHANGED);
+    CHECK(strcmp(t.buf, "xabc") == 0 && t.pos == 1 && c.len == 5);
+    /* A full field takes what fits: REFUSED, the rest left out. */
+    char long_name[UI_TEXTFIELD_MAX + 1];
+    memset(long_name, 'n', UI_TEXTFIELD_MAX - 1);
+    long_name[UI_TEXTFIELD_MAX - 1] = '\0';
+    ui_textfield_set(&t, long_name);                         /* 254 bytes */
+    CHECK(ui_textclip_set(&c, "abc", 3));
+    CHECK_EQ(ui_textfield_paste(&t, &c), UI_TF_REFUSED);
+    CHECK(t.len == UI_TEXTFIELD_MAX && t.buf[254] == 'a' && t.buf[255] == '\0');
+}
+
+/* A press, a drag, a double click (a word) in the field r. */
+static void tf_drag_word(void)
+{
+    struct ui_textfield t;
+    struct rect r = { 20, 20, 200, 32 };
+    uint16_t a, b;
+    ui_textfield_set(&t, "my_file 2026.txt");
+    ui_textfield_click(&t, r, 4, &corner, 28 + 3 * 8);
+    CHECK(t.pos == 3 && t.anchor == 3 && !t.sel);
+    ui_textfield_drag(&t, r, 4, &corner, 28 + 10 * 8);
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 3 && b == 10 && t.pos == 10);
+    ui_textfield_drag(&t, r, 4, &corner, 28 + 1 * 8);       /* back past the press: [1, 3) */
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 1 && b == 3);
+    ui_textfield_drag(&t, r, 4, &corner, 28 + 3 * 8);       /* back to the press: nothing */
+    CHECK(!ui_textfield_selection(&t, &a, &b) && !t.sel);
+    ui_textfield_word(&t, r, 4, &corner, 28 + 9 * 8 + 2);   /* "2026" */
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 8 && b == 12 && t.pos == 12 && t.anchor == 8);
+    ui_textfield_word(&t, r, 4, &corner, 28 + 2 * 8);       /* "my_file" ('_' is part of a word) */
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 0 && b == 7);
+    ui_textfield_word(&t, r, 4, &corner, 190);              /* past the text: the last word, "txt" */
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 13 && b == 16);
+    ui_textfield_set(&t, "");
+    ui_textfield_word(&t, r, 4, &corner, 40);               /* an empty field: a click */
+    CHECK(t.pos == 0 && !t.sel);
+}
+
+/* The picture of a part selected: its bytes on the accent box. */
+static void tf_part_draw(void)
+{
+    struct ui_textfield t;
+    struct rect r = { 20, 20, 200, 32 };
+    for (int g = 0; g < 256; g++)
+        corner_bits[g * 16] = 0x80;
+    ui_textfield_set(&t, "abcd");
+    t.anchor = 1;
+    t.pos = 3;
+    t.sel = true;
+    setup();
+    ui_textfield_draw(&cv, &t, r, 4, &fonts, true);
+    CHECK_EQ(at(28, 28), UI_TEXT);                          /* 'a' in text */
+    CHECK_EQ(at(35, 28), UI_SURFACE);
+    CHECK_EQ(at(36, 28), UI_TEXT_ON_ACCENT);                /* 'b' on the box from (36, 28), 2 x 8 wide */
+    CHECK_EQ(at(37, 28), UI_ACCENT);
+    CHECK_EQ(at(44, 28), UI_TEXT_ON_ACCENT);                /* 'c' */
+    CHECK_EQ(at(51, 43), UI_ACCENT);
+    CHECK_EQ(at(51, 44), UI_SURFACE);
+    CHECK_EQ(at(52, 28), UI_TEXT);                          /* 'd' in text */
+    CHECK_EQ(at(53, 35), UI_SURFACE);                       /* no cursor while a part is selected */
+    /* Backwards (the anchor after the cursor): the same picture. */
+    t.anchor = 3;
+    t.pos = 1;
+    setup();
+    ui_textfield_draw(&cv, &t, r, 4, &fonts, true);
+    CHECK_EQ(at(36, 28), UI_TEXT_ON_ACCENT);
+    CHECK_EQ(at(37, 35), UI_ACCENT);                        /* no cursor at 1 (x 36-37) over the box */
+    CHECK_EQ(at(37, 28), UI_ACCENT);
+}
+
 static int taken_n;
 static const char *taken[4];
 
@@ -507,6 +662,10 @@ int main(void)
     RUN(tf_select_click);
     RUN(tf_select_kept);
     RUN(tf_select_draw);
+    RUN(tf_part_keys);              /* 1.5 stage 15d */
+    RUN(tf_clip_ops);
+    RUN(tf_drag_word);
+    RUN(tf_part_draw);
     RUN(name_rules);
     RUN(name_defaults);
     return unit_report("test_ui_textfield");

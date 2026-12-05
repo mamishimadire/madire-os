@@ -294,11 +294,48 @@ static void fo_drag_limit(void)
     CHECK_EQ(w, FILES_DW_TOO_MANY);         /* the limit before everything */
 }
 
+/* 1.5 stage 15d (the owner's bug report): a drag holding a protected
+ * folder copies (Ctrl, another filesystem) but never moves or goes to the
+ * Trash; the checks before it (here, into itself, read-only) come first. */
+static void fo_drop_protected(void)
+{
+    enum files_drop_why w;
+    struct files_drop_in in = { FILES_DT_FOLDER, "/home/user", 10, "/home/user/Desktop", 18, 1, 0, 0, false, true,
+                                true, true, false, true };
+    CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_NO);       /* a move: refused */
+    CHECK_EQ(w, FILES_DW_PROTECTED);
+    CHECK(strcmp(files_ops_drop_why_word(FILES_DW_PROTECTED), "protected") == 0);
+    in.ctrl = true;                                         /* Ctrl: a copy */
+    CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_COPY);
+    CHECK_EQ(w, FILES_DW_OK);
+    in.ctrl = false;
+    in.same_fs = false;                                     /* another filesystem: a copy */
+    CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_COPY);
+    in.same_fs = true;
+    in.target = FILES_DT_TRASH;                             /* the Trash: refused */
+    CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_NO);
+    CHECK_EQ(w, FILES_DW_PROTECTED);
+    in.target = FILES_DT_FOLDER;
+    in.dst_writable = false;                                /* a read-only target says so first */
+    CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_NO);
+    CHECK_EQ(w, FILES_DW_READONLY);
+    in.dst_writable = true;
+    in.to = "/home/user";                                   /* its own folder: here, first */
+    in.to_len = 10;
+    CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_NO);
+    CHECK_EQ(w, FILES_DW_HERE);
+    in.protected_src = false;                               /* the same drag without one: a move */
+    in.to = "/home/user/Desktop";
+    in.to_len = 18;
+    CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_MOVE);
+}
+
 int main(void)
 {
     printf("files_ops unit tests\n");
     RUN(fo_drop_rules);
     RUN(fo_drag_limit);
+    RUN(fo_drop_protected);         /* 1.5 stage 15d */
     RUN(fo_trashable);
     RUN(fo_into_itself);
     RUN(fo_parent_and_name);

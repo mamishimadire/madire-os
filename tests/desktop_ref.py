@@ -1385,7 +1385,9 @@ def console_client(scr, s, r, grid):
     draws it, its top-left at (r.x + edge, r.y + title bar); a pixel only
     inside the window's inner rounded shape (r shrunk by the edge, radius
     6 dp - edge) and the clip."""
-    cells, pal, (cur_on, cur_row, cur_col) = grid
+    cells, pal, (cur_on, cur_row, cur_col) = grid[:3]
+    # 1.5 stage 15d: the selection's cells [a, b) reversed, no cursor (ui_console_paint_sel)
+    sel = grid[3] if len(grid) > 3 and grid[3] and grid[3][0] < grid[3][1] else None
     glyphs, cw, ch = font(s, False)
     e = px(1, s)
     inner = inflate(r, -e)
@@ -1402,6 +1404,8 @@ def console_client(scr, s, r, grid):
         code = fbcon_ref.code_point(ent & 0xFF)
         fgi, bgi = (ent >> 8) & 0x0F, ent >> 12
         cursor = cur_on and row == cur_row and col == cur_col
+        if sel and sel[0] <= i < sel[1]:
+            fgi, bgi, cursor = bgi, fgi, False
         x0 = gx0 + col * cw
         for y in range(ch):
             py = gy0 + row * ch + y
@@ -2072,6 +2076,9 @@ def scene_console(scr, tok, s, kind):
     cw, chh = console_size(s)
     c = wm.open("Console", cw, chh, False)
     grid = dump_grid()
+    if kind == "sel":                   # 1.5 stage 15d: console_sel, cells 85 .. 1289 reversed
+        grid = tuple(grid) + ((85, 1290),)
+        kind = "active"
     if kind != "about":
         console_window(scr, tok, s, c["r"], kind == "active", "normal", grid)
         return "%s; the window at (%d, %d), %dx%d" % (kind, c["r"][0], c["r"][1], cw, chh)
@@ -2150,6 +2157,18 @@ class Field:
         self.buf = bytes(text[:FIELD_MAX])
         self.pos, self.first = len(self.buf), 0
         self.sel = False                # 1.5 stage 13: the whole text selected
+        self.anchor = None              # 1.5 stage 15d: the selection's other end (None: the whole text)
+
+
+def field_selection(t):
+    """ui_textfield_selection (1.5 stage 15d): the selected bytes [a, b), or None."""
+    if not getattr(t, "sel", False):
+        return None
+    an = getattr(t, "anchor", None)
+    an = 0 if an is None else min(an, len(t.buf))
+    if an == t.pos:
+        return None
+    return (min(an, t.pos), max(an, t.pos))
 
 
 def field_cols(r, s, f):
@@ -2175,8 +2194,12 @@ def field_draw(scr, tok, t, r, s, focused):
     cols = field_cols(r, s, f)
     tx, ty = r[0] + px(8, s), r[1] + (r[3] - f[2]) // 2
     shown = shown_name(t.buf[t.first:t.first + max(cols, 0)])
-    if getattr(t, "sel", False) and shown:
-        # 1.5 stage 13: the selected bytes on accent, in text.on.accent; no cursor.
+    sel = field_selection(t)
+    n = len(shown)
+    s0 = max(sel[0] - t.first, 0) if sel else 0
+    s1 = min(sel[1] - t.first, n) if sel else 0
+    if sel and n and s0 == 0 and s1 == n:
+        # 1.5 stage 13 (15d: every byte shown selected): the selected bytes on accent, in text.on.accent; no cursor.
         keep = scr.clip
         scr.clip = meet(keep, inflate(r, -px(2, s)))
         if scr.clip is not None:
@@ -2185,6 +2208,17 @@ def field_draw(scr, tok, t, r, s, focused):
         text(scr, f, tx, ty, shown, tok["text.on.accent"])
         return
     text(scr, f, tx, ty, shown, tok["text"])
+    if sel and s1 > s0:
+        # 1.5 stage 15d: a part selected: its bytes shown on the accent box, in text.on.accent.
+        keep = scr.clip
+        scr.clip = meet(keep, inflate(r, -px(2, s)))
+        if scr.clip is not None:
+            fill(scr, (tx + s0 * f[1], ty, (s1 - s0) * f[1], f[2]), tok["accent"])
+            text(scr, f, tx + s0 * f[1], ty, shown[s0:s1], tok["text.on.accent"])
+        scr.clip = keep
+        return
+    if sel and n:
+        return                          # a selection not shown: no cursor
     if focused:
         keep = scr.clip
         scr.clip = meet(keep, inflate(r, -px(2, s)))
@@ -2413,6 +2447,44 @@ def scene_textfield(scr, tok, s):
         field_fit(t, field_cols(r, s, f))
         field_draw(scr, tok, t, r, s, focused)
     return "8 fields, bottom %d" % fl.bottom()
+
+
+def scene_textfield_sel(scr, tok, s):
+    """1.5 stage 15d: tests/desktopdump.c's textfield_sel scene: eight
+    fields with a part selected (anchor, cursor; None: the end)."""
+    W, H = scr.w, scr.h
+    d = lambda n: px(n, s)  # noqa: E731
+    fill(scr, (d(16), d(16), W - 2 * d(16), H - 2 * d(16)), tok["surface.window"])
+    fl = Flow(W, d(32), d(16))
+    fl.y = d(32)
+    cases = [(b"New Folder", 0, 3, 240, True), (b"New Folder", 4, None, 240, True),
+             (b"report-2026.txt", 7, 11, 240, True), (b"report-2026.txt", 11, 7, 240, False),
+             (FIELD_LONG, 10, None, 240, True), (FIELD_LONG, 40, 0, 240, True), (b"abcdef", 0, None, 240, True),
+             (b"abcdef", 2, 4, 40, True)]
+    f = font(s, False)
+    for t_, anchor, pos, w_dp, focused in cases:
+        r = fl.place(d(w_dp), d(32))
+        t = Field(t_)
+        t.anchor = len(t.buf) if anchor is None else anchor
+        t.pos = len(t.buf) if pos is None else pos
+        t.sel = t.anchor != t.pos
+        field_fit(t, field_cols(r, s, f))
+        field_draw(scr, tok, t, r, s, focused)
+    return "8 fields, bottom %d" % fl.bottom()
+
+
+VIEWER_SCENE_TEXT = (b"Madire OS notes\n\nThe text clipboard holds 4 KiB.\tA tab before this.\n"
+                     b"A long line that runs on past the right edge of the Text Viewer's text area so that it wraps "
+                     b"onto the next line as the viewer's rules say.\nshort\n")
+
+
+def scene_viewer_sel(scr, tok, s):
+    """1.5 stage 15d: tests/desktopdump.c's viewer_sel scene: the Text
+    Viewer at (40, 24) dp, 640 x 480 dp, active, bytes 30 to 170 selected."""
+    r = (px(40, s), px(24, s), px(640, s), px(480, s))
+    vw = {"buf": VIEWER_SCENE_TEXT, "cut": False, "top": 0, "sb": "normal", "sel": (30, 170)}
+    viewer_window(scr, tok, s, r, True, "normal", b"notes.txt", vw)
+    return "the window at (%d, %d) %dx%d, bytes 30-170 selected" % r
 
 
 def scene_list(scr, tok, s):
@@ -3041,7 +3113,7 @@ def viewer_page(cut, r, s):
     return room // font(s, False)[2] if room > 0 else 0
 
 
-def viewer_draw(scr, tok, r, s, buf, cut, top, sb):
+def viewer_draw(scr, tok, r, s, buf, cut, top, sb, sel=None):
     f = font(s, False)
     d = lambda n: px(n, s)  # noqa: E731
     E, fh, fw = d(1), f[2], f[1]
@@ -3071,12 +3143,17 @@ def viewer_draw(scr, tok, r, s, buf, cut, top, sb):
             col = 0
             for i in range(n):
                 b = buf[off + i]
+                w = 8 - col % 8 if b == 0x09 else 1
+                # 1.5 stage 15d: a selected byte's columns on accent, its character in text.on.accent
+                on = sel is not None and sel[0] <= off + i < sel[1]
+                if on:
+                    fill(scr, (a[0] + d(8) + col * fw, ty, w * fw, fh), tok["accent"])
                 if b == 0x09:
-                    col += 8 - col % 8
+                    col += w
                     continue
                 ch = viewer_shown(b)
                 if ch != 0x20:
-                    text(scr, f, a[0] + d(8) + col * fw, ty, bytes([ch]), tok["text"])
+                    text(scr, f, a[0] + d(8) + col * fw, ty, bytes([ch]), tok["text.on.accent" if on else "text"])
                 col += 1
             off, k = nxt, k + 1
     scr.clip = cv
@@ -3089,7 +3166,8 @@ def viewer_window(scr, tok, s, r, active, close, title, vw, extra=None):
                            "size": (r[2], r[3])})
     extra["grows"] = True
     window(scr, tok, s, r, title, "textfile", active, close,
-           lambda scr_, r_: viewer_draw(scr_, tok, r_, s, vw["buf"], vw["cut"], vw["top"], vw["sb"]), extra)
+           lambda scr_, r_: viewer_draw(scr_, tok, r_, s, vw["buf"], vw["cut"], vw["top"], vw["sb"], vw.get("sel")),
+           extra)
 
 
 # The scenes (tests/desktopdump.c builds the same).
@@ -3212,8 +3290,14 @@ RMENU_SCENES = {
     "rmenu_winmax": ("Window maximised", (400, 300), 1, False, 0),
     "rmenu_taskmin": ("Taskbar button minimised", (300, 10), 2, False, 0),
     "rmenu_taskbar": ("taskbar", (200, 10), 0, False, 4),
-    "rmenu_pccard": ("This PC card", (500, 400), 1, False, 0),
+    "rmenu_pccard": ("This PC card", (500, 400), 2, False, 0),        # 1.5 stage 15d: Properties is row 2
     "rmenu_loc": ("location", (600, 200), 0, False, 0),
+    # 1.5 stage 15d (note (17)(c)): the path bar's, a text field's (by the keyboard, Paste greyed), the
+    # Console window's, the Text Viewer's (Copy greyed).
+    "rmenu_pathbar": ("path bar part", (600, 300), 1, False, 0),
+    "rmenu_field": ("text field", (500, 300), 1, True, 4),
+    "rmenu_console": ("Console window", (400, 200), 1, False, 0),
+    "rmenu_viewer": ("Text Viewer", (300, 200), 1, False, 1),
 }
 
 
@@ -3358,7 +3442,8 @@ def scene_files_s13(scr, tok, s, name):
     if name in ("files_menu_item", "files_menu_space"):
         kind = "Files item" if name == "files_menu_item" else "Files space"
         m = menu_new(kind, s, menu_place_at(s, scr.w, scr.h - px(40, s), px(300, s), px(200, s), kind),
-                     greyed=1 << 3 if kind == "Files item" else 0, ticked=1 << 3 if kind == "Files space" else 0)
+                     greyed=1 << 4 if kind == "Files item" else 0,       # 1.5 stage 15d: Paste is row 4
+                     ticked=1 << 3 if kind == "Files space" else 0)
         if kind == "Files item":
             m["sel"] = 1
         else:
@@ -3383,12 +3468,16 @@ MENU_DEFS = {
                 "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "console", "about"],
                 "hints": [None, None, b"Ctrl+V", b"F5", None, None]},
     # 1.5 stage 13 (note (13)): the Files menus (ui_menu.h), with key hints.
-    "Files item": {"w": 264, "h": 287, "header": False, "rows": [4, 49, 85, 121, 166, 202, 247],
-                   "dividers": [44, 161, 242],
-                   "labels": [b"Open", b"Cut", b"Copy", b"Paste", b"Rename", b"Move to Trash", b"Properties"],
-                   "icons": ["open", "cut", "copy", "paste", "rename", "place_trash", "about"],
-                   "actions": ["f_open", "f_cut", "f_copy", "f_paste", "f_rename", "f_trash", "f_properties"],
-                   "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+V", b"F2", b"Delete", b"Alt+Enter"]},
+    # 1.5 stage 15d (note (17)(c)): Copy as path, row 3.
+    "Files item": {"w": 264, "h": 323, "header": False, "rows": [4, 49, 85, 121, 157, 202, 238, 283],
+                   "dividers": [44, 197, 278],
+                   "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
+                              b"Properties"],
+                   "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about"],
+                   "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
+                               "f_properties"],
+                   "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
+                             b"Alt+Enter"]},
     # 1.5 stage 15b: Refresh (F5) before Show hidden files.
     "Files space": {"w": 264, "h": 206, "header": False, "rows": [4, 40, 85, 121, 166], "dividers": [80, 161],
                     "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Show hidden files"],
@@ -3404,12 +3493,15 @@ MENU_DEFS = {
                     "icons": ["restore", "place_trash", None],
                     "actions": ["f_restore_all", "f_empty", "f_hidden"], "hints": [None, None, None]},
     # 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's.
-    "Desktop item": {"w": 264, "h": 287, "header": False, "rows": [4, 49, 85, 121, 166, 202, 247],
-                     "dividers": [44, 161, 242],
-                     "labels": [b"Open", b"Cut", b"Copy", b"Paste", b"Rename", b"Move to Trash", b"Properties"],
-                     "icons": ["open", "cut", "copy", "paste", "rename", "place_trash", "about"],
-                     "actions": ["f_open", "f_cut", "f_copy", "f_paste", "f_rename", "f_trash", "f_properties"],
-                     "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+V", b"F2", b"Delete", b"Alt+Enter"]},
+    "Desktop item": {"w": 264, "h": 323, "header": False, "rows": [4, 49, 85, 121, 157, 202, 238, 283],
+                     "dividers": [44, 197, 278],
+                     "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
+                                b"Properties"],
+                     "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about"],
+                     "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
+                                 "f_properties"],
+                     "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
+                               b"Alt+Enter"]},
     # 1.5 stage 15c (note (17)): the window menus, the taskbar's, This PC's, the locations'.
     "Window": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
                "labels": [b"Minimise", b"Maximise", b"Close"], "icons": ["minimise", "maximise", "close"],
@@ -3433,14 +3525,15 @@ MENU_DEFS = {
                 "icons": ["place_desktop", "minimise", "restore"],
                 "actions": ["t_show_desktop", "t_min_all", "t_restore_all"],
                 "hints": [b"Super+D", b"Super+M", b"Super+Shift+M"]},
-    "This PC card": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
-                     "labels": [b"Open", b"Properties"], "icons": ["open", "about"],
-                     "actions": ["f_open", "f_properties"], "hints": [b"Enter", b"Alt+Enter"]},
+    # 1.5 stage 15d: Copy as path (the card's mount point) on the card and on a sidebar place.
+    "This PC card": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                     "labels": [b"Open", b"Copy as path", b"Properties"], "icons": ["open", None, "about"],
+                     "actions": ["f_open", "f_copy_path", "f_properties"], "hints": [b"Enter", None, b"Alt+Enter"]},
     "This PC space": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Refresh"],
                       "icons": [None], "actions": ["f_refresh"], "hints": [b"F5"]},
-    "location": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
-                 "labels": [b"Open", b"Properties"], "icons": ["open", "about"],
-                 "actions": ["f_open", "f_properties"], "hints": [None, None]},
+    "location": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                 "labels": [b"Open", b"Copy as path", b"Properties"], "icons": ["open", None, "about"],
+                 "actions": ["f_open", "f_copy_path", "f_properties"], "hints": [None, None, None]},
     "location open only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Open"],
                            "icons": ["open"], "actions": ["f_open"], "hints": [None]},
     "location properties only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [],
@@ -3452,6 +3545,28 @@ MENU_DEFS = {
     "Trash icon": {"w": 264, "h": 80, "header": False, "rows": [4, 40], "dividers": [],
                    "labels": [b"Open", b"Empty Trash"], "icons": ["open", "place_trash"],
                    "actions": ["f_open", "f_empty"], "hints": [b"Enter", None]},
+    # 1.5 stage 15d (note (17)(c)): the path bar's menus (Copy address: the part pressed), a text
+    # field's, the Console window's, the Text Viewer's, the About window's.
+    "path bar part": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                      "labels": [b"Open", b"Copy address", b"Properties"], "icons": ["open", None, "about"],
+                      "actions": ["f_open", "f_copy_path", "f_properties"], "hints": [None, None, None]},
+    "path bar folder shown": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                              "labels": [b"Copy address", b"Properties"], "icons": [None, "about"],
+                              "actions": ["f_copy_path", "f_properties"], "hints": [None, None]},
+    "text field": {"w": 264, "h": 197, "header": False, "rows": [4, 40, 76, 112, 157], "dividers": [152],
+                   "labels": [b"Cut", b"Copy", b"Paste", b"Delete", b"Select all"],
+                   "icons": ["cut", "copy", "paste", None, None],
+                   "actions": ["e_cut", "e_copy", "e_paste", "e_delete", "e_select_all"],
+                   "hints": [b"Ctrl+X", b"Ctrl+C", b"Ctrl+V", b"Delete", b"Ctrl+A"]},
+    "Console window": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                       "labels": [b"Copy", b"Paste", b"Select all"], "icons": ["copy", "paste", None],
+                       "actions": ["e_copy", "e_paste", "e_select_all"],
+                       "hints": [b"Ctrl+Shift+C", b"Ctrl+Shift+V", None]},
+    "Text Viewer": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                    "labels": [b"Copy", b"Select all"], "icons": ["copy", None],
+                    "actions": ["e_copy", "e_select_all"], "hints": [b"Ctrl+C", b"Ctrl+A"]},
+    "About window": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Copy"],
+                     "icons": ["copy"], "actions": ["e_copy"], "hints": [None]},
 }
 
 
@@ -3634,7 +3749,9 @@ MENU_NAMES = {"M": "M", "desktop": "desktop", "Files item": "Files item", "Files
               **{k: k for k in ("Window", "Window maximised", "Window min only", "Window close only",
                                 "Taskbar button minimised", "Taskbar button minimised no maximise", "taskbar",
                                 "This PC card", "This PC space", "location", "location open only",
-                                "location properties only", "Trash place")}}       # 1.5 stage 15c
+                                "location properties only", "Trash place")},       # 1.5 stage 15c
+              **{k: k for k in ("path bar part", "path bar folder shown", "text field", "Console window",
+                                "Text Viewer", "About window")}}                    # 1.5 stage 15d
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
        "mouse": "the mouse", "key": "the Windows key", "esc": "Esc", "outside": "a click outside",
        "windows": "the Windows key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
@@ -4459,6 +4576,8 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           "console": lambda scr, tok, s: scene_console(scr, tok, s, "active"),
           "console_inactive": lambda scr, tok, s: scene_console(scr, tok, s, "inactive"),
           "console_about": lambda scr, tok, s: scene_console(scr, tok, s, "about"),
+          "console_sel": lambda scr, tok, s: scene_console(scr, tok, s, "sel"),        # 1.5 stage 15d
+          "textfield_sel": scene_textfield_sel, "viewer_sel": scene_viewer_sel,
           # 1.5 stage 8
           "chrome": lambda scr, tok, s: scene_chrome(scr, tok, s, "normal"),
           "chrome_hover": lambda scr, tok, s: scene_chrome(scr, tok, s, "hover"),

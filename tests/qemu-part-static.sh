@@ -1846,8 +1846,8 @@ PYEOF
         rmenu_winmax) what="a maximised window's menu (Restore, Minimise, Close; Minimise selected)" ;;
         rmenu_taskmin) what="a minimised window's taskbar button menu (Restore, Maximise, Close; Close selected)" ;;
         rmenu_taskbar) what="the empty taskbar's menu (Show the desktop, Minimise all, Restore all greyed)" ;;
-        rmenu_pccard) what="a This PC card's menu (Open, Properties selected)" ;;
-        *) what="a sidebar place's menu (Open, Properties)" ;;
+        rmenu_pccard) what="a This PC card's menu (Open, Copy as path, Properties selected)" ;;
+        *) what="a sidebar place's menu (Open, Copy as path, Properties)" ;;
     esac
     if [ "$n" = same ]; then
         pass "[1.5] the scene $4 at $1x$2x$(($3 * 8)): $what equals tests/desktop_ref.py's rendering pixel for pixel"
@@ -1870,3 +1870,73 @@ else
     fail "[1.5] contrast: a colour pair of the S15c scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
 fi
 echo "      [1.5] the S15c static section: $(( $(date +%s) - W15C_T0 )) s (report only)"
+
+section "[1.5] The text selections and the text menus against tests/desktop_ref.py, and their contrast check (stage 15d)"
+# docs/plans/1.5.md, note (17)(c). build/desktopdump draws, with
+# desktop_ref.py drawing the same from the rules: textfield_sel (eight
+# fields with a part selected: the start, the end, the middle, the middle
+# chosen backwards and unfocused, a long name scrolled with the selection
+# before and past what is shown, the whole text, a narrow field),
+# viewer_sel (the Text Viewer, bytes 30 to 170 selected across a tab and a
+# wrapped line), console_sel (the Console window, cells 85 to 1289 in
+# reversed colours) and, over the taskbar (09:41), the new menus:
+# rmenu_pathbar (a path bar part's: Open, Copy address selected,
+# Properties), rmenu_field (a text field's by the keyboard: Cut, Copy with
+# the ring, Paste greyed, Delete, Select all), rmenu_console (the Console
+# window's: Copy, Paste selected, Select all) and rmenu_viewer (the Text
+# Viewer's: Copy greyed, Select all selected). Five modes, both pixel
+# formats; the colour pairs of every scene but console_sel (the Console
+# keeps 1.2's VGA palette, which the Design Guide's table does not cover)
+# checked against the Design Guide's section 12 table (their own pairs
+# file).
+W15D_T0=$(date +%s)
+PAIRS15D=$OUT/desktop-pairs-text15d.txt
+rm -f "$PAIRS15D"
+desktop15d_static() {   # desktop15d_static <W> <H> <bytes per pixel> <scene>
+    local a=$OUT/desktop-c-$1x$2-$4.ppm b=$OUT/desktop-py-$1x$2-$4.ppm t0 n what
+    rm -f "$a" "$b"
+    if [ "$4" = console_sel ]; then     # no pairs file: the VGA palette is not the Design Guide's
+        env -u DESKTOP_PAIRS "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
+    else
+        DESKTOP_PAIRS=$PAIRS15D "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
+    fi
+    t0=$(date +%s)
+    python3 "$DREF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
+    n=$(python3 - "$a" "$b" <<'PYEOF' 2>&1
+import sys
+a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+print("same" if a == b and len(a) > 100 else
+      "%d bytes differ" % sum(x != y for x, y in zip(a, b)) if len(a) == len(b) else "sizes differ")
+PYEOF
+)
+    echo "      $1x$2x$(($3 * 8)), scene $4: $n (the reference in $(( $(date +%s) - t0 )) s)"
+    case $4 in
+        textfield_sel) what="eight text fields with a part selected (start, end, middle, backwards unfocused, scrolled before and past what is shown, the whole text, a narrow field: the selected bytes on accent, no cursor)" ;;
+        viewer_sel) what="the Text Viewer with bytes 30-170 selected (across a tab and a wrapped line: their columns on accent, their characters in text.on.accent)" ;;
+        console_sel) what="the Console window with cells 85-1289 selected (reversed colours, no cursor in them)" ;;
+        rmenu_pathbar) what="a path bar part's menu (Open, Copy address selected, Properties)" ;;
+        rmenu_field) what="a text field's menu by the keyboard (Cut, Copy with the ring, Paste greyed, Delete, Select all, with their shortcuts)" ;;
+        rmenu_console) what="the Console window's menu (Copy Ctrl+Shift+C, Paste Ctrl+Shift+V selected, Select all)" ;;
+        *) what="the Text Viewer's menu (Copy greyed, Select all selected, Ctrl+C and Ctrl+A)" ;;
+    esac
+    if [ "$n" = same ]; then
+        pass "[1.5] the scene $4 at $1x$2x$(($3 * 8)): $what equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.5] the $4 scene at $1x$2x$(($3 * 8)): $n"
+    fi
+}
+for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
+    for scene in textfield_sel viewer_sel console_sel rmenu_pathbar rmenu_field rmenu_console rmenu_viewer; do
+        # shellcheck disable=SC2086
+        desktop15d_static $mode $scene
+    done
+done
+CONTRAST15D=$(python3 "$DREF" --contrast "$PAIRS15D" 2>&1)
+printf '%s\n' "$CONTRAST15D" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$CONTRAST15D" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   printf '%s\n' "$CONTRAST15D" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 6 scenes \(rmenu_console rmenu_field rmenu_pathbar rmenu_viewer textfield_sel viewer_sel\)$'; then
+    pass "[1.5] contrast: every colour pair the text selections (a field's and the Text Viewer's) and the text menus (their rows, shortcuts, greyed rows, selection and ring) draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h"
+else
+    fail "[1.5] contrast: a colour pair of the S15d scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
+fi
+echo "      [1.5] the S15d static section: $(( $(date +%s) - W15D_T0 )) s (report only)"

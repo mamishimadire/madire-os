@@ -270,6 +270,14 @@ def desk_icon_of(kind, name):
     return "textfile" if files_ref.type_text(files_ref.K_FILE, name) == "Text file" else "file"
 
 
+def field_sel_token(c):
+    """1.5 stage 15d: a field line's selection token: "0" none, "1" the whole
+    text (stage 13's), "s<anchor>" a part (files_app.c's fa_field_sel_token)."""
+    if c.startswith("s") and c[1:].isdigit():
+        return True, int(c[1:])
+    return c == "1", None
+
+
 def desk_from_lines(lines, w, h):
     """1.5 stage 15b: (desk_view, dialog) as the kernel's desktoplog lines
     up to the screen say: the icons from the last "files: desk items" line
@@ -298,7 +306,8 @@ def desk_from_lines(lines, w, h):
         if st.get("rename") == "1" and k + 1 < len(lines) and lines[k + 1].startswith("files: desk field "):
             a, b, c, rest = (lines[k + 1][len("files: desk field "):].split(" ", 3) + [""])[:4]
             field = desktop_ref.Field(rest.encode("latin-1"))
-            field.pos, field.first, field.sel = int(a), int(b), c == "1"
+            field.pos, field.first = int(a), int(b)
+            field.sel, field.anchor = field_sel_token(c)
     band = tuple(int(v) for v in st.get("band", "0,0,0,0").split(","))
     v = desktop_ref.desk_view(w, h, items, [int(x) for x in st.get("sel", "-").split(",") if x.isdigit()],
                               int(st.get("cursor", -1)), st.get("ring") == "1", int(st.get("drop", -1)),
@@ -379,7 +388,11 @@ MENU_EVENT = re.compile(r"^desktop: (menu|dialog|M button)[ :]")      # 1.3 stag
 FILES_MENU_OPEN = re.compile(r"^desktop: menu ((?:Files|Trash) (?:item|space)|desktop|Desktop item|Trash icon|"
                              r"Window(?: maximised| min only| close only)?|"
                              r"Taskbar button minimised(?: no maximise)?|taskbar|This PC (?:card|space)|"
-                             r"location(?: open only| properties only)?|Trash place) opened by "
+                             r"location(?: open only| properties only)?|Trash place|"
+                             # 1.5 stage 15d (note (17)(c)): the path bar's, a text field's, the Console
+                             # window's, the Text Viewer's, the About window's
+                             r"path bar (?:part|folder shown)|text field|Console window|Text Viewer|"
+                             r"About window) opened by "
                              r"(the mouse|the keyboard) "
                              r"at \((-?\d+), (-?\d+)\) (\d+)x(\d+), greyed ([01]+) ticked ([01]+)")
 # 1.5 stage 14b: desktop.c's pointer lines (desktoplog).
@@ -751,7 +764,7 @@ class Windows:
                     status = (int(e), rest.encode("latin-1"))
                 elif ln.startswith("files: field "):            # 1.5 stage 13: and its selection
                     a, b, c, rest = (ln[len("files: field "):].split(" ", 3) + [""])[:4]
-                    field = (int(a), int(b), rest.encode("latin-1"), c == "1")
+                    field = (int(a), int(b), rest.encode("latin-1"), c)
                 elif ln.startswith("files: ask "):              # 1.5 stage 13: the question
                     self.ask.setdefault("line1", ln[len("files: ask "):].encode("latin-1"))
                 elif ln.startswith("files: ask2 "):
@@ -866,7 +879,8 @@ class Windows:
                 v.update({"drop_on": True, "drop_place": self.drop[1]})
         if field is not None:
             f = desktop_ref.Field(field[2])
-            f.pos, f.first, f.sel = field[0], field[1], field[3]
+            f.pos, f.first = field[0], field[1]
+            f.sel, f.anchor = field_sel_token(field[3])
             v["field"] = f
         if panel is not None:
             kd, size, mtime, name = panel
@@ -922,8 +936,10 @@ class Windows:
                 st = dict(w.split("=", 1) for w in ln[len("viewer: state "):].split(" ") if "=" in w)
                 break
         n = int(st.get("len", 0))
+        sel = tuple(int(x) for x in st["sel"].split(",")) if "sel" in st else None      # 1.5 stage 15d
         return {"title": title, "buf": self.viewer_bytes[:n], "cut": st.get("cut") == "1",
-                "top": int(st.get("top", 0)), "sb": {"0": "normal", "1": "hover", "2": "drag"}.get(st.get("sb", "0"))}
+                "top": int(st.get("top", 0)), "sb": {"0": "normal", "1": "hover", "2": "drag"}.get(st.get("sb", "0")),
+                "sel": sel}
 
     def mark_send(self):
         """Called just before a key is sent to the guest: the lines logged
@@ -1087,7 +1103,16 @@ def wtake(qmp, serial, dump, win, pointer_at):
     values = win.values(serial) if any(x["name"] == "About" for x in win.wm.z) else None
     if shadow is None and any(x["name"] == "Console" and not x["minimised"] for x in win.wm.z):
         raise RuntimeError("a Console window to draw but no --shadow")
-    shown = desktop_ref.wm_shown(win.wm, values, desktop_ref.shadow_grid(shadow) if shadow is not None else None)
+    grid = desktop_ref.shadow_grid(shadow) if shadow is not None else None
+    if grid is not None:                        # 1.5 stage 15d: the Console window's selection, up to the screen
+        csel = None
+        for ln in reversed(win.cut_lines()):
+            if ln.startswith("desktop: console sel "):
+                a, b = ln[len("desktop: console sel "):].split()[:2]
+                csel = (int(a), int(b))
+                break
+        grid = tuple(grid) + (csel,)
+    shown = desktop_ref.wm_shown(win.wm, values, grid)
     for one in shown:                           # 1.5 stage 12: from the kernel's "files:" and "viewer:" lines
         if one["name"] == "Files":
             one["files"] = win.files_view(one["r"])

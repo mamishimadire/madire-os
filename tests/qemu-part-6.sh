@@ -328,10 +328,10 @@ if grep -qxF "files: status 1 Can't paste 'Sub' into itself." "$F13_E3" && ! gre
 else
     fail "[1.5] Files: Paste into itself: $(grep -E "^(files: status 1|Files: pasted)" "$F13_E3" | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu Files item opened by the mouse at \([0-9]+, [0-9]+\) 264x287, greyed 0000000 ticked 0000000$" "$F13_E3" &&
+if grep -qE "^desktop: menu Files item opened by the mouse at \([0-9]+, [0-9]+\) 264x323, greyed 00000000 ticked 00000000$" "$F13_E3" &&
    f13_order "$F13_E3" "desktop: menu Files item: Copy chosen" "desktop: menu Files item closed (a row chosen)" \
        "Files: 1 items copied from $F13_DOC" && f13_ws 2 "$F13_O3"; then
-    pass "[1.5] Files (D5): a right click on an item opens its menu (Open, Cut, Copy, Paste, Rename, Move to Trash, Properties with their key hints; 264x287 dp; the screen pixel for pixel); Copy copies it"
+    pass "[1.5] Files (D5): a right click on an item opens its menu (Open, Cut, Copy, Copy as path, Paste, Rename, Move to Trash, Properties with their key hints; 264x323 dp; the screen pixel for pixel); Copy copies it"
 else
     fail "[1.5] Files: the item's menu: $(grep -E '^desktop: menu Files item' "$F13_E3" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$F13_O3" | tr '\n' ' ')"
 fi
@@ -341,7 +341,7 @@ if f13_order "$F13_E3" "desktop: menu Files space: Paste chosen" "Files: pasted 
 else
     fail "[1.5] Files: the empty space's menu: $(grep -E '^(desktop: menu Files space|Files: pasted)' "$F13_E3" | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu Files item opened by the keyboard at \([0-9]+, [0-9]+\) 264x287, greyed 0000000 ticked 0000000, Open selected$" "$F13_E3" &&
+if grep -qE "^desktop: menu Files item opened by the keyboard at \([0-9]+, [0-9]+\) 264x323, greyed 00000000 ticked 00000000, Open selected$" "$F13_E3" &&
    f13_order "$F13_E3" "desktop: menu Files item closed (Esc)"; then
     pass "[1.5] Files (D5): the Menu key opens the selected item's menu at the item (Open selected, the focus ring); Esc closes it"
 else
@@ -1013,11 +1013,11 @@ if f14_order "$D15_J1" "files: desk field 5 0 1 b.txt" "Files: desktop: 'b.txt' 
 else
     fail "[1.5] Desktop: rename: $(grep -E "^(files: desk field|Files: desktop: '.*' renamed)" "$D15_J1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu Desktop item opened by the mouse at \(([0-9]+), ([0-9]+)\) 264x287, greyed 0001000 ticked 0000000$" "$D15_J1" &&
+if grep -qE "^desktop: menu Desktop item opened by the mouse at \(([0-9]+), ([0-9]+)\) 264x323, greyed 00001000 ticked 00000000$" "$D15_J1" &&
    grep -qxF "desktop: menu Desktop item closed (Esc)" "$D15_J1" &&
    grep -qE "^desktop: menu Trash icon opened by the mouse at $D15_XY 264x80, greyed 01 ticked 00$" "$D15_J1" &&
    grep -qxF "desktop: menu Trash icon closed (Esc)" "$D15_J1" && f14_ws 6 "$D15_O1"; then
-    pass "[1.5] Desktop (C7): a right press on an icon selects it and opens its menu at the pointer (Open, Cut, Copy, Paste, Rename, Move to Trash, Properties; Paste greyed with nothing cut or copied: the screen pixel for pixel); on the Trash icon its own menu (Open; Empty Trash greyed while the Trash is empty); Esc closes each"
+    pass "[1.5] Desktop (C7): a right press on an icon selects it and opens its menu at the pointer (Open, Cut, Copy, Copy as path, Paste, Rename, Move to Trash, Properties; Paste greyed with nothing cut or copied: the screen pixel for pixel); on the Trash icon its own menu (Open; Empty Trash greyed while the Trash is empty); Esc closes each"
 else
     fail "[1.5] Desktop: the icons' menus: $(grep -E '^desktop: menu (Desktop item|Trash icon) ' "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
@@ -1188,7 +1188,7 @@ if f14_order "$D15_J3" "files: drag over $D15_D/Box move" "files: drag over $D15
 else
     fail "[1.5] Desktop: a Ctrl copy by drag: $(grep -E "^(files: drag over $D15_D/Box|Files: (1 item )?dropped .*Box)" "$D15_J3" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
 fi
-if grep -qE '^desktop: menu Desktop item opened by the keyboard at \(56, 272\) 264x287, greyed 0001000 ticked 0000000, ' "$D15_J3" &&
+if grep -qE '^desktop: menu Desktop item opened by the keyboard at \(56, 272\) 264x323, greyed 00001000 ticked 00000000,' "$D15_J3" &&
    grep -qxF "desktop: menu Desktop item closed (Esc)" "$D15_J3" && f14_ws 4 "$D15_O3"; then
     pass "[1.5] Desktop (D6): the Menu key opens the selected icon's menu below its cell (56, 272), its first row selected with the ring (the screen pixel for pixel); Esc closes it"
 else
@@ -1480,21 +1480,21 @@ if f14_order "$C15_M1" "Files: This PC tree unfolded (2 storage areas)" "files: 
 else
     fail "[1.5] This PC tree in Live mode: $(grep -E '^(Files: This PC|files: tree |desktop: menu This PC card opened)' "$C15_M1" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
 fi
-if f14_rorder "$C15_M1" "^desktop: menu location opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
+if f14_rorder "$C15_M1" "^desktop: menu location opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
        "^desktop: menu location: Properties chosen\$" "^Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown\$" \
        "^files: panel D 0 [0-9]+ Documents\$" && f14_ws 6 "$C15_O1"; then
-    pass "[1.5] Right-click (note 17): a sidebar place's menu (Open, Properties: the screen pixel for pixel); Properties of Documents opens Files at /home/user with Documents' info panel"
+    pass "[1.5] Right-click (note 17): a sidebar place's menu (Open, Copy as path, Properties: the screen pixel for pixel); Properties of Documents opens Files at /home/user with Documents' info panel"
 else
     fail "[1.5] Right-click: a place's menu: $(grep -E '^(desktop: menu location|files: panel )' "$C15_M1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
 fi
 if f14_rorder "$C15_M1" "^Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown\$" \
-       "^desktop: menu location properties only opened by the mouse at $C15_XY 264x44, greyed 0 ticked 0\$" \
-       "^desktop: menu location properties only closed \(Esc\)\$" \
-       "^desktop: menu location opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
-       "^desktop: menu location: Open chosen\$" "^Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown\$" \
+       "^desktop: menu path bar folder shown opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu path bar folder shown closed \(Esc\)\$" \
+       "^desktop: menu path bar part opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
+       "^desktop: menu path bar part: Open chosen\$" "^Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown\$" \
        "^desktop: menu location open only opened by the mouse at $C15_XY 264x44, greyed 0 ticked 0\$" \
        "^desktop: menu location open only: Open chosen\$" "^Files: This PC: 2 storage areas\$"; then
-    pass "[1.5] Right-click (note 17): the path bar's menus: on the folder shown (Documents) Properties alone; on a part that jumps (Home) Open and Properties, Open goes there; This PC's place in the sidebar has Open alone, which opens This PC"
+    pass "[1.5] Right-click (note 17): the path bar's menus: on the folder shown (Documents) Copy address and Properties; on a part that jumps (Home) Open, Copy address and Properties, Open goes there; This PC's place in the sidebar has Open alone, which opens This PC"
 else
     fail "[1.5] Right-click: the path bar's and This PC place's menus: $(grep -E '^desktop: menu location' "$C15_M1" | tail -n 6 | tr '\n' ' ')"
 fi
@@ -1507,11 +1507,11 @@ if f14_rorder "$C15_M1" "^desktop: menu Trash place opened by the mouse at $C15_
 else
     fail "[1.5] Right-click: the Trash place's Empty Trash: $(grep -E '^(desktop: menu Trash place|Desktop: dialog)' "$C15_M1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 7 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
 fi
-if f14_rorder "$C15_M1" "^desktop: menu This PC card opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
+if f14_rorder "$C15_M1" "^desktop: menu This PC card opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
        "^desktop: menu This PC card: Properties chosen\$" "^Files: This PC: Properties of 'Memory \(Live\): /, /tmp'\$" \
        "^files: cardpanel 0 Memory \(Live\): /, /tmp\|Memory \(RAM filesystem\)\|/, /tmp, /home\|[0-9.]+ [KMG]?i?B\|[0-9.]+ [KMG]?i?B\|[0-9.]+ [KMG]?i?B\$" &&
    f14_ws 8 "$C15_O1"; then
-    pass "[1.5] Right-click (note 17): This PC's memory card's menu (Open, Properties); Properties shows the card's info panel (Name, Type 'Memory (RAM filesystem)', Mounted at '/, /tmp, /home', Used, Free, Total, its bar: the screen pixel for pixel)"
+    pass "[1.5] Right-click (note 17): This PC's memory card's menu (Open, Copy as path, Properties); Properties shows the card's info panel (Name, Type 'Memory (RAM filesystem)', Mounted at '/, /tmp, /home', Used, Free, Total, its bar: the screen pixel for pixel)"
 else
     fail "[1.5] Right-click: a card's Properties: $(grep -E '^(desktop: menu This PC card|Files: This PC: Prop|files: cardpanel )' "$C15_M1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 8 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
 fi
@@ -1559,7 +1559,7 @@ if ! grep -qE "^Files: This PC: 'CD drive" "$C15_M2" && [ "$(grep -c '^desktop: 
 else
     fail "[1.5] This PC tree: the CD drive's and the disk's rows: $(grep -E "^(Files: This PC|desktop: menu This PC card opened)" "$C15_M2" | head -n 6 | tr '\n' ' ')"
 fi
-if f14_rorder "$C15_M2" "^desktop: menu This PC card opened by the mouse at $C15_XY 264x89, greyed 00 ticked 00\$" \
+if f14_rorder "$C15_M2" "^desktop: menu This PC card opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
        "^desktop: menu This PC card: Properties chosen\$" "^Files: This PC: 3 storage areas\$" \
        "^Files: This PC: Properties of 'Disk 0 'madire-test': /home'\$" \
        "^files: cardpanel 1 Disk 0 'madire-test': /home\|ext2\|/home\|[0-9.]+ [KMG]?i?B\|[0-9.]+ [KMG]?i?B\|[0-9.]+ [KMG]?i?B\$" &&
@@ -1575,3 +1575,212 @@ else
     fail "[1.5] Right-click: Alt+Space's Close or boot M2's lines: $(grep -E '^desktop: (menu Window|close Files)' "$C15_M2" | tr '\n' ' ') $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$C15_O2" | tr '\n' ' ')"
 fi
 echo "      [1.5] right-click everywhere and the This PC tree (part 6): $(( $(date +%s) - C15_T0 )) s (report only)"
+
+section "[1.5] The text clipboard, the selections, Copy as path and the protected folders: Live boots T1 and T2 (test=desktop, 1024x768x32; stage 15d)"
+# docs/plans/1.5.md, note (17)(c). Two Live boots (livehome, desktoplog,
+# mouselog), each screen against tests/desktop_ref.py (Files from the
+# kernel's "files:" lines, a field's selection from its "s<anchor>"
+# token, the Text Viewer's from "viewer: state ... sel=a,b", the Console
+# window from vga_shadow with "desktop: console sel a b").
+# T1: Files at Home; Documents (a protected folder) selected: its menu
+# (Cut, Paste, Rename, Move to Trash greyed); Delete, Shift+Delete, F2,
+# Ctrl+X refused with the message; Ctrl+Shift+C copies its path; New
+# Folder named "My notes"; its rename field: "My" selected by Shift
+# (screen), Ctrl+C, the field's menu (screen), Esc, Esc; Ctrl+Shift+C on
+# "My notes" (in double quotes); the Console window (the M menu):
+# "echo " and Ctrl+Shift+V types the path, Enter echoes it with its quotes;
+# a drag selects cells (screen), Ctrl+Shift+C copies them, the window's
+# menu (screen), Select all (screen); rmdir and mv refuse the standard
+# folders and the /tmp mount point; About's menu (screen), Copy.
+# T2: n.txt ("hello world") made in Documents in the Console; opened in the
+# Text Viewer; a drag selects bytes 2 to 12 (screen), Ctrl+C, the viewer's
+# menu (screen), Select all (screen); Documents dragged onto the Trash
+# place (refused: protected), Ctrl-dragged onto Desktop (a copy); the path
+# bar's Copy address, a place's and the memory card's Copy as path; the
+# desktop icon's Ctrl+Shift+C. Every value below was worked out from the
+# rules.
+T15_T0=$(date +%s)
+T15_W=$OUT/text15d
+rm -rf "${T15_W:?}" && mkdir -p "$T15_W"
+T15_D1=$OUT/serial-text15d-t1.log
+T15_D2=$OUT/serial-text15d-t2.log
+T15_XY='\(-?[0-9]+, -?[0-9]+\)'
+T15_DOC=/home/user/Documents
+T15_P="Files: Copy as path: 1 path,"
+T15_SHV=$(nm "$OUT/madire.elf" | awk '$3 == "vga_shadow" { print $1 }')
+T15_SHP=$(printf '0x%x' $(( 0x${T15_SHV:-0} - 0xffffffff80000000 )))
+printf 'hello world\n' > "$T15_W/n.txt"
+desktop_iso "text15d" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$T15_D1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:fitem@1 click fsync rpress rrelease fmenu:mouse fsync wshot "kseq:esc" fsync \
+        "kseq:delete" "wait:Files: Documents is a system folder and can't be deleted." \
+        "kseq:shift:down,delete,shift:up" \
+        "kseq:f2" "wait:Files: Documents is a system folder and can't be renamed." \
+        "kseq:ctrl:down,x,ctrl:up" "wait:Files: Documents is a system folder and can't be moved." \
+        "kseq:ctrl:down,shift:down,c,shift:up,ctrl:up" "wait:$T15_P 20 bytes in the text clipboard" fsync \
+        "to:fbtn@New Folder" click "wait:Files: folder 'New Folder' made in /home/user" fsync \
+        "type:My notes{ret}" "wait:Files: 'New Folder' renamed to 'My notes' in /home/user" \
+        "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 7 shown" fsync \
+        "kseq:f2" "wait:files: field 8 0 1 My notes" "kseq:home" "kseq:shift:down,right,right,shift:up" \
+        "wait:files: field 2 0 s0 My notes" fsync to:ffield fsync wshot \
+        "kseq:ctrl:down,c,ctrl:up" "wait:Desktop: text copied: 2 bytes (a rename field)" \
+        rpress rrelease fmenu:mouse fsync wshot "kseq:esc" "kseq:esc" fsync \
+        "kseq:ctrl:down,shift:down,c,shift:up,ctrl:up" "wait:$T15_P 21 bytes in the text clipboard" fsync \
+        to:m click "to:row@Console" click "wait:console: started" \
+        "type:echo " "kseq:ctrl:down,shift:down,v,shift:up,ctrl:up" \
+        "wait:Desktop: Console window: Paste: 21 characters typed (not logged)" "type:{ret}" \
+        "wait:\"/home/user/My notes\"" \
+        to:body@Console press rel:120,0 rel:80,0 release wshot \
+        "kseq:ctrl:down,shift:down,c,shift:up,ctrl:up" "type:{wait:1}" \
+        rpress rrelease fmenu:mouse wshot "to:row@Select all" click \
+        "wait:Desktop: Console window: all 2000 cells selected" wshot \
+        "type:rmdir /home/user/Music{ret}" "wait:rmdir: '/home/user/Music' is a system folder and can't be deleted." \
+        "type:mv /home/user/Videos /tmp/v{ret}" "wait:mv: '/home/user/Videos' is a system folder and can't be moved." \
+        "type:rmdir /tmp{ret}" "wait:rmdir: '/tmp' is a system folder and can't be deleted." \
+        to:m click "to:row@About" click fsync to:body@About rpress rrelease fmenu:mouse wshot \
+        "to:row@Copy" click "type:{wait:1}" --shadow "$T15_SHP"
+else : > "$T15_D1"; fi
+T15_O1=$DT_OUT
+grep -E "^(Files: |Desktop: (text|Console window)|desktop: menu [^:]* opened |desktop: console sel |files: field |rmdir: |mv: )" "$T15_D1" |
+    grep -vE '^Files: read /home/user: ' | head -n 60 | sed 's/^/      /'
+grep -E "^(WSCREEN|GRID|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$T15_O1" | sed 's/^/      T1: /'
+if f14_rorder "$T15_D1" "^desktop: menu Files item opened by the mouse at $T15_XY 264x323, greyed 01001110 ticked 00000000\$" \
+       "^desktop: menu Files item closed \(Esc\)\$" && f14_ws 1 "$T15_O1"; then
+    pass "[1.5] Protected folders (note 17): a right press on Documents opens its menu with Cut, Paste, Rename and Move to Trash greyed (Open, Copy, Copy as path, Properties live: the screen pixel for pixel)"
+else
+    fail "[1.5] Protected folders: Documents' menu: $(grep -E '^desktop: menu Files item' "$T15_D1" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$T15_O1" | tr '\n' ' ')"
+fi
+if [ "$(grep -cxF "Files: Documents is a system folder and can't be deleted." "$T15_D1")" -eq 2 ] &&
+   f14_order "$T15_D1" "Files: Documents is a system folder and can't be renamed." \
+       "Files: Documents is a system folder and can't be moved." &&
+   ! grep -qE "^Files: (.*moved to the Trash|1 items cut|'Documents' renamed)|^desktop: dialog|^files: state mode=ask" "$T15_D1" &&
+   grep -qxF "files: status 1 Documents is a system folder and can't be moved." "$T15_D1"; then
+    pass "[1.5] Protected folders (note 17): Delete and Shift+Delete (no question), F2 and Ctrl+X on Documents are refused with \"Documents is a system folder and can't be deleted.\" (renamed, moved) in the status line; nothing is trashed, renamed or cut"
+else
+    fail "[1.5] Protected folders: the keys on Documents: $(grep -E "^Files: Documents is a system folder|^files: status 1 " "$T15_D1" | head -n 5 | tr '\n' ' ')"
+fi
+if f14_order "$T15_D1" "$T15_P 20 bytes in the text clipboard" "Files: folder 'New Folder' made in /home/user" \
+       "Files: 'New Folder' renamed to 'My notes' in /home/user" "$T15_P 21 bytes in the text clipboard"; then
+    pass "[1.5] Copy as path (note 17): Ctrl+Shift+C copies a selected item's path (/home/user/Documents: 20 bytes; a protected folder may be copied); \"My notes\" in double quotes (21 bytes); never the items' clipboard"
+else
+    fail "[1.5] Copy as path: $(grep -E "^Files: (Copy as path|folder 'New Folder'|'New Folder' renamed)" "$T15_D1" | tr '\n' ' ')"
+fi
+if f14_order "$T15_D1" "files: field 8 0 1 My notes" "files: field 0 0 0 My notes" "files: field 1 0 s0 My notes" \
+       "files: field 2 0 s0 My notes" "Desktop: text copied: 2 bytes (a rename field)" && f14_ws 2 "$T15_O1"; then
+    pass "[1.5] Text fields (note 17): in the rename field Home then Shift+Right twice selects \"My\" (the bytes on accent, no cursor: the screen pixel for pixel); Ctrl+C copies its 2 bytes into the text clipboard"
+else
+    fail "[1.5] Text fields: Shift selection and Ctrl+C: $(grep -E '^(files: field |Desktop: text copied)' "$T15_D1" | head -n 6 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$T15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$T15_D1" "^desktop: menu text field opened by the mouse at $T15_XY 264x197, greyed 00000 ticked 00000\$" \
+       "^desktop: menu text field closed \(Esc\)\$" && f14_ws 3 "$T15_O1" &&
+   ! grep -qE "^Files: 'My notes' renamed" "$T15_D1"; then
+    pass "[1.5] Text fields (note 17): a right press on the rename field opens its menu (Cut, Copy, Paste, Delete, Select all with their keys, none greyed: the screen pixel for pixel); Esc closes it, a second Esc cancels the rename"
+else
+    fail "[1.5] Text fields: the field's menu: $(grep -E '^desktop: menu text field' "$T15_D1" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$T15_O1" | tr '\n' ' ')"
+fi
+T15_PASTED=$(awk '/^Desktop: Console window: Paste: 21 characters typed \(not logged\)$/ { on = 1; next }
+                  on && /^madire> echo / { exit } on && !/^[Ff]iles: / && /My notes/ { print }' "$T15_D1")
+if f14_order "$T15_D1" "Desktop: Console window: Paste: 21 characters typed (not logged)" \
+       "madire> echo \"/home/user/My notes\"" "\"/home/user/My notes\"" && [ -z "$T15_PASTED" ]; then
+    pass "[1.5] The Console window (note 17): Ctrl+Shift+V types the text clipboard's first line into the line being edited (\"/home/user/My notes\", its quotes kept: the shell has no quoting yet), never Enter and never logged before Enter; Enter runs the line as typed"
+else
+    fail "[1.5] The Console window's Paste: $(grep -E '^(Desktop: Console window: Paste|madire> echo|"/home/user)' "$T15_D1" | head -n 3 | tr '\n' ' ') [logged early: $T15_PASTED]"
+fi
+T15_SEL=$(awk '$1 == "desktop:" && $2 == "console" && $3 == "sel" { s = $5 - $4 }
+               /^Desktop: Console window: 25 cells selected$/ { print s; exit }' "$T15_D1")
+if [ "$T15_SEL" = 25 ] &&
+   grep -qE "^Desktop: text copied: [0-9]+ bytes \(the Console window\)$" "$T15_D1" && f14_ws 4 "$T15_O1"; then
+    pass "[1.5] The Console window (note 17): a drag of 200 pixels selects 25 cells, shown in reversed colours (the screen from vga_shadow, pixel for pixel); Ctrl+Shift+C copies them into the text clipboard"
+else
+    fail "[1.5] The Console window's selection: $(grep -E '^(desktop: console sel |Desktop: (Console window: [0-9]+ cells|text copied))' "$T15_D1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$T15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$T15_D1" "^desktop: menu Console window opened by the mouse at $T15_XY 264x125, greyed 0[01]0 ticked 000\$" \
+       "^desktop: menu Console window: Select all chosen\$" "^desktop: console sel 0 2000\$" \
+       "^Desktop: Console window: all 2000 cells selected\$" && f14_ws 5 "$T15_O1" && f14_ws 6 "$T15_O1"; then
+    pass "[1.5] The Console window (note 17): a right press in the grid opens its menu (Copy Ctrl+Shift+C, Paste Ctrl+Shift+V, Select all: the screen pixel for pixel); Select all selects the 2000 cells (the screen pixel for pixel)"
+else
+    fail "[1.5] The Console window's menu: $(grep -E '^(desktop: menu Console window|desktop: console sel 0 2000|Desktop: Console window: all)' "$T15_D1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN [56] |qmp_desktop)' <<< "$T15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$T15_D1" "madire> rmdir /home/user/Music" "rmdir: '/home/user/Music' is a system folder and can't be deleted." \
+       "madire> mv /home/user/Videos /tmp/v" "mv: '/home/user/Videos' is a system folder and can't be moved." \
+       "madire> rmdir /tmp" "rmdir: '/tmp' is a system folder and can't be deleted."; then
+    pass "[1.5] Protected folders (note 17): the Console's rmdir and mv refuse the standard folders and the /tmp mount point with \"... is a system folder and can't be deleted.\" (moved)"
+else
+    fail "[1.5] Protected folders in the Console: $(grep -E "^(madire> (rmdir|mv) |rmdir: |mv: )" "$T15_D1" | head -n 6 | tr '\n' ' ')"
+fi
+if f14_rorder "$T15_D1" "^desktop: menu About window opened by the mouse at $T15_XY 264x44, greyed 0 ticked 0\$" \
+       "^desktop: menu About window: Copy chosen\$" "^Desktop: text copied: [0-9]+ bytes \(the About window\)\$" &&
+   f14_ws 7 "$T15_O1" && f14_health "$T15_D1" "$T15_O1"; then
+    pass "[1.5] The About window (note 17): a right press opens its menu (Copy: the screen pixel for pixel), which copies its values; boot T1's window and menu lines equal the model's, every packet exact, no panic"
+else
+    fail "[1.5] The About window's Copy or boot T1's lines: $(grep -E '^(desktop: menu About window|Desktop: text copied: .* About)' "$T15_D1" | tr '\n' ' ') $(grep -E '^(WSCREEN 7 |EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$T15_O1" | tr '\n' ' ')"
+fi
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$T15_D2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        "type:x" "type:echo hello world > $T15_DOC/n.txt{ret}{wait:1}" to:min@Console click \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:fitem@1 dclick "wait:Files: read $T15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync \
+        to:fitem@0 dclick vopen:n.txt fsync \
+        "to:body@Text Viewer" press rel:-15,-103 rel:0,-103 release fsync wshot \
+        "kseq:ctrl:down,c,ctrl:up" "wait:Desktop: text copied: 10 bytes (the Text Viewer)" \
+        rpress rrelease fmenu:mouse fsync wshot "to:row@Select all" click "wait:Text Viewer: all 12 bytes selected" \
+        fsync wshot "to:close@Text Viewer" click fsync \
+        to:fpath@0 click "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:fitem@1 press to:fplace@7 fsync release "wait:Files: drop refused (protected): nothing changed" fsync \
+        "kseq:ctrl:down" to:fitem@1 press to:fplace@1 fsync release \
+        "wait:Files: 1 item dropped into /home/user/Desktop (copy)" rel:6,0 rel:-6,0 "kseq:ctrl:up" \
+        "wait:Files: dropped 1 items into /home/user/Desktop (copy)" fsync \
+        to:fpath@0 rpress rrelease fmenu:mouse "to:row@Copy address" click "wait:$T15_P 10 bytes in the text clipboard" \
+        fsync to:fplace@2 rpress rrelease fmenu:mouse "to:row@Copy as path" click \
+        "wait:$T15_P 20 bytes in the text clipboard" fsync \
+        to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync \
+        to:fcard@0 rpress rrelease fmenu:mouse "to:row@Copy as path" click "wait:$T15_P 1 bytes in the text clipboard" \
+        fsync to:min@Files click fsync to:dicon@1 click fsync \
+        "kseq:ctrl:down,shift:down,c,shift:up,ctrl:up" "wait:$T15_P 28 bytes in the text clipboard" \
+        --viewerfile "$T15_W/n.txt"
+else : > "$T15_D2"; fi
+T15_O2=$DT_OUT
+grep -E "^(Files: |Text Viewer: |Desktop: text|desktop: menu [^:]* opened |viewer: state .*sel=|files: drag over )" "$T15_D2" |
+    grep -vE '^Files: read /home/user: ' | head -n 50 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$T15_O2" | sed 's/^/      T2: /'
+if f14_order "$T15_D2" "Text Viewer: 10 bytes selected (from 2)" "Desktop: text copied: 10 bytes (the Text Viewer)" &&
+   grep -qE "^viewer: state top=0 cut=0 sb=0 len=12 reading=0 sel=2,12$" "$T15_D2" && f14_ws 1 "$T15_O2"; then
+    pass "[1.5] The Text Viewer (note 17): a drag from below the text up to its first line's third column selects bytes 2 to 12 (their columns on accent: the screen pixel for pixel); Ctrl+C copies the 10 bytes as shown"
+else
+    fail "[1.5] The Text Viewer's selection: $(grep -E '^(Text Viewer: [0-9]+ bytes|Desktop: text copied|viewer: state .*sel=)' "$T15_D2" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$T15_O2" | tr '\n' ' ')"
+fi
+if f14_rorder "$T15_D2" "^desktop: menu Text Viewer opened by the mouse at $T15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu Text Viewer: Select all chosen\$" "^Text Viewer: all 12 bytes selected\$" &&
+   f14_ws 2 "$T15_O2" && f14_ws 3 "$T15_O2"; then
+    pass "[1.5] The Text Viewer (note 17): a right press on the text opens its menu (Copy Ctrl+C, Select all Ctrl+A: the screen pixel for pixel); Select all selects the 12 bytes (the screen pixel for pixel)"
+else
+    fail "[1.5] The Text Viewer's menu: $(grep -E '^(desktop: menu Text Viewer|Text Viewer: all)' "$T15_D2" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN [23] |qmp_desktop)' <<< "$T15_O2" | tr '\n' ' ')"
+fi
+if f14_order "$T15_D2" "files: drag over Trash no (protected)" "Files: drop refused (protected): nothing changed" \
+       "Files: Documents is a system folder and can't be moved." "Files: 1 item dropped into /home/user/Desktop (copy)" \
+       "Files: dropped 1 items into /home/user/Desktop (copy)" && grep -qE "^desktop: pointer no-drop at " "$T15_D2" &&
+   ! grep -qE "^Files: 1 item dropped on the Trash" "$T15_D2"; then
+    pass "[1.5] Protected folders (note 17): Documents dragged onto the Trash place is refused (the not-allowed pointer, \"files: drag over Trash no (protected)\", the message); Ctrl held, it is copied onto Desktop"
+else
+    fail "[1.5] Protected folders: the drags of Documents: $(grep -E '^(files: drag over |Files: (drop refused|Documents is|1 item dropped|dropped))' "$T15_D2" | head -n 6 | tr '\n' ' ')"
+fi
+if f14_rorder "$T15_D2" "^desktop: menu path bar folder shown opened by the mouse at $T15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu path bar folder shown: Copy address chosen\$" "^$T15_P 10 bytes in the text clipboard\$" \
+       "^desktop: menu location opened by the mouse at $T15_XY 264x125, greyed 000 ticked 000\$" \
+       "^desktop: menu location: Copy as path chosen\$" "^$T15_P 20 bytes in the text clipboard\$" \
+       "^desktop: menu This PC card opened by the mouse at $T15_XY 264x125, greyed 000 ticked 000\$" \
+       "^desktop: menu This PC card: Copy as path chosen\$" "^$T15_P 1 bytes in the text clipboard\$"; then
+    pass "[1.5] Copy as path (note 17): the path bar's Copy address (Home: /home/user, 10 bytes), a sidebar place's Copy as path (Documents, 20 bytes) and the memory card's (its mount point /, 1 byte)"
+else
+    fail "[1.5] Copy address and Copy as path in the menus: $(grep -E "^(desktop: menu (path bar|location|This PC card)|Files: Copy as path)" "$T15_D2" | tr '\n' ' ')"
+fi
+if grep -qxF "$T15_P 28 bytes in the text clipboard" "$T15_D2" && f14_health "$T15_D2" "$T15_O2"; then
+    pass "[1.5] Copy as path (note 17): Ctrl+Shift+C on a desktop icon copies its path (/home/user/Desktop/Documents, 28 bytes); boot T2's window and menu lines equal the model's, every packet exact, no panic"
+else
+    fail "[1.5] Copy as path on the desktop or boot T2's lines: $(grep -E '^Files: Copy as path' "$T15_D2" | tail -n 1) $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$T15_O2" | tr '\n' ' ')"
+fi
+echo "      [1.5] the text clipboard, Copy as path and the protected folders (part 6): $(( $(date +%s) - T15_T0 )) s (report only)"

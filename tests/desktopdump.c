@@ -110,6 +110,7 @@
 #include "kernel/display/ui_menu.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_textfield.h"
+#include "kernel/display/ui_viewer.h"         /* 1.5 stage 15d: viewer_sel */
 #include "kernel/display/ui_trace.h"
 #include "kernel/display/ui_widget.h"
 #include "kernel/display/ui_window.h"
@@ -516,11 +517,15 @@ static const uint8_t dump_palette[16][3] = {      /* the VGA's 16 default colour
     { 63, 21, 63 }, { 63, 63, 21 }, { 63, 63, 63 },
 };
 
+static uint32_t dump_sel_a, dump_sel_b;    /* 1.5 stage 15d: console_sel's selection (cells [a, b)) */
+
 static void dump_console_paint(const struct ui_canvas *c, struct rect r, void *ctx)
 {
     const struct ui_fonts *f = ctx;
     struct ui_console_grid g = { dump_cells, dump_palette, true, 24, 0 };
     ui_console_paint(c, r, S, f->regular, &g);
+    if (dump_sel_b > dump_sel_a)        /* 1.5 stage 15d: as desktop.c draws it above the cells */
+        ui_console_paint_sel(c, r, S, f->regular, &g, dump_sel_a, dump_sel_b);
 }
 
 /* kind 0: console (active), 1: console_inactive, 2: console_about. */
@@ -870,6 +875,81 @@ static int scene_textfield(struct ui_canvas *c, int32_t W, int32_t H)
     return 0;
 }
 
+/* 1.5 stage 15d (note (17)(c)): eight fields with a part selected
+ * (desktop_ref.py's scene_textfield_sel): the start, the end, the middle,
+ * the middle chosen backwards (unfocused), a long name scrolled to its end
+ * with the selection starting before what is shown, the same shown from
+ * its start with the selection running past it, the whole text (stage
+ * 13's picture), a narrow field. */
+static int scene_textfield_sel(struct ui_canvas *c, int32_t W, int32_t H)
+{
+    static const struct {
+        const char *text;
+        int anchor, pos;        /* -1: the end */
+        int32_t w_dp;
+        bool focused;
+    } cases[8] = {
+        { "New Folder", 0, 3, 240, true },
+        { "New Folder", 4, -1, 240, true },
+        { "report-2026.txt", 7, 11, 240, true },
+        { "report-2026.txt", 11, 7, 240, false },
+        { "A long name that does not fit its field at all, so it scrolls.txt", 10, -1, 240, true },
+        { "A long name that does not fit its field at all, so it scrolls.txt", 40, 0, 240, true },
+        { "abcdef", 0, -1, 240, true },
+        { "abcdef", 2, 4, 40, true },
+    };
+    static struct ui_textfield t;
+    struct ui_fonts f;
+    struct flow fl;
+    if (!ui_fonts_for_scale(S, &f))
+        return 1;
+    ui_fill(c, (struct rect){ d(16), d(16), W - 2 * d(16), H - 2 * d(16) }, UI_SURFACE_WINDOW);
+    flow_init(&fl, W, d(32), d(16));
+    fl.y = d(32);
+    for (int i = 0; i < 8; i++) {
+        struct rect r = flow_place(&fl, d(cases[i].w_dp), d(32));
+        ui_textfield_set(&t, cases[i].text);
+        t.anchor = (uint16_t)(cases[i].anchor < 0 ? t.len : cases[i].anchor);
+        t.pos = (uint16_t)(cases[i].pos < 0 ? t.len : cases[i].pos);
+        t.sel = t.anchor != t.pos;
+        ui_textfield_fit(&t, ui_textfield_cols(r, S, f.regular));
+        ui_textfield_draw(c, &t, r, S, &f, cases[i].focused);
+    }
+    printf("SCENE textfield_sel: scale %u %%, 8 fields, bottom %d\n", S * 25, flow_bottom(&fl));
+    return 0;
+}
+
+/* 1.5 stage 15d: the Text Viewer at (40, 24) dp, 640 x 480 dp, active, a
+ * text of short and long lines and a tab, bytes 30 to 170 selected
+ * (desktop_ref.py's scene_viewer_sel). */
+static const char dump_viewer_text[] =
+    "Madire OS notes\n\nThe text clipboard holds 4 KiB.\tA tab before this.\n"
+    "A long line that runs on past the right edge of the Text Viewer's text area so that it wraps onto the next "
+    "line as the viewer's rules say.\nshort\n";
+static struct ui_viewer dump_viewer;
+
+static void dump_viewer_paint(const struct ui_canvas *c, struct rect r, void *ctx)
+{
+    ui_viewer_draw(c, &dump_viewer, r, S, ctx);
+}
+
+static int scene_viewer_sel(struct ui_canvas *c)
+{
+    struct ui_fonts f;
+    if (!ui_fonts_for_scale(S, &f))
+        return 1;
+    dump_viewer = (struct ui_viewer){ (const uint8_t *)dump_viewer_text, (uint32_t)sizeof(dump_viewer_text) - 1u,
+                                      false, 0, UI_SB_NORMAL, true, 30, 170 };
+    struct rect r = { d(40), d(24), d(640), d(480) };
+    struct ui_window w = { .name = "Text Viewer", .title = "notes.txt", .icon = UI_ICON_TEXTFILE, .w = r.w, .h = r.h,
+                           .buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE, .resizable = true, .grows = true,
+                           .paint = dump_viewer_paint, .ctx = &f };
+    ui_window_draw(c, &w, r, true, UI_BUTTON_NORMAL, S, &f);
+    printf("SCENE viewer_sel: scale %u %%, the window at (%d, %d) %dx%d, bytes 30-170 selected\n", S * 25, r.x, r.y,
+           r.w, r.h);
+    return 0;
+}
+
 static int scene_list(struct ui_canvas *c)
 {
     static struct ui_list_item a_items[20], b_items[3];
@@ -1134,7 +1214,7 @@ static int scene_files(struct ui_canvas *c, int variant)
         int32_t W = (int32_t)c->s->width, bar = (int32_t)c->s->height - d(40);
         ui_menu_init(&m, k, S, ui_menu_place_kind(k, S, W, bar, d(300), d(200)));
         if (k == UI_MENU_FILES_ITEM) {
-            m.greyed = 1u << 3;
+            m.greyed = 1u << 4;         /* Paste (1.5 stage 15d: row 4, after Copy as path) */
             m.sel = 1;
         } else {
             m.ticked = 1u << 3;
@@ -1437,13 +1517,20 @@ static const struct {
     int sel;
     bool ring;
     uint8_t greyed;
-} rmenus[6] = {
+} rmenus[10] = {
     { "rmenu_win", UI_MENU_WIN, 400, 300, 0, true, 0 },
     { "rmenu_winmax", UI_MENU_WIN_MAX, 400, 300, 1, false, 0 },
     { "rmenu_taskmin", UI_MENU_TASK_MIN, 300, 10, 2, false, 0 },
     { "rmenu_taskbar", UI_MENU_TASKBAR, 200, 10, 0, false, 4 },
-    { "rmenu_pccard", UI_MENU_PC_CARD, 500, 400, 1, false, 0 },
+    { "rmenu_pccard", UI_MENU_PC_CARD, 500, 400, 2, false, 0 },        /* 1.5 stage 15d: Properties is row 2 */
     { "rmenu_loc", UI_MENU_LOC, 600, 200, 0, false, 0 },
+    /* 1.5 stage 15d (note (17)(c)): the path bar's (Copy address selected), a text field's (by the keyboard:
+     * Copy selected with the ring, Paste greyed), the Console window's (Paste selected), the Text Viewer's
+     * (Copy greyed, Select all selected) */
+    { "rmenu_pathbar", UI_MENU_PATH_PART, 600, 300, 1, false, 0 },
+    { "rmenu_field", UI_MENU_FIELD, 500, 300, 1, true, 4 },
+    { "rmenu_console", UI_MENU_CONSOLE_WIN, 400, 200, 1, false, 0 },
+    { "rmenu_viewer", UI_MENU_VIEWER, 300, 200, 1, false, 1 },
 };
 
 static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const char *name)
@@ -1455,7 +1542,7 @@ static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const 
     uint32_t sc = cl->scale;
     int32_t W = (int32_t)s->width;
     int k = -1;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 10; i++)
         if (strcmp(name, rmenus[i].name) == 0)
             k = i;
     if (k < 0)
@@ -1548,6 +1635,14 @@ int main(int argc, char **argv)
         rc = scene_taskbuttons(&s, &cl);
     } else if (strcmp(argv[4], "textfield") == 0) {               /* 1.5 stage 10 */
         rc = scene_textfield(&c, (int32_t)w, (int32_t)h);
+    } else if (strcmp(argv[4], "textfield_sel") == 0) {           /* 1.5 stage 15d */
+        rc = scene_textfield_sel(&c, (int32_t)w, (int32_t)h);
+    } else if (strcmp(argv[4], "viewer_sel") == 0) {
+        rc = scene_viewer_sel(&c);
+    } else if (strcmp(argv[4], "console_sel") == 0) {
+        dump_sel_a = 85;                /* cells 85 .. 1289: from row 1 into row 16 */
+        dump_sel_b = 1290;
+        rc = scene_console(&s, &cl, 0, false);
     } else if (strcmp(argv[4], "list") == 0) {
         rc = scene_list(&c);
     } else if (strcmp(argv[4], "grid") == 0) {
