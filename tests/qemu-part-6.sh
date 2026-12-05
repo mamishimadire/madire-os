@@ -1591,9 +1591,9 @@ section "[1.5] The text clipboard, the selections, Copy as path and the protecte
 # "echo " and Ctrl+Shift+V types the path, Enter echoes it with its quotes;
 # a drag selects cells (screen), Ctrl+Shift+C copies them, the window's
 # menu (screen), Select all (screen); rmdir and mv refuse the standard
-# folders and /tmp (each command given 2 s, never a wait that could end
-# the boot: every later step runs whatever the Console printed); About's
-# menu (screen), Copy.
+# folders and /tmp (each command's exact line waited for, at most 20 s,
+# with trywait: a missing line fails its check only, the boot goes on and
+# every later step runs); About's menu (screen), Copy.
 # T2: n.txt ("hello world") made in Documents in the Console; opened in the
 # Text Viewer; a drag selects bytes 2 to 12 (screen), Ctrl+C, the viewer's
 # menu (screen), Select all (screen); Documents dragged onto the Trash
@@ -1639,15 +1639,18 @@ if [ -n "$DT_ISO" ]; then
         "kseq:ctrl:down,shift:down,c,shift:up,ctrl:up" "type:{wait:1}" \
         rpress rrelease fmenu:mouse wshot "to:row@Select all" click \
         "wait:Desktop: Console window: all 2000 cells selected" wshot \
-        "type:rmdir /home/user/Music{ret}{wait:2}" "type:mv /home/user/Videos /tmp/v{ret}{wait:2}" \
-        "type:rmdir /tmp{ret}{wait:2}" \
+        "type:rmdir /home/user/Music{ret}" \
+        "trywait:20:rmdir: '/home/user/Music' is a system folder and can't be deleted." \
+        "type:mv /home/user/Videos /tmp/v{ret}" \
+        "trywait:20:mv: '/home/user/Videos' is a system folder and can't be moved." \
+        "type:rmdir /tmp{ret}" "trywait:20:rmdir: '/tmp' is a system folder and can't be deleted." \
         to:m click "to:row@About" click fsync to:body@About rpress rrelease fmenu:mouse wshot \
         "to:row@Copy" click "type:{wait:1}" --shadow "$T15_SHP"
 else : > "$T15_D1"; fi
 T15_O1=$DT_OUT
 grep -E "^(Files: |Desktop: (text|Console window)|desktop: menu [^:]* opened |desktop: console sel |files: field |rmdir: |mv: )" "$T15_D1" |
     grep -vE '^Files: read /home/user: ' | head -n 60 | sed 's/^/      /'
-grep -E "^(WSCREEN|GRID|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$T15_O1" | sed 's/^/      T1: /'
+grep -E "^(WSCREEN|GRID|EVENTS|MENUS|PACKETS|TRYWAIT|qmp_desktop)" <<< "$T15_O1" | sed 's/^/      T1: /'
 if f14_rorder "$T15_D1" "^desktop: menu Files item opened by the mouse at $T15_XY 264x323, greyed 01001110 ticked 00000000\$" \
        "^desktop: menu Files item closed \(Esc\)\$" && f14_ws 1 "$T15_O1"; then
     pass "[1.5] Protected folders (note 17): a right press on Documents opens its menu with Cut, Paste, Rename and Move to Trash greyed (Open, Copy, Copy as path, Properties live: the screen pixel for pixel)"

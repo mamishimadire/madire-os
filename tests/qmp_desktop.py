@@ -1514,6 +1514,17 @@ def main():
                     return 0
                 if windowed:
                     win.sync = max(win.sync, i)         # 1.3 stage 4b
+            elif step.startswith("trywait:"):                   # 1.5 stage 15d, after run 47546695642
+                # "trywait:<seconds>:<line>": the line waited for at most
+                # <seconds>; never seen, the boot goes on (that check fails
+                # on its own) and every later step still runs.
+                secs, want = step[8:].split(":", 1)
+                lim = min(float(secs), left)
+                i = serial.wait(lambda l, s=want: l == s, lim, win.sync if windowed else 0)
+                print(f"TRYWAIT {want!r}: " + ("not seen in %.0f s, going on" % lim if i is None else "seen"),
+                      flush=True)
+                if i is not None and windowed:
+                    win.sync = max(win.sync, i)
             elif step == "windowed":                            # 1.3 stage 5
                 if not win:
                     raise ValueError("windowed needs --size")

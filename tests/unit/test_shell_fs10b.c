@@ -862,12 +862,60 @@ static void test_protected_dot_endings(void)
     ctx.files = &files;
 }
 
+/* The owner's question before run 2 of e3a1d6e: rm with "." or "..". rm
+ * never removes a folder (it says so; there is no rm -r), and "." and ".."
+ * name folders, so the skipped rule can never let rm delete /, /home or
+ * /tmp (vfs_core.c's vfs_unlink also refuses a "." or ".." last part with
+ * EISDIR). The backend: every path a folder, every folder protected. */
+static int dir_stat(void *c, const char *p, struct shell_finfo *o)
+{
+    (void)c;
+    (void)p;
+    memset(o, 0, sizeof(*o));
+    o->type = SHELL_FT_DIR;
+    o->ino = 2;
+    return 0;
+}
+
+static const struct shell_files dsfiles = {
+    fake_cwd_path, fake_removed, fake_path, dir_stat, fake_path, dot_rmdir, fake_path,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, all_protected,
+};
+
+static void test_protected_rm_dots(void)
+{
+    static const char *const dots[] = { ".", "..", "/home/..", "/tmp/.", "./" };
+    static char cmd[32], want[96];
+    reset();
+    ctx.files = &dsfiles;
+    for (unsigned i = 0; i < sizeof(dots) / sizeof(dots[0]); i++) {
+        snprintf(cmd, sizeof(cmd), "rm %s", dots[i]);
+        snprintf(want, sizeof(want), "rm: '%s': is a folder (rmdir removes folders).\n", dots[i]);
+        CHECK_EQ(run(cmd), SHELL_BAD_ARGS);
+        CHECK(strcmp(out, want) == 0 && calls[0] == '\0');     /* nothing unlinked */
+        snprintf(cmd, sizeof(cmd), "rm -y %s", dots[i]);
+        CHECK_EQ(run(cmd), SHELL_BAD_ARGS);
+        CHECK(strcmp(out, want) == 0 && calls[0] == '\0');
+        snprintf(cmd, sizeof(cmd), "rm -r %s", dots[i]);       /* no rm -r: its usage */
+        CHECK_EQ(run(cmd), SHELL_BAD_ARGS);
+        CHECK(strcmp(out, "Usage: rm [-y] <path>\n") == 0 && calls[0] == '\0');
+    }
+    CHECK_EQ(run("rm /home"), SHELL_BAD_ARGS);           /* a plain path: the rule answers */
+    CHECK(strcmp(out, "rm: '/home' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rmdir /home/.."), SHELL_BAD_ARGS);     /* rmdir: the filesystem's refusal */
+    CHECK(strcmp(out, "rmdir: '/home/..': the folder is not empty.\n") == 0);
+    CHECK_EQ(run("rmdir /tmp/."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '/tmp/.': the path ends in '.'.\n") == 0);
+    ctx.files = &files;
+}
+
 int main(void)
 {
     printf("shell_fs10b unit tests\n");
     RUN(test_protected);            /* 1.5 stage 15d */
     RUN(test_protected_tmp_home);   /* 1.5 stage 15d: /tmp and /home */
     RUN(test_protected_dot_endings);    /* after run 47546695642 */
+    RUN(test_protected_rm_dots);        /* the owner's question: rm with "." or ".." */
     RUN(test_without_storage_nothing_changes);
     RUN(test_help_and_suggestions);
     RUN(test_redirect_write_and_append);
