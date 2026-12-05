@@ -1056,10 +1056,27 @@ static enum shell_result cmd_mkdir(int argc, char **argv, const struct shell_con
 static void l_quoted(struct line *l, const char *s, uint32_t max);   /* below */
 
 /* 1.5 stage 15d (the owner's bug report): "<cmd>: '<path>' is a system
- * folder and can't be <verb>." for a protected folder (shell.h). */
+ * folder and can't be <verb>." for a protected folder (shell.h).
+ * After run 47546695642 (the owner's decision, 2026-12-05): a path whose
+ * last part is "." or ".." (trailing slashes ignored) is never answered
+ * here, so the filesystem's own refusal comes first, as before 15d
+ * ("rmdir ." in /home: "the path ends in '.'"). */
+static bool ends_in_dot(const char *path)
+{
+    uint32_t n = 0;
+    while (path[n])
+        n++;
+    while (n > 0 && path[n - 1] == '/')
+        n--;
+    uint32_t s = n;
+    while (s > 0 && path[s - 1] != '/')
+        s--;
+    return (n - s == 1 && path[s] == '.') || (n - s == 2 && path[s] == '.' && path[s + 1] == '.');
+}
+
 static bool fs_protected(const struct shell_context *c, const char *path)
 {
-    return c->files->is_protected && c->files->is_protected(c->files->ctx, path);
+    return c->files->is_protected && !ends_in_dot(path) && c->files->is_protected(c->files->ctx, path);
 }
 
 static enum shell_result protected_error(const struct shell_output *o, const char *cmd, const char *path,

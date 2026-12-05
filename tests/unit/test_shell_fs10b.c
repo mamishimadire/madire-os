@@ -810,11 +810,64 @@ static void test_protected_tmp_home(void)
     ctx.files = &files;
 }
 
+/* After run 47546695642 (the owner's decision): a path ending in "." or
+ * ".." gets the filesystem's own refusal first, even where it names a
+ * protected folder (the shell in /home: "rmdir ."). The backend calls
+ * every folder protected and refuses dot endings as vfs_core.c does. */
+static bool all_protected(void *c, const char *p)
+{
+    (void)c;
+    (void)p;
+    return true;
+}
+
+static int dot_rmdir(void *c, const char *p)
+{
+    (void)c;
+    size_t n = strlen(p);
+    while (n > 0 && p[n - 1] == '/')
+        n--;
+    if (n >= 2 && p[n - 1] == '.' && p[n - 2] == '.' && (n == 2 || p[n - 3] == '/'))
+        return -FS_ENOTEMPTY;
+    if (n >= 1 && p[n - 1] == '.' && (n == 1 || p[n - 2] == '/'))
+        return -FS_EINVAL;
+    return 0;
+}
+
+static const struct shell_files dfiles = {
+    fake_cwd_path, fake_removed, fake_path, fake_stat, fake_path, dot_rmdir, fake_path,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, all_protected,
+};
+
+static void test_protected_dot_endings(void)
+{
+    reset();
+    ctx.files = &dfiles;
+    CHECK_EQ(run("rmdir /home"), SHELL_BAD_ARGS);       /* the rule still answers a plain path */
+    CHECK(strcmp(out, "rmdir: '/home' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rmdir ."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '.': the path ends in '.'.\n") == 0);
+    CHECK_EQ(run("rmdir /home/."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '/home/.': the path ends in '.'.\n") == 0);
+    CHECK_EQ(run("rmdir ./"), SHELL_BAD_ARGS);           /* trailing slashes ignored */
+    CHECK(strcmp(out, "rmdir: './': the path ends in '.'.\n") == 0);
+    CHECK_EQ(run("rmdir .."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '..': the folder is not empty.\n") == 0);
+    CHECK_EQ(run("rmdir .x"), SHELL_BAD_ARGS);           /* a name starting with '.': the rule answers */
+    CHECK(strcmp(out, "rmdir: '.x' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rmdir a.."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: 'a..' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("mv . x"), SHELL_OK);                   /* the rename's own answer, not the rule's */
+    CHECK(strcmp(calls, "rename(.,x) ") == 0);
+    ctx.files = &files;
+}
+
 int main(void)
 {
     printf("shell_fs10b unit tests\n");
     RUN(test_protected);            /* 1.5 stage 15d */
     RUN(test_protected_tmp_home);   /* 1.5 stage 15d: /tmp and /home */
+    RUN(test_protected_dot_endings);    /* after run 47546695642 */
     RUN(test_without_storage_nothing_changes);
     RUN(test_help_and_suggestions);
     RUN(test_redirect_write_and_append);
