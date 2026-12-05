@@ -1056,14 +1056,39 @@ static void fw_key(uint8_t code, char ascii, uint8_t mods)
     CHECK(files_app_key(&fw_files_win, &e));
 }
 
+/* The item named name in the folder shown, or -1. */
+static int32_t fw_index(const char *name)
+{
+    for (uint32_t i = 0; i < fa_m->folder.n; i++)
+        if (strcmp(files_entry_name(&fa_m->folder, i), name) == 0)
+            return (int32_t)i;
+    return -1;
+}
+
+/* A left click at (x, y) in Files with the modifiers mods held. */
+static void fw_click_mods(int32_t x, int32_t y, uint8_t mods)
+{
+    files_app_pointer(&fw_files_win, x, y, true, false, mods, ++fw_now);
+    files_app_pointer(&fw_files_win, x, y, false, true, mods, ++fw_now);
+}
+
 static void test_s15d_wired(void)
 {
     fw_settle();
     fw_clear();
-    CHECK(fa_same(fa_m->path, "/home/user") && fa_m->folder.n == 2);
-    struct rect ir = ui_list_item_rect(&fa_m->list, 0);
+    CHECK(fa_same(fa_m->path, "/home/user"));
+    /* Its own file (the tests before moved a.txt into Documents), read again by F5. */
+    fw_file("/home/user/b.txt", "beta\n");
+    fw_key(KEY_F5, 0, 0);
+    fw_settle();
+    int32_t di = fw_index("Documents"), bi = fw_index("b.txt");
+    CHECK(di >= 0 && bi >= 0 && di < bi);                       /* folders first */
+    if (di < 0 || bi < 0)
+        return;
+    struct rect ir = ui_list_item_rect(&fa_m->list, (uint32_t)di);
+    fw_now += 100;                                              /* never a double click by chance */
     fw_click(ir.x + 40, ir.y + ir.h / 2);                       /* Documents alone */
-    CHECK(fa_m->list.items[0].selected && fa_nsel() == 1);
+    CHECK(fa_m->list.items[di].selected && fa_nsel() == 1);
     fw_right(ir.x + 40, ir.y + ir.h / 2);
     fw_opened(UI_MENU_FILES_ITEM, false);
     CHECK((fw_greyed & 0x62) == 0x62 && (fw_greyed & 0x8D) == 0);
@@ -1089,24 +1114,26 @@ static void test_s15d_wired(void)
     fw_key(KEY_CHAR, 'C', KEY_CTRL | KEY_SHIFT);
     CHECK(fa_m->textclip.len == 20 && memcmp(fa_m->textclip.buf, "/home/user/Documents", 20) == 0);
     CHECK_EQ(fa_m->clip.n, clip_n);
-    fw_ctrl('a');
+    ir = ui_list_item_rect(&fa_m->list, (uint32_t)bi);
+    fw_click_mods(ir.x + 40, ir.y + ir.h / 2, KEY_CTRL);        /* b.txt added: both selected */
+    CHECK(fa_nsel() == 2 && fa_m->list.items[di].selected && fa_m->list.items[bi].selected);
     fw_key(KEY_CHAR, 3, KEY_CTRL | KEY_SHIFT);                  /* Ctrl+Shift+C as its control code */
-    CHECK(fa_m->textclip.len == 37 && memcmp(fa_m->textclip.buf, "/home/user/Documents\n/home/user/a.txt", 37) == 0);
-    /* a.txt's rename field: the Ctrl keys are the field's. */
-    ir = ui_list_item_rect(&fa_m->list, 1);
-    fw_click(ir.x + 40, ir.y + ir.h / 2);                       /* a.txt alone */
-    CHECK(fa_nsel() == 1 && fa_m->list.items[1].selected);
+    CHECK(fa_m->textclip.len == 37 && memcmp(fa_m->textclip.buf, "/home/user/Documents\n/home/user/b.txt", 37) == 0);
+    /* b.txt's rename field: the Ctrl keys are the field's. */
+    fw_now += 100;
+    fw_click(ir.x + 40, ir.y + ir.h / 2);                       /* b.txt alone */
+    CHECK(fa_nsel() == 1 && fa_m->list.items[bi].selected);
     fw_key(KEY_F2, 0, 0);
-    CHECK(fa_m->view.renaming && fa_m->field.sel && strcmp(fa_m->field.buf, "a.txt") == 0);
+    CHECK(fa_m->view.renaming && fa_m->field.sel && strcmp(fa_m->field.buf, "b.txt") == 0);
     fw_key(KEY_HOME, 0, 0);
-    fw_key(KEY_RIGHT, 0, KEY_SHIFT);                            /* "a" selected */
+    fw_key(KEY_RIGHT, 0, KEY_SHIFT);                            /* "b" selected */
     CHECK(fa_m->field.sel && fa_m->field.anchor == 0 && fa_m->field.pos == 1);
     fw_ctrl('c');
-    CHECK(fa_m->textclip.len == 1 && fa_m->textclip.buf[0] == 'a' && fa_m->clip.n == clip_n);
+    CHECK(fa_m->textclip.len == 1 && fa_m->textclip.buf[0] == 'b' && fa_m->clip.n == clip_n);
     fw_ctrl('x');
     CHECK(strcmp(fa_m->field.buf, ".txt") == 0 && fa_m->view.renaming && fa_m->clip.n == clip_n);
     fw_ctrl('v');
-    CHECK(strcmp(fa_m->field.buf, "a.txt") == 0 && fa_m->field.pos == 1);
+    CHECK(strcmp(fa_m->field.buf, "b.txt") == 0 && fa_m->field.pos == 1);
     fw_ctrl('a');
     CHECK(fa_m->field.sel && fa_m->field.anchor == 0 && fa_m->field.pos == 5 && fa_nsel() == 1);
     fw_menu_calls = 0;
@@ -1117,7 +1144,7 @@ static void test_s15d_wired(void)
     fw_close();
     fw_key(KEY_ESC, 0, 0);
     CHECK(!fa_m->view.renaming);
-    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/a.txt", &n) == 0);   /* nothing renamed */
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/b.txt", &n) == 0);   /* nothing renamed */
     fw_settle();
     fw_clear();
 }
