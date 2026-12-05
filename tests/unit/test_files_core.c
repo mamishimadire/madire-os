@@ -801,6 +801,7 @@ static void files_protected_folders(void)
         "/home/user/documents", "/home/user/Desktop/Work", "/home/user/.local/share/Trash/files/old.txt",
         "/home/user/.local/share/Trash/expunged", "/home/user/.locals", "/home/userx", "/home/use",
         "/tmp/gone", "home/user", "Documents", "", "/Documents",
+        "/tmp/a.txt", "/tmp/sub", "/tmpx", "/homes", "/home/x",     /* inside /tmp and /home: usable */
     };
     for (uint32_t i = 0; i < sizeof(yes) / sizeof(yes[0]); i++)
         CHECK(fc_prot(yes[i]));
@@ -813,13 +814,20 @@ static void files_protected_folders(void)
     CHECK_EQ(fc_mount_calls, 0);
     CHECK(!fc_prot("/srv"));
     CHECK(fc_mount_calls == 1 && strcmp(fc_mount_last, "/srv") == 0);
-    CHECK(!files_protected("/tmp", 4, 0, 0));
+    CHECK(!files_protected("/srv", 4, 0, 0));
+    /* After run 47466547939: /tmp and /home in the list, in every mode (no mount check needed). */
+    fc_mount_calls = 0;
+    CHECK(files_protected("/tmp", 4, 0, 0) && files_protected("/home", 5, 0, 0) && files_protected("/tmp/", 5, 0, 0));
+    CHECK(!files_protected("/tmp/a.txt", 10, 0, 0) && !files_protected("/home/x", 7, 0, 0));
+    CHECK(fc_prot("/tmp") && fc_prot("/home"));
+    CHECK_EQ(fc_mount_calls, 0);
     CHECK(files_protected("/home/user/Videos", 17, 0, 0));
     CHECK(files_protected("/home/user/Videos/x", 17, 0, 0));        /* len counts, not the NUL */
     /* The list in order, then null. */
     CHECK(strcmp(files_protected_path(0), "/home/user") == 0);
     CHECK(strcmp(files_protected_path(11), "/home/user/.local/share/Trash/info") == 0);
-    CHECK(files_protected_path(12) == 0);
+    CHECK(strcmp(files_protected_path(12), "/tmp") == 0 && strcmp(files_protected_path(13), "/home") == 0);
+    CHECK(files_protected_path(14) == 0);
     /* The message. */
     char msg[128];
     files_protected_msg(msg, sizeof(msg), "Documents", 9, FILES_PROT_DELETE);

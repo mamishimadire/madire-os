@@ -1145,6 +1145,10 @@ static void test_s15d_wired(void)
     fw_key(KEY_ESC, 0, 0);
     CHECK(!fa_m->view.renaming);
     CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/b.txt", &n) == 0);   /* nothing renamed */
+    /* After run 47466547939: the rule Files, the desktop and the actions use protects /tmp and /home
+     * themselves, never what is inside them. */
+    CHECK(fa_protected_in("/", "tmp") && fa_protected_in("/", "home"));
+    CHECK(!fa_protected_in("/tmp", "a.txt") && !fa_protected_in("/home", "x") && !fa_protected_in("/", "tmpx"));
     fw_settle();
     fw_clear();
 }

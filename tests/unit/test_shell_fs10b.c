@@ -11,6 +11,7 @@
 #include <string.h>
 #include "kernel/fs/fs_errno.h"
 #include "kernel/shell/shell.h"
+#include "kernel/files/files_core.c"      /* 1.5 stage 15d: the protected folders' own rule */
 #include "tests/unit/unit.h"
 
 static char out[32768];
@@ -772,10 +773,48 @@ static void test_protected(void)
     CHECK(strcmp(calls, "rename(docs,x) ") == 0);
 }
 
+/* After run 47466547939 (the owner's approval): the backend answering
+ * with files_core.c's own rule (absolute paths; console.c compares the
+ * folders' nodes): /tmp and /home refused, what is inside /tmp usable. */
+static bool rule_is_protected(void *c, const char *p)
+{
+    (void)c;
+    return files_protected(p, (uint32_t)strlen(p), 0, 0);
+}
+
+static const struct shell_files rfiles = {
+    fake_cwd_path, fake_removed, fake_path, fake_stat, fake_path, fake_path, fake_path,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, rule_is_protected,
+};
+
+static void test_protected_tmp_home(void)
+{
+    reset();
+    ctx.files = &rfiles;
+    CHECK_EQ(run("rmdir /tmp"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '/tmp' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("mv /tmp /x"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "mv: '/tmp' is a system folder and can't be moved.\n") == 0 && calls[0] == '\0');
+    CHECK_EQ(run("rmdir /home"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '/home' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("mv /home /h"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "mv: '/home' is a system folder and can't be moved.\n") == 0 && calls[0] == '\0');
+    CHECK_EQ(run("mkdir /tmp/new"), SHELL_OK);          /* inside /tmp: made, renamed and removed as before */
+    CHECK(out[0] == '\0');
+    CHECK_EQ(run("touch /tmp/f.txt"), SHELL_OK);
+    CHECK_EQ(run("mv /tmp/f.txt /tmp/g.txt"), SHELL_OK);
+    CHECK(strcmp(calls, "rename(/tmp/f.txt,/tmp/g.txt) ") == 0);
+    CHECK_EQ(run("rmdir /tmp/new"), SHELL_OK);
+    CHECK(out[0] == '\0');
+    CHECK_EQ(run("rmdir /tmpx"), SHELL_OK);             /* a look-alike: not protected */
+    ctx.files = &files;
+}
+
 int main(void)
 {
     printf("shell_fs10b unit tests\n");
     RUN(test_protected);            /* 1.5 stage 15d */
+    RUN(test_protected_tmp_home);   /* 1.5 stage 15d: /tmp and /home */
     RUN(test_without_storage_nothing_changes);
     RUN(test_help_and_suggestions);
     RUN(test_redirect_write_and_append);

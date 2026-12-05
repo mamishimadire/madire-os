@@ -1591,7 +1591,9 @@ section "[1.5] The text clipboard, the selections, Copy as path and the protecte
 # "echo " and Ctrl+Shift+V types the path, Enter echoes it with its quotes;
 # a drag selects cells (screen), Ctrl+Shift+C copies them, the window's
 # menu (screen), Select all (screen); rmdir and mv refuse the standard
-# folders and the /tmp mount point; About's menu (screen), Copy.
+# folders and /tmp (each command given 2 s, never a wait that could end
+# the boot: every later step runs whatever the Console printed); About's
+# menu (screen), Copy.
 # T2: n.txt ("hello world") made in Documents in the Console; opened in the
 # Text Viewer; a drag selects bytes 2 to 12 (screen), Ctrl+C, the viewer's
 # menu (screen), Select all (screen); Documents dragged onto the Trash
@@ -1637,9 +1639,8 @@ if [ -n "$DT_ISO" ]; then
         "kseq:ctrl:down,shift:down,c,shift:up,ctrl:up" "type:{wait:1}" \
         rpress rrelease fmenu:mouse wshot "to:row@Select all" click \
         "wait:Desktop: Console window: all 2000 cells selected" wshot \
-        "type:rmdir /home/user/Music{ret}" "wait:rmdir: '/home/user/Music' is a system folder and can't be deleted." \
-        "type:mv /home/user/Videos /tmp/v{ret}" "wait:mv: '/home/user/Videos' is a system folder and can't be moved." \
-        "type:rmdir /tmp{ret}" "wait:rmdir: '/tmp' is a system folder and can't be deleted." \
+        "type:rmdir /home/user/Music{ret}{wait:2}" "type:mv /home/user/Videos /tmp/v{ret}{wait:2}" \
+        "type:rmdir /tmp{ret}{wait:2}" \
         to:m click "to:row@About" click fsync to:body@About rpress rrelease fmenu:mouse wshot \
         "to:row@Copy" click "type:{wait:1}" --shadow "$T15_SHP"
 else : > "$T15_D1"; fi
@@ -1707,7 +1708,7 @@ fi
 if f14_order "$T15_D1" "madire> rmdir /home/user/Music" "rmdir: '/home/user/Music' is a system folder and can't be deleted." \
        "madire> mv /home/user/Videos /tmp/v" "mv: '/home/user/Videos' is a system folder and can't be moved." \
        "madire> rmdir /tmp" "rmdir: '/tmp' is a system folder and can't be deleted."; then
-    pass "[1.5] Protected folders (note 17): the Console's rmdir and mv refuse the standard folders and the /tmp mount point with \"... is a system folder and can't be deleted.\" (moved)"
+    pass "[1.5] Protected folders (note 17): the Console's rmdir and mv refuse the standard folders and /tmp with \"... is a system folder and can't be deleted.\" (moved)"
 else
     fail "[1.5] Protected folders in the Console: $(grep -E "^(madire> (rmdir|mv) |rmdir: |mv: )" "$T15_D1" | head -n 6 | tr '\n' ' ')"
 fi

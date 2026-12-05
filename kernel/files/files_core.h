@@ -340,7 +340,10 @@ enum files_move files_move_how(enum files_kind kind, bool same_fs);
  *     Documents, Downloads, Pictures, Music, Videos;
  *   - the Trash's storage /home/user/.local/share/Trash, its files and
  *     info folders, and its parents /home/user/.local and
- *     /home/user/.local/share.
+ *     /home/user/.local/share;
+ *   - /tmp and /home in every mode (This PC's mount locations; in Disk
+ *     mode /home is also the disk's mount point), what is inside them
+ *     not (after run 47466547939, the owner's approval).
  */
 typedef bool (*files_mount_fn)(void *ctx, const char *path);
 bool files_protected(const char *path, uint32_t len, files_mount_fn is_mount, void *ctx);

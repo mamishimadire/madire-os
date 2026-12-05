@@ -925,6 +925,9 @@ static const char *const fc_protected[] = {
     FILES_HOME, FILES_HOME "/Desktop", FILES_HOME "/Documents", FILES_HOME "/Downloads", FILES_HOME "/Pictures",
     FILES_HOME "/Music", FILES_HOME "/Videos", FILES_HOME "/.local", FILES_HOME "/.local/share",
     FILES_HOME "/.local/share/Trash", FILES_HOME "/.local/share/Trash/files", FILES_HOME "/.local/share/Trash/info",
+    /* after run 47466547939 (the owner's approval, 2026-12-05): This PC's mount locations in every mode
+     * (in Disk mode /home is also the disk's mount point) */
+    "/tmp", "/home",
 };
 
 const char *files_protected_path(uint32_t k)
