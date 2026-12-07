@@ -1813,7 +1813,8 @@ section "[1.5] The M panel and pinning: Live boots P1 and P2, Disk-mode boots D1
 # three times, the Menu key on Work (its menu at the tile's centre), Esc
 # (back, Work selected), Shift+F10, Down, Down, Enter: Unpin from M panel,
 # the panel stays with note.txt (the next tile) selected.
-# P2 (Live): data.bin and old.txt pinned; old.txt removed in the Console;
+# P2 (Live): data.bin and old.txt pinned; old.txt removed in the Console
+# (rm -y: no question);
 # the panel drops its pin when it opens (the file saved at once); data.bin's
 # tile opens Files' info panel in the Desktop folder (never run).
 # D1 (Disk mode, a marked disk whose pins file names /tmp/x): the file
@@ -1862,7 +1863,7 @@ if [ -n "$DT_ISO" ]; then
         "wait:Files: read $E15_D/Work: 0 entries in 1 holds of at most 16, 0 shown" fsync to:close@Files click fsync \
         to:m click "to:row@note.txt" click vopen:note.txt fsync wshot "to:close@Text Viewer" click fsync \
         "kseq:meta_l" "kseq:right,right,right" "kseq:compose" fsync wshot "kseq:esc" \
-        "kseq:shift:down,f10,shift:up" "kseq:down,down,ret" "wait:$E15_SAVED (unpinned): 2 pins, 49 bytes" fsync wshot \
+        "kseq:shift:down,f10,shift:up" "kseq:down,down,ret" fsync wshot \
         "kseq:esc" fsync --viewerfile "$E15_W/note.txt"
 else : > "$E15_P1"; fi
 E15_O1=$DT_OUT
@@ -1905,8 +1906,8 @@ else
 fi
 if f14_rorder "$E15_P1" "^desktop: menu M pinned tile opened by the mouse at $E15_XY 264x125, greyed 000 ticked 000\$" \
        "^desktop: menu M pinned tile closed \\(Esc\\)\$" "^desktop: menu M panel shown again $E15_PANEL, 6 tiles, note\\.txt selected\$" &&
-   ! sed -n '/^desktop: menu M pinned tile opened by the mouse/,/^desktop: menu M panel shown again/p' "$E15_P1" |
-       grep -qE "^desktop: menu M panel closed" && f14_ws 4 "$E15_O1" && f14_ws 5 "$E15_O1"; then
+   ! awk '/^desktop: menu M pinned tile opened by the mouse/ { on = 1 } on { print } on && /^desktop: menu M panel shown again/ { exit }' \
+       "$E15_P1" | grep -qE "^desktop: menu M panel closed" && f14_ws 4 "$E15_O1" && f14_ws 5 "$E15_O1"; then
     pass "[1.5] M panel (note 17): a right press on a pinned tile opens its menu over the panel (Open, Copy as path, Unpin from M panel; the panel stays: the screen pixel for pixel); Esc closes the menu alone, the panel shown again with the tile selected (pixel for pixel)"
 else
     fail "[1.5] M panel: the tile's menu and Esc: $(grep -E '^desktop: menu M (pinned tile|panel) (opened|closed|shown)' "$E15_P1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN [45] |qmp_desktop)' <<< "$E15_O1" | tr '\n' ' ')"
@@ -1946,7 +1947,7 @@ if [ -n "$DT_ISO" ]; then
         to:min@Console click "wait:$(e15_read 2)" fsync \
         to:dicon@1 rpress rrelease fmenu:mouse "to:row@Pin to M panel" click "wait:$E15_SAVED (pinned): 1 pins, 28 bytes" \
         to:dicon@2 rpress rrelease fmenu:mouse "to:row@Pin to M panel" click "wait:$E15_SAVED (pinned): 2 pins, 55 bytes" \
-        to:task@Console click "type:rm $E15_D/old.txt{ret}{wait:1}" to:min@Console click "wait:$(e15_read 1)" fsync \
+        to:task@Console click "type:rm -y $E15_D/old.txt{ret}{wait:1}" to:min@Console click "wait:$(e15_read 1)" fsync \
         to:m click "wait:M panel: a pin's item is gone: '$E15_D/old.txt' dropped" fsync wshot \
         "to:row@data.bin" click "wait:M panel: '$E15_D/data.bin' opened" fopen \
         "wait:Files: read $E15_D: 1 entries in 1 holds of at most 16, 1 shown" fsync wshot

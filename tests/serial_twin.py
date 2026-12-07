@@ -23,7 +23,9 @@ differences, each named in the output:
              (or "Files: not enough memory for Files and the desktop's
              icons ...") and "Files: desktop: ..." (Files' memory is
              mapped and the Desktop folder read when the desktop starts,
-             D1, C7);
+             D1, C7); since 1.5 stage 15e also every "M panel: ..." line
+             (the M panel's pins are read when the desktop starts, note
+             (17)(d); run 47828472409's twin found the first);
   frames     the walk-check's free-frame items ("Paging check: PML4 frame
              (free RAM) ..." and "Paging check: page table frame (free
              RAM) ..."), one pair per page table: slot 506 adds page
@@ -63,7 +65,7 @@ import sys
 
 FB_ONLY = re.compile(r"^(Display: slot 506: |Display: console on the framebuffer: |Paging check: display |Mouse: |"
                      r"Desktop: |home: Live mode: |Files: memory for Files and the desktop's icons |"
-                     r"Files: not enough memory for Files and the desktop's icons |Files: desktop: )")
+                     r"Files: not enough memory for Files and the desktop's icons |Files: desktop: |M panel: )")
 FRAMES = re.compile(r"^Paging check: (PML4 frame|page table frame) \(free RAM\) ")
 DISPLAY = re.compile(r"^Display: (framebuffer |VGA text )")
 FIGURES = re.compile(r"^(Paging|Kernel heap self-test: no page leak|Scheduler self-test: everything returned|"

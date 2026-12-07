@@ -59,7 +59,9 @@ Started in 1.5 stage 13 (2026-11-20).
 | S15f | Pin to taskbar: Pin to taskbar and Unpin from taskbar (desktop icons, Files items, M panel tiles, taskbar buttons); pinned apps, folders and files as taskbar buttons that open them, never run; the pins in /home/user/.config/madire/taskbar-pins (at most 16, 2 KiB, strict path and size checks; kept in Disk mode); a gone item dropped; a running pinned app on its pinned button; no pins at first | S15e | note (17); the owner, 2026-11-30 |
 | S16 | The full run that uploads the ISO for S17; the VirtualBox `desktop` and `storage` groups and the Kali Trash check prepared; part static may need rebalancing if a measured run after S15f puts it above 85% (note (17)) | S15f | plan row S16; the owner, 2026-11-30 |
 | S16 | Cleanup: `tests/checks.sh` says "kernel not built (MAKE EXIT n)" when the kernel is missing | - | the owner, S12 |
-| S16 | Cleanup: the unit loop runs every suite (it stops at the first failing one today) | - | S8 notes |
+| S16 | Cleanup: make unit runs every suite and reports every failure (it stopped at the first one in the f859f8c trial, hiding 19 suites) | - | S8 notes; the owner, 2026-12-07 |
+| S16 | Cleanup: qmp_desktop wheel step, so the M panel's mouse-wheel page change gets a QEMU check | S15e | the owner, 2026-12-07 |
+| S16 | Cleanup: Faster panel rendering in the Python model (cache the panel image between screens when nothing changed); part 5 went 843 -> 925 s with the 640 dp panel. | S15e | the owner, 2026-12-07 (run 47828472409) |
 | S16 | Cleanup: `ui_button_draw`'s colour-pair recorder ignores the clip (make it clip-aware or document it) | - | S8 notes |
 | S16 | Cleanup: a bounded retry for `scripts/remote-regress.ps1`'s SSH and SCP (the banner timeout recurred in S4 and S9) | - | S9 notes |
 | S16 | Cleanup: the wordings "VFS lock hold" / "per hold of the VFS lock"; review the VirtualBox "at most 20 ticks" row (save-piece holders now yield; `blkslow` showed 400 ticks) | - | the owner, S4-S6 |

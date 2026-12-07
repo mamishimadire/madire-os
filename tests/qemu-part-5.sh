@@ -19,7 +19,10 @@
 # Trash, Cut, Copy and Paste section (1.5 stage 13), the last one, moved
 # unchanged to part 6, the Files part. In 1.5 stage 15a the process
 # churn (0.10, test=userchurn) moved unchanged from part 3 (A3), at the
-# end (docs/plans/1.5.md note (16)). Each
+# end (docs/plans/1.5.md note (16)). In 1.5 stage 15e the handover's rule
+# on the references with the VirtualBox desktop group's plan and
+# references (1.3 stage 8) moved unchanged to part 3, at its end (note
+# (16): part 5 at 925 s after the 640 dp M panel). Each
 # section boots or builds what it reads itself (no file or variable from
 # another part).
 
@@ -58,56 +61,6 @@ for bu in "term 20 line_seen=[0-9]+\.[0-9] stop=term:SIGTERM ends it" \
         fail "[1.3] boot_until self-test, the fake QEMU's $bu_mode case: its BOOT_UNTIL line does not say ${bu_want##* }, or one of its processes is left"
     fi
 done
-
-# ---- 1.3 stage 8: the switch ----
-
-section "[1.3] The splash-to-desktop handover and the VirtualBox desktop group's references (stage 8)"
-# The handover's rule on the references themselves, in the five modes of the
-# desktop's checks above: make-wallpaper.py's splash in its ready state
-# against desktop_ref.py's desktop (tests/desktop_ref.py's handover_check):
-# the M's box identical pixel for pixel, every other difference inside the
-# wordmark, the ready line or the taskbar (the QEMU handover sections of
-# parts 2 and 3 check the kernel's own two screens with the same rule).
-HO=$(python3 - "$(dirname "$0")" <<'EOF' 2>&1
-import sys
-sys.path.insert(0, sys.argv[1])
-sys.dont_write_bytecode = True
-import desktop_ref as D
-for w, h in ((800, 600), (1024, 768), (1280, 800), (1920, 1080), (2560, 1440)):
-    md, out, b, first = D.handover_check(w, h, D.MW.splash(w, h, "ready"), D.desktop(w, h, D.FIXED_CLOCK))
-    print("HANDOVER %dx%d m_box=%d,%d,%dx%d m_differ=%d outside=%d%s" % (
-        (w, h) + b["m"] + (md, out, "" if first is None else " first outside at %d,%d" % first)))
-EOF
-)
-sed 's/^/      /' <<< "$HO"
-if [ "$(grep -cE '^HANDOVER [0-9]+x[0-9]+ m_box=[0-9]+,[0-9]+,[0-9]+x[0-9]+ m_differ=0 outside=0$' <<< "$HO")" -eq 5 ]; then
-    pass "[1.3] the handover on the references in five modes: make-wallpaper.py's ready state and desktop_ref.py's desktop have the M's box identical pixel for pixel and differ only in the wordmark, the ready line and the taskbar"
-else
-    fail "[1.3] the handover on the references: $(grep -vE 'm_differ=0 outside=0$' <<< "$HO" | tr '\n' ' ')"
-fi
-# The VirtualBox desktop group's plan and references (tests/screen_ref.py;
-# the group runs in stage 9, on the owner's host): the plan replays its steps
-# through desktop_ref.py's model without an error, and after the run every
-# shot gets its reference; here with a fixed usable memory (4095 MB). The
-# graphics group's two references (the desktop at System ready, the Console
-# window after clear) are made too, and the first equals the plan's "ready".
-VB=$OUT/vbox-desktop-ref
-rm -rf "$VB" && mkdir -p "$VB"
-SR=$(dirname "$0")/screen_ref.py
-VBP=$(python3 "$SR" desktop-plan 1024 768 2>&1)
-VBR=$(python3 "$SR" desktop-render 1024 768 "$VB" 4095 2>&1)
-VBG=$( { python3 "$SR" desktop 1024 768 "$VB/desktop.rgb" && python3 "$SR" desktop-console 1024 768 "$VB/desktop-console.rgb"; } 2>&1)
-grep -vE '^MOUSE ' <<< "$VBP" | tr '\n' '|' | sed 's/^/      plan: /'; echo
-echo "      plan: $(grep -c '^MOUSE ' <<< "$VBP") mouse packets; $(grep -c '^REFERENCE ' <<< "$VBR") references rendered"
-VB_SHOTS=$(grep -c '^SHOT ' <<< "$VBP")
-VB_FILES=$(find "$VB" -name 'desktop-*.rgb' ! -name 'desktop-console.rgb' -size "$((1024 * 768 * 3))c" | wc -l)
-if [ "$VB_SHOTS" -gt 0 ] && [ "$VB_FILES" -eq "$VB_SHOTS" ] && ! grep -q "ERROR" <<< "$VBP$VBR$VBG" &&
-   grep -qxF "MASK 968 740 40 16 (the clock's cells)" <<< "$VBG" && cmp -s "$VB/desktop.rgb" "$VB/desktop-ready.rgb" &&
-   [ "$(stat -c%s "$VB/desktop-console.rgb")" -eq $((1024 * 768 * 3)) ]; then
-    pass "[1.3] the VirtualBox desktop group's plan replays through desktop_ref.py's model ($VB_SHOTS shots), each shot's reference is rendered, and the graphics group's references are made (the desktop at System ready equal to the plan's first)"
-else
-    fail "[1.3] the VirtualBox desktop group's plan or references: $VB_SHOTS shots, $VB_FILES references ($(grep -E 'ERROR' <<< "$VBP$VBR$VBG" | head -n 2 | tr '\n' ' '))"
-fi
 
 section "[1.1] The boot menu: hidden behind a key (the real ISO, driven over QMP)"
 # 1.1 stage 2 (docs/plans/1.1.md, D1 Q1-Q6): the real ISO's boot menu
