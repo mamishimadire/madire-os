@@ -27,7 +27,7 @@ struct menu_def {
 
 static const struct menu_def menu_defs[UI_MENU_KINDS] = {
     /* 1.5 stage 15e (note (17)(d)): the M panel (its geometry below: panel_*); its apps and Power... */
-    { 556, 185, true, 4, 0, { 0 }, { 0 }, { "Files", "Console", "About", "Power..." },
+    { 640, 720, true, 4, 0, { 0 }, { 0 }, { "Files", "Console", "About", "Power..." },
       { UI_ICON_OPEN, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_POWER },
       { UI_MENU_FILES, UI_MENU_CONSOLE, UI_MENU_ABOUT, UI_MENU_POWER }, { 0 } },
     /* 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features. */
@@ -138,13 +138,19 @@ static const struct {
     { UI_MENU_DESK_ITEM, 8, "Unpin from M panel", UI_MENU_UNPIN },
 };
 
-/* The M panel's geometry (dp; ui_menu.h). */
-#define PANEL_W      556
-#define PANEL_GRID_X 12
-#define PANEL_GRID_Y 60
-#define PANEL_TILE   76
-#define PANEL_ICON   48
+/* The M panel's geometry (dp; ui_menu.h; the owner's decision, 2026-12-07: Windows 11's size). */
+#define PANEL_W       640
+#define PANEL_H       720
+#define PANEL_GRID_X  24
+#define PANEL_HEAD_Y  64            /* the heading "Pinned", 40 dp tall */
+#define PANEL_GRID_Y  104           /* the tiles' grid */
+#define PANEL_TILE_W  96
+#define PANEL_TILE_H  88
+#define PANEL_FOOT    96            /* the grid ends this far above the bottom: the page dots' row below it */
+#define PANEL_DOTS    40            /* the page dots' row */
+#define PANEL_ICON    48
 #define PANEL_POWER_W 144
+#define PANEL_HEADING "Pinned"
 
 static const char *const panel_app_labels[UI_MENU_APPS] = { "Files", "Console", "About" };
 static const int panel_app_icons[UI_MENU_APPS] = { UI_ICON_OPEN, UI_ICON_CONSOLE, UI_ICON_ABOUT };
@@ -219,45 +225,113 @@ struct ui_menu_tile ui_menu_app_tile(int k)
     return (struct ui_menu_tile){ "", UI_ICON_NONE };
 }
 
-/* The M panel's rows of tiles and its grid's end g (dp). */
-static int32_t panel_grid_end(uint32_t tiles)
+void ui_menu_panel_size(uint32_t s, int32_t bar_y, int32_t *w, int32_t *h)
 {
-    uint32_t rows = tiles ? (tiles + UI_MENU_COLS - 1) / UI_MENU_COLS : 1u;
-    return PANEL_GRID_Y + PANEL_TILE * (int32_t)rows;
-}
-
-void ui_menu_panel_size(uint32_t tiles, uint32_t s, int32_t *w, int32_t *h)
-{
-    if (tiles > UI_MENU_TILES_MAX)
-        tiles = UI_MENU_TILES_MAX;
+    int32_t most = bar_y - 2 * ui_px(8, s);
     *w = ui_px(PANEL_W, s);
-    *h = ui_px(panel_grid_end(tiles) + 49, s);
+    *h = ui_px(PANEL_H, s) < most ? ui_px(PANEL_H, s) : most;
 }
 
-struct rect ui_menu_place_panel(uint32_t s, int32_t bar_y, uint32_t tiles)
+struct rect ui_menu_place_panel(uint32_t s, int32_t bar_y)
 {
     int32_t w, h;
-    ui_menu_panel_size(tiles, s, &w, &h);
+    ui_menu_panel_size(s, bar_y, &w, &h);
     int32_t y = bar_y - ui_px(8, s) - h;
     return (struct rect){ ui_px(8, s), y < 0 ? 0 : y, w, h };
 }
 
-/* The M panel's tile k (k < tiles) or Power... (k == tiles), at m's place. */
+struct rect ui_menu_panel_area(const struct ui_menu *m)
+{
+    uint32_t s = m->scale;
+    int32_t y0 = m->r.y + ui_px(PANEL_GRID_Y, s), y1 = m->r.y + m->r.h - ui_px(PANEL_FOOT, s);
+    return (struct rect){ m->r.x, y0, m->r.w, y1 > y0 ? y1 - y0 : 0 };
+}
+
+int ui_menu_panel_fit(const struct ui_menu *m)
+{
+    int32_t h = ui_menu_panel_area(m).h;
+    int n = 0;
+    while (ui_px(PANEL_TILE_H * (n + 1), m->scale) <= h)
+        n++;
+    return n > 0 ? n : 1;
+}
+
+int ui_menu_panel_per_page(const struct ui_menu *m)
+{
+    return ui_menu_panel_fit(m) * UI_MENU_COLS;
+}
+
+int ui_menu_panel_pages(const struct ui_menu *m)
+{
+    int per = ui_menu_panel_per_page(m), n = ((int)m->tiles + per - 1) / per;
+    return n > 0 ? n : 1;
+}
+
+int ui_menu_panel_page_of(const struct ui_menu *m, int row)
+{
+    return row >= 0 && row < (int)m->tiles ? row / ui_menu_panel_per_page(m) : -1;
+}
+
+bool ui_menu_panel_turn(struct ui_menu *m, int page)
+{
+    int last = ui_menu_panel_pages(m) - 1;
+    if (page > last)
+        page = last;
+    if (page < 0)
+        page = 0;
+    if (page == (int)m->page)
+        return false;
+    m->page = (uint8_t)page;
+    return true;
+}
+
+/* The M panel's page dot cells' row (the screen's rectangle) and dot i's cell. */
+static struct rect panel_dot_cell(const struct ui_menu *m, int i)
+{
+    uint32_t s = m->scale;
+    int32_t dx = (PANEL_W - 16 * ui_menu_panel_pages(m)) / 2 + 16 * i;
+    int32_t x0 = m->r.x + ui_px(dx, s), x1 = m->r.x + ui_px(dx + 16, s);
+    int32_t y0 = m->r.y + m->r.h - ui_px(PANEL_FOOT, s);
+    return (struct rect){ x0, y0, x1 - x0, ui_px(PANEL_DOTS, s) };
+}
+
+int ui_menu_panel_dot_at(const struct ui_menu *m, int32_t x, int32_t y)
+{
+    int pages = ui_menu_panel_pages(m);
+    for (int i = 0; pages > 1 && i < pages; i++)
+        if (ui_rect_contains(panel_dot_cell(m, i), x, y))
+            return i;
+    return -1;
+}
+
+/* The M panel's tile k on the page shown (an empty rectangle if it is on
+ * another), at m's place. */
+static struct rect panel_tile_rect(const struct ui_menu *m, int k)
+{
+    uint32_t s = m->scale;
+    if (ui_menu_panel_page_of(m, k) != (int)m->page)
+        return (struct rect){ 0, 0, 0, 0 };
+    int j = k - (int)m->page * ui_menu_panel_per_page(m);
+    int32_t cx = PANEL_GRID_X + PANEL_TILE_W * (j % UI_MENU_COLS), cy = PANEL_TILE_H * (j / UI_MENU_COLS);
+    int32_t x0 = m->r.x + ui_px(cx, s), x1 = m->r.x + ui_px(cx + PANEL_TILE_W, s);
+    int32_t top = ui_menu_panel_area(m).y;
+    int32_t y0 = top + ui_px(cy, s), y1 = top + ui_px(cy + PANEL_TILE_H, s);
+    return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+/* The M panel's tile k (k < tiles: on the page shown, else empty) or
+ * Power... (k == tiles), at m's place. */
 static struct rect panel_rect(const struct ui_menu *m, int k)
 {
     uint32_t s = m->scale;
     if (k < 0 || k > (int)m->tiles)
         return (struct rect){ 0, 0, 0, 0 };
     if (k == (int)m->tiles) {
-        int32_t g = panel_grid_end(m->tiles);
         int32_t x0 = m->r.x + ui_px(PANEL_W - 8 - PANEL_POWER_W, s), x1 = m->r.x + ui_px(PANEL_W - 8, s);
-        int32_t y0 = m->r.y + ui_px(g + 9, s), y1 = m->r.y + ui_px(g + 9 + MENU_ROW_DP, s);
+        int32_t y0 = m->r.y + m->r.h - ui_px(44, s), y1 = m->r.y + m->r.h - ui_px(8, s);
         return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
     }
-    int32_t cx = PANEL_GRID_X + PANEL_TILE * (k % UI_MENU_COLS), cy = PANEL_GRID_Y + PANEL_TILE * (k / UI_MENU_COLS);
-    int32_t x0 = m->r.x + ui_px(cx, s), x1 = m->r.x + ui_px(cx + PANEL_TILE, s);
-    int32_t y0 = m->r.y + ui_px(cy, s), y1 = m->r.y + ui_px(cy + PANEL_TILE, s);
-    return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
+    return panel_tile_rect(m, k);
 }
 
 int ui_menu_grid_move(const struct ui_menu *m, int dx, int dy)
@@ -305,7 +379,7 @@ void ui_menu_size(enum ui_menu_kind k, uint32_t s, int32_t *w, int32_t *h)
 
 struct rect ui_menu_place_m(uint32_t s, int32_t bar_y)
 {
-    return ui_menu_place_panel(s, bar_y, UI_MENU_APPS);
+    return ui_menu_place_panel(s, bar_y);
 }
 
 struct rect ui_menu_place_at(uint32_t s, int32_t width, int32_t bar_y, int32_t x, int32_t y)
@@ -335,6 +409,7 @@ void ui_menu_init(struct ui_menu *m, enum ui_menu_kind k, uint32_t s, struct rec
     m->ticked = 0;
     m->alt = 0;                         /* 1.5 stage 15e */
     m->tiles = UI_MENU_APPS;
+    m->page = 0;
 }
 
 struct rect ui_menu_row_rect(const struct ui_menu *m, int row)
@@ -427,7 +502,7 @@ static void panel_selected(const struct ui_canvas *c, const struct ui_menu *m, s
         return;
     }
     ui_fill_round(c, ui_rect_inflate(t, -g), ui_px(6, s), UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
-    int32_t bx0 = t.x + ui_px(24, s), bx1 = t.x + ui_px(52, s), by0 = t.y + ui_px(71, s), by1 = t.y + ui_px(73, s);
+    int32_t bx0 = t.x + ui_px(28, s), bx1 = t.x + ui_px(68, s), by0 = t.y + ui_px(82, s), by1 = t.y + ui_px(84, s);
     struct rect bar = { bx0, by0, bx1 - bx0, by1 - by0 };
     menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
     ui_fill(c, bar, UI_ACCENT);
@@ -482,25 +557,34 @@ bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, cons
     struct wp_line line = menu_wordmark(s, r);
     if (!wp_line_draw(c->s, c->clip, &line, UI_TEXT, scratch, entries))
         whole = false;
-    int32_t g = panel_grid_end(m->tiles);
-    const int32_t divs[2] = { 56, g + 4 };
-    for (int i = 0; i < 2; i++) {
-        int32_t y0 = r.y + ui_px(divs[i], s), y1 = r.y + ui_px(divs[i] + 1, s);
-        int32_t x0 = r.x + ui_px(16, s), x1 = r.x + ui_px(PANEL_W - 16, s);
-        ui_fill(c, (struct rect){ x0, y0, x1 - x0, y1 - y0 }, UI_BORDER);
-    }
+    int32_t x0 = r.x + ui_px(16, s), x1 = r.x + ui_px(PANEL_W - 16, s);
+    int32_t d0 = r.y + ui_px(56, s), d1 = r.y + r.h - ui_px(52, s);
+    ui_fill(c, (struct rect){ x0, d0, x1 - x0, ui_px(57, s) - ui_px(56, s) }, UI_BORDER);
+    ui_fill(c, (struct rect){ x0, d1, x1 - x0, ui_px(1, s) }, UI_BORDER);
     int32_t ip = ui_px(PANEL_ICON, s);
+    int32_t hy = r.y + ui_px(PANEL_HEAD_Y, s), hh = ui_px(PANEL_HEAD_Y + 40, s) - ui_px(PANEL_HEAD_Y, s);
+    ui_text(c, f->bold, r.x + ui_px(PANEL_GRID_X, s), hy + (hh - (int32_t)f->bold->height) / 2, PANEL_HEADING,
+            UI_TEXT);
     for (int k = 0; k < (int)m->tiles; k++) {
-        struct rect t = panel_rect(m, k);
+        struct rect t = panel_tile_rect(m, k);
         if (ui_rect_empty(ui_rect_intersect(c->clip, t)))
             continue;
         if (k == m->sel)
             panel_selected(c, m, t, false);
         struct ui_menu_tile tile = tiles ? tiles[k] : ui_menu_app_tile(k);
         if (tile.icon != UI_ICON_NONE)
-            ui_icon_draw(c, tile.icon, t.x + ui_px(14, s), t.y + ui_px(4, s), ip, UI_ACCENT);
+            ui_icon_draw(c, tile.icon, t.x + ui_px(24, s), t.y + ui_px(8, s), ip, UI_ACCENT);
         if (tile.label)
-            panel_label(c, f->regular, t, t.y + ui_px(54, s), ui_px(72, s), tile.label);
+            panel_label(c, f->regular, t, t.y + ui_px(62, s), ui_px(88, s), tile.label);
+    }
+    int pages = ui_menu_panel_pages(m);
+    for (int i = 0; pages > 1 && i < pages; i++) {     /* the page dots */
+        struct rect cell = panel_dot_cell(m, i);
+        int32_t d0 = ui_px(4, s), d1 = ui_px(12, s), e0 = ui_px(16, s), e1 = ui_px(24, s);
+        struct rect dot = { cell.x + d0, cell.y + e0, d1 - d0, e1 - e0 };
+        uint32_t rgb = i == (int)m->page ? UI_ACCENT : UI_TEXT_MUTED;
+        menu_trace(c, UI_TRACE_STATE, rgb, (int64_t)dot.x + dot.w / 2, (int64_t)dot.y + dot.h / 2);
+        ui_fill_round(c, dot, ui_px(4, s), UI_CORNERS_ALL, rgb);
     }
     struct rect pw = panel_rect(m, (int)m->tiles);
     if (m->sel == (int)m->tiles)

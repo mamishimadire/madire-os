@@ -691,6 +691,7 @@ static void fa_dlg_message(const char *text);   /* 1.5 stage 15b: the desktop's 
 static void fa_pin_bits(bool desk, uint16_t *greyed, uint16_t *alt);
 static void fa_pin_do(bool unpin, bool desk);
 static void fa_pins_load(void);
+static void fa_pins_read(void);
 static void fa_protected_say(const char *name, enum files_prot_act a, bool desk)
 {
     char msg[FILES_OPS_LINE_MAX];
@@ -6109,9 +6110,33 @@ static enum files_kind fa_pin_stat(const char *path, uint64_t *size)
     return k;
 }
 
+/* For the tests (desktoplog): the pins as the panel will show them, after
+ * every change and when the panel opens: "files: pins <n>", then
+ * "files: pin <i> <kind> <path>" each (D a folder, F a file, L a link, E
+ * an error, N gone). */
+static void fa_pins_log(void)
+{
+    if (!fa_env.logging)
+        return;
+    kserialf("files: pins %u\n", fa_m->pins.n);
+    for (uint32_t i = 0; i < fa_m->pins.n; i++) {
+        uint64_t size = 0;
+        const char *p = pins_path(&fa_m->pins, i, 0);
+        enum files_kind k = fa_pin_stat(p, &size);
+        kserialf("files: pin %u %c %s\n", i, k == FILES_K_DIR ? 'D' : k == FILES_K_FILE ? 'F' : k == FILES_K_LINK ? 'L'
+                 : k == FILES_K_NONE ? 'N' : 'E', p);
+    }
+}
+
 /* Read once when the desktop starts: PINS_FILE through the chunk, refused
  * whole (logged) if it is no regular file, over 4 KiB or has any fault. */
 static void fa_pins_load(void)
+{
+    fa_pins_read();
+    fa_pins_log();                      /* 1.5 stage 15e: for the tests */
+}
+
+static void fa_pins_read(void)
 {
     char rb[24];
     uint64_t size = 0, have = 0;
@@ -6293,6 +6318,7 @@ uint32_t files_app_panel_count(void)
         fa_m->tiles[UI_MENU_APPS + i].label = pins_name(p, len, &nl);     /* the name ends the path */
         fa_m->tiles[UI_MENU_APPS + i].icon = fa_pin_icon(i);
     }
+    fa_pins_log();
     return UI_MENU_APPS + fa_m->pins.n;
 }
 
@@ -6381,6 +6407,8 @@ static void fa_pin_do(bool unpin, bool desk)
     else if (bad != PINS_OK)
         msg = "Some items can't be pinned.";
     int sr = done ? fa_pins_save(unpin ? "unpinned" : "pinned") : 0;
+    if (done)
+        fa_pins_log();
     if (sr < 0 && !msg) {
         fa_pins_unsaved_say(sr, desk);  /* once a boot */
         return;
@@ -6412,6 +6440,7 @@ void files_app_panel_action(enum ui_menu_action a, int tile)
         klogf("M panel: '%s' unpinned (its tile's menu)\n", p);
         pins_remove(&fa_m->pins, (uint32_t)i);
         int sr = fa_pins_save("unpinned");
+        fa_pins_log();
         if (sr < 0)
             fa_pins_unsaved_say(sr, true);      /* once a boot */
         return;
@@ -6424,6 +6453,7 @@ void files_app_panel_action(enum ui_menu_action a, int tile)
         klogf("M panel: '%s' is gone: its pin dropped\n", p);
         pins_remove(&fa_m->pins, (uint32_t)i);
         fa_pins_save("a pin whose item is gone dropped");
+        fa_pins_log();
         fa_dlg_message("This item is no longer there: its pin was removed.");
         return;
     }

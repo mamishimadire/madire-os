@@ -738,7 +738,9 @@ section "[1.3] The menus, the M button and the Restart dialog against tests/desk
 # states built into the host tool (build/desktopdump) draw, each on bg.deep
 # with the taskbar: the M button on hover and pressed; the M menu as the
 # mouse opens it (no row selected), as the Windows key opens it (About
-# selected, the focus ring) and with Restart selected by the pointer; the
+# selected, the focus ring) and with Restart selected by the pointer (1.5
+# stage 15e, CHANGED: the M panel with its apps alone: no tile selected,
+# Files with the ring, About on hover); the
 # desktop menu moved left and up to stay on the screen and above the
 # taskbar, its second row selected; the Restart dialog with its close button
 # on hover, the ring on Cancel with Restart on hover, the ring on Restart
@@ -1940,3 +1942,65 @@ else
     fail "[1.5] contrast: a colour pair of the S15d scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
 fi
 echo "      [1.5] the S15d static section: $(( $(date +%s) - W15D_T0 )) s (report only)"
+
+section "[1.5] The M panel with pins against tests/desktop_ref.py, and its contrast check (stage 15e)"
+# docs/plans/1.5.md, note (17)(d). build/desktopdump draws, with
+# desktop_ref.py drawing the same from the rules, over the taskbar (09:41,
+# the M button open), the M panel with six pins (two home folders'
+# emblems, a folder, a text file, a long name cut with "...", a link):
+# nine tiles in two rows, Power... at the bottom right: panel_pins (as the
+# mouse opens it, no tile selected), panel_hover (a pin on hover),
+# panel_power (Power... with the ring) and panel_tilemenu (a pinned tile's
+# menu over the panel at its tile's centre: Open, Copy as path on hover,
+# Unpin from M panel); and panel_ring, the panel full (32 pins, 35 tiles
+# in 6 rows), the ring on the last tile, shown on its page: page 2 of 2
+# with the page dots in every mode (3 rows, 18 tiles a page, at 800x600;
+# 5 rows, 30 a page, in the others) (the owner's decision,
+# 2026-12-07: 640 x 720 dp, as tall as fits). Five modes, both pixel
+# formats; their colour pairs checked against the Design Guide's section
+# 12 table (their own pairs file).
+W15E_T0=$(date +%s)
+PAIRS15E=$OUT/desktop-pairs-panel15e.txt
+rm -f "$PAIRS15E"
+desktop15e_static() {   # desktop15e_static <W> <H> <bytes per pixel> <scene>
+    local a=$OUT/desktop-c-$1x$2-$4.ppm b=$OUT/desktop-py-$1x$2-$4.ppm t0 n what
+    rm -f "$a" "$b"
+    DESKTOP_PAIRS=$PAIRS15E "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
+    t0=$(date +%s)
+    python3 "$DREF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
+    n=$(python3 - "$a" "$b" <<'PYEOF' 2>&1
+import sys
+a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+print("same" if a == b and len(a) > 100 else
+      "%d bytes differ" % sum(x != y for x, y in zip(a, b)) if len(a) == len(b) else "sizes differ")
+PYEOF
+)
+    echo "      $1x$2x$(($3 * 8)), scene $4: $n (the reference in $(( $(date +%s) - t0 )) s)"
+    case $4 in
+        panel_pins) what="the M panel with six pins (nine tiles in two rows: the apps, two home emblems, a folder, a text file, a long name cut with \"...\", a link; Power... at the bottom right), as the mouse opens it" ;;
+        panel_hover) what="the M panel with a pin on hover (its fill and accent bar)" ;;
+        panel_ring) what="the M panel full (35 tiles) with the last tile selected by the keyboard (the ring), on its page with the page dots (no tile cut)" ;;
+        panel_power) what="the M panel with Power... selected by the keyboard (its fill, bar and ring)" ;;
+        *) what="a pinned tile's menu (Open, Copy as path on hover, Unpin from M panel) over the M panel, the tile selected" ;;
+    esac
+    if [ "$n" = same ]; then
+        pass "[1.5] the scene $4 at $1x$2x$(($3 * 8)): $what equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.5] the $4 scene at $1x$2x$(($3 * 8)): $n"
+    fi
+}
+for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
+    for scene in panel_pins panel_hover panel_ring panel_power panel_tilemenu; do
+        # shellcheck disable=SC2086
+        desktop15e_static $mode $scene
+    done
+done
+CONTRAST15E=$(python3 "$DREF" --contrast "$PAIRS15E" 2>&1)
+printf '%s\n' "$CONTRAST15E" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$CONTRAST15E" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   printf '%s\n' "$CONTRAST15E" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 5 scenes \(panel_hover panel_pins panel_power panel_ring panel_tilemenu\)$'; then
+    pass "[1.5] contrast: every colour pair the M panel draws with pins (its tiles' labels, the selected tile's fill, bar and ring, Power..., a pinned tile's menu over it; five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h"
+else
+    fail "[1.5] contrast: a colour pair of the S15e panel scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
+fi
+echo "      [1.5] the S15e static section: $(( $(date +%s) - W15E_T0 )) s (report only)"

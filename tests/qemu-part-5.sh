@@ -939,8 +939,9 @@ if [ -n "$DT_ISO" ]; then
     desktop_boot_end "$PD_ML" "$DT_ISO" 1024x768 ready rel:-1000,-1000 to:m click "to:row@Power..." click wshot \
         "to:btn@Shut down" wshot press wshot release "wait:Power: shutting down (Live mode)"
 else : > "$PD_ML"; fi
-grep -E "^(Desktop: |Power: |ACPI: |Restart: )|^desktop: (menu M: Power|dialog Power)" "$PD_ML" | sed 's/^/      mouse: /'
-if grep -qxF "desktop: menu M: Power... chosen" "$PD_ML" &&
+grep -E "^(Desktop: |Power: |ACPI: |Restart: )|^desktop: (menu M panel: Power|dialog Power)" "$PD_ML" | sed 's/^/      mouse: /'
+# 1.5 stage 15e (CHANGED): the M menu is the M panel ("menu M panel: Power... chosen").
+if grep -qxF "desktop: menu M panel: Power... chosen" "$PD_ML" &&
    grep -qE "^desktop: dialog Power opened at \([0-9]+, [0-9]+\) 360x172, Cancel focused$" "$PD_ML" &&
    grep -qxF "desktop: dialog Power: Shut down hover" "$PD_ML" && grep -qxF "desktop: dialog Power: Shut down pressed" "$PD_ML" &&
    pd_ws 1 && pd_ws 2 && pd_ws 3; then
@@ -966,7 +967,7 @@ if [ -n "$DT_ISO" ]; then
     desktop_boot_end "$PD_KL" "$DT_ISO" 1024x768 ready windowed "type:{meta_l}{up}{ret}" wshot "type:{tab}{tab}" wshot \
         "type:{ret}" "wait:Power: shutting down (Live mode)"
 else : > "$PD_KL"; fi
-grep -E "^(Desktop: |Power: |ACPI: |Restart: )|^desktop: (menu M: Power|dialog Power)" "$PD_KL" | sed 's/^/      keys: /'
+grep -E "^(Desktop: |Power: |ACPI: |Restart: )|^desktop: (menu M panel: Power|dialog Power)" "$PD_KL" | sed 's/^/      keys: /'
 if grep -qE "^desktop: dialog Power opened at \([0-9]+, [0-9]+\) 360x172, Cancel focused \(the focus ring on\)$" "$PD_KL" &&
    awk '$0 == "desktop: dialog Power: Restart focused" && !r { r = NR }
         $0 == "desktop: dialog Power: Shut down focused" && r && !s { s = NR }
@@ -1408,7 +1409,7 @@ if [ -n "$DT_ISO" ]; then
         --about --shadow "$R9B_SHP"
 else : > "$R9B_B"; fi
 R9B_BOUT=$DT_OUT
-grep -E "^desktop: (maximise|unmaximise|snap|unsnap|drag|shortcut|minimise [A-Z]|restore|close|open|switch|menu M (opened|closed))" "$R9B_A" "$R9B_B" |
+grep -E "^desktop: (maximise|unmaximise|snap|unsnap|drag|shortcut|minimise [A-Z]|restore|close|open|switch|menu M panel (opened|closed))" "$R9B_A" "$R9B_B" |
     head -n 60 | sed 's/^/      /'
 grep -E "^(WSCREEN|DRAG|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R9B_AOUT" | sed 's/^/      boot A: /'
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R9B_BOUT" | sed 's/^/      boot B: /'
@@ -1480,9 +1481,9 @@ else
     fail "[1.5] window snapping and shortcuts (boot A): the lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$R9B_AOUT" | tr '\n' ' ')"
 fi
 if r9b_ws 1 "$R9B_BOUT" && r9b_ws 2 "$R9B_BOUT" && r9b_ws 3 "$R9B_BOUT" &&
-   [ "$(grep -cE "^desktop: menu M opened by the Windows key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, About selected$" "$R9B_B")" -eq 1 ] &&
-   grep -qxF "desktop: menu M closed (Esc)" "$R9B_B"; then
-    pass "[1.5] the Super key: held, no menu (the screen pixel for pixel); released alone, the M menu opens with About selected (pixel for pixel); held while the mouse clicks, no menu when it is released (one menu line in the boot; the screen pixel for pixel)"
+   [ "$(grep -cE "^desktop: menu M panel opened by the Windows key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 3 tiles, Files selected$" "$R9B_B")" -eq 1 ] &&
+   grep -qxF "desktop: menu M panel closed (Esc)" "$R9B_B"; then
+    pass "[1.5] the Super key: held, no menu (the screen pixel for pixel); released alone, the M menu opens with its first row selected (1.5 stage 15e, CHANGED: the M panel with its first tile, Files, focused; pixel for pixel); held while the mouse clicks, no menu when it is released (one menu line in the boot; the screen pixel for pixel)"
 else
     fail "[1.5] the Super key: the menu on its release: $(grep -E '^(WSCREEN [123] |qmp_desktop)' <<< "$R9B_BOUT" | tr '\n' ' ') (see ${R9B_B##*/})"
 fi

@@ -562,8 +562,24 @@
 # files_menu_item; test_ui_menu, test_ui_menus, test_files_ops), This PC
 # card's and the sidebar place's menus (part 6, part static's rmenu_pccard
 # and rmenu_loc), the path bar's menus' names (part 6, test_ui_fileswire).
-1.5 501
-# Stage 15e (note (17)(d), its code commit): one unit suite added
-# (test_pins_core: the pins file's checks and parsing); the QEMU checks
-# come with the stage's tests.
+# Stage 15e: 43 more (note (17)(d) with the owner's decisions of
+# 2026-12-05 and 2026-12-07): part static 26 (the scenes panel_pins,
+# panel_hover, panel_ring, panel_power and panel_tilemenu in five modes,
+# 25, and their contrast check, 1); part 6 16 (boot P1, Live: the apps
+# alone, pinning from the desktop and from Files, the Unpin row, the pins
+# on the panel, a tile's menu over the panel and Esc back, its Copy as
+# path, opening a pinned folder and text file, the keyboard and Unpin
+# keeping the panel open, the boot's lines, 10; boot P2, Live: a gone pin
+# dropped, a pinned other file's info panel, 2; boots D1 and D2, Disk
+# mode: a refused pins file, the pins saved on the disk, read at the next
+# start, the pages (PgDn, a dot, the arrows across a page), the boots'
+# lines, 5). One unit suite added with the code commit
+# (test_pins_core). Changed, not added (listed with the stage): the M
+# menu's checks become the M panel's (parts 2 and 5's desktop_menu_case,
+# part 5's power dialog and Super key, part 6's M button right press and
+# the M menu's Files row, part static's menu_mouse, menu_key, menu_hover
+# and menu_tiles, tests/screen_ref.py's references), the Files item and
+# Desktop item menus' size and bits (264x323 -> 264x368, 8 -> 9 bits:
+# part 6, part static's files_menu_item; test_ui_menu, test_ui_menus).
+1.5 544
 unit-suites 123

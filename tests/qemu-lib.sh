@@ -891,9 +891,24 @@ desktop_boot_end() {
 # Esc. Boot 3, no mouse (test=desktop test=mousefail=4 desktoplog mouselog:
 # the mouse's start fails at step 4, so no pointer and no packet): meta_l,
 # Enter (the About window opens), Esc (it closes).
+# 1.5 stage 15e (CHANGED, docs/plans/1.5.md note (17)(d); the owner's
+# decision, 2026-12-07: Windows 11's size): the M menu is the M panel,
+# 640 dp wide and 720 dp tall or as tall as fits above the taskbar with
+# 8 dp above and below (logged "menu M panel ..., 3 tiles"); its tiles
+# Files, Console, About, then Power...; the Windows
+# key selects the first tile (Files); the arrows move through the grid:
+# boot 2's Down, Down, Up become Right, Down (Power...: the only row of
+# tiles), Left, Left (Console again); Enter on About is Right, Right,
+# Enter; Down and Enter on Console is Right, Enter; Up and Enter still
+# reach Power... (Up from the first row); boot 3's Enter on About is Right,
+# Right, Enter.
 desktop_menu_case() {
-    local name=$1 mode=$2 pct=$3 label=$4 extra=${5:-} log w h s shv shp ws ok i
+    local name=$1 mode=$2 pct=$3 label=$4 extra=${5:-} log w h s shv shp ws ok i pw ph pmost
     w=${mode%%x*}; h=${mode#*x}; h=${h%%x*}; s=$((pct / 25))
+    # 1.5 stage 15e: the M panel's size (ui_menu_panel_size).
+    pw=$(( (640 * s + 2) / 4 )); ph=$(( (720 * s + 2) / 4 ))
+    pmost=$(( h - (40 * s + 2) / 4 - 2 * ((8 * s + 2) / 4) ))
+    [ "$ph" -gt "$pmost" ] && ph=$pmost
     shv=$(nm "$OUT/madire.elf" | awk '$3 == "vga_shadow" { print $1 }')
     shp=$(printf '0x%x' $(( 0x${shv:-0} - 0xffffffff80000000 )))
     ws() { grep -qE "^WSCREEN $1 size=${w}x${h} differ=0 " <<< "$DT_OUT"; }
@@ -917,20 +932,20 @@ desktop_menu_case() {
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (menu|dialog|M button|open|focus|raise|close)|^Restart:" "$log" | head -n 60 | sed 's/^/      /'
     if grep -qxF "desktop: M button: hover" "$log" && grep -qxF "desktop: M button: pressed" "$log" &&
-       grep -qE "^desktop: menu M opened by the mouse at \([0-9]+, [0-9]+\) $(( (288 * s + 2) / 4 ))x$(( (218 * s + 2) / 4 ))$" "$log" &&
+       grep -qE "^desktop: menu M panel opened by the mouse at \([0-9]+, [0-9]+\) ${pw}x${ph}, 3 tiles$" "$log" &&
        ws 1 && ws 2 && ws 3; then
-        pass "[1.3] $label: the M button on hover, pressed (a click), then the M menu opened by the mouse (no row selected, the M button open; 288x218 dp since 1.5 stage 15b's Files row, logged); the three screens equal tests/desktop_ref.py's rendering pixel for pixel"
+        pass "[1.3] $label: the M button on hover, pressed (a click), then the M menu opened by the mouse (no row selected, the M button open; 1.5 stage 15e: the M panel, 640 dp wide, 720 dp tall or as tall as fits, with its three app tiles, logged); the three screens equal tests/desktop_ref.py's rendering pixel for pixel"
     else
         fail "[1.3] $label: the M button's states or the M menu opened by a click: $(grep -E '^(WSCREEN [1-3]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
-    if grep -qxF "desktop: menu M: About selected (the pointer)" "$log" && grep -qxF "desktop: menu M: About chosen" "$log" &&
-       grep -qxF "desktop: menu M closed (a row chosen)" "$log" && grep -qE "^desktop: open About at " "$log" &&
+    if grep -qxF "desktop: menu M panel: About selected (the pointer)" "$log" && grep -qxF "desktop: menu M panel: About chosen" "$log" &&
+       grep -qxF "desktop: menu M panel closed (a row chosen)" "$log" && grep -qE "^desktop: open About at " "$log" &&
        grep -qxF "desktop: about Mode: Live (memory only)" "$log" && ws 4 && ws 5; then
         pass "[1.3] $label: the pointer on About selects it; a click chooses it: the menu closes and the About window opens (its values logged); both screens pixel for pixel"
     else
         fail "[1.3] $label: About from the M menu: $(grep -E '^(WSCREEN [45]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
-    if grep -qxF "desktop: menu M: Console chosen" "$log" && grep -qxF "Desktop: a menu opened the Console window" "$log" &&
+    if grep -qxF "desktop: menu M panel: Console chosen" "$log" && grep -qxF "Desktop: a menu opened the Console window" "$log" &&
        grep -qE "^desktop: open Console at " "$log" && grep -qxF "madire> echo menu-console-ok" "$log" &&
        grep -qxF "menu-console-ok" "$log" && ws 6; then
         pass "[1.3] $label: Console from the M menu opens the Console window, focused, and starts the console (echo menu-console-ok typed there); the screen pixel for pixel"
@@ -949,7 +964,7 @@ desktop_menu_case() {
     else
         fail "[1.3] $label: the desktop menu's rows: $(grep -E '^(WSCREEN 9|WSCREEN 10|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
-    if grep -qxF "desktop: menu M closed (a click outside)" "$log" && ws 11; then
+    if grep -qxF "desktop: menu M panel closed (a click outside)" "$log" && ws 11; then
         pass "[1.3] $label: a click outside the M menu closes it and does nothing else (the Console window keeps the focus: the model's lines); the screen pixel for pixel"
     else
         fail "[1.3] $label: the click outside the menu: $(grep -E '^(WSCREEN 11|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
@@ -984,30 +999,30 @@ desktop_menu_case() {
     DT_OUT=""
     if [ -n "$DT_ISO" ]; then
         DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready windowed \
-            "type:{meta_l}" wshot "type:{down}{down}" "type:{up}" wshot "type:{esc}" wshot \
+            "type:{meta_l}" wshot "type:{right}{down}" "type:{left}{left}" wshot "type:{esc}" wshot \
             "type:{meta_l}" "type:{meta_l}" wshot \
             "type:x" "type:echo hist-a{ret}" "wait:hist-a" "type:ech" "type:{meta_l}" wshot \
             "type:{esc}" "type:o key-line-ok{ret}" "wait:key-line-ok" "type:history{ret}" "wait:    3  history" \
-            "type:{meta_l}{ret}" wshot "type:{meta_l}{down}{ret}" "type:echo enter-console-ok{ret}" \
+            "type:{meta_l}{right}{right}{ret}" wshot "type:{meta_l}{right}{ret}" "type:echo enter-console-ok{ret}" \
             "wait:enter-console-ok" wshot \
             "type:{meta_l}{up}{ret}" wshot "type:{meta_l}" wshot "type:{tab}" wshot \
             "type:{esc}" "type:echo after-dialog-ok{ret}" "wait:after-dialog-ok" wshot --shadow "$shp"
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (menu|dialog|open|focus|close)" "$log" | head -n 40 | sed 's/^/      /'
-    if grep -qE "^desktop: menu M opened by the Windows key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, About selected$" "$log" && ws 1; then
-        pass "[1.3] $label: the Windows key (meta_l) opens the M menu with About selected and the focus ring (logged); the screen pixel for pixel"
+    if grep -qE "^desktop: menu M panel opened by the Windows key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 3 tiles, Files selected$" "$log" && ws 1; then
+        pass "[1.3] $label: the Windows key (meta_l) opens the M menu with its first row selected and the focus ring (1.5 stage 15e: the M panel, Files, logged); the screen pixel for pixel"
     else
         fail "[1.3] $label: the Windows key and the M menu: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
     ok=0
-    if grep -qxF "desktop: menu M: Power... selected (the keyboard)" "$log" &&
-       [ "$(grep -cxF "desktop: menu M: Console selected (the keyboard)" "$log")" -ge 2 ] &&
-       grep -qxF "desktop: menu M closed (Esc)" "$log" && grep -qxF "desktop: menu M closed (the Windows key)" "$log" &&
+    if grep -qxF "desktop: menu M panel: Power... selected (the keyboard)" "$log" &&
+       [ "$(grep -cxF "desktop: menu M panel: Console selected (the keyboard)" "$log")" -ge 2 ] &&
+       grep -qxF "desktop: menu M panel closed (Esc)" "$log" && grep -qxF "desktop: menu M panel closed (the Windows key)" "$log" &&
        ws 2 && ws 3 && ws 4; then ok=1; fi
     if [ "$ok" = 1 ]; then
-        pass "[1.3] $label: Down, Down selects Power... and Up Console again (the ring moves); Esc closes the menu; meta_l opens it and meta_l closes it; three screens pixel for pixel"
+        pass "[1.3] $label: the arrows move the selection (1.5 stage 15e: the M panel's grid: Right selects Console, Down Power... from the only row of tiles, Left twice Console again; the ring moves); Esc closes the menu; meta_l opens it and meta_l closes it; three screens pixel for pixel"
     else
-        fail "[1.3] $label: Down, Up, Esc and the Windows key toggling: $(grep -E '^(WSCREEN [234]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
+        fail "[1.3] $label: the arrows, Esc and the Windows key toggling: $(grep -E '^(WSCREEN [234]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
     if grep -qxF "madire> echo key-line-ok" "$log" && grep -qxF "key-line-ok" "$log" && ws 5 &&
        [ "$(grep -A4 -xF "madire> history" "$log" | sed -n '2,4p' | tr '\n' '|')" = "    1  echo hist-a|    2  echo key-line-ok|    3  history|" ] &&
@@ -1016,9 +1031,9 @@ desktop_menu_case() {
     else
         fail "[1.3] $label: the Windows key with the Console window focused: $(grep -E '^(WSCREEN 5|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see $log)"
     fi
-    if [ "$(grep -cxF "desktop: menu M: About chosen" "$log")" -eq 1 ] && grep -qxF "desktop: menu M: Console chosen" "$log" &&
+    if [ "$(grep -cxF "desktop: menu M panel: About chosen" "$log")" -eq 1 ] && grep -qxF "desktop: menu M panel: Console chosen" "$log" &&
        grep -qxF "madire> echo enter-console-ok" "$log" && grep -qxF "enter-console-ok" "$log" && ws 6 && ws 7; then
-        pass "[1.3] $label: Enter chooses the selected row: About opens the About window (focused); Down and Enter on Console focus the Console window (echo enter-console-ok typed there); both screens pixel for pixel"
+        pass "[1.3] $label: Enter chooses the selected row: About opens the About window (focused; 1.5 stage 15e: Right, Right and Enter on the panel's About tile); Console focuses the Console window (Right and Enter; echo enter-console-ok typed there); both screens pixel for pixel"
     else
         fail "[1.3] $label: Enter in the M menu: $(grep -E '^(WSCREEN [67]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
@@ -1043,19 +1058,19 @@ desktop_menu_case() {
     desktop_iso "nomouse-$name" "test=desktop test=mousefail=4 desktoplog mouselog" "$extra"
     DT_OUT=""
     if [ -n "$DT_ISO" ]; then
-        DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready windowed "type:{meta_l}" wshot "type:{ret}" wshot \
-            "type:{esc}" wshot
+        DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready windowed "type:{meta_l}" wshot \
+            "type:{right}{right}{ret}" wshot "type:{esc}" wshot
     else : > "$log"; fi
     grep -E "^Mouse|^Desktop|^desktop: (menu|open|close)" "$log" | head -n 16 | sed 's/^/      /'
     if grep -qE "^Mouse fault test: start-up step 4 failed on purpose" "$log" &&
        ! grep -qE "^(mouse: packet |pointer: drawn)" "$log" &&
-       grep -qE "^desktop: menu M opened by the Windows key at .*, About selected$" "$log" && ws 1; then
-        pass "[1.3] $label, no mouse (test=mousefail=4): the mouse never starts (no packet, no pointer); meta_l opens the M menu with About selected; the screen pixel for pixel"
+       grep -qE "^desktop: menu M panel opened by the Windows key at .*, 3 tiles, Files selected$" "$log" && ws 1; then
+        pass "[1.3] $label, no mouse (test=mousefail=4): the mouse never starts (no packet, no pointer); meta_l opens the M menu with its first row selected (1.5 stage 15e: the M panel, Files); the screen pixel for pixel"
     else
         fail "[1.3] $label, no mouse: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see $log)"
     fi
-    if grep -qxF "desktop: menu M: About chosen" "$log" && grep -qE "^desktop: open About at " "$log" && ws 2; then
-        pass "[1.3] $label, no mouse: Enter opens the About window (logged); the screen pixel for pixel"
+    if grep -qxF "desktop: menu M panel: About chosen" "$log" && grep -qE "^desktop: open About at " "$log" && ws 2; then
+        pass "[1.3] $label, no mouse: Enter opens the About window (1.5 stage 15e: Right, Right and Enter on the panel's About tile; logged); the screen pixel for pixel"
     else
         fail "[1.3] $label, no mouse: Enter on About: $(grep -E '^(WSCREEN 2|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi

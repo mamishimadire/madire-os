@@ -138,7 +138,8 @@ state, an open menu and the dialog, and at the end the kernel's menu lines
     MENUS predicted=<n> logged=<n> same=<yes|no>[ first difference <i>: want '...' got '...']
 More steps:
     to:m          the M button's centre;
-    to:row@LABEL  the centre of the open menu's row LABEL;
+    to:row@LABEL  the centre of the open menu's row LABEL (1.5 stage 15e: the
+                  M panel's tile or Power... LABEL);
     to:btn@Cancel, to:btn@Restart, to:btn@Shut down (1.5 stage 6: the
                   power dialog), to:dlgclose  the dialog's buttons' and
                   close button's centres;
@@ -201,6 +202,21 @@ kernel's "desktop: menu desktop opened ..." line. More steps:
                   folder or the Trash from the desktop): as Super+E;
     fmenu:mouse, fmenu:key  also the desktop menu and a desktop icon's
                   menus (Desktop item, Trash icon).
+
+1.5 stage 15e (the M panel and its pins; docs/plans/1.5.md, note (17)(d)):
+the M menu is the M panel; when the model opens it, its pins are the
+kernel's: the last "files: pins N" line and its "files: pin I K PATH"
+lines before the kernel's "desktop: menu M panel opened ..." line (the
+kernel drops a pin whose item is gone first); a right press on a tile, the
+Menu key (compose) or Shift+F10 opens the tile's menu over the panel; after
+Unpin from M panel on a tile's menu the model takes the tile out and the
+panel stays (desktop.c's ui_menus_panel_refresh). A Files menu's "opened"
+line may end its flags with " alt <bits>" (a row shown as Unpin from M
+panel). to:row@LABEL also names a tile; fopen and vopen:TITLE follow a
+pinned tile's Open as they follow a desktop icon's. With more than one page
+of tiles (the owner's decision, 2026-12-07), to:pdot@I is page dot I's
+centre; the wheel's notches, PgUp and PgDn and a dot change the page ("desktop:
+menu M panel page N of M").
 
 1.5 stage 9 (resizing by the edges and corners; docs/plans/1.5.md, C4)
 more steps (the window lines now include "desktop: resize ..."):
@@ -394,7 +410,10 @@ FILES_MENU_OPEN = re.compile(r"^desktop: menu ((?:Files|Trash) (?:item|space)|de
                              r"path bar (?:part|folder shown)|text field|Console window|Text Viewer|"
                              r"About window) opened by "
                              r"(the mouse|the keyboard) "
-                             r"at \((-?\d+), (-?\d+)\) (\d+)x(\d+), greyed ([01]+) ticked ([01]+)")
+                             r"at \((-?\d+), (-?\d+)\) (\d+)x(\d+), greyed ([01]+) ticked ([01]+)"
+                             r"(?: alt ([01]+))?")                  # 1.5 stage 15e: the rows shown as Unpin
+# 1.5 stage 15e: files_app.c's pins lines (desktoplog).
+PINS_LINE = re.compile(r"^files: pin (\d+) ([DFLEN]) (.*)$")
 # 1.5 stage 14b: desktop.c's pointer lines (desktoplog).
 POINTER_KIND = re.compile(r"^desktop: pointer ([a-z-]+) (?:at \(-?\d+, -?\d+\)|\(.*\))$")
 
@@ -445,6 +464,8 @@ class Windows:
         self.menus.desk_greyed = self.desk_greyed           # 1.5 stage 15b
         self.menus.icon_at = self.desk_icon_at
         self.dmenu_at = 0                                   # the line after the last desktop menu's "opened"
+        self.menus.panel_pins = self.panel_pins             # 1.5 stage 15e
+        self.pmenu_at = 0                                   # the line after the last M panel's "opened"
         self.key_dialog = False                             # the desktop's dialog open when the key was sent
 
     def desk_lines(self):
@@ -491,11 +512,43 @@ class Windows:
         g = FILES_MENU_OPEN.match(self.serial.lines[i]).groups()
         return sum(1 << k for k, c in enumerate(g[6]) if c == "1")
 
+    def panel_pins(self):
+        """1.5 stage 15e: the M panel's pins as the kernel opened it: the
+        last "files: pins" block before its "desktop: menu M panel opened"
+        line (the packet or key that opened it has been sent); none with
+        no serial log (tests/screen_ref.py: a normal Live boot, no pins)."""
+        if not self.serial:
+            return []
+        i = self.serial.wait(lambda l: l.startswith("desktop: menu M panel opened by "), 20,
+                             max(self.pmenu_at, self.sync))
+        if i is None:
+            raise RuntimeError("no 'desktop: menu M panel opened' line")
+        self.pmenu_at = i + 1
+        lines = self.serial.lines
+        j = i - 1
+        while j >= 0 and not lines[j].startswith("files: pins "):
+            j -= 1
+        if j < 0:
+            return []
+        n, out = int(lines[j].split()[2]), []
+        for ln in lines[j + 1:i]:
+            mm = PINS_LINE.match(ln)
+            if mm and len(out) < n:
+                out.append(desktop_ref.pin_tile(mm.group(2), mm.group(3).encode("latin-1")))
+        return out
+
     def after_menus(self):
-        """1.5 stage 15b (D9): the M menu's Files row chosen opens Files."""
+        """1.5 stage 15b (D9): the M menu's Files row chosen opens Files.
+        1.5 stage 15e: Unpin from M panel on a tile's menu: the pin taken
+        out, the panel left open (desktop.c's ui_menus_panel_refresh)."""
         if self.menus.done == "files":
             self.menus.done = None
             self.files_open()
+        if self.menus.done_tile >= 0:
+            tile, self.menus.done_tile = self.menus.done_tile, -1
+            if self.menus.done == "unpin":
+                self.menus.done = None
+                self.menus.panel_refresh(tile)
 
     def desk_key(self, qcode, pressed):
         """1.5 stage 15b (D6, files_app_desk_key): with no window focused,
@@ -549,11 +602,16 @@ class Windows:
         if where == "m":
             c = mn.m_cell
             return c[0] + c[2] // 2, c[1] + c[3] // 2
+        if where.startswith("pdot@"):                   # 1.5 stage 15e: the M panel's page dot I
+            if not mn.menu or mn.menu["kind"] != "M" or desktop_ref.panel_pages(mn.menu) < 2:
+                raise RuntimeError("no page dots (model)")
+            c = desktop_ref.panel_dot_cell(mn.menu, int(where[5:]))
+            return c[0] + c[2] // 2, c[1] + c[3] // 2
         if where.startswith("row@"):
             if not mn.menu:
                 raise RuntimeError("no open menu (model)")
-            labels = desktop_ref.MENU_DEFS[mn.menu["kind"]]["labels"]
-            r = desktop_ref.menu_row_rect(mn.menu, labels.index(where[4:].encode()))
+            labels = desktop_ref.menu_labels(mn.menu)  # 1.5 stage 15e: the M panel's tiles too
+            r = desktop_ref.menu_row_rect(mn.menu, labels.index(where[4:].encode("latin-1")))
             return r[0] + r[2] // 2, r[1] + r[3] // 2
         if where.startswith("btn@") or where == "dlgclose":
             if not mn.dlg:
@@ -1016,7 +1074,7 @@ class Windows:
                 if qcode == "esc" and pressed:
                     self.wm.switch_cancel()
                     return "taken"
-        route = self.menus.key(qcode, pressed)
+        route = self.menus.key(qcode, pressed, frozenset(mods))    # 1.5 stage 15e: the Menu key, Shift+F10
         self.after_menus()                              # 1.5 stage 15b
         if route == "wm":
             foc = self.wm.focus
@@ -1331,7 +1389,7 @@ def window_step(step, qmp, serial, dump, win, m, shots):
         flags = lambda t: sum(1 << k for k, c in enumerate(t) if c == "1")  # noqa: E731
         x, y = (int(g[2]), int(g[3])) if by_key else (m.x, m.y)
         mbefore = len(win.menus.events)
-        win.menus.open_files(g[0], x, y, by_key, flags(g[6]), flags(g[7]))
+        win.menus.open_files(g[0], x, y, by_key, flags(g[6]), flags(g[7]), flags(g[8] or ""))   # 15e: alt
         wait_events(serial, win, len(win.wm.events), mbefore)
     elif step.startswith("to:"):
         x, y = win.target(step[3:])

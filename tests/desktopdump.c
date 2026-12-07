@@ -90,6 +90,17 @@
  * of 97 x 61 pixels from (-7, -13) (as the compositor paints them, clipped
  * to each damaged rectangle); they record no colour pair (a mark's colour
  * under it is read before the tile that holds it is drawn).
+ * 1.5 stage 15e (note (17)(d)): the M menu is the M panel (menu_mouse,
+ * menu_key and menu_hover show it with its apps alone: no tile, Files with
+ * the ring, About on hover); and the panel with six pins (panel_pins
+ * below: two home folders' emblems, a folder, a text file, a long name
+ * cut with "...", a link), nine tiles in two rows: panel_pins (as the
+ * mouse opens it), panel_hover (a pin on hover), panel_power (Power...
+ * with the ring), panel_tilemenu (a pinned tile's menu over the panel at
+ * its tile's centre, Copy as path on hover); and panel_ring, the panel
+ * full (32 pins: the six and "Pin 06" to "Pin 31", folders), the ring on
+ * the last tile, on its page (2 of 2 where the rows do not all fit) with
+ * the page dots; see scene_panel.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -1563,6 +1574,69 @@ static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const 
     return whole ? 0 : 1;
 }
 
+/* 1.5 stage 15e: the M panel with six pins (tests/desktop_ref.py's PANEL_PINS). */
+static const struct ui_menu_tile panel_pins[6] = {
+    { "Documents", UI_ICON_DOCUMENTS }, { "Music", UI_ICON_MUSIC }, { "Projects", UI_ICON_FOLDER },
+    { "notes.txt", UI_ICON_TEXTFILE }, { "Quarterly report 2026.pdf", UI_ICON_FILE }, { "shortcut", UI_ICON_LINK },
+};
+
+static int scene_panel(struct surface *s, const struct fbcon_layout *cl, const char *name)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    int32_t W = (int32_t)s->width;
+    static char more[26][16];
+    struct ui_menu_tile tiles[UI_MENU_TILES_MAX];
+    for (int k = 0; k < UI_MENU_APPS; k++)
+        tiles[k] = ui_menu_app_tile(k);
+    for (int k = 0; k < 6; k++)
+        tiles[UI_MENU_APPS + k] = panel_pins[k];
+    for (int k = 6; k < UI_MENU_PINS_MAX; k++) {
+        snprintf(more[k - 6], sizeof(more[k - 6]), "Pin %02d", k);
+        tiles[UI_MENU_APPS + k] = (struct ui_menu_tile){ more[k - 6], UI_ICON_FOLDER };
+    }
+    struct ui_menu m, tm;
+    bool has_tm = false;
+    ui_menu_init(&m, UI_MENU_M, sc, ui_menu_place_panel(sc, l.bar.y));
+    m.tiles = UI_MENU_APPS + 6;
+    if (strcmp(name, "panel_hover") == 0) {
+        m.sel = 4;
+    } else if (strcmp(name, "panel_ring") == 0) {
+        m.tiles = UI_MENU_TILES_MAX;
+        m.sel = m.tiles - 1;
+        m.ring = true;
+        ui_menu_panel_turn(&m, ui_menu_panel_page_of(&m, m.sel));
+    } else if (strcmp(name, "panel_power") == 0) {
+        m.sel = m.tiles;
+        m.ring = true;
+    } else if (strcmp(name, "panel_tilemenu") == 0) {
+        m.sel = 5;
+        struct rect tr = ui_menu_row_rect(&m, 5);
+        ui_menu_init(&tm, UI_MENU_M_PIN, sc,
+                     ui_menu_place_kind(UI_MENU_M_PIN, sc, W, l.bar.y, tr.x + tr.w / 2, tr.y + tr.h / 2));
+        tm.sel = 1;
+        has_tm = true;
+    } else if (strcmp(name, "panel_pins") != 0) {
+        return 2;
+    }
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    desktop_draw_taskbar_m(s, &l, (struct rect){ 0, 0, W, (int32_t)s->height }, "09:41", UI_M_OPEN);
+    bool whole = ui_menu_draw_tiles(&c, &m, &f, menu_scratch, UI_ABOUT_SCRATCH, tiles);
+    printf("SCENE %s: scale %u %%, the M panel at (%d, %d) %dx%d, %u tiles, tile %d selected%s, page %u of %d", name,
+           sc * 25, m.r.x, m.r.y, m.r.w, m.r.h, (uint32_t)m.tiles, m.sel, m.ring ? ", the ring on" : "",
+           (uint32_t)m.page + 1u, ui_menu_panel_pages(&m));
+    if (has_tm) {
+        whole &= ui_menu_draw(&c, &tm, &f, menu_scratch, UI_ABOUT_SCRATCH);
+        printf("; the M pinned tile menu at (%d, %d) %dx%d, row %d selected", tm.r.x, tm.r.y, tm.r.w, tm.r.h, tm.sel);
+    }
+    printf("\n");
+    return whole ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 6) {
@@ -1653,6 +1727,12 @@ int main(int argc, char **argv)
         rc = scene_fileicons(&c, (int32_t)w);
     } else if (strcmp(argv[4], "storageicons") == 0) {            /* 1.5 stage 14b */
         rc = scene_storageicons(&c, (int32_t)w);
+    } else if (strncmp(argv[4], "panel_", 6) == 0) {              /* 1.5 stage 15e */
+        rc = scene_panel(&s, &cl, argv[4]);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
     } else if (strncmp(argv[4], "rmenu_", 6) == 0) {              /* 1.5 stage 15c */
         rc = scene_rmenus(&s, &cl, argv[4]);
         if (rc == 2) {

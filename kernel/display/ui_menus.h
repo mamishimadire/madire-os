@@ -130,7 +130,16 @@
  * UI_MENU_M_TILE, the menu's Copy as path and Unpin from M panel their
  * actions, with the tile in done_tile; Power... opens the dialog. The
  * item menus' Pin row leaves UI_MENU_PIN or, shown as its alternative,
- * UI_MENU_UNPIN.
+ * UI_MENU_UNPIN. When the panel's tiles take more than a page
+ * (ui_menu.h), the arrows cross to the next or the page before at a
+ * page's edge (the selection moves as on one page; its page is shown),
+ * PgDn and PgUp (UI_MKEY_PGDN, UI_MKEY_PGUP), a wheel's notches over it
+ * (ui_menus_wheel) and a press on a page dot show another page (a tile
+ * selected by the keyboard moves to the new page's first tile; one
+ * selected by the pointer is no longer selected); every change of page is
+ * a UI_MEV_MENU_PAGE event (state: the page, from 0; pages: the pages).
+ * The panel opens on its first page; after Unpin from M panel
+ * (ui_menus_panel_refresh) it shows the selected tile's page.
  */
 
 #include <stdbool.h>
@@ -145,7 +154,8 @@
 
 enum ui_menus_key { UI_MKEY_OTHER, UI_MKEY_UP, UI_MKEY_DOWN, UI_MKEY_ENTER, UI_MKEY_TAB, UI_MKEY_ESC,
                     UI_MKEY_WINDOWS,
-                    UI_MKEY_LEFT, UI_MKEY_RIGHT, UI_MKEY_MENU };     /* 1.5 stage 15e: the M panel's */
+                    UI_MKEY_LEFT, UI_MKEY_RIGHT, UI_MKEY_MENU,       /* 1.5 stage 15e: the M panel's */
+                    UI_MKEY_PGUP, UI_MKEY_PGDN };
 enum ui_menus_route { UI_MENUS_TAKEN, UI_MENUS_TO_WM };
 
 /* What a kept left press was on. */
@@ -169,7 +179,8 @@ enum ui_menus_ev_kind {
     UI_MEV_DLG_STATE,           /* row: the part (a button, or 3 the close button), state */
     UI_MEV_DLG_CLOSE,           /* why */
     UI_MEV_RESTART,
-    UI_MEV_SHUTDOWN             /* 1.5 stage 6 */
+    UI_MEV_SHUTDOWN,            /* 1.5 stage 6 */
+    UI_MEV_MENU_PAGE            /* 1.5 stage 15e: the M panel's page shown (state: the page, from 0; pages) */
 };
 
 struct ui_menus_event {
@@ -183,6 +194,7 @@ struct ui_menus_event {
     uint16_t greyed, ticked;    /* 1.5 stage 13: the menu's, for its "opened" line (1.5 stage 15e: 16 bits) */
     uint16_t alt;               /* 1.5 stage 15e: the rows showing their alternative */
     uint8_t tiles;              /* 1.5 stage 15e: the M panel's tiles */
+    uint8_t pages;              /* 1.5 stage 15e: the M panel's pages (UI_MEV_MENU_PAGE) */
 };
 
 struct ui_menus {
@@ -244,6 +256,12 @@ void ui_menus_open_alt(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32
  * UI_MENU_F_COPY_PATH or UI_MENU_UNPIN left in done is about (an M panel
  * tile, from 0), or -1; cleared. */
 int ui_menus_take_tile(struct ui_menus *m);
+
+/* 1.5 stage 15e: the wheel's notches at (x, y) (more than 0: down): over
+ * the open M panel (no tile's menu over it) a page a notch (the rules
+ * above; UI_MEV_MENU_PAGE when the page changes); true if the panel took
+ * them. */
+bool ui_menus_wheel(struct ui_menus *m, int32_t x, int32_t y, int32_t notches);
 
 /* 1.5 stage 15e: after the caller removed tile `removed` (Unpin from M
  * panel, the panel left open): the panel's tiles taken again

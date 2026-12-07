@@ -552,11 +552,14 @@ static void desk_log_menus(void)
             /* 1.5 stage 13: with its greyed and ticked rows (1.5 stage 15b: the desktop menu too) */
             if (e->menu >= UI_MENU_FILES_ITEM || e->menu == UI_MENU_DESKTOP) {
                 char grey[UI_MENU_ROWS_MAX + 1], tick[UI_MENU_ROWS_MAX + 1];
+                char alt[UI_MENU_ROWS_MAX + 1];
                 int rows = ui_menu_rows(e->menu);
                 desk_row_flags(e->greyed, rows, grey);
                 desk_row_flags(e->ticked, rows, tick);
-                kserialf("desktop: menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s%s%s\n", menu,
-                         desk_whys[e->why], e->r.x, e->r.y, e->r.w, e->r.h, grey, tick,
+                desk_row_flags(e->alt, rows, alt);  /* 1.5 stage 15e: " alt <bits>" only when a row shows Unpin */
+                kserialf("desktop: menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s%s%s%s%s\n", menu,
+                         desk_whys[e->why], e->r.x, e->r.y, e->r.w, e->r.h, grey, tick, e->alt ? " alt " : "",
+                         e->alt ? alt : "",
                          e->why != UI_WHY_KEYBOARD ? "" : e->row >= 0 ? ", " : ", no row selected",
                          e->why == UI_WHY_KEYBOARD && e->row >= 0 ? ui_menu_label_alt(e->menu, e->row, e->alt) : "",
                          e->why == UI_WHY_KEYBOARD && e->row >= 0 ? " selected" : "");
@@ -610,6 +613,9 @@ static void desk_log_menus(void)
             break;
         case UI_MEV_SHUTDOWN:
             kserialf("desktop: dialog Power: Shut down chosen\n");
+            break;
+        case UI_MEV_MENU_PAGE:          /* 1.5 stage 15e: the M panel's pages */
+            kserialf("desktop: menu %s page %d of %u\n", menu, e->state + 1, (uint32_t)e->pages);
             break;
         }
     }
@@ -1256,6 +1262,7 @@ static enum ui_menu_action desk_menu_done(void)
     } else if (desk_menus.done_tile >= 0 &&
                (a == UI_MENU_M_TILE || a == UI_MENU_F_COPY_PATH || a == UI_MENU_UNPIN)) {
         int tile = ui_menus_take_tile(&desk_menus);
+        log_events();                       /* the panel's lines name its tiles before the action changes them */
         files_app_panel_action(a, tile);    /* 1.5 stage 15e: a pinned tile */
         if (a == UI_MENU_UNPIN)
             ui_menus_panel_refresh(&desk_menus, tile);     /* the panel stays open, the selection moved */
@@ -1530,6 +1537,13 @@ void desktop_wheel(int32_t x, int32_t y, int32_t notches)
         return;
     struct ui_window *w = 0;
     const char *why = 0;
+    if (ui_menus_wheel(&desk_menus, x, y, notches)) {   /* 1.5 stage 15e: over the open M panel, it scrolls */
+        if (logging)
+            kserialf("desktop: wheel %c%u over the M panel\n", notches < 0 ? '-' : '+',
+                     (uint32_t)(notches < 0 ? -notches : notches));
+        log_events();
+        return;
+    }
     if (desk_menus.menu_open || desk_menus.dlg_open)
         why = "a menu or dialog is open";
     else if (ui_wm_hit(&wm, x, y, &w) == UI_HIT_BODY && (w == &files_win.w || w == &viewer_win.w)) {
@@ -1586,6 +1600,10 @@ static enum ui_menus_key desk_key_of(uint8_t keycode, uint8_t flags)
         return flags & (KEY_CTRL | KEY_ALT) ? UI_MKEY_OTHER : UI_MKEY_MENU;
     case KEY_F10:
         return (flags & KEY_SHIFT) && !(flags & (KEY_CTRL | KEY_ALT)) ? UI_MKEY_MENU : UI_MKEY_OTHER;
+    case KEY_PGUP:                      /* 1.5 stage 15e: the M panel's pages */
+        return UI_MKEY_PGUP;
+    case KEY_PGDN:
+        return UI_MKEY_PGDN;
     case KEY_ENTER:
     case KEY_KP_ENTER:
         return UI_MKEY_ENTER;

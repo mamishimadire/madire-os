@@ -2058,6 +2058,8 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
         if shell["m"] != "normal":
             taskbar(scr, tok, clock, shell["m"])
         task_buttons(scr, tok, s, shell.get("task", []))          # 1.5 stage 8
+        if shell.get("panel") is not None:              # 1.5 stage 15e: the panel under a tile's menu
+            menu_draw(scr, tok, shell["panel"])
         if shell["menu"] is not None:
             menu_draw(scr, tok, shell["menu"])
         if shell["dialog"] is not None:
@@ -3457,10 +3459,12 @@ def scene_files_s13(scr, tok, s, name):
 # kernel/display/ui_menu.h: size in dp, a header, the rows' tops and the
 # dividers in dp, each row's label, icon and action.
 MENU_DEFS = {
-    # 1.5 stage 15b (D9): the M menu's Files row (Files' open-folder stroke icon).
-    "M": {"w": 288, "h": 218, "header": True, "rows": [61, 97, 133, 178], "dividers": [56, 173],
-          "labels": [b"About", b"Console", b"Files", b"Power..."], "icons": ["about", "console", "open", "power"],
-          "actions": ["about", "console", "files", "power"]},
+    # 1.5 stage 15b (D9): the M menu's Files row (Files' open-folder stroke icon). 1.5 stage 15e (note
+    # (17)(d)): the M panel (its geometry: panel_*; the apps Files, Console, About, then the pins, then
+    # Power...); 640 x 720 dp before it is fitted above the taskbar (the owner's decision, 2026-12-07).
+    "M": {"w": 640, "h": 720, "header": True, "rows": [], "dividers": [],
+          "labels": [b"Files", b"Console", b"About", b"Power..."], "icons": ["open", "console", "about", "power"],
+          "actions": ["files", "console", "about", "power"]},
     # 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features.
     "desktop": {"w": 264, "h": 242, "header": False, "rows": [4, 40, 85, 121, 166, 202], "dividers": [80, 161],
                 "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Open Console", b"About Madire OS"],
@@ -3469,15 +3473,16 @@ MENU_DEFS = {
                 "hints": [None, None, b"Ctrl+V", b"F5", None, None]},
     # 1.5 stage 13 (note (13)): the Files menus (ui_menu.h), with key hints.
     # 1.5 stage 15d (note (17)(c)): Copy as path, row 3.
-    "Files item": {"w": 264, "h": 323, "header": False, "rows": [4, 49, 85, 121, 157, 202, 238, 283],
-                   "dividers": [44, 197, 278],
+    # 1.5 stage 15e (note (17)(d)): Pin to M panel, row 8 (its alternative in MENU_ALTS).
+    "Files item": {"w": 264, "h": 368, "header": False, "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328],
+                   "dividers": [44, 197, 278, 323],
                    "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
-                              b"Properties"],
-                   "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about"],
+                              b"Properties", b"Pin to M panel"],
+                   "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", None],
                    "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
-                               "f_properties"],
+                               "f_properties", "pin"],
                    "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
-                             b"Alt+Enter"]},
+                             b"Alt+Enter", None]},
     # 1.5 stage 15b: Refresh (F5) before Show hidden files.
     "Files space": {"w": 264, "h": 206, "header": False, "rows": [4, 40, 85, 121, 166], "dividers": [80, 161],
                     "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Show hidden files"],
@@ -3493,15 +3498,15 @@ MENU_DEFS = {
                     "icons": ["restore", "place_trash", None],
                     "actions": ["f_restore_all", "f_empty", "f_hidden"], "hints": [None, None, None]},
     # 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's.
-    "Desktop item": {"w": 264, "h": 323, "header": False, "rows": [4, 49, 85, 121, 157, 202, 238, 283],
-                     "dividers": [44, 197, 278],
+    "Desktop item": {"w": 264, "h": 368, "header": False, "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328],
+                     "dividers": [44, 197, 278, 323],
                      "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
-                                b"Properties"],
-                     "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about"],
+                                b"Properties", b"Pin to M panel"],
+                     "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", None],
                      "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
-                                 "f_properties"],
+                                 "f_properties", "pin"],
                      "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
-                               b"Alt+Enter"]},
+                               b"Alt+Enter", None]},
     # 1.5 stage 15c (note (17)): the window menus, the taskbar's, This PC's, the locations'.
     "Window": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
                "labels": [b"Minimise", b"Maximise", b"Close"], "icons": ["minimise", "maximise", "close"],
@@ -3567,12 +3572,147 @@ MENU_DEFS = {
                     "actions": ["e_copy", "e_select_all"], "hints": [b"Ctrl+C", b"Ctrl+A"]},
     "About window": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Copy"],
                      "icons": ["copy"], "actions": ["e_copy"], "hints": [None]},
+    # 1.5 stage 15e (note (17)(d)): an M panel app tile's menu, a pinned tile's.
+    "M app tile": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Open"],
+                   "icons": ["open"], "actions": ["f_open"], "hints": [b"Enter"]},
+    "M pinned tile": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                      "labels": [b"Open", b"Copy as path", b"Unpin from M panel"], "icons": ["open", None, None],
+                      "actions": ["f_open", "f_copy_path", "unpin"], "hints": [b"Enter", None, None]},
 }
+
+# 1.5 stage 15e: the rows with an alternative, shown while the menu's alt bit is set (ui_menu.c's menu_alts).
+MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin"), ("Desktop item", 8): (b"Unpin from M panel", "unpin")}
+
+# ---- 1.5 stage 15e (note (17)(d)): the M panel (ui_menu.h; the owner's decision, 2026-12-07: Windows 11's size) ----
+MENU_APPS, MENU_TILES_MAX, MENU_COLS = 3, 35, 6
+PANEL_W, PANEL_H, PANEL_GRID_X, PANEL_GRID_Y, PANEL_TILE_W, PANEL_TILE_H = 640, 720, 24, 104, 96, 88
+PANEL_HEAD_Y, PANEL_FOOT, PANEL_DOTS, PANEL_ICON, PANEL_POWER_W = 64, 96, 40, 48, 144
+PANEL_HEADING = b"Pinned"
+PANEL_PLACES = (b"Desktop", b"Documents", b"Downloads", b"Pictures", b"Music", b"Videos")
+PANEL_PLACE_ICONS = ("desktop", "documents", "downloads", "pictures", "music", "videos")
+
+
+def panel_size(s, bar):
+    """ui_menu_panel_size: 640 x 720 dp, or as tall as fits above the
+    taskbar with 8 dp above and below."""
+    return px(PANEL_W, s), min(px(PANEL_H, s), bar - 2 * px(8, s))
+
+
+def menu_place_panel(s, bar, tiles=None):
+    w, h = panel_size(s, bar)
+    return (px(8, s), max(bar - px(8, s) - h, 0), w, h)
+
+
+def panel_area(m):
+    """ui_menu_panel_area: the tile area."""
+    s, r = m["s"], m["r"]
+    y0, y1 = r[1] + px(PANEL_GRID_Y, s), r[1] + r[3] - px(PANEL_FOOT, s)
+    return (r[0], y0, r[2], max(y1 - y0, 0))
+
+
+def panel_fit(m):
+    """The rows a page holds (at least 1)."""
+    h, n = panel_area(m)[3], 0
+    while px(PANEL_TILE_H * (n + 1), m["s"]) <= h:
+        n += 1
+    return max(n, 1)
+
+
+def panel_per_page(m):
+    return panel_fit(m) * MENU_COLS
+
+
+def panel_pages(m):
+    per = panel_per_page(m)
+    return max((m["tiles"] + per - 1) // per, 1)
+
+
+def panel_page_of(m, row):
+    return row // panel_per_page(m) if 0 <= row < m["tiles"] else -1
+
+
+def panel_turn(m, page):
+    """ui_menu_panel_turn: True if the page changed."""
+    page = min(max(page, 0), panel_pages(m) - 1)
+    if page == m["page"]:
+        return False
+    m["page"] = page
+    return True
+
+
+def panel_dot_cell(m, i):
+    s, r = m["s"], m["r"]
+    dx = (PANEL_W - 16 * panel_pages(m)) // 2 + 16 * i
+    x0, x1 = r[0] + px(dx, s), r[0] + px(dx + 16, s)
+    return (x0, r[1] + r[3] - px(PANEL_FOOT, s), x1 - x0, px(PANEL_DOTS, s))
+
+
+def panel_dot_at(m, x, y):
+    n = panel_pages(m)
+    for i in range(n if n > 1 else 0):
+        if WM.inside(panel_dot_cell(m, i), x, y):
+            return i
+    return -1
+
+
+def panel_tile_rect(m, k):
+    """Tile k on the page shown (empty if it is on another)."""
+    s, r = m["s"], m["r"]
+    if panel_page_of(m, k) != m["page"]:
+        return (0, 0, 0, 0)
+    j = k - m["page"] * panel_per_page(m)
+    cx, cy = PANEL_GRID_X + PANEL_TILE_W * (j % MENU_COLS), PANEL_TILE_H * (j // MENU_COLS)
+    x0, x1 = r[0] + px(cx, s), r[0] + px(cx + PANEL_TILE_W, s)
+    top = panel_area(m)[1]
+    y0, y1 = top + px(cy, s), top + px(cy + PANEL_TILE_H, s)
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def panel_rect(m, k):
+    """Tile k (k < tiles: its part in the tile area, empty if none) or
+    Power... (k == tiles) of panel m."""
+    s, r, n = m["s"], m["r"], m["tiles"]
+    if k < 0 or k > n:
+        return (0, 0, 0, 0)
+    if k == n:
+        x0, x1 = r[0] + px(PANEL_W - 8 - PANEL_POWER_W, s), r[0] + px(PANEL_W - 8, s)
+        y0, y1 = r[1] + r[3] - px(44, s), r[1] + r[3] - px(8, s)
+        return (x0, y0, x1 - x0, y1 - y0)
+    return panel_tile_rect(m, k)
+
+
+def pin_tile(kind, path):
+    """A pin's tile (files_app.c's fa_pin_icon): its name and icon from the
+    kernel's "files: pin" line (kind D, F, L, E or N; the path as bytes)."""
+    import files_ref
+    parent, _, name = path.rpartition(b"/")
+    if kind == "D":
+        if parent == b"/home/user" and name in PANEL_PLACES:
+            return name, PANEL_PLACE_ICONS[PANEL_PLACES.index(name)]
+        return name, "folder"
+    if kind == "L":
+        return name, "link"
+    if kind == "F" and files_ref.type_text(files_ref.K_FILE, name) == "Text file":
+        return name, "textfile"
+    return name, "file"
+
+
+def grid_move(m, dx, dy):
+    """ui_menu_grid_move."""
+    n, i = m["tiles"], m["sel"]
+    if i < 0 or i > n:
+        return 0
+    if dx:
+        return (i + 1) % (n + 1) if dx > 0 else (i + n) % (n + 1)
+    if dy > 0:
+        return 0 if i == n else i + MENU_COLS if i + MENU_COLS < n else n
+    if dy < 0:
+        return n - 1 if i == n else i - MENU_COLS if i - MENU_COLS >= 0 else n
+    return i
 
 
 def menu_place_m(s, bar):
-    d = MENU_DEFS["M"]
-    return (px(8, s), max(bar - px(8, s) - px(d["h"], s), 0), px(d["w"], s), px(d["h"], s))
+    return menu_place_panel(s, bar, MENU_APPS)          # 1.5 stage 15e: the M panel with its apps alone
 
 
 def menu_place_at(s, width, bar, x, y, kind="desktop"):
@@ -3581,8 +3721,53 @@ def menu_place_at(s, width, bar, x, y, kind="desktop"):
     return (max(min(x, width - w), 0), max(min(y, bar - h), 0), w, h)
 
 
-def menu_new(kind, s, r, greyed=0, ticked=0):
-    return {"kind": kind, "s": s, "r": r, "sel": -1, "ring": False, "greyed": greyed, "ticked": ticked}
+def menu_new(kind, s, r, greyed=0, ticked=0, alt=0, pins=None):
+    """1.5 stage 15e: alt (the rows showing their alternative); the M
+    panel's pins [(name, icon)], its tiles the apps and the pins."""
+    pins = list(pins or [])
+    return {"kind": kind, "s": s, "r": r, "sel": -1, "ring": False, "greyed": greyed, "ticked": ticked, "alt": alt,
+            "pins": pins, "tiles": MENU_APPS + len(pins), "page": 0}
+
+
+def menu_count(m):
+    """ui_menu_count: the M panel's tiles and Power..., another menu's rows."""
+    return m["tiles"] + 1 if m["kind"] == "M" else len(MENU_DEFS[m["kind"]]["rows"])
+
+
+def menu_label(m, row):
+    """Row `row`'s label as shown (desktop.c's desk_row_label; ui_menu_label_alt)."""
+    d, k = MENU_DEFS[m["kind"]], m["kind"]
+    if k == "M":
+        if 0 <= row < MENU_APPS:
+            return d["labels"][row]
+        if row == m["tiles"]:
+            return d["labels"][MENU_APPS]
+        i = row - MENU_APPS
+        return m["pins"][i][0] if 0 <= i < len(m["pins"]) else b"?"
+    a = MENU_ALTS.get((k, row))
+    if a and (m.get("alt", 0) >> row) & 1:
+        return a[0]
+    return d["labels"][row] if 0 <= row < len(d["labels"]) else b""
+
+
+def menu_action(m, row):
+    """ui_menu_row_action."""
+    d, k = MENU_DEFS[m["kind"]], m["kind"]
+    if k == "M":
+        if 0 <= row < MENU_APPS:
+            return d["actions"][row]
+        if row == m["tiles"]:
+            return "power"
+        return "m_tile" if MENU_APPS <= row < m["tiles"] else None
+    a = MENU_ALTS.get((k, row))
+    if a and (m.get("alt", 0) >> row) & 1:
+        return a[1]
+    return d["actions"][row] if 0 <= row < len(d["actions"]) else None
+
+
+def menu_labels(m):
+    """Every row's label as shown, in order (tests/qmp_desktop.py's to:row@)."""
+    return [menu_label(m, i) for i in range(menu_count(m))]
 
 
 def files_menu_line(m, by_key):
@@ -3594,18 +3779,24 @@ def files_menu_line(m, by_key):
     flags = lambda v: "".join("1" if (v >> k) & 1 else "0" for k in range(n))  # noqa: E731
     tail = ""
     if by_key:
-        tail = ", %s selected" % d["labels"][m["sel"]].decode() if m["sel"] >= 0 else ", no row selected"
-    return "menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s" % (
+        tail = ", %s selected" % menu_label(m, m["sel"]).decode() if m["sel"] >= 0 else ", no row selected"
+    alt = " alt " + flags(m["alt"]) if m.get("alt") else ""        # 1.5 stage 15e: only when a row shows Unpin
+    return "menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s%s" % (
         (m["kind"], WHY["keyboard" if by_key else "mouse"]) + tuple(m["r"]) + (flags(m["greyed"]), flags(m["ticked"]),
-                                                                              tail))
+                                                                              alt, tail))
 
 
 def menu_live(m, row):
-    """ui_menu_row_live: the row exists and is not greyed (1.5 stage 13)."""
-    return 0 <= row < len(MENU_DEFS[m["kind"]]["rows"]) and not (m.get("greyed", 0) >> row) & 1
+    """ui_menu_row_live: the row exists and is not greyed (1.5 stage 13;
+    1.5 stage 15e: the M panel's rows are never greyed)."""
+    if not 0 <= row < menu_count(m):
+        return False
+    return m["kind"] == "M" or (row < 16 and not (m.get("greyed", 0) >> row) & 1)
 
 
 def menu_row_rect(m, row):
+    if m["kind"] == "M":
+        return panel_rect(m, row)                       # 1.5 stage 15e: a tile, or Power...
     d, s, r = MENU_DEFS[m["kind"]], m["s"], m["r"]
     if not 0 <= row < len(d["rows"]):
         return (0, 0, 0, 0)
@@ -3615,7 +3806,7 @@ def menu_row_rect(m, row):
 
 
 def menu_row_at(m, x, y):
-    for i in range(len(MENU_DEFS[m["kind"]]["rows"])):
+    for i in range(menu_count(m)):
         if WM.inside(menu_row_rect(m, i), x, y):
             return i
     return -1
@@ -3623,7 +3814,7 @@ def menu_row_at(m, x, y):
 
 def menu_next(m, d):
     """ui_menu_next (1.5 stage 13: greyed rows skipped; -1 if all are)."""
-    n = len(MENU_DEFS[m["kind"]]["rows"])
+    n = menu_count(m)
     at = m["sel"] if 0 <= m["sel"] < n else (n - 1 if d > 0 else 0)
     for _ in range(n):
         at = (at + (1 if d > 0 else n - 1)) % n
@@ -3646,8 +3837,87 @@ def wordmark(scr, tok, pen, top, ts, r_heavy, r_light):
         pen += K.mul(a + track, ts)
 
 
+def panel_selected(scr, tok, m, t, power):
+    """1.5 stage 15e: the selected tile's or Power...'s marks."""
+    s = m["s"]
+    g = px(2, s)
+    if power:
+        fill_round(scr, t, px(4, s), 15, tok["surface.active"])
+        ins = px(4, s)
+        fill(scr, (t[0], t[1] + ins, g, t[3] - 2 * ins), tok["accent"])
+        if m["ring"]:
+            frame_round(scr, (t[0] + g, t[1], t[2] - 2 * g, t[3]), px(4, s), g, 15, tok["accent"])
+        return
+    fill_round(scr, inflate(t, -g), px(6, s), 15, tok["surface.active"])
+    bx0, bx1, by0, by1 = t[0] + px(28, s), t[0] + px(68, s), t[1] + px(82, s), t[1] + px(84, s)
+    fill(scr, (bx0, by0, bx1 - bx0, by1 - by0), tok["accent"])
+    if m["ring"]:
+        frame_round(scr, t, px(8, s), g, 15, tok["accent"])
+
+
+def panel_label(scr, tok, f, t, y, most, label):
+    """1.5 stage 15e: a tile's label centred across, cut to fit `most`
+    pixels with "..." (ui_menu.c's panel_label)."""
+    show = label
+    if len(label) * f[1] > most:
+        k = min(len(label), 36)
+        while True:
+            show = label[:k] + b"..."
+            if k == 0 or len(show) * f[1] <= most:
+                break
+            k -= 1
+    w = len(show) * f[1]
+    text(scr, f, t[0] + (t[2] - w) // 2, y, show, tok["text"])
+
+
+def panel_draw(scr, tok, m):
+    """1.5 stage 15e: the M panel (ui_menu_draw_tiles)."""
+    d, s, r = MENU_DEFS["M"], m["s"], m["r"]
+    R, e = px(6, s), px(1, s)
+    fill_round(scr, r, R, 15, tok["surface"])
+    P, hy, hh = px(24, s), r[1] + px(4, s), px(52, s) - px(4, s)
+    icon(scr, "M", r[0] + px(16, s), hy + (hh - P) // 2, P, tok["accent"])
+    wordmark(scr, tok, (r[0] + px(52, s)) << 8, (hy + (hh - px(10, s)) // 2) << 8, K.fx(10 * s, 56),
+             K.fx(500 * s, 2576), K.fx(250 * s, 2576))
+    x0, x1 = r[0] + px(16, s), r[0] + px(PANEL_W - 16, s)
+    fill(scr, (x0, r[1] + px(56, s), x1 - x0, px(57, s) - px(56, s)), tok["border"])
+    fill(scr, (x0, r[1] + r[3] - px(52, s), x1 - x0, px(1, s)), tok["border"])
+    f, fb = font(s, False), font(s, True)
+    ip = px(PANEL_ICON, s)
+    hy, hh = r[1] + px(PANEL_HEAD_Y, s), px(PANEL_HEAD_Y + 40, s) - px(PANEL_HEAD_Y, s)
+    text(scr, fb, r[0] + px(PANEL_GRID_X, s), hy + (hh - fb[2]) // 2, PANEL_HEADING, tok["text"])
+    for k in range(m["tiles"]):
+        tr = panel_tile_rect(m, k)
+        if tr[2] <= 0 or tr[3] <= 0:
+            continue
+        if k == m["sel"]:
+            panel_selected(scr, tok, m, tr, False)
+        if k < MENU_APPS:
+            lab, ic = d["labels"][k], d["icons"][k]
+        else:
+            lab, ic = m["pins"][k - MENU_APPS] if k - MENU_APPS < len(m["pins"]) else (b"", None)
+        if ic:
+            icon(scr, ic, tr[0] + px(24, s), tr[1] + px(8, s), ip, tok["accent"])
+        panel_label(scr, tok, f, tr, tr[1] + px(62, s), px(88, s), lab)
+    pages = panel_pages(m)
+    for i in range(pages if pages > 1 else 0):          # the page dots
+        cell = panel_dot_cell(m, i)
+        d0, d1, e0, e1 = px(4, s), px(12, s), px(16, s), px(24, s)
+        fill_round(scr, (cell[0] + d0, cell[1] + e0, d1 - d0, e1 - e0), px(4, s), 15,
+                   tok["accent"] if i == m["page"] else tok["text.muted"])
+    pw = panel_rect(m, m["tiles"])
+    if m["sel"] == m["tiles"]:
+        panel_selected(scr, tok, m, pw, True)
+    sp, ty = px(16, s), pw[1] + (pw[3] - f[2]) // 2
+    icon(scr, "power", pw[0] + px(16, s), pw[1] + (pw[3] - sp) // 2, sp, tok["text"])
+    text(scr, f, pw[0] + px(44, s), ty, d["labels"][MENU_APPS], tok["text"])
+    frame_round(scr, r, R, e, 15, tok["border.panel"])
+
+
 def menu_draw(scr, tok, m):
     """A menu (ui_menu.h's rules)."""
+    if m["kind"] == "M":
+        return panel_draw(scr, tok, m)                  # 1.5 stage 15e: the M panel
     d, s, r = MENU_DEFS[m["kind"]], m["s"], m["r"]
     R, e = px(6, s), px(1, s)
     fill_round(scr, r, R, 15, tok["surface"])
@@ -3680,8 +3950,8 @@ def menu_draw(scr, tok, m):
         if ic:
             icon(scr, ic, r[0] + px(16, s), row[1] + (row[3] - ip) // 2, ip, fg)
         ty = row[1] + (row[3] - f[2]) // 2
-        text(scr, f, r[0] + px(44, s), ty, label_text, fg)
-        hint = d.get("hints", [None] * 8)[i]
+        text(scr, f, r[0] + px(44, s), ty, menu_label(m, i), fg)        # 1.5 stage 15e: its alternative's
+        hint = d.get("hints", [None] * 9)[i]
         if hint:
             text(scr, f, r[0] + px(d["w"] - 16, s) - len(hint) * f[1], ty, hint, tok["text.muted"])
     frame_round(scr, r, R, e, 15, tok["border.panel"])
@@ -3743,7 +4013,8 @@ def dialog_draw(scr, tok, s, dlg):
     window(scr, tok, s, dlg["r"], b"Power", "power", True, dlg["close"], client)
 
 
-MENU_NAMES = {"M": "M", "desktop": "desktop", "Files item": "Files item", "Files space": "Files space",
+# 1.5 stage 15e: the M menu is the M panel.
+MENU_NAMES = {"M": "M panel", "desktop": "desktop", "Files item": "Files item", "Files space": "Files space",
               "Trash item": "Trash item", "Trash space": "Trash space",        # 1.5 stage 13
               "Desktop item": "Desktop item", "Trash icon": "Trash icon",      # 1.5 stage 15b
               **{k: k for k in ("Window", "Window maximised", "Window min only", "Window close only",
@@ -3751,13 +4022,16 @@ MENU_NAMES = {"M": "M", "desktop": "desktop", "Files item": "Files item", "Files
                                 "This PC card", "This PC space", "location", "location open only",
                                 "location properties only", "Trash place")},       # 1.5 stage 15c
               **{k: k for k in ("path bar part", "path bar folder shown", "text field", "Console window",
-                                "Text Viewer", "About window")}}                    # 1.5 stage 15d
+                                "Text Viewer", "About window")},                    # 1.5 stage 15d
+              **{k: k for k in ("M app tile", "M pinned tile")}}                   # 1.5 stage 15e
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
        "mouse": "the mouse", "key": "the Windows key", "esc": "Esc", "outside": "a click outside",
        "windows": "the Windows key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
        "close": "the close button"}
 KEYS = {"up": "up", "down": "down", "ret": "enter", "kp_enter": "enter", "tab": "tab", "esc": "esc",
-        "meta_l": "windows", "meta_r": "windows"}
+        "meta_l": "windows", "meta_r": "windows",
+        "left": "left", "right": "right",             # 1.5 stage 15e: the M panel's grid (the Menu key: key())
+        "pgup": "pgup", "pgdn": "pgdn"}
 
 
 class DeskKeys:
@@ -3843,6 +4117,12 @@ class Menus:
         self.icon_at = lambda x, y: False
         # 1.5 stage 15c: the window menu's window; the clock's box (no menu there).
         self.menu_win = None
+        # 1.5 stage 15e: the M panel's pins when it opens [(name, icon)] (the
+        # caller's: the kernel's "files: pins" lines); the panel kept under a
+        # tile's menu; the tile a tile's menu is about; the tile a pinned
+        # tile's choice left (done_tile).
+        self.panel_pins = lambda: []
+        self.panel, self.menu_tile, self.done_tile = None, -1, -1
         L = layout(wm.w, wm.h)
         f = L["font"]
         self.clock = (L["clock"][0], L["clock"][1], 5 * f[1], f[2])
@@ -3852,13 +4132,15 @@ class Menus:
 
     def view(self):
         return {"m": self.m_state, "menu": dict(self.menu) if self.menu else None,
+                "panel": dict(self.panel) if self.panel else None,     # 1.5 stage 15e
                 "dialog": {**self.dlg, "btn": list(self.dlg["btn"])} if self.dlg else None,
                 "task": self.wm.task_view()}                    # 1.5 stage 8
 
     def state(self):
         m = self.menu
         d = self.dlg
-        return (self.m_state, (m["kind"], m["r"], m["sel"], m["ring"]) if m else None,
+        return (self.m_state, (m["kind"], m["r"], m["sel"], m["ring"], m["tiles"]) if m else None,
+                (self.panel["sel"], self.panel["tiles"]) if self.panel else None,
                 (d["focus"], d["ring"], tuple(d["btn"]), d["close"]) if d else None)
 
     def over_m(self):
@@ -3869,8 +4151,13 @@ class Menus:
 
     def open_menu(self, kind, by_key):
         s = self.wm.s
-        r = menu_place_m(s, self.wm.bar) if kind == "M" else menu_place_at(s, self.wm.w, self.wm.bar, self.x, self.y)
-        self.menu = menu_new(kind, s, r)
+        if kind == "M":
+            # 1.5 stage 15e: the M panel with the pins the caller gives (the kernel drops the gone ones first).
+            pins = list(self.panel_pins())[:MENU_TILES_MAX - MENU_APPS]
+            self.menu = menu_new(kind, s, menu_place_panel(s, self.wm.bar), pins=pins)
+        else:
+            self.menu = menu_new(kind, s, menu_place_at(s, self.wm.w, self.wm.bar, self.x, self.y))
+        r = self.menu["r"]
         if by_key:
             self.menu["sel"], self.menu["ring"] = 0, True
         if kind == "desktop":
@@ -3878,19 +4165,25 @@ class Menus:
             self.menu["greyed"] = self.desk_greyed()
             self.ev(files_menu_line(self.menu, False))
             return
-        self.ev("menu %s opened by %s at (%d, %d) %dx%d%s" % ((MENU_NAMES[kind], WHY["key" if by_key else "mouse"])
-                                                             + r + (", About selected" if by_key else "",)))
+        self.ev("menu %s opened by %s at (%d, %d) %dx%d, %d tiles%s" % (
+            (MENU_NAMES[kind], WHY["key" if by_key else "mouse"]) + r +
+            (self.menu["tiles"], ", %s selected" % menu_label(self.menu, 0).decode() if by_key else "")))
 
-    def open_files(self, kind, x, y, by_key, greyed, ticked):
+    def open_files(self, kind, x, y, by_key, greyed, ticked, alt=0):
         """1.5 stage 13 (ui_menus_open_at): a Files menu at (x, y) with its
-        greyed and ticked rows (from the kernel's view of Files)."""
+        greyed and ticked rows (from the kernel's view of Files); 1.5 stage
+        15e: and the rows showing their alternative (alt)."""
         # 1.5 stage 15b: the desktop menu and the desktop icons' menus too (never the M menu).
         if self.menu or self.dlg or kind not in MENU_DEFS or kind == "M":
             return
+        self.open_kind(kind, x, y, by_key, greyed, ticked, alt)
+
+    def open_kind(self, kind, x, y, by_key, greyed, ticked, alt):
+        """ui_menus.c's menus_open_kind (1.5 stage 15e: also over the panel, a tile's menu)."""
         self.menu_win = None                    # 1.5 stage 15c: window_menu sets it after
         s = self.wm.s
         r = menu_place_at(s, self.wm.w, self.wm.bar, x, y, kind)
-        self.menu = menu_new(kind, s, r, greyed, ticked)
+        self.menu = menu_new(kind, s, r, greyed, ticked, alt)
         if by_key:
             self.menu["sel"], self.menu["ring"] = menu_next(self.menu, 1), True
         self.ev(files_menu_line(self.menu, by_key))
@@ -3931,12 +4224,85 @@ class Menus:
             g |= 4
         return g
 
-    def close_menu(self, why):
+    def close_menu(self, why, back=None):
+        """The open menu closed; 1.5 stage 15e: a tile's menu over the panel
+        closes alone with `back` (Esc by default: the panel shown again),
+        else the panel closes with it."""
         if not self.menu:
             return
+        if back is None:
+            back = why == "esc"
         self.ev("menu %s closed (%s)" % (self.name(), WHY[why]))
         self.menu = None
+        if self.panel is not None:
+            self.menu, self.panel, self.menu_tile = self.panel, None, -1
+            if back:
+                self.ev_shown_again()
+                return
+            self.ev("menu %s closed (%s)" % (self.name(), WHY[why]))
+            self.menu = None
         self.wm_follows()
+
+    def ev_paged(self):
+        self.ev("menu %s page %d of %d" % (self.name(), self.menu["page"] + 1, panel_pages(self.menu)))
+
+    def page_to(self, page):
+        """menus_page_to: a tile selected by the keyboard moves to the new
+        page's first tile, one selected by the pointer is no longer selected."""
+        m = self.menu
+        if not panel_turn(m, page):
+            return
+        self.ev_paged()
+        if 0 <= m["sel"] < m["tiles"] and panel_page_of(m, m["sel"]) != m["page"]:
+            self.select(m["page"] * panel_per_page(m) if m["ring"] else -1, m["ring"])
+
+    def wheel(self, x, y, notches):
+        """ui_menus_wheel: True if the open M panel takes the notches."""
+        m = self.menu
+        if self.dlg or not m or m["kind"] != "M" or not WM.inside(m["r"], x, y):
+            return False
+        self.page_to(m["page"] + notches)
+        return True
+
+    def ev_shown_again(self):
+        m = self.menu
+        self.ev("menu %s shown again at (%d, %d) %dx%d, %d tiles, %s selected" % (
+            (self.name(),) + m["r"] + (m["tiles"], menu_label(m, m["sel"]).decode() if m["sel"] >= 0 else "nothing")))
+
+    def tile_menu(self, tile, by_key):
+        """1.5 stage 15e (menus_tile_menu): tile `tile`'s menu over the panel
+        (kept, that tile selected), at the pointer or by the keyboard at the
+        tile's centre."""
+        m = self.menu
+        if not m or m["kind"] != "M" or not 0 <= tile < m["tiles"]:
+            return
+        tr = menu_row_rect(m, tile)
+        x, y = (tr[0] + tr[2] // 2, tr[1] + tr[3] // 2) if by_key else (self.x, self.y)
+        self.panel = dict(m)
+        self.panel["sel"] = tile
+        self.menu_tile = tile
+        self.open_kind("M app tile" if tile < MENU_APPS else "M pinned tile", x, y, by_key, 0, 0, 0)
+
+    def panel_refresh(self, removed):
+        """1.5 stage 15e (ui_menus_panel_refresh): after the caller removed
+        pin `removed` (a tile; Unpin from M panel, the panel left open)."""
+        m = self.menu
+        if not m or m["kind"] != "M":
+            return
+        i = removed - MENU_APPS
+        pins = [p_ for k, p_ in enumerate(m["pins"]) if k != i]
+        tiles = MENU_APPS + len(pins)
+        m["pins"], m["tiles"] = pins, tiles
+        m["r"] = menu_place_panel(m["s"], self.wm.bar)
+        if removed >= 0:
+            m["sel"] = removed if removed < tiles else tiles - 1
+        elif m["sel"] > tiles:
+            m["sel"] = tiles
+        sp = panel_page_of(m, m["sel"])                  # the selected tile's page (or the page shown)
+        if panel_turn(m, sp if sp >= 0 else m["page"]):
+            self.ev_paged()
+        self.ev_shown_again()
+        self.update_m()
 
     def select(self, row, ring):
         m = self.menu
@@ -3946,7 +4312,7 @@ class Menus:
         if row < 0:
             self.ev("menu %s: no row selected" % self.name())
         else:
-            self.ev("menu %s: %s selected (%s)" % (self.name(), MENU_DEFS[m["kind"]]["labels"][row].decode(),
+            self.ev("menu %s: %s selected (%s)" % (self.name(), menu_label(m, row).decode(),
                                                    "the keyboard" if ring else "the pointer"))
 
     def wm_open(self, name):
@@ -3959,12 +4325,34 @@ class Menus:
         else:
             self.wm.activate(win)
 
+    def app(self, tile):
+        """1.5 stage 15e (menus_app): an app tile chosen (or its menu's Open)."""
+        action = MENU_DEFS["M"]["actions"][tile]
+        if action in ("about", "console"):
+            self.wm_open("About" if action == "about" else "Console")
+        self.done = action
+
     def choose(self, row, by_key):
-        d = MENU_DEFS[self.menu["kind"]]
-        action = d["actions"][row]
-        self.ev("menu %s: %s chosen" % (self.name(), d["labels"][row].decode()))
-        self.close_menu("chosen")
+        m = self.menu
+        kind, action, tile = m["kind"], menu_action(m, row), self.menu_tile
+        self.ev("menu %s: %s chosen" % (self.name(), menu_label(m, row).decode()))
+        # 1.5 stage 15e: Unpin from M panel leaves the panel open; every other row closes both.
+        self.close_menu("chosen", kind == "M pinned tile" and action == "unpin")
         win, self.menu_win = self.menu_win, None
+        if kind == "M" and 0 <= row < MENU_APPS:        # 1.5 stage 15e: the panel's tiles and the tiles' menus
+            self.app(row)
+            return
+        if kind == "M" and action == "m_tile":
+            self.done, self.done_tile = action, row
+            return
+        if kind in ("M app tile", "M pinned tile"):
+            if tile < 0:
+                return
+            if action == "f_open" and tile < MENU_APPS:
+                self.app(tile)
+                return
+            self.done, self.done_tile = ("m_tile" if action == "f_open" else action), tile
+            return
         if action.startswith("w_"):             # 1.5 stage 15c: the window menus' rows
             if win is None or win not in self.wm.z:
                 return
@@ -3986,9 +4374,9 @@ class Menus:
         if action in ("about", "console"):
             self.wm_open("About" if action == "about" else "Console")
             self.done = action
-        elif action.startswith("f_") or action.startswith("e_") or action == "files":
-            # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files; 15d: a text menu's row
-            # (desktop.c or files_app.c acts on it; nothing here)
+        elif action.startswith("f_") or action.startswith("e_") or action in ("files", "pin", "unpin"):
+            # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files; 15d: a text menu's row;
+            # 15e: the item menus' Pin row (desktop.c or files_app.c acts on it; nothing here)
             self.done = action
         else:
             self.dlg_open(by_key)
@@ -4031,7 +4419,7 @@ class Menus:
 
     def update_m(self):
         over = self.over_m()
-        if self.menu and self.menu["kind"] == "M":
+        if self.menu and (self.menu["kind"] == "M" or self.panel is not None):     # 1.5 stage 15e
             st = "open"
         elif self.left and self.press == "m":
             st = "pressed" if over else "normal"
@@ -4094,11 +4482,20 @@ class Menus:
                     self.press = "m"
                 elif inside:
                     self.press = "menu"
+                    if self.menu["kind"] == "M":            # 1.5 stage 15e: a press on a page dot
+                        dot = panel_dot_at(self.menu, x, y)
+                        if dot >= 0:
+                            self.page_to(dot)
                 else:
                     self.press = "outside"
-                    self.close_menu("outside")
+                    # 1.5 stage 15e: on the panel under a tile's menu: the menu alone
+                    self.close_menu("outside", self.panel is not None and WM.inside(self.panel["r"], x, y))
             elif right and not inside:
-                self.close_menu("outside")
+                self.close_menu("outside", self.panel is not None and WM.inside(self.panel["r"], x, y))
+            elif right and self.menu["kind"] == "M" and not self.left:
+                t_ = menu_row_at(self.menu, x, y)       # 1.5 stage 15e: a tile's menu
+                if 0 <= t_ < self.menu["tiles"]:
+                    self.tile_menu(t_, False)
             if up and self.left:
                 self.release()
         elif self.left:
@@ -4138,9 +4535,16 @@ class Menus:
             self.close_menu("windows")
         self.update_m()
 
-    def key(self, qcode, pressed=True):
-        """One key event (its qcode); "wm" if the window manager takes it."""
+    def key(self, qcode, pressed=True, mods=frozenset()):
+        """One key event (its qcode); "wm" if the window manager takes it.
+        1.5 stage 15e: the Menu key (compose) and Shift+F10 with the
+        modifiers held (desktop.c's desk_key_of)."""
         k = KEYS.get(qcode, "other")
+        ctrl_alt = bool(mods & {"ctrl", "ctrl_r", "alt", "alt_r"})
+        if qcode == "compose" and not ctrl_alt:
+            k = "menu"
+        elif qcode == "f10" and mods & {"shift", "shift_r"} and not ctrl_alt:
+            k = "menu"
         route = "taken"
         if self.dlg:
             if pressed and k == "enter":
@@ -4156,13 +4560,29 @@ class Menus:
             elif pressed and k == "esc":
                 self.dlg_close("esc")
         elif k == "windows":
-            if pressed and self.menu and self.menu["kind"] == "M":
+            if pressed and self.menu and (self.menu["kind"] == "M" or self.panel is not None):     # 1.5 stage 15e
                 self.close_menu("windows")
             elif pressed:
                 self.close_menu("windows")
                 self.left, self.press = False, None
                 self.wm.cancel()
                 self.open_menu("M", True)
+        elif self.menu and self.menu["kind"] == "M":
+            # 1.5 stage 15e: the M panel's grid, its tiles' menus.
+            if pressed and k in ("up", "down", "left", "right"):
+                to = grid_move(self.menu, {"left": -1, "right": 1}.get(k, 0), {"up": -1, "down": 1}.get(k, 0))
+                tp = panel_page_of(self.menu, to)
+                if tp >= 0 and panel_turn(self.menu, tp):     # across a page's edge: its page shown
+                    self.ev_paged()
+                self.select(to, True)
+            elif pressed and k in ("pgup", "pgdn"):
+                self.page_to(self.menu["page"] + (1 if k == "pgdn" else -1))
+            elif pressed and k == "enter" and self.menu["sel"] >= 0:
+                self.choose(self.menu["sel"], True)
+            elif pressed and k == "esc":
+                self.close_menu("esc")
+            elif pressed and k == "menu":
+                self.tile_menu(self.menu["sel"], True)
         elif self.menu:
             if pressed and k in ("up", "down"):
                 self.select(menu_next(self.menu, 1 if k == "down" else -1), True)
@@ -4227,6 +4647,50 @@ def scene_menus(scr, tok, s, name):
 MENU_SCENES = ("mbutton_hover", "mbutton_pressed", "menu_mouse", "menu_key", "menu_hover", "menu_desktop", "dialog",
                "dialog_key", "dialog_tab", "dialog_pressed_cancel", "dialog_pressed_restart",
                "dialog_pressed_shutdown")
+
+# 1.5 stage 15e (note (17)(d)): the M panel with six pins (tests/desktopdump.c's PANEL_PINS: a home
+# folder's emblem twice, a folder, a text file, a long name cut with "...", a link): nine tiles in two
+# rows; the scenes: as the mouse opens it, a pin on hover, Power... focused by the keyboard, a pinned
+# tile's menu over it (Copy as path on hover); and panel_ring, the panel full (32 pins: the six and
+# "Pin 06" to "Pin 31", folders), the ring on the last tile, on its page (2 of 2 where the rows do not
+# all fit: 800 x 600, 3 rows a page; 1024 x 768, 5) with the page dots (the owner's decision, 2026-12-07).
+PANEL_PINS = (("D", b"/home/user/Documents"), ("D", b"/home/user/Music"), ("D", b"/home/user/Work/Projects"),
+              ("F", b"/home/user/Desktop/notes.txt"), ("F", b"/home/user/Documents/Quarterly report 2026.pdf"),
+              ("L", b"/home/user/Desktop/shortcut"))
+PANEL_SCENES = ("panel_pins", "panel_hover", "panel_ring", "panel_power", "panel_tilemenu")
+
+
+def scene_panel(scr, tok, s, name):
+    """tests/desktopdump.c's stage 15e scenes on bg.deep: the taskbar (09:41,
+    the M button open), the M panel with PANEL_PINS."""
+    W, H = scr.w, scr.h
+    bar = H - px(40, s)
+    pins = [pin_tile(k, pth) for k, pth in PANEL_PINS]
+    if name == "panel_ring":
+        pins += [pin_tile("D", b"/home/user/Pins/Pin %02d" % k) for k in range(6, 32)]
+    m = menu_new("M", s, menu_place_panel(s, bar), pins=pins)
+    tm = None
+    if name == "panel_hover":
+        m["sel"] = 4
+    elif name == "panel_ring":
+        m["sel"], m["ring"] = m["tiles"] - 1, True
+        panel_turn(m, panel_page_of(m, m["sel"]))
+    elif name == "panel_power":
+        m["sel"], m["ring"] = m["tiles"], True
+    elif name == "panel_tilemenu":
+        m["sel"] = 5
+        tr = panel_rect(m, 5)
+        tm = menu_new("M pinned tile", s, menu_place_at(s, W, bar, tr[0] + tr[2] // 2, tr[1] + tr[3] // 2,
+                                                         "M pinned tile"))
+        tm["sel"] = 1
+    taskbar(scr, tok, FIXED_CLOCK, "open")
+    menu_draw(scr, tok, m)
+    desc = "the M panel at (%d, %d) %dx%d, %d tiles, tile %d selected%s, page %d of %d" % (
+        m["r"] + (m["tiles"], m["sel"], ", the ring on" if m["ring"] else "", m["page"] + 1, panel_pages(m)))
+    if tm is not None:
+        menu_draw(scr, tok, tm)
+        desc += "; the M pinned tile menu at (%d, %d) %dx%d, row %d selected" % (tm["r"] + (tm["sel"],))
+    return desc
 
 
 # ---- 1.5 stage 15b: the desktop's icons and dialog (kernel/display/ui_deskicons.h, ui_deskdraw.h) ----
@@ -4588,6 +5052,7 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           # 1.5 stage 10
           "textfield": scene_textfield, "list": scene_list, "grid": scene_grid, "scrollbar": scene_scrollbar}
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_menus(scr, tok, s, n)) for name in MENU_SCENES})
+SCENES.update({name: (lambda scr, tok, s, n=name: scene_panel(scr, tok, s, n)) for name in PANEL_SCENES})  # 15e
 
 
 def scale_of(w, h):

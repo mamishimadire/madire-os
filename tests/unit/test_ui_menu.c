@@ -58,24 +58,22 @@ static void test_sizes_and_rows(void)
 {
     int32_t w = 0, h = 0;
     /* 1.5 stage 15b (CHANGED: the desktop menu with the Files features,
-     * 224 x 80 -> 264 x 242 dp). 1.5 stage 15e (CHANGED, note (17)(d)): the
-     * M menu (288 x 218 dp) is the M panel, 556 dp wide, with its apps
-     * alone 185 dp tall (the grid's one row of 76 dp from 60 dp, Power...
-     * below); each row of 7 tiles adds 76 dp. */
+     * 224 x 80 -> 264 x 242 dp). 1.5 stage 15e (CHANGED, note (17)(d); the
+     * owner's decision, 2026-12-07: Windows 11's size): the M menu (288 x
+     * 218 dp) is the M panel, 640 x 720 dp, or as tall as fits above the
+     * taskbar with 8 dp above and below. */
     ui_menu_size(UI_MENU_M, 4, &w, &h);
-    CHECK(w == 556 && h == 185);
+    CHECK(w == 640 && h == 720);
     ui_menu_size(UI_MENU_M, 5, &w, &h);
-    CHECK(w == 695 && h == 231);
-    ui_menu_panel_size(3, 4, &w, &h);
-    CHECK(w == 556 && h == 185);
-    ui_menu_panel_size(10, 4, &w, &h);
-    CHECK(w == 556 && h == 261);
-    ui_menu_panel_size(35, 4, &w, &h);                  /* the apps and 32 pins: 5 rows */
-    CHECK(w == 556 && h == 489);
-    ui_menu_panel_size(99, 4, &w, &h);                  /* never more than 35 tiles */
-    CHECK(w == 556 && h == 489);
-    ui_menu_panel_size(35, 8, &w, &h);
-    CHECK(w == 1112 && h == 978);
+    CHECK(w == 800 && h == 900);
+    ui_menu_panel_size(4, 1000, &w, &h);                /* room: 720 dp */
+    CHECK(w == 640 && h == 720);
+    ui_menu_panel_size(4, 728, &w, &h);                 /* 1024 x 768: 728 - 16 */
+    CHECK(w == 640 && h == 712);
+    ui_menu_panel_size(4, 560, &w, &h);                 /* 800 x 600: 560 - 16 */
+    CHECK(w == 640 && h == 544);
+    ui_menu_panel_size(8, 1360, &w, &h);                /* 2560 x 1440 at 200 %: 1360 - 32 */
+    CHECK(w == 1280 && h == 1328);
     ui_menu_size(UI_MENU_DESKTOP, 8, &w, &h);
     CHECK(w == 528 && h == 484);
     CHECK_EQ(ui_menu_rows(UI_MENU_M), 4);
@@ -153,15 +151,14 @@ static void test_sizes_and_rows(void)
 static void test_placement(void)
 {
     /* 1.5 stage 15b (CHANGED): the menus' new sizes, the same rules. 1.5
-     * stage 15e (CHANGED): the M panel's size (556 x 185 dp with its apps
-     * alone), the M menu's rules (8 dp from the left, 8 dp above the
-     * taskbar, never above the screen). */
-    CHECK(same_rect(ui_menu_place_m(4, 728), 8, 535, 556, 185));
-    CHECK(same_rect(ui_menu_place_m(8, 1360), 16, 1360 - 16 - 370, 1112, 370));
-    CHECK(same_rect(ui_menu_place_m(4, 100), 8, 0, 556, 185));             /* never above the screen */
-    CHECK(same_rect(ui_menu_place_panel(4, 728, 10), 8, 459, 556, 261));
-    CHECK(same_rect(ui_menu_place_panel(4, 560, 35), 8, 63, 556, 489));   /* 800 x 600: 35 tiles fit */
-    CHECK(same_rect(ui_menu_place_panel(4, 728, 3), 8, 535, 556, 185));
+     * stage 15e (CHANGED): the M panel (640 x 720 dp, or as tall as fits),
+     * the M menu's rules (8 dp from the left, 8 dp above the taskbar; and
+     * 8 dp below the screen's top when it is cut to fit). */
+    CHECK(same_rect(ui_menu_place_m(4, 728), 8, 8, 640, 712));
+    CHECK(same_rect(ui_menu_place_m(8, 1360), 16, 16, 1280, 1328));
+    CHECK(same_rect(ui_menu_place_m(4, 100), 8, 8, 640, 84));              /* never above the screen */
+    CHECK(same_rect(ui_menu_place_panel(4, 1000), 8, 272, 640, 720));
+    CHECK(same_rect(ui_menu_place_panel(4, 560), 8, 8, 640, 544));
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 20), 10, 20, 264, 242));
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 900, 20), 760, 20, 264, 242));  /* moved left */
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 700), 10, 486, 264, 242));  /* moved up, above the taskbar */
@@ -176,36 +173,73 @@ static void test_rows_hit(void)
     ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 728));
     CHECK(m.sel == -1 && !m.ring);
     /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), its four rows. 1.5
-     * stage 15e (CHANGED): the M panel at (8, 535): its tiles 76 x 76 dp
-     * from (12, 60) dp, Power... 144 x 36 dp from (404, 145) dp. */
-    CHECK(same_rect(ui_menu_row_rect(&m, 0), 20, 595, 76, 76));
-    CHECK(same_rect(ui_menu_row_rect(&m, 1), 96, 595, 76, 76));
-    CHECK(same_rect(ui_menu_row_rect(&m, 2), 172, 595, 76, 76));
-    CHECK(same_rect(ui_menu_row_rect(&m, 3), 412, 680, 144, 36));
+     * stage 15e (CHANGED; the owner's decisions, 2026-12-07: Windows 11's
+     * size, pages): the M panel at (8, 8) 640 x 712: the heading "Pinned"
+     * from 64 dp, the tiles' grid from 104 dp to 96 dp above the bottom,
+     * its tiles 96 x 88 dp from (24, 104) dp, 6 a row, 5 rows a page here;
+     * Power... 144 x 36 dp from (488, H - 44) dp. */
+    CHECK(same_rect(ui_menu_panel_area(&m), 8, 112, 640, 512));
+    CHECK(ui_menu_panel_fit(&m) == 5 && ui_menu_panel_per_page(&m) == 30 && ui_menu_panel_pages(&m) == 1);
+    CHECK(same_rect(ui_menu_row_rect(&m, 0), 32, 112, 96, 88));
+    CHECK(same_rect(ui_menu_row_rect(&m, 1), 128, 112, 96, 88));
+    CHECK(same_rect(ui_menu_row_rect(&m, 2), 224, 112, 96, 88));
+    CHECK(same_rect(ui_menu_row_rect(&m, 3), 496, 676, 144, 36));
     CHECK(ui_rect_empty(ui_menu_row_rect(&m, 4)));
     CHECK(ui_rect_empty(ui_menu_row_rect(&m, -1)));
-    CHECK_EQ(ui_menu_row_at(&m, 50, 620), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 95, 620), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 96, 620), 1);
-    CHECK_EQ(ui_menu_row_at(&m, 200, 620), 2);
-    CHECK_EQ(ui_menu_row_at(&m, 250, 620), -1);     /* no fourth tile */
-    CHECK_EQ(ui_menu_row_at(&m, 420, 690), 3);
-    CHECK_EQ(ui_menu_row_at(&m, 50, 560), -1);      /* the header */
-    CHECK_EQ(ui_menu_row_at(&m, 50, 675), -1);      /* the divider's gap */
-    CHECK_EQ(ui_menu_row_at(&m, 19, 620), -1);      /* the grid's left margin */
-    CHECK_EQ(ui_menu_row_at(&m, 411, 690), -1);
-    CHECK_EQ(ui_menu_row_at(&m, 555, 690), 3);
-    CHECK_EQ(ui_menu_row_at(&m, 556, 690), -1);
-    CHECK_EQ(ui_menu_row_at(&m, 420, 716), -1);     /* the bottom padding */
+    CHECK_EQ(ui_menu_row_at(&m, 50, 140), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 127, 140), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 128, 140), 1);
+    CHECK_EQ(ui_menu_row_at(&m, 250, 140), 2);
+    CHECK_EQ(ui_menu_row_at(&m, 330, 140), -1);     /* no fourth tile */
+    CHECK_EQ(ui_menu_row_at(&m, 500, 690), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 50, 40), -1);       /* the header */
+    CHECK_EQ(ui_menu_row_at(&m, 50, 90), -1);       /* the heading "Pinned" */
+    CHECK_EQ(ui_menu_row_at(&m, 50, 668), -1);      /* the bottom divider */
+    CHECK_EQ(ui_menu_row_at(&m, 31, 140), -1);      /* the grid's left margin */
+    CHECK_EQ(ui_menu_row_at(&m, 495, 690), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 639, 690), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 640, 690), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 500, 712), -1);     /* the bottom padding */
     CHECK_EQ(ui_menu_row_at(&m, 152, 760), -1);     /* outside */
-    /* 1.5 stage 15e: 10 tiles, two rows: tile 7 starts the second. */
+    CHECK_EQ(ui_menu_panel_dot_at(&m, 320, 640), -1);  /* one page: no dots */
+    /* 1.5 stage 15e: 10 tiles, two rows: tile 6 starts the second; the panel keeps its size. */
     struct ui_menu g;
-    ui_menu_init(&g, UI_MENU_M, 4, ui_menu_place_panel(4, 728, 10));
+    ui_menu_init(&g, UI_MENU_M, 4, ui_menu_place_panel(4, 728));
     g.tiles = 10;
-    CHECK(same_rect(ui_menu_row_rect(&g, 7), 20, 459 + 136, 76, 76));
-    CHECK(same_rect(ui_menu_row_rect(&g, 6), 8 + 12 + 456, 459 + 60, 76, 76));
-    CHECK(same_rect(ui_menu_row_rect(&g, 10), 412, 459 + 221, 144, 36));
-    CHECK_EQ(ui_menu_row_at(&g, 30, 459 + 140), 7);
+    CHECK(same_rect(ui_menu_row_rect(&g, 6), 32, 200, 96, 88));
+    CHECK(same_rect(ui_menu_row_rect(&g, 5), 512, 112, 96, 88));
+    CHECK(same_rect(ui_menu_row_rect(&g, 10), 496, 676, 144, 36));
+    CHECK_EQ(ui_menu_row_at(&g, 140, 210), 7);
+    /* 1.5 stage 15e (the owner's decision, 2026-12-07: pages, as Windows 11
+     * does for pinned apps): at 800 x 600 the panel is 544 tall, its grid
+     * 344: 3 whole rows, 18 tiles a page; 35 tiles take 2 pages. A tile on
+     * another page is no row; no tile is shown cut; the page dots' cells
+     * (16 x 40 dp) centred across under the grid; at 1024 x 768 the full
+     * panel takes 2 pages of 30. */
+    struct ui_menu sm;
+    ui_menu_init(&sm, UI_MENU_M, 4, ui_menu_place_panel(4, 560));
+    sm.tiles = 35;
+    CHECK(same_rect(ui_menu_panel_area(&sm), 8, 112, 640, 344));
+    CHECK(ui_menu_panel_fit(&sm) == 3 && ui_menu_panel_per_page(&sm) == 18 && ui_menu_panel_pages(&sm) == 2);
+    CHECK(ui_menu_panel_page_of(&sm, 17) == 0 && ui_menu_panel_page_of(&sm, 18) == 1);
+    CHECK(ui_menu_panel_page_of(&sm, 34) == 1 && ui_menu_panel_page_of(&sm, 35) == -1);
+    CHECK(same_rect(ui_menu_row_rect(&sm, 17), 512, 288, 96, 88));         /* page 1's last: wholly shown */
+    CHECK(ui_rect_empty(ui_menu_row_rect(&sm, 18)));                        /* on page 2 */
+    CHECK(same_rect(ui_menu_row_rect(&sm, 35), 496, 508, 144, 36));        /* Power... always shown */
+    CHECK(ui_menu_panel_dot_at(&sm, 320, 470) == 0 && ui_menu_panel_dot_at(&sm, 335, 470) == 1);
+    CHECK(ui_menu_panel_dot_at(&sm, 311, 470) == -1 && ui_menu_panel_dot_at(&sm, 344, 470) == -1);
+    CHECK(ui_menu_panel_dot_at(&sm, 320, 455) == -1 && ui_menu_panel_dot_at(&sm, 320, 496) == -1);
+    CHECK(ui_menu_panel_turn(&sm, 1) && sm.page == 1);
+    CHECK(ui_rect_empty(ui_menu_row_rect(&sm, 0)));                         /* on page 1 */
+    CHECK(same_rect(ui_menu_row_rect(&sm, 18), 32, 112, 96, 88));
+    CHECK(same_rect(ui_menu_row_rect(&sm, 34), 416, 288, 96, 88));
+    CHECK_EQ(ui_menu_row_at(&sm, 50, 140), 18);
+    CHECK(!ui_menu_panel_turn(&sm, 1) && !ui_menu_panel_turn(&sm, 5) && sm.page == 1);    /* no page 3 */
+    CHECK(ui_menu_panel_turn(&sm, -2) && sm.page == 0);
+    struct ui_menu fm;
+    ui_menu_init(&fm, UI_MENU_M, 4, ui_menu_place_panel(4, 728));
+    fm.tiles = 35;
+    CHECK(ui_menu_panel_pages(&fm) == 2 && ui_menu_panel_page_of(&fm, 29) == 0 && ui_menu_panel_page_of(&fm, 30) == 1);
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 5, (struct rect){ 100, 100, 280, 100 });
     CHECK(same_rect(ui_menu_row_rect(&d, 0), 101, 105, 278, 45));
@@ -228,7 +262,7 @@ static void test_keyboard(void)
     m.sel = 3;
     CHECK_EQ(ui_menu_next(&m, 1), 0);
     CHECK_EQ(ui_menu_next(&m, -1), 2);
-    /* 1.5 stage 15e: the M panel's grid (10 tiles in two rows, Power... row 10). */
+    /* 1.5 stage 15e: the M panel's grid (10 tiles in two rows of 6, Power... row 10). */
     m.tiles = 10;
     m.sel = -1;
     CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 0);       /* nothing selected: the first tile */
@@ -240,11 +274,11 @@ static void test_keyboard(void)
     CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 0);       /* Down from Power...: the first */
     CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 9);      /* Up from Power...: the last */
     m.sel = 2;
-    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 9);
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 8);
     m.sel = 5;
     CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 10);      /* no tile below: Power... */
     m.sel = 9;
-    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 2);
+    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 3);
     m.sel = 1;
     CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 10);     /* Up from the first row: Power... */
     struct ui_menu d;
@@ -282,22 +316,28 @@ static void test_picture(void)
     CHECK(ui_menu_scratch(4, 1024, 768) <= UI_ABOUT_SCRATCH);
     CHECK(ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH));
     /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), Console (row 1) from
-     * 599. 1.5 stage 15e (CHANGED): the M panel at (8, 535), Console (tile
-     * 1) at (96, 595), 76 x 76: the same header and divider; the selected
-     * tile's fill inset 2 dp, its bar across [24, 52) dp, down [71, 73) dp,
-     * the ring at its edge; the second divider at 140 dp. */
-    CHECK_EQ(surface_get(&s, 8, 535), UI_BG_DEEP);             /* outside the rounded corner */
-    CHECK_EQ(surface_get(&s, 108, 535), UI_BORDER_PANEL);      /* the edge */
-    CHECK_EQ(surface_get(&s, 208, 539), UI_SURFACE);           /* the header, clear of its M and wordmark */
-    CHECK_EQ(surface_get(&s, 108, 591), UI_BORDER);            /* the divider at 56 dp */
-    CHECK_EQ(surface_get(&s, 18, 591), UI_SURFACE);            /* ... from 16 dp across */
-    CHECK_EQ(surface_get(&s, 130, 667), UI_ACCENT);            /* the selected tile's bar */
-    CHECK_EQ(surface_get(&s, 100, 640), UI_SURFACE_ACTIVE);    /* ... its fill */
-    CHECK_EQ(surface_get(&s, 96, 633), UI_ACCENT);             /* the focus ring's left side */
-    CHECK_EQ(surface_get(&s, 134, 595), UI_ACCENT);            /* ... its top */
-    CHECK_EQ(surface_get(&s, 134, 598), UI_SURFACE_ACTIVE);
-    CHECK_EQ(surface_get(&s, 22, 640), UI_SURFACE);            /* a tile not selected */
-    CHECK_EQ(surface_get(&s, 300, 675), UI_BORDER);            /* the divider at 140 dp */
+     * 599. 1.5 stage 15e (CHANGED): the M panel at (8, 8) 640 x 712,
+     * Console (tile 1) at (128, 112), 96 x 88: the same header and divider,
+     * the heading "Pinned" (bold, text) at (32, 84); the selected tile's
+     * fill inset 2 dp, its bar across [28, 68) dp, down [82, 84) dp, the
+     * ring at its edge; the bottom divider 52 dp above the bottom; no page
+     * dots (one page). */
+    CHECK_EQ(surface_get(&s, 8, 8), UI_BG_DEEP);               /* outside the rounded corner */
+    CHECK_EQ(surface_get(&s, 108, 8), UI_BORDER_PANEL);        /* the edge */
+    CHECK_EQ(surface_get(&s, 208, 12), UI_SURFACE);            /* the header, clear of its M and wordmark */
+    CHECK_EQ(surface_get(&s, 108, 64), UI_BORDER);             /* the divider at 56 dp */
+    CHECK_EQ(surface_get(&s, 18, 64), UI_SURFACE);             /* ... from 16 dp across */
+    CHECK(count_in(&s, (struct rect){ 32, 84, 48, 16 }, UI_TEXT) > 0);     /* the heading "Pinned" */
+    CHECK_EQ(count_in(&s, (struct rect){ 32, 72, 48, 12 }, UI_TEXT), 0);
+    CHECK_EQ(surface_get(&s, 170, 194), UI_ACCENT);            /* the selected tile's bar */
+    CHECK_EQ(surface_get(&s, 132, 160), UI_SURFACE_ACTIVE);    /* ... its fill */
+    CHECK_EQ(surface_get(&s, 128, 155), UI_ACCENT);            /* the focus ring's left side */
+    CHECK_EQ(surface_get(&s, 176, 112), UI_ACCENT);            /* ... its top */
+    CHECK_EQ(surface_get(&s, 176, 115), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&s, 34, 160), UI_SURFACE);            /* a tile not selected */
+    CHECK_EQ(surface_get(&s, 300, 668), UI_BORDER);            /* the bottom divider */
+    CHECK_EQ(surface_get(&s, 300, 450), UI_SURFACE);           /* the empty grid */
+    CHECK_EQ(surface_get(&s, 323, 644), UI_SURFACE);           /* no page dots: one page */
     CHECK_EQ(surface_get(&s, 150, 719), UI_BORDER_PANEL);      /* the bottom edge */
     /* The same menu painted in tiles of 41 x 23 from (-5, -9). */
     struct surface t = screen(1024, 768, 4);
@@ -312,8 +352,8 @@ static void test_picture(void)
     /* The ring off; the desktop menu at 150 % on a 3-byte screen. */
     m.ring = false;
     ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH);
-    CHECK_EQ(surface_get(&s, 134, 595), UI_SURFACE);           /* 1.5 stage 15e (CHANGED): the tile's edge */
-    CHECK_EQ(surface_get(&s, 134, 598), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&s, 176, 112), UI_SURFACE);           /* 1.5 stage 15e (CHANGED): the tile's edge */
+    CHECK_EQ(surface_get(&s, 176, 115), UI_SURFACE_ACTIVE);
     struct ui_fonts f6 = fonts_for(6);
     struct surface u = screen(1280, 800, 3);
     struct ui_canvas cu;

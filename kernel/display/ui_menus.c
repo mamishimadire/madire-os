@@ -79,6 +79,7 @@ static struct ui_menus_event *menus_event(struct ui_menus *m, enum ui_menus_ev_k
     e->ticked = m->menu.ticked;
     e->alt = m->menu.alt;               /* 1.5 stage 15e */
     e->tiles = m->menu.tiles;
+    e->pages = 0;                       /* 1.5 stage 15e: set for UI_MEV_MENU_PAGE */
     return e;
 }
 
@@ -102,7 +103,7 @@ static void menus_open(struct ui_menus *m, enum ui_menu_kind k, bool by_key)
         tiles = UI_MENU_APPS;
     if (tiles > UI_MENU_TILES_MAX)
         tiles = UI_MENU_TILES_MAX;
-    struct rect r = k == UI_MENU_M ? ui_menu_place_panel(s, m->wm->bar_y, tiles)
+    struct rect r = k == UI_MENU_M ? ui_menu_place_panel(s, m->wm->bar_y)
                                    : ui_menu_place_at(s, m->wm->width, m->wm->bar_y, m->x, m->y);
     ui_menu_init(&m->menu, k, s, r);
     m->menu.tiles = (uint8_t)tiles;
@@ -138,6 +139,7 @@ static void menus_copy_menu(struct ui_menu *dst, const struct ui_menu *src)
     dst->ticked = src->ticked;
     dst->alt = src->alt;
     dst->tiles = src->tiles;
+    dst->page = src->page;
 }
 
 /* The open menu closed; 1.5 stage 15e: a tile's menu over the panel
@@ -456,6 +458,38 @@ static void menus_dlg_pointer(struct ui_menus *m, bool down, bool up)
     menus_dlg_states(m);
 }
 
+/* 1.5 stage 15e: the M panel's page changed: redrawn, the event. */
+static void menus_paged(struct ui_menus *m)
+{
+    menus_damage(m, m->menu.r);
+    struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_PAGE);
+    if (e) {
+        e->state = m->menu.page;
+        e->pages = (uint8_t)ui_menu_panel_pages(&m->menu);
+    }
+}
+
+/* 1.5 stage 15e: the M panel shows page `page` (a press on a dot, the
+ * wheel, PgUp, PgDn): a tile selected by the keyboard moves to its first
+ * tile, one selected by the pointer is no longer selected. */
+static void menus_page_to(struct ui_menus *m, int page)
+{
+    if (!ui_menu_panel_turn(&m->menu, page))
+        return;
+    menus_paged(m);
+    int sel = m->menu.sel;
+    if (sel >= 0 && sel < (int)m->menu.tiles && ui_menu_panel_page_of(&m->menu, sel) != (int)m->menu.page)
+        menus_select(m, m->menu.ring ? (int)m->menu.page * ui_menu_panel_per_page(&m->menu) : -1, m->menu.ring);
+}
+
+bool ui_menus_wheel(struct ui_menus *m, int32_t x, int32_t y, int32_t notches)
+{
+    if (m->dlg_open || !m->menu_open || m->menu.kind != UI_MENU_M || !ui_rect_contains(m->menu.r, x, y))
+        return false;
+    menus_page_to(m, (int)m->menu.page + notches);
+    return true;
+}
+
 /* 1.5 stage 15e: tile `tile`'s menu opens over the M panel (kept in
  * `panel`, the tile selected), at the pointer or by the keyboard at the
  * tile's centre. */
@@ -483,12 +517,16 @@ void ui_menus_panel_refresh(struct ui_menus *m, int removed)
     if (tiles > UI_MENU_TILES_MAX)
         tiles = UI_MENU_TILES_MAX;
     menus_damage(m, m->menu.r);
-    m->menu.r = ui_menu_place_panel(m->wm->scale, m->wm->bar_y, tiles);
+    m->menu.r = ui_menu_place_panel(m->wm->scale, m->wm->bar_y);
     m->menu.tiles = (uint8_t)tiles;
     if (removed >= 0)
         m->menu.sel = removed < (int)tiles ? removed : (int)tiles - 1;
     else if (m->menu.sel > (int)tiles)
         m->menu.sel = (int)tiles;
+    /* the selected tile's page (or the page shown, the last if it is gone) */
+    int sp = ui_menu_panel_page_of(&m->menu, m->menu.sel);
+    if (ui_menu_panel_turn(&m->menu, sp >= 0 ? sp : (int)m->menu.page))
+        menus_paged(m);
     menus_damage(m, m->menu.r);
     struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_OPEN);
     if (e)
@@ -512,6 +550,11 @@ static void menus_menu_pointer(struct ui_menus *m, bool down, bool up, bool righ
             m->press = UI_MPRESS_M;
         } else if (inside) {
             m->press = UI_MPRESS_MENU;
+            if (m->menu.kind == UI_MENU_M) {    /* 1.5 stage 15e: a press on a page dot */
+                int dot = ui_menu_panel_dot_at(&m->menu, m->x, m->y);
+                if (dot >= 0)
+                    menus_page_to(m, dot);
+            }
         } else {
             m->press = UI_MPRESS_OUTSIDE;
             /* 1.5 stage 15e: on the panel under a tile's menu: the menu alone */
@@ -632,11 +675,17 @@ enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool p
             menus_open(m, UI_MENU_M, true);
         }
     } else if (m->menu_open && m->menu.kind == UI_MENU_M) {
-        /* 1.5 stage 15e: the M panel's grid, its tiles' menus. */
-        if (pressed && (k == UI_MKEY_UP || k == UI_MKEY_DOWN || k == UI_MKEY_LEFT || k == UI_MKEY_RIGHT))
-            menus_select(m, ui_menu_grid_move(&m->menu, k == UI_MKEY_LEFT ? -1 : k == UI_MKEY_RIGHT ? 1 : 0,
-                                              k == UI_MKEY_UP ? -1 : k == UI_MKEY_DOWN ? 1 : 0), true);
-        else if (pressed && k == UI_MKEY_ENTER && m->menu.sel >= 0)
+        /* 1.5 stage 15e: the M panel's grid (the selected tile kept wholly shown), its tiles' menus. */
+        if (pressed && (k == UI_MKEY_UP || k == UI_MKEY_DOWN || k == UI_MKEY_LEFT || k == UI_MKEY_RIGHT)) {
+            int to = ui_menu_grid_move(&m->menu, k == UI_MKEY_LEFT ? -1 : k == UI_MKEY_RIGHT ? 1 : 0,
+                                       k == UI_MKEY_UP ? -1 : k == UI_MKEY_DOWN ? 1 : 0);
+            int tp = ui_menu_panel_page_of(&m->menu, to);
+            if (tp >= 0 && ui_menu_panel_turn(&m->menu, tp))  /* across a page's edge: its page shown */
+                menus_paged(m);
+            menus_select(m, to, true);
+        } else if (pressed && (k == UI_MKEY_PGUP || k == UI_MKEY_PGDN)) {
+            menus_page_to(m, (int)m->menu.page + (k == UI_MKEY_PGDN ? 1 : -1));
+        } else if (pressed && k == UI_MKEY_ENTER && m->menu.sel >= 0)
             menus_choose(m, m->menu.sel, true);
         else if (pressed && k == UI_MKEY_ESC)
             menus_close(m, UI_WHY_ESC);

@@ -142,27 +142,41 @@
  * 1.5 stage 15e (docs/plans/1.5.md, note (17)(d)): the M menu becomes the
  * M panel (kind UI_MENU_M), a grid of tiles, `tiles` of them (the apps
  * Files, Console and About first, UI_MENU_APPS, then the pins; at most
- * UI_MENU_TILES_MAX), then Power... It is 556 dp wide; its header (the M
- * and the wordmark) and its divider at 56 dp as the M menu's; tile k at
- * (12 + 76 (k mod 7), 60 + 76 (k div 7)) dp, 76 x 76 dp; with rows =
- * ceil(tiles / 7) and g = 60 + 76 rows: a divider at g + 4 dp, Power...
- * across [W - 152, W - 8) dp (W the width) from g + 9 dp, 36 dp tall (as
- * a row: its icon at 16 dp across, its label at 44 dp); the panel g + 49
- * dp tall. A tile: its 48 dp icon at (14, 4) dp in it (an app's stroke
+ * UI_MENU_TILES_MAX), then Power... (the owner's decision, 2026-12-07:
+ * Windows 11's size) It is 640 dp wide and 720 dp tall, or, where 720 dp
+ * does not fit, the height of the area above the taskbar less 8 dp above
+ * and below (H, in pixels); placed 8 dp from the left and 8 dp above the
+ * taskbar. Its header (the M and the wordmark) and its divider at 56 dp as
+ * the M menu's; the heading "Pinned" (the bold font, `text`) at 24 dp
+ * across, centred down [64, 104) dp; the tiles' grid from 104 dp down to
+ * H - 96 dp (ui_menu_panel_area); the page dots' row [H - 96, H - 56) dp;
+ * a divider at H - 52 dp; Power... across [W - 152, W - 8) dp (W the
+ * width) from H - 44 dp to H - 8 dp (as a row: its icon at 16 dp across,
+ * its label at 44 dp), always shown. The tiles, 6 a row, 96 x 88 dp, in
+ * pages (the owner's decision, 2026-12-07: as Windows 11 does for pinned
+ * apps) of as many whole rows as fit in the grid (ui_menu_panel_fit, at
+ * least 1; 3 rows, 18 tiles, at 800 x 600): page p holds tiles p x per
+ * page up to the next page's; tile k of the page shown, `page` (from 0),
+ * at (24 + 96 (j mod 6), 104 + 88 (j div 6)) dp, j its place on the page;
+ * a tile on another page is no row there (no rectangle); no tile is ever
+ * shown cut. With more than one page, the page dots: a dot each, 8 dp
+ * across, in cells of 16 dp centred across the panel, centred down the
+ * dots' row; the page shown's in `accent`, the others' `text.muted`; a
+ * press on a dot's cell (16 x 40 dp) shows its page (ui_menu_panel_dot_at).
+ * A tile: its 48 dp icon at (24, 8) dp in it (an app's stroke
  * icon in `accent`: Files' open folder, the Console's, About's; a pin's
- * colour icon as Files shows it), its label (cut to fit 72 dp, "..."
- * ending a cut one) centred across, from 54 dp down. The selected tile:
+ * colour icon as Files shows it), its label (cut to fit 88 dp, "..."
+ * ending a cut one) centred across, from 62 dp down. The selected tile:
  * its rectangle shrunk by 2 dp filled in `surface.active` (radius 6 dp),
- * its `accent` bar across [24, 52) dp, down [71, 73) dp; with the focus
+ * its `accent` bar across [28, 68) dp, down [82, 84) dp; with the focus
  * ring, an `accent` frame 2 dp wide of radius 8 dp at the tile's edge.
  * The selected Power...: its rectangle filled in `surface.active` (radius
  * 4 dp), the `accent` bar and the ring as a row's. The keyboard
  * (ui_menu_grid_move): Right and Left the next and the one before (Power...
- * after the last tile, wrapping around), Down the tile 7 on (Power... from
- * the last row, the first tile from Power...), Up the tile 7 back (Power...
+ * after the last tile, wrapping around), Down the tile 6 on (Power... from
+ * the last row, the first tile from Power...), Up the tile 6 back (Power...
  * from the first row, the last tile from Power...); with nothing selected,
- * the first tile. Placed as the M menu (8 dp from the left, 8 dp above the
- * taskbar, never above the top). Its row k is tile k, row `tiles` Power...
+ * the first tile. Its row k is tile k, row `tiles` Power...
  * The tiles' menus, 264 dp wide, no header: M app tile: Open ("Enter")
  * from 4 dp (44 dp); M pinned tile: Open ("Enter"), Copy as path from 4
  * and 40 dp, a divider at 80, Unpin from M panel from 85 dp (125 dp).
@@ -182,7 +196,7 @@
 #define UI_MENU_APPS 3              /* 1.5 stage 15e: the M panel's app tiles (Files, Console, About) */
 #define UI_MENU_PINS_MAX 32         /* its pins (pins_core.h's PINS_MAX) */
 #define UI_MENU_TILES_MAX (UI_MENU_APPS + UI_MENU_PINS_MAX)
-#define UI_MENU_COLS 7              /* its tiles a row */
+#define UI_MENU_COLS 6              /* its tiles a row (the owner's decision, 2026-12-07: Windows 11's) */
 
 enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILES_SPACE, UI_MENU_TRASH_ITEM,
                     UI_MENU_TRASH_SPACE,
@@ -238,6 +252,7 @@ struct ui_menu {
     uint16_t greyed, ticked;    /* 1.5 stage 13: row k is bit k (1.5 stage 15e: 16 bits, 9 rows) */
     uint16_t alt;               /* 1.5 stage 15e: row k shows its alternative (Unpin from M panel) */
     uint8_t tiles;              /* 1.5 stage 15e: the M panel's tiles (UI_MENU_APPS when initialised) */
+    uint8_t page;               /* 1.5 stage 15e: the M panel's page shown (0 when initialised) */
 };
 
 /* The menu's rows, and each row's label, icon and action. */
@@ -257,15 +272,31 @@ int ui_menu_count(const struct ui_menu *m);
 const char *ui_menu_label_alt(enum ui_menu_kind k, int row, uint16_t alt);
 enum ui_menu_action ui_menu_row_action(const struct ui_menu *m, int row);
 
-/* The menu's size at scale s (the M panel: with its apps alone). */
+/* The menu's size at scale s (the M panel: 640 x 720 dp, before it is
+ * fitted above the taskbar). */
 void ui_menu_size(enum ui_menu_kind k, uint32_t s, int32_t *w, int32_t *h);
-/* 1.5 stage 15e: the M panel's size with `tiles` tiles. */
-void ui_menu_panel_size(uint32_t tiles, uint32_t s, int32_t *w, int32_t *h);
+/* 1.5 stage 15e: the M panel's size above a taskbar whose top is at bar_y. */
+void ui_menu_panel_size(uint32_t s, int32_t bar_y, int32_t *w, int32_t *h);
 
 /* Where the M menu opens, the taskbar's top at bar_y (1.5 stage 15e: the
- * M panel with its apps alone; ui_menu_place_panel with `tiles` tiles). */
+ * M panel; ui_menu_place_panel the same). */
 struct rect ui_menu_place_m(uint32_t s, int32_t bar_y);
-struct rect ui_menu_place_panel(uint32_t s, int32_t bar_y, uint32_t tiles);
+struct rect ui_menu_place_panel(uint32_t s, int32_t bar_y);
+
+/* 1.5 stage 15e: the M panel's grid of tiles (the screen's rectangle),
+ * the rows a page holds (at least 1), its tiles a page, its pages (at
+ * least 1) and the page tile `row` is on (-1 for Power... or no tile). */
+struct rect ui_menu_panel_area(const struct ui_menu *m);
+int ui_menu_panel_fit(const struct ui_menu *m);
+int ui_menu_panel_per_page(const struct ui_menu *m);
+int ui_menu_panel_pages(const struct ui_menu *m);
+int ui_menu_panel_page_of(const struct ui_menu *m, int row);
+/* 1.5 stage 15e: the M panel shows page `page` (clamped to its pages);
+ * true if the page changed. */
+bool ui_menu_panel_turn(struct ui_menu *m, int page);
+/* 1.5 stage 15e: the page whose dot's cell holds (x, y), or -1 (none, or
+ * a single page). */
+int ui_menu_panel_dot_at(const struct ui_menu *m, int32_t x, int32_t y);
 
 /* 1.5 stage 15e: the M panel's selection after an arrow key (the rules
  * above): dx -1 Left, 1 Right, dy -1 Up, 1 Down. */
