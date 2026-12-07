@@ -345,14 +345,15 @@ static void test_files_menus(void)
     setup();
     /* 1.5 stage 15d (CHANGED): the menu with Copy as path (323 dp; Paste
      * row 4 from 157 dp; nothing selected greys 0xEF, S13's 0x77). 1.5
-     * stage 15e (CHANGED): with Pin to M panel, 368 dp (0x1EF: Pin greyed too). */
-    ui_menus_open_at(&mn, UI_MENU_FILES_ITEM, 1000, 700, false, 0x1EF, 0);
+     * stage 15e (CHANGED): with Pin to M panel, 368 dp (0x1EF: Pin greyed too).
+     * 1.5 stage 15f (CHANGED): with Pin to taskbar, 404 dp (0x3EF). */
+    ui_menus_open_at(&mn, UI_MENU_FILES_ITEM, 1000, 700, false, 0x3EF, 0);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_FILES_ITEM && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 1024 - 264, 728 - 368, 264, 368));
-    CHECK_EQ(mn.menu.greyed, 0x1EF);
+    CHECK(same_rect(mn.menu.r, 1024 - 264, 728 - 404, 264, 404));
+    CHECK_EQ(mn.menu.greyed, 0x3EF);
     CHECK_EQ(mn.ev[0].kind, UI_MEV_MENU_OPEN);
     CHECK_EQ(mn.ev[0].why, UI_WHY_MOUSE);
-    CHECK_EQ(mn.ev[0].greyed, 0x1EF);
+    CHECK_EQ(mn.ev[0].greyed, 0x3EF);
     struct rect r = mn.menu.r;
     move(r.x + 100, r.y + 20);              /* over Open, greyed: nothing selected */
     CHECK_EQ(mn.menu.sel, -1);
@@ -424,7 +425,7 @@ static void test_files_menus(void)
 static void test_s15c_window_menus(void)
 {
     setup();
-    ui_wm_set_taskbar(&wm, 44, 952);                /* one button: (44, 729) 160 wide */
+    ui_wm_set_taskbar(&wm, 44, 952);                /* one button: (44, 729) 40 wide (1.5 stage 15f) */
     ui_wm_open(&wm, &about);                        /* (336, 175) 352 x 377, no minimise or maximise */
     clear();
     right(400, 190);                                /* its title bar */
@@ -464,7 +465,10 @@ static void test_s15c_window_menus(void)
     /* The taskbar button's menus. */
     struct rect tb = ui_wm_task_rect(&wm, 0);
     right(tb.x + tb.w / 2, tb.y + tb.h / 2);
-    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_WIN && mn.menu_win == &console);
+    /* 1.5 stage 15f (CHANGED): the button's own kind, UI_MENU_WIN -> UI_MENU_TASK_WIN (Pin to taskbar
+     * last, greyed: the Console window here has no pin_key). */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_WIN && mn.menu_win == &console);
+    CHECK_EQ(mn.menu.greyed, 0x008);
     click(mn.menu.r.x + 100, mn.menu.r.y + 22);     /* Minimise */
     CHECK(console.minimised);
     CHECK_EQ(wevents(UI_EV_MINIMISE), 1);
@@ -550,7 +554,7 @@ static void test_s15e_panel(void)
     clear();
     right(530, 140);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 530, 140, 264, 125));
+    CHECK(same_rect(mn.menu.r, 530, 140, 264, 161));     /* 1.5 stage 15f (CHANGED): 125 -> 161 */
     CHECK(mn.panel_under && mn.panel.kind == UI_MENU_M && mn.panel.sel == 5 && mn.panel.tiles == 10);
     CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 0);       /* the panel stays open under it */
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
@@ -650,7 +654,7 @@ static void test_s15e_panel(void)
     click(20, 748);
     right(150, 140);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.panel_under);
-    CHECK(same_rect(mn.menu.r, 150, 140, 264, 44));
+    CHECK(same_rect(mn.menu.r, 150, 140, 264, 89));      /* 1.5 stage 15f (CHANGED): 44 -> 89 */
     click(200, 140 + 4 + 18);
     CHECK(!mn.menu_open && !mn.panel_under && console.open && wm.focus == &console);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
@@ -673,7 +677,7 @@ static void test_s15e_panel(void)
     clear();
     CHECK_EQ(key(UI_MKEY_MENU), UI_MENUS_TAKEN);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == 0 && mn.menu.ring && mn.panel_under);
-    CHECK(same_rect(mn.menu.r, 320 + 48, 112 + 44, 264, 125));
+    CHECK(same_rect(mn.menu.r, 320 + 48, 112 + 44, 264, 161));     /* 1.5 stage 15f (CHANGED) */
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_KEYBOARD);
     /* Esc: back to the panel, tile 3 still selected with the ring. */
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
@@ -705,7 +709,7 @@ static void test_s15e_panel(void)
     /* The item menus' Pin row and its alternative. */
     ui_menus_open_alt(&mn, UI_MENU_DESK_ITEM, 100, 100, false, 0, 0, 0x100);
     CHECK(mn.menu_open && mn.menu.alt == 0x100 && mn.ev[0].alt == 0x100);
-    CHECK(same_rect(mn.menu.r, 100, 100, 264, 368));
+    CHECK(same_rect(mn.menu.r, 100, 100, 264, 404));     /* 1.5 stage 15f (CHANGED): 368 -> 404 */
     click(200, 100 + 328 + 18);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
     clear();
@@ -814,6 +818,146 @@ static void test_s15e_pages(void)
     key(UI_MKEY_ESC);
     clear();
     mn.panel_tiles = 0;
+}
+
+/* 1.5 stage 15f (note (17)(e); the owner's decisions, 2026-12-07): a
+ * right press on a taskbar button opens its menu at the press: a pin's
+ * button with no window UI_MENU_TASK_PIN (Open, Unpin from taskbar; the
+ * pin left in done_pin), a window's button the window menu's rows then
+ * Pin to taskbar (the window left in done_win): shown as Unpin from
+ * taskbar when the window's pin_key is pinned, greyed when it has none or
+ * the taskbar holds 9 pins; the close-only window's own kind; by the
+ * keyboard its first row and the ring; the tiles' menus' Pin row by the
+ * tile's key (an app's label, a pin's tile_key). */
+static const char *tile_key_of(int tile)
+{
+    return tile == 5 ? "/home/user/notes.txt" : 0;
+}
+
+static void test_s15f_task_menus(void)
+{
+    setup();
+    ui_wm_set_taskbar(&wm, 44, 952);
+    console.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    console.pin_key = "Console";
+    about.pin_key = "About";
+    struct ui_task_pin pins[UI_TASK_PINS_MAX] = { { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL },
+                                                  { "/home/user/notes.txt", "notes.txt", UI_ICON_OPEN,
+                                                    UI_BUTTON_NORMAL } };
+    ui_wm_set_pins(&wm, 2, pins);
+    clear();
+    /* The pin with no window: Open. */
+    struct rect b1 = ui_wm_task_rect(&wm, 1);
+    CHECK(same_rect(b1, 88, 729, 40, 39));
+    right(b1.x + 20, b1.y + 20);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_PIN && mn.menu_pin == 1 && mn.menu.sel == -1);
+    CHECK(same_rect(mn.menu.r, 108, 728 - 89, 264, 89));     /* above the taskbar */
+    CHECK(mn.menu.greyed == 0 && mn.menu.alt == 0);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 4 + 18);
+    CHECK(!mn.menu_open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_F_OPEN);
+    CHECK_EQ(ui_menus_take_pin(&mn), 1);
+    CHECK_EQ(ui_menus_take_pin(&mn), -1);
+    clear();
+    /* Unpin from taskbar. */
+    right(b1.x + 20, b1.y + 20);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 49 + 18);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_TUNPIN);
+    CHECK_EQ(ui_menus_take_pin(&mn), 1);
+    CHECK(ui_menus_take_win(&mn) == 0);
+    clear();
+    /* The pinned Console with its window: Unpin from taskbar, the window left. */
+    ui_wm_open(&wm, &console);
+    clear();
+    CHECK_EQ(ui_wm_task_slot_of(&wm, &console), 0);
+    struct rect b0 = ui_wm_task_rect(&wm, 0);
+    right(b0.x + 20, b0.y + 20);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_WIN && mn.menu_win == &console);
+    CHECK(mn.menu.greyed == 0 && mn.menu.alt == 0x008);
+    CHECK(strcmp(ui_menu_label_alt(mn.menu.kind, 3, mn.menu.alt), "Unpin from taskbar") == 0);
+    CHECK_EQ(mn.ev[0].alt, 0x008);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 130 + 18);
+    CHECK(!mn.menu_open && console.open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_TUNPIN);
+    CHECK(ui_menus_take_win(&mn) == &console);
+    CHECK(ui_menus_take_win(&mn) == 0);
+    CHECK_EQ(ui_menus_take_pin(&mn), -1);
+    clear();
+    /* About, not pinned: its button after the pins, the close-only kind, Pin to taskbar. */
+    ui_wm_open(&wm, &about);
+    clear();
+    CHECK_EQ(ui_wm_task_slot_of(&wm, &about), 2);
+    struct rect b2 = ui_wm_task_rect(&wm, 2);
+    right(b2.x + 20, b2.y + 20);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_WIN_CLOSE && mn.menu_win == &about);
+    CHECK(mn.menu.greyed == 0 && mn.menu.alt == 0);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 49 + 18);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_TPIN);
+    CHECK(ui_menus_take_win(&mn) == &about);
+    clear();
+    /* By the keyboard: the first row, the ring. */
+    ui_menus_task_menu(&mn, 2, b2.x + 20, b2.y, true);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_WIN_CLOSE && mn.menu.sel == 0 && mn.menu.ring);
+    CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_KEYBOARD);
+    ui_menus_task_menu(&mn, 0, 10, 10, false);      /* never over an open menu */
+    CHECK(mn.menu.kind == UI_MENU_TASK_WIN_CLOSE);
+    CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
+    CHECK(!mn.menu_open && about.open);
+    ui_menus_task_menu(&mn, 7, 10, 10, false);      /* no such button */
+    CHECK(!mn.menu_open);
+    clear();
+    /* 9 pins: an unpinned window's Pin to taskbar greyed, a click on it chooses nothing. */
+    static const char *const keys[UI_TASK_PINS_MAX] = { "/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h", "/i" };
+    for (int i = 0; i < (int)UI_TASK_PINS_MAX; i++)
+        pins[i] = (struct ui_task_pin){ keys[i], keys[i] + 1, UI_ICON_OPEN, UI_BUTTON_NORMAL };
+    ui_wm_set_pins(&wm, UI_TASK_PINS_MAX, pins);
+    clear();
+    int ka = ui_wm_task_slot_of(&wm, &about);
+    CHECK(ka >= 9 && ka <= 10);
+    struct rect ba = ui_wm_task_rect(&wm, ka);
+    right(ba.x + 20, ba.y + 20);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_WIN_CLOSE && mn.menu.greyed == 0x002 && mn.menu.alt == 0);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 49 + 18);
+    CHECK(mn.menu_open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
+    key(UI_MKEY_ESC);
+    clear();
+    /* The tiles' menus: an app's key is its label (Console pinned: Unpin), a pin's the caller's. */
+    pins[0] = (struct ui_task_pin){ "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL };
+    ui_wm_set_pins(&wm, 1, pins);
+    mn.tile_key = tile_key_of;
+    mn.panel_tiles = panel_count;
+    panel_n = 10;
+    clear();
+    click(20, 748);
+    right(150, 140);                                /* Console's tile */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.menu.alt == 0x002 && mn.menu.greyed == 0);
+    click(200, 140 + 49 + 18);
+    CHECK(!mn.menu_open && !mn.panel_under);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_TUNPIN);
+    CHECK_EQ(ui_menus_take_tile(&mn), 1);
+    clear();
+    click(20, 748);
+    right(250, 140);                                /* About's tile, not pinned */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.menu.alt == 0 && mn.menu.greyed == 0);
+    key(UI_MKEY_ESC);
+    key(UI_MKEY_ESC);
+    clear();
+    click(20, 748);
+    right(530, 140);                                /* tile 5, a pin with a key */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.alt == 0 && mn.menu.greyed == 0);
+    click(560, 140 + 121 + 18);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_TPIN);
+    CHECK_EQ(ui_menus_take_tile(&mn), 5);
+    clear();
+    mn.tile_key = 0;                                /* no key: greyed */
+    click(20, 748);
+    right(530, 140);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.greyed == 0x008);
+    key(UI_MKEY_ESC);
+    key(UI_MKEY_ESC);
+    mn.panel_tiles = 0;
+    clear();
 }
 
 static void test_keyboard(void)
@@ -1129,6 +1273,7 @@ int main(void)
     RUN(test_keyboard);
     RUN(test_s15e_panel);           /* 1.5 stage 15e */
     RUN(test_s15e_pages);
+    RUN(test_s15f_task_menus);      /* 1.5 stage 15f */
     RUN(test_windows_key_routing);
     RUN(test_dialog_keys);
     RUN(test_dialog_pointer);

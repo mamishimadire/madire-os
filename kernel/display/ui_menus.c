@@ -37,6 +37,10 @@ void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about
     m->menu_tile = -1;
     m->panel_under = false;
     ui_menu_init(&m->panel, UI_MENU_M, wm->scale, (struct rect){ 0, 0, 0, 0 });
+    m->tile_key = 0;                    /* 1.5 stage 15f */
+    m->menu_pin = -1;
+    m->done_pin = -1;
+    m->done_win = 0;
     m->n_ev = 0;
     m->lost_ev = 0;
 }
@@ -58,6 +62,32 @@ int ui_menus_take_tile(struct ui_menus *m)
     int t = m->done_tile;
     m->done_tile = -1;
     return t;
+}
+
+int ui_menus_take_pin(struct ui_menus *m)
+{
+    int p = m->done_pin;
+    m->done_pin = -1;
+    return p;
+}
+
+struct ui_window *ui_menus_take_win(struct ui_menus *m)
+{
+    struct ui_window *w = m->done_win;
+    m->done_win = 0;
+    return w;
+}
+
+/* 1.5 stage 15f: the Pin to taskbar row `row` of a menu about key: greyed
+ * (no key, or not pinned with the taskbar full) or shown as Unpin. */
+static void menus_tpin_bits(const struct ui_menus *m, const char *key, int row, uint16_t *greyed, uint16_t *alt)
+{
+    if (row < 0 || row >= 16)
+        return;
+    if (key && ui_wm_pin_of(m->wm, key) >= 0)
+        *alt = (uint16_t)(*alt | (1u << row));
+    else if (!key || m->wm->npins >= UI_TASK_PINS_MAX)
+        *greyed = (uint16_t)(*greyed | (1u << row));
 }
 
 /* A new event, filled from the menu as it is now (0 if the list is full). */
@@ -259,7 +289,23 @@ static void menus_choose(struct ui_menus *m, int row, bool by_key)
     /* 1.5 stage 15c: the window menus' rows act on the menu's window (if
      * it is still open), the taskbar menu's as their shortcuts. */
     struct ui_window *w = m->menu_win;
+    int pin = m->menu_pin;              /* 1.5 stage 15f: a Taskbar pin menu's pin */
     m->menu_win = 0;
+    m->menu_pin = -1;
+    if (kind == UI_MENU_TASK_PIN) {     /* 1.5 stage 15f: Open, Unpin from taskbar */
+        if (pin >= 0) {
+            m->done = a;
+            m->done_pin = (int16_t)pin;
+        }
+        return;
+    }
+    if ((a == UI_MENU_TPIN || a == UI_MENU_TUNPIN) && w) {     /* 1.5 stage 15f: a window's button */
+        if (w->open) {
+            m->done = a;
+            m->done_win = w;
+        }
+        return;
+    }
     if (a >= UI_MENU_W_RESTORE && a <= UI_MENU_W_UNMINIMISE) {
         if (!w || !w->open)
             return;
@@ -336,6 +382,7 @@ static void menus_open_kind(struct ui_menus *m, enum ui_menu_kind k, int32_t x, 
                             uint16_t greyed, uint16_t ticked, uint16_t alt)
 {
     m->menu_win = 0;                    /* 1.5 stage 15c: ui_menus_window_menu sets it after */
+    m->menu_pin = -1;                   /* 1.5 stage 15f: ui_menus_task_menu sets it after */
     uint32_t s = m->wm->scale;
     struct rect r = ui_menu_place_kind(k, s, m->wm->width, m->wm->bar_y, x, y);
     ui_menu_init(&m->menu, k, s, r);
@@ -504,7 +551,12 @@ static void menus_tile_menu(struct ui_menus *m, int tile, bool by_key)
     menus_damage(m, m->panel.r);
     m->panel_under = true;              /* first: the M button stays open */
     m->menu_tile = (int16_t)tile;
-    menus_open_kind(m, tile < UI_MENU_APPS ? UI_MENU_M_APP : UI_MENU_M_PIN, x, y, by_key, 0, 0, 0);
+    /* 1.5 stage 15f: the Pin to taskbar row (an app's key: its label; a pin's: the caller's path) */
+    enum ui_menu_kind k = tile < UI_MENU_APPS ? UI_MENU_M_APP : UI_MENU_M_PIN;
+    const char *key = tile < UI_MENU_APPS ? ui_menu_app_tile(tile).label : m->tile_key ? m->tile_key(tile) : 0;
+    uint16_t greyed = 0, alt = 0;
+    menus_tpin_bits(m, key, ui_menu_rows(k) - 1, &greyed, &alt);
+    menus_open_kind(m, k, x, y, by_key, greyed, 0, alt);
 }
 
 void ui_menus_panel_refresh(struct ui_menus *m, int removed)
@@ -596,8 +648,8 @@ void ui_menus_pointer(struct ui_menus *m, int32_t x, int32_t y, bool down, bool 
         } else if (right && !m->wm->left && h == UI_HIT_TITLE && w) {    /* 1.5 stage 15c */
             ui_wm_activate(m->wm, w);
             ui_menus_window_menu(m, w, x, y, false, false);
-        } else if (right && !m->wm->left && h == UI_HIT_TASKBUTTON && w) {
-            ui_menus_window_menu(m, w, x, y, false, true);
+        } else if (right && !m->wm->left && (h == UI_HIT_TASKBUTTON || h == UI_HIT_TASKPIN)) {
+            ui_menus_task_menu(m, ui_wm_task_at(m->wm, x, y), x, y, false);    /* 1.5 stage 15f */
         } else if (right && !m->wm->left && h == UI_HIT_TASKBAR && !ui_rect_contains(m->clock, x, y)) {
             ui_menus_open_at(m, UI_MENU_TASKBAR, x, y, false, menus_taskbar_greyed(m), 0);
         }
@@ -630,16 +682,34 @@ void ui_menus_window_menu(struct ui_menus *m, struct ui_window *w, int32_t x, in
     if (task && w->minimised)
         k = (w->buttons & UI_WIN_MAXIMISE) && !w->maximised ? UI_MENU_TASK_MIN : UI_MENU_TASK_MIN_NOMAX;
     else if (w->maximised)
-        k = UI_MENU_WIN_MAX;
+        k = task ? UI_MENU_TASK_WIN_MAX : UI_MENU_WIN_MAX;     /* 1.5 stage 15f: the button's own kinds */
     else if (w->buttons & UI_WIN_MAXIMISE)
-        k = UI_MENU_WIN;
+        k = task ? UI_MENU_TASK_WIN : UI_MENU_WIN;
     else if (w->buttons & UI_WIN_MINIMISE)
-        k = UI_MENU_WIN_MIN;
+        k = task ? UI_MENU_TASK_WIN_MIN : UI_MENU_WIN_MIN;
     else
-        k = UI_MENU_WIN_CLOSE;
-    ui_menus_open_at(m, k, x, y, by_key, 0, 0);
+        k = task ? UI_MENU_TASK_WIN_CLOSE : UI_MENU_WIN_CLOSE;
+    uint16_t greyed = 0, alt = 0;
+    if (task)                               /* 1.5 stage 15f: the Pin row, the last */
+        menus_tpin_bits(m, w->pin_key, ui_menu_rows(k) - 1, &greyed, &alt);
+    ui_menus_open_alt(m, k, x, y, by_key, greyed, 0, alt);
     if (m->menu_open && m->menu.kind == k)
         m->menu_win = w;
+}
+
+void ui_menus_task_menu(struct ui_menus *m, int k, int32_t x, int32_t y, bool by_key)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    uint32_t n = ui_wm_task_slots(m->wm, sl);
+    if (m->menu_open || m->dlg_open || k < 0 || (uint32_t)k >= n)
+        return;
+    if (sl[k].w) {
+        ui_menus_window_menu(m, sl[k].w, x, y, by_key, true);
+        return;
+    }
+    ui_menus_open_alt(m, UI_MENU_TASK_PIN, x, y, by_key, 0, 0, 0);
+    if (m->menu_open && m->menu.kind == UI_MENU_TASK_PIN)
+        m->menu_pin = (int16_t)sl[k].pin;
 }
 
 void ui_menus_close(struct ui_menus *m)

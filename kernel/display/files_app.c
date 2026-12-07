@@ -120,8 +120,16 @@ struct fa_mem {
     uint8_t pin_kind[UI_MENU_PINS_MAX];
     char pin_path[FILES_PATH_MAX + 1];
     bool pins_said;                     /* the pins' "can't be saved" message shown (once a boot) */
+    /* 1.5 stage 15f (note (17)(e)): the taskbar's pins, each one's kind
+     * (FILES_K_*, or FA_TPIN_APP for an app name) and its button as the
+     * desktop shows it (the strings in tpins.buf). */
+    struct pins tpins;
+    uint8_t tpin_kind[TPINS_MAX];
+    struct ui_task_pin task[TPINS_MAX];
 };
 _Static_assert(PINS_MAX == UI_MENU_PINS_MAX, "the M panel shows every pin");
+_Static_assert(TPINS_MAX == UI_TASK_PINS_MAX, "the taskbar shows every pin");     /* 1.5 stage 15f */
+#define FA_TPIN_APP 0xFFu                /* 1.5 stage 15f: an app name's kind */
 _Static_assert(FA_CHUNK >= PINS_FILE_MAX, "the pins file fits the chunk");
 
 enum { FA_TDRAG_NONE, FA_TDRAG_FIELD, FA_TDRAG_DFIELD, FA_TDRAG_VIEWER };
@@ -691,7 +699,9 @@ static void fa_dlg_message(const char *text);   /* 1.5 stage 15b: the desktop's 
 static void fa_pin_bits(bool desk, uint16_t *greyed, uint16_t *alt);
 static void fa_pin_do(bool unpin, bool desk);
 static void fa_pins_load(void);
-static void fa_pins_read(void);
+static void fa_pins_read(struct pins *pp, const char *file, const char *who, const char *alone);
+static void fa_tpin_bits(bool desk, uint16_t *greyed, uint16_t *alt);     /* 1.5 stage 15f */
+static void fa_tpin_do(bool unpin, bool desk);
 static void fa_protected_say(const char *name, enum files_prot_act a, bool desk)
 {
     char msg[FILES_OPS_LINE_MAX];
@@ -2997,6 +3007,8 @@ static void fa_open_menu(bool item, int32_t x, int32_t y, bool by_key)
     uint16_t g = files_ops_greyed(om, &st), alt = 0;
     if (k == UI_MENU_FILES_ITEM)
         fa_pin_bits(false, &g, &alt);   /* 1.5 stage 15e: Pin to M panel (row 8) */
+    if (k == UI_MENU_FILES_ITEM)
+        fa_tpin_bits(false, &g, &alt);  /* 1.5 stage 15f: Pin to taskbar (row 9) */
     fa_menu_src = FA_MSRC_FILES;        /* 1.5 stage 15b: its rows are Files' */
     fa_changed();
     if (fa_env.menu)
@@ -3059,6 +3071,8 @@ static void fa_open_viewer(const char *path, const char *name, uint64_t size)
     fa_vholds = 0;
     w->name = "Text Viewer";
     w->title = fa_v->title;
+    /* 1.5 stage 15f: its file's pin, if the file can be pinned */
+    w->pin_key = pins_check(fa_v->path, fa_len(fa_v->path)) == PINS_OK ? fa_v->path : 0;
     if (w->open) {
         fa_vchanged();
         return;
@@ -3143,10 +3157,12 @@ void files_app_setup(const struct files_app_env *env)
     fa_env.open = env->open;
     fa_env.logging = env->logging;
     fa_env.menu = env->menu;            /* 1.5 stage 13: the Files menus (D5) */
+    fa_env.taskbar = env->taskbar;      /* 1.5 stage 15f: the taskbar's pins */
     struct ui_window *w = fa_env.files;
     w->name = "Files";
     w->title = "Files";
     w->icon = UI_ICON_FOLDER;
+    w->pin_key = "Files";               /* 1.5 stage 15f: the Files app's pin */
     w->paint = files_app_paint;
     w->grows = true;
     struct ui_window *t = fa_env.viewer;
@@ -3356,6 +3372,7 @@ void files_app_closed(struct ui_window *w)
     } else if (w == fa_env.viewer) {
         uint32_t before = pmm_free_pages(), n = 0;
         bool had = fa_v != 0;
+        w->pin_key = 0;                 /* 1.5 stage 15f: its path's memory goes */
         fa_v = 0;
         fa_vreading = false;
         w->title = "Text Viewer";
@@ -3698,6 +3715,10 @@ void files_app_menu(enum ui_menu_action a)
     case UI_MENU_PIN:                   /* 1.5 stage 15e */
     case UI_MENU_UNPIN:
         fa_pin_do(a == UI_MENU_UNPIN, false);
+        break;
+    case UI_MENU_TPIN:                  /* 1.5 stage 15f */
+    case UI_MENU_TUNPIN:
+        fa_tpin_do(a == UI_MENU_TUNPIN, false);
         break;
     default:
         break;
@@ -5666,6 +5687,7 @@ static void fa_desk_menu_at(int32_t i, int32_t x, int32_t y, bool by_key)
     } else {
         g = files_ops_greyed(FILES_OPS_MENU_ITEM, &st);
         fa_pin_bits(true, &g, &alt);    /* 1.5 stage 15e: Pin to M panel (row 8) */
+        fa_tpin_bits(true, &g, &alt);   /* 1.5 stage 15f: Pin to taskbar (row 9) */
     }
     fa_desk_changed();
     if (fa_env.menu)
@@ -5727,6 +5749,10 @@ static void fa_desk_menu(enum ui_menu_action a)
         case UI_MENU_PIN:               /* 1.5 stage 15e */
         case UI_MENU_UNPIN:
             fa_pin_do(a == UI_MENU_UNPIN, true);
+            break;
+        case UI_MENU_TPIN:              /* 1.5 stage 15f */
+        case UI_MENU_TUNPIN:
+            fa_tpin_do(a == UI_MENU_TUNPIN, true);
             break;
         default:
             break;
@@ -6132,21 +6158,25 @@ static void fa_pins_log(void)
  * whole (logged) if it is no regular file, over 4 KiB or has any fault. */
 static void fa_pins_load(void)
 {
-    fa_pins_read();
+    fa_pins_read(&fa_m->pins, PINS_FILE, "M panel", "the apps alone");
     fa_pins_log();                      /* 1.5 stage 15e: for the tests */
+    pins_setup(&fa_m->tpins, TPINS_MAX, true);      /* 1.5 stage 15f: the taskbar's */
+    fa_pins_read(&fa_m->tpins, TPINS_FILE, "Taskbar", "no pins");
+    files_app_taskbar_layout();
 }
 
-static void fa_pins_read(void)
+/* 1.5 stage 15f: the M panel's (who "M panel") or the taskbar's pins file. */
+static void fa_pins_read(struct pins *pp, const char *file, const char *who, const char *alone)
 {
     char rb[24];
     uint64_t size = 0, have = 0;
     int r;
-    pins_init(&fa_m->pins);
+    pins_init(pp);
     fd_vfs_acquire();
     {
         struct vfs *v = vfs_root();
         struct vnode *n = 0;
-        r = fa_lookup_locked(PINS_FILE, &n);
+        r = fa_lookup_locked(file, &n);
         if (r == 0 && (n->type != VNODE_FILE || vnode_is_link(n)))
             r = -FS_EINVAL;             /* a folder or a link is no pins file (rule SL) */
         if (r == 0) {
@@ -6163,41 +6193,50 @@ static void fa_pins_read(void)
     }
     fd_vfs_release();
     if (r == -FS_ENOENT || r == -FS_ENOTDIR) {
-        klogf("M panel: no pins file (the apps alone)\n");
+        klogf("%s: no pins file (%s)\n", who, alone);
         return;
     }
     if (r == -FS_EINVAL) {
-        klogf("M panel: the pins file was refused (not a regular file): the apps alone\n");
+        klogf("%s: the pins file was refused (not a regular file): %s\n", who, alone);
         return;
     }
     if (r < 0) {
-        klogf("M panel: the pins file was refused (%s): the apps alone\n", fa_reason(r, rb, sizeof(rb)));
+        klogf("%s: the pins file was refused (%s): %s\n", who, fa_reason(r, rb, sizeof(rb)), alone);
         return;
     }
     if (size > PINS_FILE_MAX) {
-        klogf("M panel: the pins file was refused (%s): the apps alone\n", pins_reason(PINS_E_BIG));
+        klogf("%s: the pins file was refused (%s): %s\n", who, pins_reason(PINS_E_BIG), alone);
         return;
     }
     if (have != size) {
-        klogf("M panel: the pins file was refused (read %llu of %llu bytes): the apps alone\n", (ull)have,
-              (ull)size);
+        klogf("%s: the pins file was refused (read %llu of %llu bytes): %s\n", who, (ull)have, (ull)size, alone);
         return;
     }
-    enum pins_result pr = pins_parse(&fa_m->pins, (const char *)fa_m->chunk, (uint32_t)size);
+    enum pins_result pr = pins_parse(pp, (const char *)fa_m->chunk, (uint32_t)size);
     if (pr != PINS_OK) {
-        klogf("M panel: the pins file was refused (%s): the apps alone\n", pins_reason(pr));
+        klogf("%s: the pins file was refused (%s): %s\n", who, pins_reason(pr), alone);
         return;
     }
-    klogf("M panel: %u pins read from " PINS_FILE "\n", fa_m->pins.n);
+    klogf("%s: %u pins read from %s\n", who, pp->n, file);
 }
 
 /* Saved after every change (why: for the log): the folders made if
  * missing, pins.new written whole, renamed over pins. The error (logged)
  * if it failed, else 0: the pins are kept until the power-off. */
+static int fa_pins_save_to(const struct pins *pp, const char *file, const char *file_new, const char *who,
+                           const char *why);
+
 static int fa_pins_save(const char *why)
 {
+    return fa_pins_save_to(&fa_m->pins, PINS_FILE, PINS_FILE_NEW, "M panel", why);
+}
+
+/* 1.5 stage 15f: the M panel's or the taskbar's (who) pins saved to file. */
+static int fa_pins_save_to(const struct pins *pp, const char *file, const char *file_new, const char *who,
+                           const char *why)
+{
     char rb[24];
-    uint32_t len = pins_format(&fa_m->pins, (char *)fa_m->chunk, FA_CHUNK);
+    uint32_t len = pins_format(pp, (char *)fa_m->chunk, FA_CHUNK);
     int r = fa_create(PINS_DIR1, true);
     if (r == -FS_EEXIST)
         r = 0;
@@ -6207,12 +6246,12 @@ static int fa_pins_save(const char *why)
             r = 0;
     }
     if (r == 0) {
-        r = fa_fs_unlink(0, PINS_FILE_NEW);     /* a pins.new left by a save cut short */
+        r = fa_fs_unlink(0, file_new);  /* a pins.new left by a save cut short */
         if (r == -FS_ENOENT)
             r = 0;
     }
     if (r == 0)
-        r = fa_create(PINS_FILE_NEW, false);
+        r = fa_create(file_new, false);
     if (r == 0 && len) {
         uint32_t tries = 0;
         do {
@@ -6220,7 +6259,7 @@ static int fa_pins_save(const char *why)
             struct vnode *n = 0;
             int64_t put = 0;
             fd_vfs_acquire();
-            r = fa_lookup_locked(PINS_FILE_NEW, &n);
+            r = fa_lookup_locked(file_new, &n);
             if (r == 0)
                 put = vfs_write(v, n, 0, fa_m->chunk, len);
             fd_vfs_release();
@@ -6229,30 +6268,38 @@ static int fa_pins_save(const char *why)
         } while (ext2_disk_retry(&r, &tries));
     }
     if (r == 0)
-        r = fa_rename(PINS_FILE_NEW, PINS_FILE);
+        r = fa_rename(file_new, file);
     if (r < 0) {
-        klogf("M panel: the pins file not saved (%s): %s: the pins kept until the power-off\n", why,
+        klogf("%s: the pins file not saved (%s): %s: the pins kept until the power-off\n", who, why,
               fa_reason(r, rb, sizeof(rb)));
         return r;
     }
-    klogf("M panel: the pins file saved (%s): %u pins, %u bytes\n", why, fa_m->pins.n, len);
+    klogf("%s: the pins file saved (%s): %u pins, %u bytes\n", who, why, pp->n, len);
     return 0;
 }
 
 /* The pins not saved (error r): said once a boot (the owner's decision,
  * 2026-12-07), in Files' status line or the desktop's dialog (desk), and
  * logged; after that only the save's own log line. */
+static void fa_pins_unsaved_who(int r, bool desk, const char *who);
+
 static void fa_pins_unsaved_say(int r, bool desk)
+{
+    fa_pins_unsaved_who(r, desk, "M panel");
+}
+
+/* 1.5 stage 15f: the M panel's and the taskbar's (who) pins share the once-a-boot message. */
+static void fa_pins_unsaved_who(int r, bool desk, const char *who)
 {
     char rb[24], msg[160];
     if (fa_m->pins_said) {
-        klogf("M panel: the pins not saved again: the message was shown once already\n");
+        klogf("%s: the pins not saved again: the message was shown once already\n", who);
         return;
     }
     fa_m->pins_said = true;
     ksnprintf(msg, sizeof(msg), "Pins can't be saved because %s. They'll last until you turn Madire off.",
               fa_reason(r, rb, sizeof(rb)));
-    klogf("M panel: said once this boot: %s\n", msg);
+    klogf("%s: said once this boot: %s\n", who, msg);
     if (desk)
         fa_dlg_message(msg);
     else
@@ -6261,16 +6308,24 @@ static void fa_pins_unsaved_say(int r, bool desk)
 
 /* Pin i's icon: a home folder's emblem (the six folders directly in
  * /home/user), a folder, a link, a text file or a file. */
+static int fa_path_icon(const char *p, uint32_t len, enum files_kind k);
+
 static int fa_pin_icon(uint32_t i)
+{
+    uint32_t len = 0;
+    const char *p = pins_path(&fa_m->pins, i, &len);
+    return fa_path_icon(p, len, (enum files_kind)fa_m->pin_kind[i]);
+}
+
+/* 1.5 stage 15f: a pinned path's icon (its kind k), the M panel's and the taskbar's. */
+static int fa_path_icon(const char *p, uint32_t len, enum files_kind k)
 {
     static const int fa_pin_home_icons[7] = {
         UI_ICON_HOME, UI_ICON_DESKTOP, UI_ICON_DOCUMENTS, UI_ICON_DOWNLOADS, UI_ICON_PICTURES, UI_ICON_MUSIC,
         UI_ICON_VIDEOS,
     };
-    uint32_t len = 0, nl = 0;
-    const char *p = pins_path(&fa_m->pins, i, &len);
+    uint32_t nl = 0;
     const char *name = pins_name(p, len, &nl);
-    enum files_kind k = (enum files_kind)fa_m->pin_kind[i];
     if (k == FILES_K_DIR) {
         if (name >= p && (size_t)(name - p) == sizeof(PINS_HOME) - 1u)   /* directly in /home/user */
             for (int h = 1; h < 7; h++)
@@ -6427,6 +6482,13 @@ static void fa_pin_do(bool unpin, bool desk)
 
 void files_app_panel_action(enum ui_menu_action a, int tile)
 {
+    if (a == UI_MENU_TPIN || a == UI_MENU_TUNPIN) {     /* 1.5 stage 15f: a tile's Pin to taskbar */
+        const char *key = tile >= 0 && tile < UI_MENU_APPS ? ui_menu_app_tile(tile).label
+                                                           : files_app_tile_key(tile);
+        if (key)
+            files_app_tpin_key(key, a == UI_MENU_TUNPIN);
+        return;
+    }
     int32_t i = (int32_t)tile - UI_MENU_APPS;
     if (!fa_m || i < 0 || (uint32_t)i >= fa_m->pins.n)
         return;
@@ -6468,4 +6530,232 @@ void files_app_panel_action(enum ui_menu_action a, int tile)
         fa_open_viewer(fa_m->scratch, name, size);
     else if (fa_loc_split(fa_m->scratch))  /* never run: its info panel in its folder */
         fa_files_show(FILES_VIEW_FOLDER, fa_loc_parent, fa_loc_name, true);
+}
+
+/* ---- 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): the taskbar's
+ * pins (pins_core.h; files_app.h) ---- */
+
+static const int fa_tpin_app_icons[3] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT };
+
+/* For the tests (desktoplog): "files: tpins <n>", then "files: tpin <i>
+ * <kind> <key>" each (A an app, D, F, L, E, N as the M panel's). */
+static void fa_tpins_log(void)
+{
+    if (!fa_env.logging)
+        return;
+    kserialf("files: tpins %u\n", fa_m->tpins.n);
+    for (uint32_t i = 0; i < fa_m->tpins.n; i++) {
+        uint32_t k = fa_m->tpin_kind[i];
+        char c = k == FA_TPIN_APP ? 'A' : k == FILES_K_DIR ? 'D' : k == FILES_K_FILE ? 'F' : k == FILES_K_LINK ? 'L'
+                 : k == FILES_K_NONE ? 'N' : 'E';
+        kserialf("files: tpin %u %c %s\n", i, c, pins_path(&fa_m->tpins, i, 0));
+    }
+}
+
+static int fa_tpins_save(const char *why)
+{
+    return fa_pins_save_to(&fa_m->tpins, TPINS_FILE, TPINS_FILE_NEW, "Taskbar", why);
+}
+
+void files_app_taskbar_layout(void)
+{
+    if (!fa_m) {
+        if (fa_env.taskbar)
+            fa_env.taskbar(0, 0);
+        return;
+    }
+    uint32_t dropped = 0;
+    for (uint32_t i = 0; i < fa_m->tpins.n;) {
+        uint32_t len = 0;
+        uint64_t size = 0;
+        const char *p = pins_path(&fa_m->tpins, i, &len);
+        enum files_kind k = pins_app(p, len) >= 0 ? FILES_K_NONE : fa_pin_stat(p, &size);
+        if (pins_app(p, len) < 0 && k == FILES_K_NONE) {
+            klogf("Taskbar: a pin's item is gone: '%s' dropped\n", p);
+            pins_remove(&fa_m->tpins, i);
+            dropped++;
+            continue;
+        }
+        fa_m->tpin_kind[i] = pins_app(p, len) >= 0 ? (uint8_t)FA_TPIN_APP : (uint8_t)k;
+        i++;
+    }
+    if (dropped)
+        fa_tpins_save("pins whose item is gone dropped");
+    for (uint32_t i = 0; i < fa_m->tpins.n; i++) {
+        uint32_t len = 0, nl = 0;
+        const char *p = pins_path(&fa_m->tpins, i, &len);
+        int app = pins_app(p, len);
+        fa_m->task[i].key = p;
+        fa_m->task[i].title = app >= 0 ? p : pins_name(p, len, &nl);
+        fa_m->task[i].icon = app >= 0 ? fa_tpin_app_icons[app]
+                                      : fa_path_icon(p, len, (enum files_kind)fa_m->tpin_kind[i]);
+        fa_m->task[i].st = UI_BUTTON_NORMAL;
+    }
+    fa_tpins_log();
+    if (fa_env.taskbar)
+        fa_env.taskbar(fa_m->tpins.n, fa_m->task);
+}
+
+/* After a change (done of them): saved, laid out, said. */
+static void fa_tpins_changed(uint32_t done, bool unpin, bool desk, enum pins_result bad)
+{
+    const char *msg = 0;
+    if (bad == PINS_E_MANY)
+        msg = "The taskbar is full (9 pins at most).";
+    else if (bad == PINS_E_BIG)
+        msg = "The taskbar has no room for more pins (4 KiB of paths at most).";
+    else if (bad != PINS_OK)
+        msg = "Some items can't be pinned.";
+    int sr = done ? fa_tpins_save(unpin ? "unpinned" : "pinned") : 0;
+    if (done)
+        files_app_taskbar_layout();
+    if (sr < 0 && !msg) {
+        fa_pins_unsaved_who(sr, desk, "Taskbar");      /* once a boot, as the M panel's */
+        return;
+    }
+    if (msg) {
+        klogf("Taskbar: Pin to taskbar: %s\n", pins_reason(bad));
+        if (desk)
+            fa_dlg_message(msg);
+        else
+            fa_status(msg, true);
+    } else if (!desk && done) {
+        fa_status(unpin ? "Unpinned from the taskbar." : "Pinned to the taskbar.", false);
+    }
+}
+
+/* Item `name` in dir, its path in pin_path: 0 it cannot be pinned, 1 it
+ * can, 2 it is pinned to the taskbar. */
+static int fa_tpin_item(const char *dir, const char *name)
+{
+    if (!fa_join(fa_m->pin_path, dir, name))
+        return 0;
+    uint32_t l = fa_len(fa_m->pin_path);
+    if (pins_check(fa_m->pin_path, l) != PINS_OK)
+        return 0;
+    return pins_find(&fa_m->tpins, fa_m->pin_path, l) >= 0 ? 2 : 1;
+}
+
+static void fa_tpin_bits(bool desk, uint16_t *greyed, uint16_t *alt)
+{
+    uint32_t n = 0, can = 0, pinned = 0, j = 0;
+    const char *name;
+    if (fa_m && (!desk || fa_d)) {
+        const char *dir = desk ? FA_DESKTOP : fa_m->path;
+        while ((name = fa_pin_next(desk, &j)) != 0) {
+            int s = fa_tpin_item(dir, name);
+            n++;
+            can += s > 0;
+            pinned += s == 2;
+        }
+    }
+    if (n == 0 || can != n || (pinned != n && fa_m->tpins.n >= TPINS_MAX))
+        *greyed = (uint16_t)(*greyed | (1u << 9));
+    else if (pinned == n)
+        *alt = (uint16_t)(*alt | (1u << 9));
+}
+
+/* Pin to taskbar (or Unpin from taskbar) on every selected item. */
+static void fa_tpin_do(bool unpin, bool desk)
+{
+    uint32_t n = 0, done = 0, j = 0;
+    enum pins_result bad = PINS_OK;
+    const char *name;
+    if (!fa_m || (desk && !fa_d))
+        return;
+    const char *dir = desk ? FA_DESKTOP : fa_m->path;
+    while ((name = fa_pin_next(desk, &j)) != 0) {
+        int s = fa_tpin_item(dir, name);
+        uint32_t l = fa_len(fa_m->pin_path);
+        n++;
+        if (unpin) {
+            int32_t i = s == 2 ? pins_find(&fa_m->tpins, fa_m->pin_path, l) : -1;
+            if (i >= 0 && pins_remove(&fa_m->tpins, (uint32_t)i))
+                done++;
+        } else if (s == 1) {
+            enum pins_result r = pins_add(&fa_m->tpins, fa_m->pin_path, l);
+            if (r == PINS_OK)
+                done++;
+            else if (bad == PINS_OK)
+                bad = r;
+        } else if (s == 0 && bad == PINS_OK) {
+            bad = PINS_E_PLACE;
+        }
+    }
+    klogf("Taskbar: %s: %u of %u items %s (%s), %u pins now\n", unpin ? "Unpin from taskbar" : "Pin to taskbar",
+          done, n, unpin ? "unpinned" : "pinned", desk ? "the desktop" : "Files", fa_m->tpins.n);
+    fa_tpins_changed(done, unpin, desk, bad);
+}
+
+void files_app_tpin_key(const char *key, bool unpin)
+{
+    if (!fa_m || !key || !fa_copy(fa_m->pin_path, sizeof(fa_m->pin_path), key))
+        return;
+    uint32_t l = fa_len(fa_m->pin_path);
+    int32_t i = pins_find(&fa_m->tpins, fa_m->pin_path, l);
+    uint32_t done = 0;
+    enum pins_result bad = PINS_OK;
+    if (unpin) {
+        if (i >= 0 && pins_remove(&fa_m->tpins, (uint32_t)i))
+            done++;
+    } else if (i < 0) {
+        bad = pins_add(&fa_m->tpins, fa_m->pin_path, l);
+        if (bad == PINS_OK)
+            done++;
+    }
+    klogf("Taskbar: '%s' %s (a menu), %u pins now\n", fa_m->pin_path,
+          done ? (unpin ? "unpinned" : "pinned") : (unpin ? "not unpinned" : "not pinned"), fa_m->tpins.n);
+    fa_tpins_changed(done, unpin, true, bad);
+}
+
+const char *files_app_tile_key(int tile)
+{
+    int32_t i = (int32_t)tile - UI_MENU_APPS;
+    if (!fa_m || i < 0 || (uint32_t)i >= fa_m->pins.n)
+        return 0;
+    return pins_path(&fa_m->pins, (uint32_t)i, 0);
+}
+
+void files_app_tpin_remove(int i)
+{
+    if (!fa_m || i < 0 || (uint32_t)i >= fa_m->tpins.n)
+        return;
+    klogf("Taskbar: '%s' unpinned (its button's menu)\n", pins_path(&fa_m->tpins, (uint32_t)i, 0));
+    pins_remove(&fa_m->tpins, (uint32_t)i);
+    fa_tpins_changed(1, true, true, PINS_OK);
+}
+
+int files_app_tpin_open(int i)
+{
+    if (!fa_m || i < 0 || (uint32_t)i >= fa_m->tpins.n)
+        return -1;
+    uint32_t len = 0, nl = 0;
+    const char *p = pins_path(&fa_m->tpins, (uint32_t)i, &len);
+    int app = pins_app(p, len);
+    if (app >= 0) {
+        klogf("Taskbar: '%s' opened\n", p);
+        return app;
+    }
+    uint64_t size = 0;
+    enum files_kind k = fa_pin_stat(p, &size);
+    if (k == FILES_K_NONE) {
+        klogf("Taskbar: '%s' is gone: its pin dropped\n", p);
+        pins_remove(&fa_m->tpins, (uint32_t)i);
+        fa_tpins_save("a pin whose item is gone dropped");
+        files_app_taskbar_layout();
+        fa_dlg_message("This item is no longer there: its pin was removed.");
+        return -1;
+    }
+    /* Its path out of the pins (a later change moves them), its name after. */
+    if (!fa_copy(fa_m->scratch, sizeof(fa_m->scratch), p))
+        return -1;
+    const char *name = pins_name(fa_m->scratch, len, &nl);
+    klogf("Taskbar: '%s' opened\n", fa_m->scratch);
+    if (k == FILES_K_DIR)
+        fa_files_show(FILES_VIEW_FOLDER, fa_m->scratch, 0, false);
+    else if (k == FILES_K_FILE && fa_same(files_type_text(FILES_K_FILE, name, nl), "Text file"))
+        fa_open_viewer(fa_m->scratch, name, size);
+    else if (fa_loc_split(fa_m->scratch))  /* never run: its info panel in its folder */
+        fa_files_show(FILES_VIEW_FOLDER, fa_loc_parent, fa_loc_name, true);
+    return -1;
 }

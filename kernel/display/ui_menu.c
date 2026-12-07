@@ -37,13 +37,14 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE, UI_MENU_ABOUT },
       { 0, 0, "Ctrl+V", "F5", 0, 0 } },
     /* 1.5 stage 13 (note (13)): the Files menus; 1.5 stage 15d (note (17)(c)): Copy as path; 1.5 stage 15e
-     * (note (17)(d)): Pin to M panel. */
-    { 264, 368, false, 9, 4, { 4, 49, 85, 121, 157, 202, 238, 283, 328 }, { 44, 197, 278, 323 },
-      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties", "Pin to M panel" },
+     * (note (17)(d)): Pin to M panel; 1.5 stage 15f (note (17)(e)): Pin to taskbar. */
+    { 264, 404, false, 10, 4, { 4, 49, 85, 121, 157, 202, 238, 283, 328, 364 }, { 44, 197, 278, 323 },
+      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties", "Pin to M panel",
+        "Pin to taskbar" },
       { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH,
-        UI_ICON_ABOUT, UI_ICON_NONE },
+        UI_ICON_ABOUT, UI_ICON_NONE, UI_ICON_NONE },
       { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_COPY_PATH, UI_MENU_F_PASTE, UI_MENU_F_RENAME,
-        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES, UI_MENU_PIN },
+        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES, UI_MENU_PIN, UI_MENU_TPIN },
       { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
     /* 1.5 stage 15b: Refresh (F5) before Show hidden files. */
     { 264, 206, false, 5, 2, { 4, 40, 85, 121, 166 }, { 80, 161 },
@@ -59,12 +60,13 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { UI_MENU_F_RESTORE_ALL, UI_MENU_F_EMPTY, UI_MENU_F_HIDDEN }, { 0 } },
     /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows; 1.5 stage 15d: with Copy as path; 1.5
      * stage 15e: Pin to M panel) and the Trash icon's. */
-    { 264, 368, false, 9, 4, { 4, 49, 85, 121, 157, 202, 238, 283, 328 }, { 44, 197, 278, 323 },
-      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties", "Pin to M panel" },
+    { 264, 404, false, 10, 4, { 4, 49, 85, 121, 157, 202, 238, 283, 328, 364 }, { 44, 197, 278, 323 },
+      { "Open", "Cut", "Copy", "Copy as path", "Paste", "Rename", "Move to Trash", "Properties", "Pin to M panel",
+        "Pin to taskbar" },
       { UI_ICON_OPEN, UI_ICON_CUT, UI_ICON_COPY, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_RENAME, UI_ICON_PLACE_TRASH,
-        UI_ICON_ABOUT, UI_ICON_NONE },
+        UI_ICON_ABOUT, UI_ICON_NONE, UI_ICON_NONE },
       { UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_COPY_PATH, UI_MENU_F_PASTE, UI_MENU_F_RENAME,
-        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES, UI_MENU_PIN },
+        UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES, UI_MENU_PIN, UI_MENU_TPIN },
       { "Enter", "Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V", "F2", "Delete", "Alt+Enter" } },
     { 264, 80, false, 2, 0, { 4, 40 }, { 0 }, { "Open", "Empty Trash" }, { UI_ICON_OPEN, UI_ICON_PLACE_TRASH },
       { UI_MENU_F_OPEN, UI_MENU_F_EMPTY }, { "Enter", 0 } },
@@ -80,12 +82,14 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
     { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Minimise", "Close" }, { UI_ICON_MINIMISE, UI_ICON_CLOSE },
       { UI_MENU_W_MINIMISE, UI_MENU_W_CLOSE }, { "Super+Down", "Alt+F4" } },
     { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Close" }, { UI_ICON_CLOSE }, { UI_MENU_W_CLOSE }, { "Alt+F4" } },
-    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Restore", "Maximise", "Close" },
-      { UI_ICON_RESTORE, UI_ICON_MAXIMISE, UI_ICON_CLOSE },
-      { UI_MENU_W_UNMINIMISE, UI_MENU_W_MAXIMISE, UI_MENU_W_CLOSE },
+    /* 1.5 stage 15f: a minimised window's taskbar button menus gain Pin to taskbar after a divider. */
+    { 264, 170, false, 4, 2, { 4, 40, 85, 130 }, { 80, 125 }, { "Restore", "Maximise", "Close", "Pin to taskbar" },
+      { UI_ICON_RESTORE, UI_ICON_MAXIMISE, UI_ICON_CLOSE, UI_ICON_NONE },
+      { UI_MENU_W_UNMINIMISE, UI_MENU_W_MAXIMISE, UI_MENU_W_CLOSE, UI_MENU_TPIN },
       { 0 } },
-    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Restore", "Close" }, { UI_ICON_RESTORE, UI_ICON_CLOSE },
-      { UI_MENU_W_UNMINIMISE, UI_MENU_W_CLOSE }, { 0 } },
+    { 264, 134, false, 3, 2, { 4, 49, 94 }, { 44, 89 }, { "Restore", "Close", "Pin to taskbar" },
+      { UI_ICON_RESTORE, UI_ICON_CLOSE, UI_ICON_NONE },
+      { UI_MENU_W_UNMINIMISE, UI_MENU_W_CLOSE, UI_MENU_TPIN }, { 0 } },
     /* The taskbar's own menu. */
     { 304, 116, false, 3, 0, { 4, 40, 76 }, { 0 }, { "Show the desktop", "Minimise all", "Restore all" },
       { UI_ICON_PLACE_DESKTOP, UI_ICON_MINIMISE, UI_ICON_RESTORE },
@@ -121,10 +125,30 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { UI_MENU_E_COPY, UI_MENU_E_SELECT_ALL }, { "Ctrl+C", "Ctrl+A" } },
     { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Copy" }, { UI_ICON_COPY }, { UI_MENU_E_COPY }, { 0 } },
     /* 1.5 stage 15e (note (17)(d)): an M panel app tile's, a pinned tile's. */
-    { 264, 44, false, 1, 0, { 4 }, { 0 }, { "Open" }, { UI_ICON_OPEN }, { UI_MENU_F_OPEN }, { "Enter" } },
-    { 264, 125, false, 3, 1, { 4, 40, 85 }, { 80 }, { "Open", "Copy as path", "Unpin from M panel" },
-      { UI_ICON_OPEN, UI_ICON_NONE, UI_ICON_NONE },
-      { UI_MENU_F_OPEN, UI_MENU_F_COPY_PATH, UI_MENU_UNPIN }, { "Enter", 0, 0 } },
+    /* 1.5 stage 15f (note (17)(e)): both gain Pin to taskbar. */
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Open", "Pin to taskbar" }, { UI_ICON_OPEN, UI_ICON_NONE },
+      { UI_MENU_F_OPEN, UI_MENU_TPIN }, { "Enter", 0 } },
+    { 264, 161, false, 4, 1, { 4, 40, 85, 121 }, { 80 },
+      { "Open", "Copy as path", "Unpin from M panel", "Pin to taskbar" },
+      { UI_ICON_OPEN, UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NONE },
+      { UI_MENU_F_OPEN, UI_MENU_F_COPY_PATH, UI_MENU_UNPIN, UI_MENU_TPIN }, { "Enter", 0, 0, 0 } },
+    /* 1.5 stage 15f (note (17)(e)): a shown window's taskbar button menus (the window menus' rows, then Pin
+     * to taskbar after a divider), and a pin's button with no window. */
+    { 264, 170, false, 4, 2, { 4, 40, 85, 130 }, { 80, 125 }, { "Minimise", "Maximise", "Close", "Pin to taskbar" },
+      { UI_ICON_MINIMISE, UI_ICON_MAXIMISE, UI_ICON_CLOSE, UI_ICON_NONE },
+      { UI_MENU_W_MINIMISE, UI_MENU_W_MAXIMISE, UI_MENU_W_CLOSE, UI_MENU_TPIN },
+      { "Super+Down", "Super+Up", "Alt+F4", 0 } },
+    { 264, 170, false, 4, 2, { 4, 40, 85, 130 }, { 80, 125 }, { "Restore", "Minimise", "Close", "Pin to taskbar" },
+      { UI_ICON_UNMAXIMISE, UI_ICON_MINIMISE, UI_ICON_CLOSE, UI_ICON_NONE },
+      { UI_MENU_W_RESTORE, UI_MENU_W_MINIMISE, UI_MENU_W_CLOSE, UI_MENU_TPIN },
+      { "Super+Down", 0, "Alt+F4", 0 } },
+    { 264, 134, false, 3, 2, { 4, 49, 94 }, { 44, 89 }, { "Minimise", "Close", "Pin to taskbar" },
+      { UI_ICON_MINIMISE, UI_ICON_CLOSE, UI_ICON_NONE }, { UI_MENU_W_MINIMISE, UI_MENU_W_CLOSE, UI_MENU_TPIN },
+      { "Super+Down", "Alt+F4", 0 } },
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Close", "Pin to taskbar" }, { UI_ICON_CLOSE, UI_ICON_NONE },
+      { UI_MENU_W_CLOSE, UI_MENU_TPIN }, { "Alt+F4", 0 } },
+    { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Open", "Unpin from taskbar" }, { UI_ICON_OPEN, UI_ICON_NONE },
+      { UI_MENU_F_OPEN, UI_MENU_TUNPIN }, { "Enter", 0 } },
 };
 
 /* 1.5 stage 15e: the rows with an alternative (shown while the menu's alt bit is set). */
@@ -136,6 +160,17 @@ static const struct {
 } menu_alts[] = {
     { UI_MENU_FILES_ITEM, 8, "Unpin from M panel", UI_MENU_UNPIN },
     { UI_MENU_DESK_ITEM, 8, "Unpin from M panel", UI_MENU_UNPIN },
+    /* 1.5 stage 15f: Pin to taskbar's alternative (what it is on is pinned) */
+    { UI_MENU_FILES_ITEM, 9, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_DESK_ITEM, 9, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_M_APP, 1, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_M_PIN, 3, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_TASK_MIN, 3, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_TASK_MIN_NOMAX, 2, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_TASK_WIN, 3, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_TASK_WIN_MAX, 3, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_TASK_WIN_MIN, 2, "Unpin from taskbar", UI_MENU_TUNPIN },
+    { UI_MENU_TASK_WIN_CLOSE, 1, "Unpin from taskbar", UI_MENU_TUNPIN },
 };
 
 /* The M panel's geometry (dp; ui_menu.h; the owner's decision, 2026-12-07: Windows 11's size). */

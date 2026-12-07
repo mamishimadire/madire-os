@@ -1296,44 +1296,60 @@ def window(scr, tok, s, r, title, icon_name, active, close, client, extra=None):
                ic="minimise", icon_dp=16)
 
 
-def task_width(wm):
-    """1.5 stage 8: each taskbar button's width (ui_window.h)."""
-    gap, most, least, n = px(4, wm.s), px(160, wm.s), px(40, wm.s), len(wm.order)
-    if n == 0:
-        return 0
-    room = wm.task_x1 - wm.task_x0 - (n - 1) * gap
-    return max(min(max(room, 0) // n, most), least)
+def task_slots(wm):
+    """1.5 stage 15f (note (17)(e); ui_wm_task_slots): the taskbar's
+    buttons in order, (pin, window): the pins first (pin -1: none), each
+    with the first open window (in the taskbar's order) whose pin_key is
+    the pin's key, then the windows no pin names."""
+    used, out = [], []
+    for i, pin in enumerate(wm.pins):
+        w = next((win for win in wm.order if not any(win is u for u in used)
+                  and win.get("pin_key") is not None and win.get("pin_key") == pin["key"]), None)
+        if w is not None:
+            used.append(w)
+        out.append((i, w))
+    out += [(-1, win) for win in wm.order if not any(win is u for u in used)]
+    return out
 
 
 def task_rect(wm, k):
-    top, bw, gap = wm.bar + px(1, wm.s), task_width(wm), px(4, wm.s)
-    return (wm.task_x0 + k * (bw + gap), top, bw, wm.h - top)
+    """1.5 stage 15f (CHANGED from 1.5 stage 8's shared width): every
+    button 40 dp wide, 4 dp apart; one past task_x1, or no such button:
+    (0, 0, 0, 0), neither drawn nor hit."""
+    if k >= len(task_slots(wm)):
+        return (0, 0, 0, 0)
+    top, bw, gap = wm.bar + px(1, wm.s), px(40, wm.s), px(4, wm.s)
+    x = wm.task_x0 + k * (bw + gap)
+    if x + bw > wm.task_x1:
+        return (0, 0, 0, 0)
+    return (x, top, bw, wm.h - top)
 
 
 def task_buttons(scr, tok, s, task):
-    """1.5 stage 8: the taskbar's window buttons (ui_wm_draw_taskbar):
-    task is a list of dicts r, icon, title, state, focused, target."""
-    f = font(s, False)
+    """The taskbar's buttons (ui_wm_draw_taskbar; 1.5 stage 15f, CHANGED:
+    icon-only, the title in the tooltip): task is a list of dicts r, icon,
+    title, state, window (a window uses the button), focused, target,
+    kfocus. The surface.active plate when focused, pressed or hovered; a
+    window's 2 dp accent line under the icon, 16 dp wide (24 dp focused
+    or pressed); the icon 24 dp, centred (a stroke icon in accent); the
+    Alt+Tab ring or the keyboard focus ring 2 dp inside, radius 4."""
     for b in task:
         r = b["r"]
+        if r[2] <= 0 or r[3] <= 0:
+            continue
         keep = scr.clip
         scr.clip = meet(keep, r)
         if scr.clip is not None:
-            bar = b["focused"] or b["state"] == "pressed"
-            if bar or b["state"] == "hover":
+            pressed = b["state"] == "pressed"
+            long_line = b.get("window", True) and (b["focused"] or pressed)
+            if b["focused"] or pressed or b["state"] == "hover":
                 fill(scr, r, tok["surface.active"])
-            if bar:
-                h = px(2, s)
-                fill(scr, (r[0], r[1] + r[3] - h, r[2], h), tok["accent"])
-            ip = px(16, s)
-            icon(scr, b["icon"], r[0] + px(8, s), r[1] + (r[3] - ip) // 2, ip, tok["text"])
-            tx = r[0] + px(32, s)
-            inner = scr.clip
-            scr.clip = meet(inner, (tx, r[1], r[0] + r[2] - px(8, s) - tx, r[3]))
-            if scr.clip is not None:
-                text(scr, f, tx, r[1] + (r[3] - f[2]) // 2, b["title"], tok["text"])
-            scr.clip = inner
-            if b["target"]:
+            if b.get("window", True):
+                h, lw = px(2, s), px(24 if long_line else 16, s)
+                fill(scr, (r[0] + (r[2] - lw) // 2, r[1] + r[3] - h, lw, h), tok["accent"])
+            ip = px(24, s)
+            icon(scr, b["icon"], r[0] + (r[2] - ip) // 2, r[1] + (r[3] - ip) // 2, ip, tok["accent"])
+            if b["target"] or b.get("kfocus"):
                 g = px(2, s)
                 frame_round(scr, inflate(r, -g), px(4, s), g, 15, tok["accent"])
         scr.clip = keep
@@ -1469,6 +1485,7 @@ class WM:
         self.switching, self.switch_i, self.target = False, 0, None
         L = layout(w, h)
         self.task_x0, self.task_x1 = px(40, s) + px(4, s), L["clock"][0] - px(16, s)
+        self.pins, self.kfocus = [], -1     # 1.5 stage 15f: the taskbar's pins (key, title, icon, state)
         self.events = []
 
     def clamp(self, r):
@@ -1508,9 +1525,9 @@ class WM:
                 return "resize", win
             return ("title" if y < win["r"][1] + px(32, self.s) else "body"), win
         if y >= self.bar:
-            for k, win in enumerate(self.order):
+            for k, (pin, win) in enumerate(task_slots(self)):     # 1.5 stage 15f: the pins first
                 if self.inside(task_rect(self, k), x, y):
-                    return "taskbutton", win
+                    return ("taskbutton", win) if win is not None else ("taskpin", pin)
             return "taskbar", None
         return "desktop", None
 
@@ -1947,10 +1964,18 @@ class WM:
     def task_view(self):
         """The taskbar buttons as task_buttons() draws them."""
         out = []
-        for k, win in enumerate(self.order):
-            ic, title = win["look"]
-            out.append({"r": task_rect(self, k), "icon": ic, "title": title, "state": win["task"],
-                        "focused": self.focus is win, "target": self.switching and self.target is win})
+        for k, (pin, win) in enumerate(task_slots(self)):        # 1.5 stage 15f: the pins first
+            if win is not None:
+                ic, title = win["look"]
+                state = win["task"]
+            if pin >= 0:
+                ic, title = self.pins[pin]["icon"], self.pins[pin]["title"]
+                if win is None:
+                    state = self.pins[pin].get("state", "normal")
+            out.append({"r": task_rect(self, k), "icon": ic, "title": title, "state": state,
+                        "window": win is not None, "focused": win is not None and self.focus is win,
+                        "target": self.switching and win is not None and self.target is win,
+                        "kfocus": self.kfocus == k})
         return out
 
     def cancel(self):
@@ -3474,15 +3499,16 @@ MENU_DEFS = {
     # 1.5 stage 13 (note (13)): the Files menus (ui_menu.h), with key hints.
     # 1.5 stage 15d (note (17)(c)): Copy as path, row 3.
     # 1.5 stage 15e (note (17)(d)): Pin to M panel, row 8 (its alternative in MENU_ALTS).
-    "Files item": {"w": 264, "h": 368, "header": False, "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328],
-                   "dividers": [44, 197, 278, 323],
+    # 1.5 stage 15f (note (17)(e)): Pin to taskbar, row 9 (its alternative in MENU_ALTS).
+    "Files item": {"w": 264, "h": 404, "header": False,
+                   "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328, 364], "dividers": [44, 197, 278, 323],
                    "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
-                              b"Properties", b"Pin to M panel"],
-                   "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", None],
+                              b"Properties", b"Pin to M panel", b"Pin to taskbar"],
+                   "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", None, None],
                    "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
-                               "f_properties", "pin"],
+                               "f_properties", "pin", "tpin"],
                    "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
-                             b"Alt+Enter", None]},
+                             b"Alt+Enter", None, None]},
     # 1.5 stage 15b: Refresh (F5) before Show hidden files.
     "Files space": {"w": 264, "h": 206, "header": False, "rows": [4, 40, 85, 121, 166], "dividers": [80, 161],
                     "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Show hidden files"],
@@ -3498,15 +3524,15 @@ MENU_DEFS = {
                     "icons": ["restore", "place_trash", None],
                     "actions": ["f_restore_all", "f_empty", "f_hidden"], "hints": [None, None, None]},
     # 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's.
-    "Desktop item": {"w": 264, "h": 368, "header": False, "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328],
-                     "dividers": [44, 197, 278, 323],
+    "Desktop item": {"w": 264, "h": 404, "header": False,
+                     "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328, 364], "dividers": [44, 197, 278, 323],
                      "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
-                                b"Properties", b"Pin to M panel"],
-                     "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", None],
+                                b"Properties", b"Pin to M panel", b"Pin to taskbar"],
+                     "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", None, None],
                      "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
-                                 "f_properties", "pin"],
+                                 "f_properties", "pin", "tpin"],
                      "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
-                               b"Alt+Enter", None]},
+                               b"Alt+Enter", None, None]},
     # 1.5 stage 15c (note (17)): the window menus, the taskbar's, This PC's, the locations'.
     "Window": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
                "labels": [b"Minimise", b"Maximise", b"Close"], "icons": ["minimise", "maximise", "close"],
@@ -3519,12 +3545,16 @@ MENU_DEFS = {
                         "actions": ["w_minimise", "w_close"], "hints": [b"Super+Down", b"Alt+F4"]},
     "Window close only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Close"],
                           "icons": ["close"], "actions": ["w_close"], "hints": [b"Alt+F4"]},
-    "Taskbar button minimised": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
-                                 "labels": [b"Restore", b"Maximise", b"Close"], "icons": ["restore", "maximise", "close"],
-                                 "actions": ["w_unminimise", "w_maximise", "w_close"], "hints": [None, None, None]},
-    "Taskbar button minimised no maximise": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
-                                             "labels": [b"Restore", b"Close"], "icons": ["restore", "close"],
-                                             "actions": ["w_unminimise", "w_close"], "hints": [None, None]},
+    # 1.5 stage 15f (note (17)(e)): every taskbar button menu ends with Pin to taskbar after a divider.
+    "Taskbar button minimised": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
+                                 "labels": [b"Restore", b"Maximise", b"Close", b"Pin to taskbar"],
+                                 "icons": ["restore", "maximise", "close", None],
+                                 "actions": ["w_unminimise", "w_maximise", "w_close", "tpin"],
+                                 "hints": [None, None, None, None]},
+    "Taskbar button minimised no maximise": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94],
+                                             "dividers": [44, 89], "labels": [b"Restore", b"Close", b"Pin to taskbar"],
+                                             "icons": ["restore", "close", None],
+                                             "actions": ["w_unminimise", "w_close", "tpin"], "hints": [None, None, None]},
     "taskbar": {"w": 304, "h": 116, "header": False, "rows": [4, 40, 76], "dividers": [],
                 "labels": [b"Show the desktop", b"Minimise all", b"Restore all"],
                 "icons": ["place_desktop", "minimise", "restore"],
@@ -3573,15 +3603,45 @@ MENU_DEFS = {
     "About window": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Copy"],
                      "icons": ["copy"], "actions": ["e_copy"], "hints": [None]},
     # 1.5 stage 15e (note (17)(d)): an M panel app tile's menu, a pinned tile's.
-    "M app tile": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Open"],
-                   "icons": ["open"], "actions": ["f_open"], "hints": [b"Enter"]},
-    "M pinned tile": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
-                      "labels": [b"Open", b"Copy as path", b"Unpin from M panel"], "icons": ["open", None, None],
-                      "actions": ["f_open", "f_copy_path", "unpin"], "hints": [b"Enter", None, None]},
+    # 1.5 stage 15f (note (17)(e)): both gain Pin to taskbar.
+    "M app tile": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                   "labels": [b"Open", b"Pin to taskbar"], "icons": ["open", None], "actions": ["f_open", "tpin"],
+                   "hints": [b"Enter", None]},
+    "M pinned tile": {"w": 264, "h": 161, "header": False, "rows": [4, 40, 85, 121], "dividers": [80],
+                      "labels": [b"Open", b"Copy as path", b"Unpin from M panel", b"Pin to taskbar"],
+                      "icons": ["open", None, None, None], "actions": ["f_open", "f_copy_path", "unpin", "tpin"],
+                      "hints": [b"Enter", None, None, None]},
+    # 1.5 stage 15f (note (17)(e)): a shown window's taskbar button menus, a pin's button with no window.
+    "Taskbar button": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
+                       "labels": [b"Minimise", b"Maximise", b"Close", b"Pin to taskbar"],
+                       "icons": ["minimise", "maximise", "close", None],
+                       "actions": ["w_minimise", "w_maximise", "w_close", "tpin"],
+                       "hints": [b"Super+Down", b"Super+Up", b"Alt+F4", None]},
+    "Taskbar button maximised": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
+                                 "labels": [b"Restore", b"Minimise", b"Close", b"Pin to taskbar"],
+                                 "icons": ["unmaximise", "minimise", "close", None],
+                                 "actions": ["w_restore", "w_minimise", "w_close", "tpin"],
+                                 "hints": [b"Super+Down", None, b"Alt+F4", None]},
+    "Taskbar button min only": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94], "dividers": [44, 89],
+                                "labels": [b"Minimise", b"Close", b"Pin to taskbar"],
+                                "icons": ["minimise", "close", None], "actions": ["w_minimise", "w_close", "tpin"],
+                                "hints": [b"Super+Down", b"Alt+F4", None]},
+    "Taskbar button close only": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                                  "labels": [b"Close", b"Pin to taskbar"], "icons": ["close", None],
+                                  "actions": ["w_close", "tpin"], "hints": [b"Alt+F4", None]},
+    "Taskbar pin": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                    "labels": [b"Open", b"Unpin from taskbar"], "icons": ["open", None],
+                    "actions": ["f_open", "tunpin"], "hints": [b"Enter", None]},
 }
 
 # 1.5 stage 15e: the rows with an alternative, shown while the menu's alt bit is set (ui_menu.c's menu_alts).
-MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin"), ("Desktop item", 8): (b"Unpin from M panel", "unpin")}
+MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin"), ("Desktop item", 8): (b"Unpin from M panel", "unpin"),
+             # 1.5 stage 15f: Pin to taskbar's alternative (what it is on is pinned).
+             **{(k, r): (b"Unpin from taskbar", "tunpin")
+                for k, r in (("Files item", 9), ("Desktop item", 9), ("M app tile", 1), ("M pinned tile", 3),
+                             ("Taskbar button minimised", 3), ("Taskbar button minimised no maximise", 2),
+                             ("Taskbar button", 3), ("Taskbar button maximised", 3), ("Taskbar button min only", 2),
+                             ("Taskbar button close only", 1))}}
 
 # ---- 1.5 stage 15e (note (17)(d)): the M panel (ui_menu.h; the owner's decision, 2026-12-07: Windows 11's size) ----
 MENU_APPS, MENU_TILES_MAX, MENU_COLS = 3, 35, 6
@@ -4023,7 +4083,9 @@ MENU_NAMES = {"M": "M panel", "desktop": "desktop", "Files item": "Files item", 
                                 "location properties only", "Trash place")},       # 1.5 stage 15c
               **{k: k for k in ("path bar part", "path bar folder shown", "text field", "Console window",
                                 "Text Viewer", "About window")},                    # 1.5 stage 15d
-              **{k: k for k in ("M app tile", "M pinned tile")}}                   # 1.5 stage 15e
+              **{k: k for k in ("M app tile", "M pinned tile")},                   # 1.5 stage 15e
+              **{k: k for k in ("Taskbar button", "Taskbar button maximised", "Taskbar button min only",
+                                "Taskbar button close only", "Taskbar pin")}}      # 1.5 stage 15f
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
        "mouse": "the mouse", "key": "the Windows key", "esc": "Esc", "outside": "a click outside",
        "windows": "the Windows key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
@@ -4122,7 +4184,11 @@ class Menus:
         # tile's menu; the tile a tile's menu is about; the tile a pinned
         # tile's choice left (done_tile).
         self.panel_pins = lambda: []
+        # 1.5 stage 15f: a pinned tile's key for its Pin to taskbar row (the
+        # kernel's: the pin's path, never an app's name; files_app_tile_key).
+        self.tile_key = lambda tile: "pin %d" % tile
         self.panel, self.menu_tile, self.done_tile = None, -1, -1
+        self.menu_pin, self.done_pin, self.done_win = -1, -1, None     # 1.5 stage 15f
         L = layout(wm.w, wm.h)
         f = L["font"]
         self.clock = (L["clock"][0], L["clock"][1], 5 * f[1], f[2])
@@ -4201,16 +4267,29 @@ class Menus:
             kind = "Taskbar button minimised" if "max" in win["buttons"] and not win["maximised"] else \
                 "Taskbar button minimised no maximise"
         elif win["maximised"]:
-            kind = "Window maximised"
+            kind = "Taskbar button maximised" if task else "Window maximised"    # 1.5 stage 15f
         elif "max" in win["buttons"]:
-            kind = "Window"
+            kind = "Taskbar button" if task else "Window"
         elif "min" in win["buttons"]:
-            kind = "Window min only"
+            kind = "Taskbar button min only" if task else "Window min only"
         else:
-            kind = "Window close only"
-        self.open_files(kind, x, y, by_key, 0, 0)
+            kind = "Taskbar button close only" if task else "Window close only"
+        greyed = alt = 0
+        if task:                                    # 1.5 stage 15f: the Pin row, the last (menus_tpin_bits)
+            greyed, alt = self.tpin_bits(win.get("pin_key"), len(MENU_DEFS[kind]["rows"]) - 1)
+        self.open_files(kind, x, y, by_key, greyed, 0, alt)
         if self.menu and self.menu["kind"] == kind:
             self.menu_win = win
+
+    def tpin_bits(self, key, row):
+        """1.5 stage 15f (menus_tpin_bits): (greyed, alt) for the Pin to
+        taskbar row: shown as Unpin when key is pinned, greyed when there is
+        no key or the taskbar holds 9 pins."""
+        if key is not None and any(p["key"] == key for p in self.wm.pins):
+            return 0, 1 << row
+        if key is None or len(self.wm.pins) >= 9:
+            return 1 << row, 0
+        return 0, 0
 
     def taskbar_greyed(self):
         """1.5 stage 15c (menus_taskbar_greyed)."""
@@ -4281,7 +4360,11 @@ class Menus:
         self.panel = dict(m)
         self.panel["sel"] = tile
         self.menu_tile = tile
-        self.open_kind("M app tile" if tile < MENU_APPS else "M pinned tile", x, y, by_key, 0, 0, 0)
+        # 1.5 stage 15f: the Pin to taskbar row (an app's key: its name; a pin's: the caller's path).
+        kind = "M app tile" if tile < MENU_APPS else "M pinned tile"
+        key = ("Files", "Console", "About")[tile] if tile < MENU_APPS else self.tile_key(tile)
+        greyed, alt = self.tpin_bits(key, len(MENU_DEFS[kind]["rows"]) - 1)
+        self.open_kind(kind, x, y, by_key, greyed, 0, alt)
 
     def panel_refresh(self, removed):
         """1.5 stage 15e (ui_menus_panel_refresh): after the caller removed
@@ -4353,6 +4436,15 @@ class Menus:
                 return
             self.done, self.done_tile = ("m_tile" if action == "f_open" else action), tile
             return
+        if kind == "Taskbar pin":               # 1.5 stage 15f: Open, Unpin from taskbar (the pin in done_pin)
+            if self.menu_pin >= 0:
+                self.done, self.done_pin = action, self.menu_pin
+            self.menu_pin = -1
+            return
+        if action in ("tpin", "tunpin") and win is not None:     # 1.5 stage 15f: a window's button
+            if win in self.wm.z:
+                self.done, self.done_win = action, win
+            return
         if action.startswith("w_"):             # 1.5 stage 15c: the window menus' rows
             if win is None or win not in self.wm.z:
                 return
@@ -4374,7 +4466,8 @@ class Menus:
         if action in ("about", "console"):
             self.wm_open("About" if action == "about" else "Console")
             self.done = action
-        elif action.startswith("f_") or action.startswith("e_") or action in ("files", "pin", "unpin"):
+        elif action.startswith("f_") or action.startswith("e_") or action in ("files", "pin", "unpin", "tpin",
+                                                                              "tunpin"):
             # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files; 15d: a text menu's row;
             # 15e: the item menus' Pin row (desktop.c or files_app.c acts on it; nothing here)
             self.done = action
@@ -4517,6 +4610,10 @@ class Menus:
                 self.window_menu(win, x, y, False, False)
             elif part == "taskbutton" and win is not None:
                 self.window_menu(win, x, y, False, True)
+            elif part == "taskpin":                     # 1.5 stage 15f: a pin's button with no window
+                self.open_files("Taskbar pin", x, y, False, 0, 0)
+                if self.menu and self.menu["kind"] == "Taskbar pin":
+                    self.menu_pin = win
             elif part == "taskbar" and not WM.inside(self.clock, x, y):
                 self.open_files("taskbar", x, y, False, self.taskbar_greyed(), 0)
         self.update_m()

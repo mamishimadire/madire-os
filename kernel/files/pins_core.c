@@ -11,6 +11,13 @@ void pins_init(struct pins *p)
     p->used = 0;
 }
 
+void pins_setup(struct pins *p, uint32_t max, bool apps)
+{
+    pins_init(p);
+    p->max = max;
+    p->apps = apps;
+}
+
 static bool pins_eq(const char *a, const char *b, uint32_t n)
 {
     for (uint32_t i = 0; i < n; i++)
@@ -47,6 +54,28 @@ enum pins_result pins_check(const char *path, uint32_t len)
     return PINS_OK;
 }
 
+static const char *const pins_app_names[3] = { "Files", "Console", "About" };
+
+int pins_app(const char *path, uint32_t len)
+{
+    for (int i = 0; i < 3; i++) {
+        const char *n = pins_app_names[i];
+        uint32_t k = 0;
+        while (n[k])
+            k++;
+        if (k == len && pins_eq(path, n, len))
+            return i;
+    }
+    return -1;
+}
+
+enum pins_result pins_check_in(const struct pins *p, const char *path, uint32_t len)
+{
+    if (p->apps && pins_app(path, len) >= 0)
+        return PINS_OK;
+    return pins_check(path, len);
+}
+
 int32_t pins_find(const struct pins *p, const char *path, uint32_t len)
 {
     for (uint32_t i = 0; i < p->n; i++)
@@ -57,12 +86,12 @@ int32_t pins_find(const struct pins *p, const char *path, uint32_t len)
 
 enum pins_result pins_add(struct pins *p, const char *path, uint32_t len)
 {
-    enum pins_result r = pins_check(path, len);
+    enum pins_result r = pins_check_in(p, path, len);
     if (r != PINS_OK)
         return r;
     if (pins_find(p, path, len) >= 0)
         return PINS_E_DUP;
-    if (p->n >= PINS_MAX)
+    if (p->n >= (p->max && p->max < PINS_MAX ? p->max : PINS_MAX))
         return PINS_E_MANY;
     if (p->used + len + 1u > PINS_FILE_MAX)
         return PINS_E_BIG;
@@ -87,7 +116,7 @@ enum pins_result pins_parse(struct pins *p, const char *data, uint32_t len)
         uint32_t end = start;
         while (end < len && data[end] != '\n')
             end++;
-        enum pins_result r = p->n >= PINS_MAX ? PINS_E_MANY : pins_add(p, data + start, end - start);
+        enum pins_result r = pins_add(p, data + start, end - start);   /* 1.5 stage 15f: PINS_E_MANY there */
         if (r != PINS_OK) {
             pins_init(p);
             return r;

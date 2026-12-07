@@ -140,6 +140,20 @@
  * a UI_MEV_MENU_PAGE event (state: the page, from 0; pages: the pages).
  * The panel opens on its first page; after Unpin from M panel
  * (ui_menus_panel_refresh) it shows the selected tile's page.
+ * 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): Pin to taskbar (or its
+ * alternative Unpin from taskbar). A right press on a taskbar button
+ * (ui_menus_task_menu, also by the keyboard from the taskbar's focus) opens
+ * its own kinds (ui_menu.h): a window's (Taskbar button, maximised, min
+ * only, close only; minimised, minimised no maximise), with the Pin row greyed
+ * when the window cannot be pinned (no pin_key) or, not pinned, the
+ * taskbar holds UI_TASK_PINS_MAX pins, and shown as Unpin from taskbar
+ * when its pin_key is pinned; the window rows act as before; Pin and
+ * Unpin leave their action in done and the window in done_win. A pin's
+ * button with no window: Taskbar pin (Open, Unpin from taskbar), leaving
+ * its action in done and the pin in done_pin. A tile's menu's Pin row (an
+ * app tile's key is its label, a pinned tile's tile_key's, the caller's)
+ * greyed and flipped the same way; it leaves its action and the tile in
+ * done_tile, and closes the menu and the panel.
  */
 
 #include <stdbool.h>
@@ -224,6 +238,12 @@ struct ui_menus {
     int16_t done_tile, menu_tile;
     bool panel_under;           /* 1.5 stage 15e: a tile's menu is open over the panel (kept in `panel`) */
     struct ui_menu panel;
+    /* 1.5 stage 15f: a pinned tile's key (its path; the caller's), the
+     * pin whose Taskbar pin menu is open (-1), and the window or the pin a
+     * Pin, Unpin or Open row left in done is about (ui_menus_take_*). */
+    const char *(*tile_key)(int tile);
+    int16_t menu_pin, done_pin;
+    struct ui_window *done_win;
     struct ui_menus_event ev[UI_MENUS_EVENTS];
     uint32_t n_ev;
     uint32_t lost_ev;
@@ -286,5 +306,16 @@ void ui_menus_close(struct ui_menus *m);
  * its taskbar button), by the keyboard or the mouse; nothing if a menu or
  * the dialog is open or w is not open. */
 void ui_menus_window_menu(struct ui_menus *m, struct ui_window *w, int32_t x, int32_t y, bool by_key, bool task);
+
+/* 1.5 stage 15f: taskbar button k's menu at (x, y) (the rules above), by
+ * the keyboard or the mouse; nothing if a menu or the dialog is open or
+ * there is no such button. */
+void ui_menus_task_menu(struct ui_menus *m, int k, int32_t x, int32_t y, bool by_key);
+
+/* 1.5 stage 15f: the pin (or -1) and the window (or none) the last Pin,
+ * Unpin or Open row of a taskbar button's menu left in done is about;
+ * cleared. */
+int ui_menus_take_pin(struct ui_menus *m);
+struct ui_window *ui_menus_take_win(struct ui_menus *m);
 
 #endif

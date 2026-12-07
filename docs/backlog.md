@@ -62,6 +62,10 @@ Started in 1.5 stage 13 (2026-11-20).
 | S16 | Cleanup: make unit runs every suite and reports every failure (it stopped at the first one in the f859f8c trial, hiding 19 suites) | - | S8 notes; the owner, 2026-12-07 |
 | S16 | Cleanup: qmp_desktop wheel step, so the M panel's mouse-wheel page change gets a QEMU check | S15e | the owner, 2026-12-07 |
 | S16 | Cleanup: Faster panel rendering in the Python model (cache the panel image between screens when nothing changed); part 5 went 843 -> 925 s with the 640 dp panel. | S15e | the owner, 2026-12-07 (run 47828472409) |
+| later | Desktop shortcuts as on Windows: a shortcut file pointing to a folder or file, the arrow overlay on its icon, 'Create shortcut' and 'Send to > Desktop (create shortcut)' rows; the owner's picture of 'Documents - Shortcut' and 'Downloads - Shortcut' (2026-12-07). Not v1.5 unless the owner says so. Also: dragging a folder such as Downloads or Documents onto the desktop creates a shortcut there (the owner, 2026-12-07; today a protected folder dragged onto the desktop is refused, and Ctrl copies it). Needs a design: shortcuts open their target, while Files never follows a link today (rule SL). | - | the owner, 2026-12-07 |
+| later | Taskbar overflow: a 'more' button showing the buttons that don't fit, as Windows 11 does; would allow more than 9 taskbar pins. | S15f | the owner, 2026-12-07 |
+| later | Menu row icons for all menus (Open, Cut, Copy, Pin...), designed together with Light mode. | - | the owner, 2026-12-07 |
+| S16 | Cleanup: Colour audit for light mode: every colour drawn on screen comes from the Design Guide colour table (no colour values written directly in drawing code); list and fix any that don't. | - | the owner, 2026-12-07 |
 | S16 | Cleanup: `ui_button_draw`'s colour-pair recorder ignores the clip (make it clip-aware or document it) | - | S8 notes |
 | S16 | Cleanup: a bounded retry for `scripts/remote-regress.ps1`'s SSH and SCP (the banner timeout recurred in S4 and S9) | - | S9 notes |
 | S16 | Cleanup: the wordings "VFS lock hold" / "per hold of the VFS lock"; review the VirtualBox "at most 20 ticks" row (save-piece holders now yield; `blkslow` showed 400 ticks) | - | the owner, S4-S6 |
@@ -108,8 +112,8 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | The CD card's Eject (This PC) | CD media | note (17); the owner, 2026-11-30 |
 | The Console's Clear row in its menu | a clear safe from the desktop's thread | note (17); the owner, 2026-11-30 |
 | Mouse integration (absolute pointer, no capture), optional | - | the owner, 2026-11-30 (S15e of the first draft dropped: the PS/2 mouse works on the owner's other laptop) |
-| Task Manager (process list window: name, memory, end task) | the window interface (v1.7) | the owner, 2026-11-30 |
-| Taskbar settings | Madire Settings (v1.7) | the owner, 2026-11-30 |
+| Task Manager (process list window: name, memory, end task) | the window interface (v1.6) | the owner, 2026-11-30 |
+| Taskbar settings | Madire Settings (v1.6) | the owner, 2026-11-30 |
 | Files sidebar scrolls when places and the This PC tree don't fit (later, with USB storage) | USB storage | the owner, 2026-11-30 (1.5 S15c) |
 | A friendlier `cd` error hint in the Console ("Did you mean 'Documents'?") | - | note (13) |
 | Several Files windows | memory per window | plan section N |
@@ -126,13 +130,13 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | The variable console grid (the Console window resized or maximised) | later (roadmap at S18a) | - | the owner's answer 2 (1.5 plan) |
 | Keyboard polish (the gaps found 2026-10-16) | later; needs its own plan | - | post-1.0 note, not approved |
 
-## 5. After 1.5 (proposed "features first"; awaiting the owner's final confirmation)
+## 5. After 1.5 (the owner's order, 2026-12-07)
 
 | Milestone | What | Prerequisites | Origin |
 |---|---|---|---|
-| v1.6 | UEFI boot | - | the owner's proposal, 2026-11-20 |
-| v1.7 | The window interface for programs (decision 14; its blockers: no FPU/SSE state saved, no `mmap`, no input-event system calls or window protocol) and Madire Settings: Display; Time & language (date, time, time zone); About; Personalization (font choice); Accessibility (text size, pointer size and contrast) | v1.6 | the owner's proposal, 2026-11-20; plan section N; note (11) |
-| v1.8 | The installer (virtual disks only, AGENTS.md section 6) | v1.7 | the owner's proposal, 2026-11-20 |
+| v1.6 | The window interface for programs (decision 14; its blockers: no FPU/SSE state saved, no `mmap`, no input-event system calls or window protocol) and Madire Settings: Light mode first (Light and Dark mode (Choose your mode: Light / Dark, as in Windows 11), saved per user, applied to the desktop, taskbar, M panel, menus, dialogs, Files, Console window frame and viewers; Dark stays the default until the owner decides at v1.6; the boot screen and splash stay dark. Needs a second colour table in the Design Guide and every static scene and contrast check in both modes (owner's request, 2026-12-07)); then Display; Time & language (date, time, time zone); About; Personalization (font choice, text size); Accessibility (pointer size and contrast) | - | the owner's proposal, 2026-11-20; the owner's order, 2026-12-07; plan section N; note (11) |
+| v1.7 | UEFI boot | v1.6 | the owner's proposal, 2026-11-20; the owner's order, 2026-12-07 |
+| v1.8 | The installer (virtual disks only, AGENTS.md section 6; needs UEFI) | v1.7 | the owner's proposal, 2026-11-20; the owner's order, 2026-12-07 |
 | v1.9 | Networking (lwIP behind Madire's own socket layer, only with the owner's approval of the library) | v1.8 | the owner's proposal, 2026-11-20 |
 | v2.0 | Users, login, Lock, permissions | v1.9 | the owner's proposal, 2026-11-20; plan section N |
 
@@ -140,8 +144,8 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 
 | Item | Prerequisites | Origin |
 |---|---|---|
-| Fonts: a proportional UI font from an OFL family (such as Inter or Noto Sans), a permissive rasterizer (such as stb_truetype), each with the owner's approval; never Microsoft fonts | v1.7 | the owner, 2026-11-20 |
-| A full start menu: pinned apps, search, recent items | v1.7 | the owner, 2026-11-20 |
+| Fonts: a proportional UI font from an OFL family (such as Inter or Noto Sans), a permissive rasterizer (such as stb_truetype), each with the owner's approval; never Microsoft fonts | v1.6 | the owner, 2026-11-20 |
+| A full start menu: pinned apps, search, recent items | v1.6 | the owner, 2026-11-20 |
 | Updates; Madire Store | networking, installer | the owner, 2026-11-20 |
 | A browser path | networking, window interface | the owner, 2026-11-20 |
 | Sound; media apps: Picture Viewer, Music, Video (PipeWire and WirePlumber as library candidates, note (8)) | window interface; audio drivers | the owner, 2026-11-20; note (8) |

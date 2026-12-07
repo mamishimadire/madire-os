@@ -299,6 +299,16 @@ static struct ui_wm fw_wm;
 static struct ui_window fw_about, fw_console, fw_files_win, fw_viewer_win;
 static struct ui_menus fw_mn;
 static struct files_app_env fw_env;
+/* 1.5 stage 15f: the taskbar's pins as Files last handed them over. */
+static uint32_t fw_tb_n, fw_tb_calls;
+static const char *fw_tb_key0;
+
+static void fw_taskbar(uint32_t n, const struct ui_task_pin *pins)
+{
+    fw_tb_n = n;
+    fw_tb_key0 = n ? pins[0].key : 0;
+    fw_tb_calls++;
+}
 static uint64_t fw_now;
 
 /* What files_app asked the menu hook for. */
@@ -417,6 +427,7 @@ static void fw_setup(void)
     fw_env.open = fw_open;
     fw_env.logging = false;
     fw_env.menu = fw_menu;
+    fw_env.taskbar = fw_taskbar;        /* 1.5 stage 15f */
     files_app_setup(&fw_env);
     files_app_start();                  /* 1.5 stage 15b (D1): as desktop.c, once after the setup */
 }
@@ -1297,6 +1308,84 @@ static void test_pins_wired(void)
     fw_clear();
 }
 
+/* 1.5 stage 15f (note (17)(e)): a desktop icon's Pin to taskbar (row 9)
+ * pins its path: the taskbar-pins file written ("<path>\n"), the taskbar
+ * handed the pins; the row then shows Unpin from taskbar, which unpins it;
+ * an app by its name (a taskbar button's or a tile's menu); a pinned
+ * tile's key; a pin whose item is gone dropped when laid out. */
+static void test_tpins_wired(void)
+{
+    char buf[256];
+    CHECK(fa_m != 0 && fa_d != 0);
+    CHECK_EQ(fa_m->tpins.n, 0);                 /* no taskbar-pins file: no pins */
+    CHECK(fw_tb_calls > 0 && fw_tb_n == 0);
+    fw_dir("/home/user/Desktop/TPin");
+    files_app_desk_focus();
+    fw_desk_settle();
+    files_app_desk_space();
+    int32_t i = fw_desk_icon("TPin");
+    CHECK(i > 0);
+    if (i <= 0)
+        return;
+    struct rect c = desk_icons_cell(&fa_di, i);
+    fw_clear();
+    fw_menu_calls = 0;
+    CHECK(files_app_desk_right(c.x + 40, c.y + 30));
+    fw_opened(UI_MENU_DESK_ITEM, false);
+    CHECK((fw_greyed & 0x200) == 0 && (fw_alt & 0x200) == 0);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_DESK_ITEM, 9, fw_alt), "Pin to taskbar") == 0);
+    fw_choose(9);
+    CHECK_EQ(fa_m->tpins.n, 1);
+    CHECK_EQ(fa_m->pins.n, 0);                  /* the M panel's pins untouched */
+    CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 24);
+    CHECK(strcmp(buf, "/home/user/Desktop/TPin\n") == 0);
+    CHECK(fw_tb_n == 1 && fw_tb_key0 != 0 && strcmp(fw_tb_key0, "/home/user/Desktop/TPin") == 0);
+    if (files_app_dialog_open()) {              /* none expected; never left open */
+        CHECK(false);
+        files_app_dialog_key(KEY_ENTER, true);
+        files_app_dialog_key(KEY_ENTER, false);
+    }
+    /* Pinned: Unpin from taskbar. */
+    i = fw_desk_icon("TPin");
+    CHECK(i > 0);
+    if (i <= 0)
+        return;
+    c = desk_icons_cell(&fa_di, i);
+    fw_menu_calls = 0;
+    CHECK(files_app_desk_right(c.x + 40, c.y + 30));
+    fw_opened(UI_MENU_DESK_ITEM, false);
+    CHECK((fw_greyed & 0x200) == 0 && (fw_alt & 0x200) != 0 && (fw_alt & 0x100) == 0);
+    fw_choose(9);
+    CHECK_EQ(fa_m->tpins.n, 0);
+    CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 0);
+    CHECK_EQ(fw_tb_n, 0);
+    /* An app by its name. */
+    files_app_tpin_key("Console", false);
+    CHECK_EQ(fa_m->tpins.n, 1);
+    CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 8);
+    CHECK(strcmp(buf, "Console\n") == 0);
+    CHECK(fw_tb_n == 1 && strcmp(fw_tb_key0, "Console") == 0);
+    files_app_tpin_key("Console", false);       /* already pinned: nothing */
+    CHECK_EQ(fa_m->tpins.n, 1);
+    files_app_tpin_key("Console", true);
+    CHECK_EQ(fa_m->tpins.n, 0);
+    /* A pinned tile's key: its path; none for an app tile or past the pins. */
+    CHECK(files_app_tile_key(0) == 0 && files_app_tile_key(UI_MENU_APPS) == 0);
+    /* A pin whose item is gone: dropped when laid out, the file saved again. */
+    files_app_tpin_key("/home/user/Desktop/TPin", false);
+    CHECK_EQ(fa_m->tpins.n, 1);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/Desktop/TPin"), 0);
+    files_app_taskbar_layout();
+    CHECK_EQ(fa_m->tpins.n, 0);
+    CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 0);
+    CHECK_EQ(fw_tb_n, 0);
+    files_app_desk_focus();
+    fw_desk_settle();
+    pins_init(&fa_m->tpins);
+    pins_setup(&fa_m->tpins, TPINS_MAX, true);
+    fw_clear();
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -1309,5 +1398,6 @@ int main(void)
     RUN(test_s15d_wired);               /* 1.5 stage 15d */
     RUN(test_desktop_wired);            /* 1.5 stage 15b */
     RUN(test_pins_wired);               /* 1.5 stage 15e */
+    RUN(test_tpins_wired);              /* 1.5 stage 15f */
     return unit_report("test_ui_fileswire");
 }

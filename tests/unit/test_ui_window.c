@@ -22,7 +22,9 @@
  * a click, without the maximise button, when not resizable or when the
  * minimum does not fit), dragging away from a maximised or snapped window
  * (with extreme pointer values), and the shortcuts (Super+Up, Down, Left,
- * Right, Pause, Alt+F4, Super+D with its reset, Super+M and Shift+M). Fonts are made
+ * Right, Pause, Alt+F4, Super+D with its reset, Super+M and Shift+M). 1.5
+ * stage 15f: the icon-only taskbar buttons (40 dp), the taskbar's pins, the
+ * tooltip and the taskbar's keyboard focus. Fonts are made
  * here (a fixed bit pattern), so the suite needs no generated font. The
  * toolkit's modules are included directly; surface_core.c,
  * wallpaper_core.c and coverage_core.c are linked (the Makefile). */
@@ -466,7 +468,9 @@ static void test_min_max_restore(void)
     CHECK(ui_wm_open(&m, &a) && !a.minimised && m.focus == &a && m.z[1] == &a);
 }
 
-/* The taskbar's window buttons: places, states, the click and the middle click. */
+/* The taskbar's window buttons: places, states, the click and the middle
+ * click. 1.5 stage 15f (CHANGED): icon-only, 40 dp each, 4 dp apart (were
+ * 160 dp, the span shared). */
 static void test_taskbar_buttons(void)
 {
     struct ui_wm m = wm_1024();
@@ -477,52 +481,281 @@ static void test_taskbar_buttons(void)
     ui_wm_open(&m, &a);
     ui_wm_open(&m, &c);
     CHECK(m.order[0] == &a && m.order[1] == &c);
-    CHECK(same_rect(ui_wm_task_rect(&m, 0), 44, 729, 160, 39) && same_rect(ui_wm_task_rect(&m, 1), 208, 729, 160, 39));
+    CHECK(same_rect(ui_wm_task_rect(&m, 0), 44, 729, 40, 39) && same_rect(ui_wm_task_rect(&m, 1), 88, 729, 40, 39));
     CHECK(same_rect(ui_wm_task_strip(&m), 44, 729, 908, 39));
     struct ui_window *at;
-    CHECK(ui_wm_hit(&m, 100, 740, &at) == UI_HIT_TASKBUTTON && at == &a);
-    CHECK(ui_wm_hit(&m, 300, 740, &at) == UI_HIT_TASKBUTTON && at == &c);
+    CHECK(ui_wm_hit(&m, 60, 740, &at) == UI_HIT_TASKBUTTON && at == &a);
+    CHECK(ui_wm_hit(&m, 100, 740, &at) == UI_HIT_TASKBUTTON && at == &c);
+    CHECK(ui_wm_hit(&m, 86, 740, &at) == UI_HIT_TASKBAR && !at);           /* the 4 dp gap */
     CHECK(ui_wm_hit(&m, 500, 740, &at) == UI_HIT_TASKBAR && !at);
-    CHECK(ui_wm_hit(&m, 100, 728, &at) == UI_HIT_TASKBAR);                 /* the top line */
+    CHECK(ui_wm_hit(&m, 60, 728, &at) == UI_HIT_TASKBAR);                  /* the top line */
     /* Hover, pressed; the release over it raises and focuses A. */
     ui_wm_clear_events(&m);
-    ui_wm_pointer(&m, 100, 740, false, false);
+    ui_wm_pointer(&m, 60, 740, false, false);
     CHECK(a.task_st == UI_BUTTON_HOVER && count(&m, UI_EV_TASK_STATE) == 1);
-    ui_wm_pointer(&m, 100, 740, true, false);
+    ui_wm_pointer(&m, 60, 740, true, false);
     CHECK(a.task_st == UI_BUTTON_PRESSED && m.task_pressed == &a && m.focus == &c);
-    ui_wm_pointer(&m, 100, 740, false, true);
+    ui_wm_pointer(&m, 60, 740, false, true);
     CHECK(m.focus == &a && m.z[1] == &a && a.task_st == UI_BUTTON_HOVER);
     /* The focused window's button minimises it; again restores it. */
     ui_wm_clear_events(&m);
-    click(&m, 100, 740);
+    click(&m, 60, 740);
     CHECK(a.minimised && m.focus == &c && count(&m, UI_EV_MINIMISE) == 1);
     ui_wm_clear_events(&m);
-    click(&m, 100, 740);
+    click(&m, 60, 740);
     CHECK(!a.minimised && m.focus == &a && count(&m, UI_EV_RESTORE) == 1 && m.z[1] == &a);
     /* Released elsewhere: nothing. */
-    ui_wm_pointer(&m, 300, 740, true, false);
+    ui_wm_pointer(&m, 100, 740, true, false);
     ui_wm_clear_events(&m);
     ui_wm_pointer(&m, 500, 740, false, true);
     CHECK(m.focus == &a && c.task_st == UI_BUTTON_NORMAL && count(&m, UI_EV_FOCUS) == 0);
-    /* The middle button closes C; A's button moves to the first place. */
+    /* The middle button closes C; A's button stays first. */
     ui_wm_clear_events(&m);
-    ui_wm_middle(&m, 300, 740);
+    ui_wm_middle(&m, 100, 740);
     CHECK(!c.open && m.n == 1 && m.order[0] == &a && count(&m, UI_EV_CLOSE_MIDDLE) == 1);
     ui_wm_middle(&m, 500, 740);                     /* not on a button: nothing */
     CHECK(m.n == 1);
-    /* Six windows share the span: 148 px each. */
+    /* Six windows: each 40 dp, the sixth at 44 + 5 x 44. */
     struct ui_window w2 = win("W2", 100, 100, false), w3 = win("W3", 100, 100, false);
     struct ui_window w4 = win("W4", 100, 100, false), w5 = win("W5", 100, 100, false);
     struct ui_window w6 = win("W6", 100, 100, false);
     CHECK(ui_wm_open(&m, &w2) && ui_wm_open(&m, &w3) && ui_wm_open(&m, &w4) && ui_wm_open(&m, &w5) &&
           ui_wm_open(&m, &w6) && m.n == 6);
-    CHECK(same_rect(ui_wm_task_rect(&m, 5), 44 + 5 * 152, 729, 148, 39));
+    CHECK(same_rect(ui_wm_task_rect(&m, 5), 264, 729, 40, 39));
+    CHECK(ui_rect_empty(ui_wm_task_rect(&m, 6)));   /* no seventh */
+    /* A button past the span's end is neither drawn nor hit. */
+    ui_wm_set_taskbar(&m, 44, 304);
+    CHECK(same_rect(ui_wm_task_rect(&m, 5), 264, 729, 40, 39));
+    ui_wm_set_taskbar(&m, 44, 303);
+    CHECK(ui_rect_empty(ui_wm_task_rect(&m, 5)) && ui_wm_task_at(&m, 280, 740) == -1);
+}
+
+/* 1.5 stage 15f (note (17)(e)): the taskbar's pins: the pins first, a
+ * pinned app's window on its pin's button, the others after; a pin's
+ * button with no window: its states and its click (left to the owner). */
+static void test_taskbar_pins(void)
+{
+    struct ui_wm m = wm_1024();
+    ui_wm_set_taskbar(&m, 44, 952);
+    struct ui_task_pin pins[3] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL },
+                                   { "/home/user/Documents", "Documents", UI_ICON_DOCUMENTS, UI_BUTTON_NORMAL },
+                                   { "About", "About", UI_ICON_ABOUT, UI_BUTTON_NORMAL } };
+    ui_wm_set_pins(&m, 3, pins);
+    CHECK(m.npins == 3 && ui_wm_pin_of(&m, "About") == 2 && ui_wm_pin_of(&m, "Console") == -1 &&
+          ui_wm_pin_of(&m, 0) == -1);
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    CHECK(ui_wm_task_slots(&m, sl) == 3 && sl[0].pin == 0 && !sl[0].w && sl[2].pin == 2 && !sl[2].w);
+    struct ui_window *at;
+    CHECK(ui_wm_hit(&m, 60, 740, &at) == UI_HIT_TASKPIN && !at);
+    CHECK(ui_wm_task_at(&m, 100, 740) == 1 && ui_wm_task_at(&m, 140, 740) == 2 && ui_wm_task_at(&m, 184, 740) == -1);
+    /* A window no pin names after the pins; the About window on About's pin. */
+    struct ui_window c = win("C", 300, 200, false), a = win("About", 300, 200, false);
+    a.pin_key = "About";
+    a.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &c);
+    ui_wm_open(&m, &a);
+    CHECK(ui_wm_task_slots(&m, sl) == 4 && sl[2].w == &a && sl[2].pin == 2 && sl[3].w == &c && sl[3].pin == -1);
+    CHECK(ui_wm_task_slot_of(&m, &a) == 2 && ui_wm_task_slot_of(&m, &c) == 3);
+    CHECK(ui_wm_hit(&m, 140, 740, &at) == UI_HIT_TASKBUTTON && at == &a);
+    CHECK(same_rect(ui_wm_task_rect(&m, 3), 176, 729, 40, 39));
+    /* A pin's button: hover, pressed, the click leaves it to open. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 100, 740, false, false);
+    CHECK(m.pins[1].st == UI_BUTTON_HOVER && count(&m, UI_EV_PIN_STATE) == 1);
+    ui_wm_pointer(&m, 100, 740, true, false);
+    CHECK(m.pins[1].st == UI_BUTTON_PRESSED && m.pin_pressed == 1);
+    ui_wm_pointer(&m, 100, 740, false, true);
+    CHECK(count(&m, UI_EV_PIN_OPEN) == 1 && ui_wm_take_pin_open(&m) == 1 && ui_wm_take_pin_open(&m) == -1);
+    CHECK(m.focus == &a);                           /* nothing else changed */
+    /* Released elsewhere: nothing. */
+    ui_wm_pointer(&m, 100, 740, true, false);
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 500, 740, false, true);
+    CHECK(count(&m, UI_EV_PIN_OPEN) == 0 && m.pin_pressed == -1 && m.pins[1].st == UI_BUTTON_NORMAL);
+    /* The pinned window's button acts as a window button: the focused About minimised. */
+    click(&m, 140, 740);
+    CHECK(a.minimised);
+    /* About closed: its pin's button stays, with no window. */
+    ui_wm_activate(&m, &a);
+    ui_wm_middle(&m, 140, 740);
+    CHECK(!a.open && ui_wm_task_slots(&m, sl) == 4 && !sl[2].w && sl[3].w == &c);
+    ui_wm_middle(&m, 100, 740);                     /* a pin with no window: nothing */
+    CHECK(m.npins == 3 && c.open);
+    /* The pins taken away: C first. */
+    ui_wm_set_pins(&m, 0, pins);
+    CHECK(ui_wm_task_slots(&m, sl) == 1 && sl[0].w == &c && same_rect(ui_wm_task_rect(&m, 0), 44, 729, 40, 39));
+    /* No more than UI_TASK_PINS_MAX kept. */
+    struct ui_task_pin many[UI_TASK_PINS_MAX + 2];
+    for (int i = 0; i < UI_TASK_PINS_MAX + 2; i++)
+        many[i] = (struct ui_task_pin){ "k", "t", UI_ICON_FILE, UI_BUTTON_NORMAL };
+    ui_wm_set_pins(&m, UI_TASK_PINS_MAX + 2, many);
+    CHECK(m.npins == UI_TASK_PINS_MAX && ui_wm_task_slots(&m, sl) == UI_TASK_PINS_MAX + 1);
+}
+
+/* 1.5 stage 15f: the tooltip: after UI_WM_TIP_TICKS resting on a button,
+ * above it (kept 8 dp inside the screen), hidden when the pointer leaves,
+ * blocked by a press until it leaves, hidden while not allowed, cut with
+ * "..." to 320 dp. */
+static void test_task_tip(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_fonts f = fonts_for(4);
+    ui_wm_set_taskbar(&m, 44, 952);
+    ui_wm_set_font(&m, f.regular);
+    struct ui_window a = win("About Madire OS", 300, 200, false);
+    a.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &a);
+    ui_wm_set_now(&m, 1000);
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 60, 740, false, false);       /* resting on A's button from tick 1000 */
+    ui_wm_tip_poll(&m, 1000 + UI_WM_TIP_TICKS - 1, true);
+    CHECK(!m.tip_on && count(&m, UI_EV_TIP_SHOW) == 0);
+    ui_wm_tip_poll(&m, 1000 + UI_WM_TIP_TICKS, true);
+    int32_t tw = ui_text_width(f.regular, "About Madire OS") + 16, ex = 64 - tw / 2 < 8 ? 8 : 64 - tw / 2;
+    CHECK(m.tip_on && count(&m, UI_EV_TIP_SHOW) == 1 && same_rect(m.tip_r, ex, 692, tw, 28));
+    CHECK(strcmp(m.tip_text, "About Madire OS") == 0);
+    ui_wm_tip_poll(&m, 1000 + 2 * UI_WM_TIP_TICKS, true);
+    CHECK(count(&m, UI_EV_TIP_SHOW) == 1);          /* shown once */
+    /* The pointer leaves: hidden. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 500, 740, false, false);
+    CHECK(!m.tip_on && count(&m, UI_EV_TIP_HIDE) == 1);
+    /* A press hides it until the pointer leaves the button. */
+    ui_wm_set_now(&m, 2000);
+    ui_wm_pointer(&m, 60, 740, false, false);
+    ui_wm_tip_poll(&m, 2000 + UI_WM_TIP_TICKS, true);
+    CHECK(m.tip_on);
+    click(&m, 60, 740);                             /* the focused A minimised */
+    ui_wm_tip_poll(&m, 3000, true);
+    CHECK(a.minimised && !m.tip_on && m.tip_block == 0);
+    ui_wm_pointer(&m, 61, 741, false, false);
+    ui_wm_tip_poll(&m, 4000, true);
+    CHECK(!m.tip_on);
+    ui_wm_pointer(&m, 500, 740, false, false);
+    CHECK(m.tip_block == -1);
+    ui_wm_set_now(&m, 5000);
+    ui_wm_pointer(&m, 60, 740, false, false);
+    ui_wm_tip_poll(&m, 5000 + UI_WM_TIP_TICKS, true);
+    CHECK(m.tip_on);
+    /* Not allowed (a menu or a dialog open): hidden. */
+    ui_wm_tip_poll(&m, 6000, false);
+    CHECK(!m.tip_on);
+    /* A long title cut with "..." to 320 dp. */
+    a.title = "A title much longer than a tooltip may show, so it is cut with three dots at its end";
+    ui_wm_tip_poll(&m, 7000, true);
+    size_t n = strlen(m.tip_text);
+    CHECK(m.tip_on && n > 3 && strcmp(m.tip_text + n - 3, "...") == 0 &&
+          ui_text_width(f.regular, m.tip_text) <= 320 && m.tip_r.w <= 336);
+    /* The tooltip drawn: its edge and its plate. */
+    static uint8_t px[1024 * 768 * 4];
+    struct surface sf;
+    surface_init(&sf, px, 1024, 768, 1024 * 4, 4);
+    struct ui_canvas cv;
+    ui_canvas_init(&cv, &sf);
+    ui_fill(&cv, (struct rect){ 0, 0, 1024, 768 }, 0x123456);
+    ui_wm_draw_tip(&cv, &m, &f);
+    struct rect r = m.tip_r;
+    CHECK_EQ(surface_get(&sf, (uint32_t)(r.x + r.w / 2), (uint32_t)r.y), UI_BORDER_PANEL);
+    CHECK_EQ(surface_get(&sf, (uint32_t)(r.x + 2), (uint32_t)(r.y + r.h / 2)), UI_SURFACE);
+    CHECK_EQ(surface_get(&sf, (uint32_t)(r.x + r.w / 2), (uint32_t)(r.y - 1)), 0x123456);
+}
+
+/* 1.5 stage 15f: the taskbar's keyboard focus (Super+T): the first button,
+ * its tooltip at once; Left and Right wrap; Enter clicks and leaves; a
+ * press leaves. */
+static void test_task_focus(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_fonts f = fonts_for(4);
+    ui_wm_set_taskbar(&m, 44, 952);
+    ui_wm_set_font(&m, f.regular);
+    CHECK(!ui_wm_task_focus(&m) && m.kfocus == -1);      /* no button */
+    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL } };
+    ui_wm_set_pins(&m, 1, pins);
+    struct ui_window b = win("B", 300, 200, false);
+    b.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &b);
+    ui_wm_clear_events(&m);
+    CHECK(ui_wm_task_focus(&m) && m.kfocus == 0 && count(&m, UI_EV_TASK_FOCUS) == 1 && m.tip_on &&
+          strcmp(m.tip_text, "Files") == 0);
+    ui_wm_task_move(&m, 1);
+    CHECK(m.kfocus == 1 && m.tip_on && strcmp(m.tip_text, "B") == 0);
+    ui_wm_task_move(&m, 1);
+    CHECK(m.kfocus == 0);                           /* round again */
+    ui_wm_task_move(&m, -1);
+    CHECK(m.kfocus == 1);
+    ui_wm_tip_poll(&m, 100000, true);
+    CHECK(m.tip_on && strcmp(m.tip_text, "B") == 0);     /* the keyboard's tooltip stays */
+    /* Enter on the focused B: minimised, the focus left. */
+    ui_wm_clear_events(&m);
+    ui_wm_task_enter(&m);
+    CHECK(b.minimised && m.kfocus == -1 && !m.tip_on && count(&m, UI_EV_TASK_UNFOCUS) == 1);
+    /* Enter on the pin: left to the owner to open. */
+    CHECK(ui_wm_task_focus(&m));
+    ui_wm_task_enter(&m);
+    CHECK(ui_wm_take_pin_open(&m) == 0 && m.kfocus == -1);
+    /* A press leaves the focus. */
+    CHECK(ui_wm_task_focus(&m));
+    ui_wm_pointer(&m, 500, 300, true, false);
+    CHECK(m.kfocus == -1 && !m.tip_on);
+}
+
+/* 1.5 stage 15f: the buttons drawn icon-only: a pin with no window (no
+ * plate, no line), the focused window's (the plate, a 24 dp line), another
+ * window's (a 16 dp line, no plate; its stroke icon in `accent`), hover
+ * (the plate alone) and the keyboard's ring. */
+static void test_taskbar_draw(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_fonts f = fonts_for(4);
+    ui_wm_set_taskbar(&m, 44, 952);
+    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL } };
+    ui_wm_set_pins(&m, 1, pins);
+    struct ui_window b = win("B", 300, 200, false), c = win("C", 300, 200, false);
+    ui_wm_open(&m, &c);
+    ui_wm_open(&m, &b);                             /* slots: the pin at 44, C at 88, B at 132 */
+    CHECK(m.focus == &b && ui_wm_task_slot_of(&m, &c) == 1 && ui_wm_task_slot_of(&m, &b) == 2);
+    static uint8_t px[1024 * 768 * 4];
+    struct surface sf;
+    surface_init(&sf, px, 1024, 768, 1024 * 4, 4);
+    struct ui_canvas cv;
+    ui_canvas_init(&cv, &sf);
+    ui_fill(&cv, (struct rect){ 0, 0, 1024, 768 }, 0x123456);
+    ui_wm_draw_taskbar(&cv, &m, &f);
+    CHECK_EQ(surface_get(&sf, 45, 730), 0x123456);              /* the pin: no plate */
+    CHECK_EQ(surface_get(&sf, 64, 767), 0x123456);              /* no line */
+    CHECK_EQ(surface_get(&sf, 89, 730), 0x123456);              /* C: no plate */
+    CHECK_EQ(surface_get(&sf, 100, 766), UI_ACCENT);            /* its 16 dp line [100, 116) */
+    CHECK_EQ(surface_get(&sf, 115, 767), UI_ACCENT);
+    CHECK_EQ(surface_get(&sf, 99, 766), 0x123456);
+    CHECK_EQ(surface_get(&sf, 116, 766), 0x123456);
+    CHECK_EQ(surface_get(&sf, 133, 730), UI_SURFACE_ACTIVE);    /* B focused: the plate */
+    CHECK_EQ(surface_get(&sf, 140, 766), UI_ACCENT);            /* its 24 dp line [140, 164) */
+    CHECK_EQ(surface_get(&sf, 163, 767), UI_ACCENT);
+    CHECK_EQ(surface_get(&sf, 139, 766), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&sf, 164, 766), UI_SURFACE_ACTIVE);
+    int accent = 0, text = 0;                       /* C's stroke icon (24 dp at (96, 736)) in accent */
+    for (uint32_t y = 736; y < 760; y++)
+        for (uint32_t x = 96; x < 120; x++) {
+            accent += surface_get(&sf, x, y) == UI_ACCENT;
+            text += surface_get(&sf, x, y) == UI_TEXT;
+        }
+    CHECK(accent > 0 && text == 0);
+    /* Hover on the pin: the plate alone; the keyboard's ring on C. */
+    m.pins[0].st = UI_BUTTON_HOVER;
+    m.kfocus = 1;
+    ui_wm_draw_taskbar(&cv, &m, &f);
+    CHECK_EQ(surface_get(&sf, 45, 730), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&sf, 64, 767), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&sf, 108, 731), UI_ACCENT);            /* the ring, 2 dp inside */
+    CHECK_EQ(surface_get(&sf, 108, 733), 0x123456);
 }
 
 /* Alt+Tab over the most-recently-focused order, minimised windows included. */
 static void test_switch(void)
 {
     struct ui_wm m = wm_1024();
+    ui_wm_set_taskbar(&m, 44, 952);                 /* 1.5 stage 15f: a button past the span is no button */
     CHECK(!ui_wm_switch_step(&m, false));           /* no window */
     struct ui_window a = win("A", 100, 100, false), b = win("B", 100, 100, false), c = win("C", 100, 100, false);
     ui_wm_open(&m, &a);
@@ -1127,6 +1360,10 @@ int main(void)
     RUN(test_frame_pixels);
     RUN(test_min_max_restore);
     RUN(test_taskbar_buttons);
+    RUN(test_taskbar_pins);             /* 1.5 stage 15f */
+    RUN(test_task_tip);
+    RUN(test_task_focus);
+    RUN(test_taskbar_draw);
     RUN(test_switch);
     RUN(test_double_click);
     RUN(test_resize_band);

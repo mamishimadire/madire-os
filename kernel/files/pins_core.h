@@ -23,6 +23,12 @@
  * pins_add appends a path (the same checks; PINS_E_DUP, PINS_E_MANY or
  * PINS_E_BIG when it cannot), pins_remove takes one out, pins_format
  * writes the file's bytes. No state outside the struct.
+ * 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): the taskbar's pins use
+ * the same rules through pins_setup: at most `max` pins (TPINS_MAX: 9; 0
+ * keeps PINS_MAX) and, with `apps`, a line may also be one of the app
+ * names "Files", "Console" or "About" (pins_app), whole; the file
+ * TPINS_FILE, at most PINS_FILE_MAX bytes as the M panel's. pins_init
+ * keeps the limits pins_setup set.
  */
 
 #include <stdbool.h>
@@ -36,6 +42,10 @@
 #define PINS_DIR2      "/home/user/.config/madire"
 #define PINS_FILE      "/home/user/.config/madire/pins"
 #define PINS_FILE_NEW  "/home/user/.config/madire/pins.new"
+/* 1.5 stage 15f: the taskbar's pins. */
+#define TPINS_MAX      9u
+#define TPINS_FILE     "/home/user/.config/madire/taskbar-pins"
+#define TPINS_FILE_NEW "/home/user/.config/madire/taskbar-pins.new"
 
 enum pins_result { PINS_OK, PINS_E_BIG, PINS_E_MANY, PINS_E_LONG, PINS_E_CTRL, PINS_E_PLACE, PINS_E_DOT,
                    PINS_E_EMPTY, PINS_E_DUP };
@@ -46,10 +56,24 @@ struct pins {
     uint16_t off[PINS_MAX];             /* each path's start in buf */
     uint16_t len[PINS_MAX];             /* and its length (no NUL) */
     char buf[PINS_FILE_MAX];
+    uint32_t max;                       /* 1.5 stage 15f: the most pins (0: PINS_MAX) */
+    bool apps;                          /* 1.5 stage 15f: the app names allowed */
 };
 
-/* No pins. */
+/* No pins (the limits pins_setup set are kept). */
 void pins_init(struct pins *p);
+
+/* 1.5 stage 15f: no pins, at most max of them (0: PINS_MAX), the app
+ * names allowed if apps. */
+void pins_setup(struct pins *p, uint32_t max, bool apps);
+
+/* 1.5 stage 15f: path (len bytes) is one of the app names "Files",
+ * "Console", "About": its index (0, 1, 2), else -1. */
+int pins_app(const char *path, uint32_t len);
+
+/* 1.5 stage 15f: the checks on one line of p's file (pins_check, or with
+ * p's apps an app name). */
+enum pins_result pins_check_in(const struct pins *p, const char *path, uint32_t len);
 
 /* The checks on one path of len bytes (the rules above). */
 enum pins_result pins_check(const char *path, uint32_t len);

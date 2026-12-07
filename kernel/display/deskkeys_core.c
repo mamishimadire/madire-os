@@ -60,6 +60,8 @@ static enum deskkeys_action dk_with_super(uint8_t keycode, char ascii, uint8_t f
         return (flags & KEY_SHIFT) ? DK_RESTORE_ALL : DK_MINIMISE_ALL;
     if (l == 'e')
         return DK_FILES;            /* 1.5 stage 12 */
+    if (l == 't')
+        return DK_TASKBAR;          /* 1.5 stage 15f */
     return DK_TAKEN;
 }
 

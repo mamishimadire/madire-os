@@ -4,7 +4,9 @@
  * checks (under /home/user only, no "." or ".." part, no control byte, no
  * empty part), the file's strict parsing (refused whole: too big, too many
  * pins, a line too long, a bad path, a path twice), adding and removing in
- * order, the file written back.
+ * order, the file written back. 1.5 stage 15f (note (17)(e)): the
+ * taskbar's pins (pins_setup: at most 9, the apps by their bare names),
+ * the faults' order (a line's own fault, then a path twice, then too many).
  */
 #include <stdint.h>
 #include <string.h>
@@ -120,6 +122,7 @@ static void pc_add_remove(void)
     CHECK_EQ(pins_format(&p, out, 40), 0);                         /* too small: nothing */
     /* What pins_format wrote reads back the same. */
     struct pins q;
+    pins_setup(&q, 0, false);                                     /* 1.5 stage 15f: the M panel's limits */
     CHECK_EQ(pins_parse(&q, out, n), PINS_OK);
     CHECK(q.n == 3 && q.used == p.used && strcmp(pins_path(&q, 2, 0), "/home/user/D") == 0);
     while (p.n)
@@ -158,6 +161,61 @@ static void pc_name_reason(void)
     CHECK(strcmp(pins_reason(PINS_E_DUP), "a path listed twice") == 0);
 }
 
+/* 1.5 stage 15f: the taskbar's pins. */
+static void pc_taskbar(void)
+{
+    CHECK_EQ(pins_app("Files", 5), 0);
+    CHECK_EQ(pins_app("Console", 7), 1);
+    CHECK_EQ(pins_app("About", 5), 2);
+    CHECK_EQ(pins_app("Abou", 4), -1);
+    CHECK_EQ(pins_app("files", 5), -1);
+    /* The M panel's pins take no app name. */
+    pins_setup(&p, 0, false);
+    CHECK_EQ(pins_add(&p, "Files", 5), PINS_E_PLACE);
+    CHECK_EQ(pins_check_in(&p, "Console", 7), PINS_E_PLACE);
+    /* The taskbar's: the apps and paths, 9 at most. */
+    pins_setup(&p, TPINS_MAX, true);
+    CHECK(p.n == 0 && p.max == 9 && p.apps);
+    CHECK_EQ(pins_check_in(&p, "Console", 7), PINS_OK);
+    CHECK_EQ(pins_add(&p, "Files", 5), PINS_OK);
+    CHECK_EQ(pins_add(&p, "Console", 7), PINS_OK);
+    CHECK_EQ(pins_add(&p, "About", 5), PINS_OK);
+    CHECK_EQ(pins_add(&p, "Files", 5), PINS_E_DUP);
+    CHECK_EQ(pins_add(&p, "files", 5), PINS_E_PLACE);
+    CHECK_EQ(pins_add(&p, "Terminal", 8), PINS_E_PLACE);
+    for (int i = 0; i < 6; i++) {
+        char s[32];
+        int l = sprintf(s, "/home/user/t%d", i);
+        CHECK_EQ(pins_add(&p, s, (uint32_t)l), PINS_OK);
+    }
+    CHECK_EQ(p.n, 9);
+    CHECK_EQ(pins_add(&p, "/home/user/more", 15), PINS_E_MANY);
+    CHECK_EQ(pins_add(&p, "/home/user/t0", 13), PINS_E_DUP);     /* a path twice before too many */
+    CHECK_EQ(pins_add(&p, "/tmp/x", 6), PINS_E_PLACE);           /* a bad path before both */
+    CHECK_EQ(p.n, 9);
+    /* Written and read back (the apps as their bare names). */
+    uint32_t n = pins_format(&p, out, sizeof(out));
+    CHECK(n == 20 + 6 * 14 && memcmp(out, "Files\nConsole\nAbout\n/home/user/t0\n", 34) == 0);
+    struct pins q;
+    pins_setup(&q, TPINS_MAX, true);
+    CHECK_EQ(pins_parse(&q, out, n), PINS_OK);
+    CHECK(q.n == 9 && strcmp(pins_path(&q, 1, 0), "Console") == 0 && q.max == 9 && q.apps);
+    /* A file of 10 lines: too many, nothing kept; the faults' order. */
+    memcpy(data, out, n);
+    memcpy(data + n, "/home/user/t9\n", 14);
+    CHECK_EQ(pins_parse(&q, data, n + 14), PINS_E_MANY);
+    CHECK_EQ(q.n, 0);
+    memcpy(data + n, "/home/user/t0\n", 14);
+    CHECK_EQ(pins_parse(&q, data, n + 14), PINS_E_DUP);
+    memcpy(data + n, "/home/user/.\n", 13);
+    CHECK_EQ(pins_parse(&q, data, n + 13), PINS_E_DOT);
+    CHECK_EQ(q.n, 0);
+    /* pins_init keeps the limits. */
+    pins_init(&p);
+    CHECK(p.n == 0 && p.used == 0 && p.max == 9 && p.apps);
+    pins_setup(&p, 0, false);
+}
+
 int main(void)
 {
     printf("pins_core unit tests\n");
@@ -165,5 +223,6 @@ int main(void)
     RUN(pc_parse);
     RUN(pc_add_remove);
     RUN(pc_name_reason);
+    RUN(pc_taskbar);                /* 1.5 stage 15f */
     return unit_report("pins_core");
 }

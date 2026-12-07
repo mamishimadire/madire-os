@@ -6,6 +6,11 @@
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_trace.h"
 
+/* 1.5 stage 15f: the taskbar's pins and its tooltip (below). */
+static void win_tip_update(struct ui_wm *m);
+static void win_tip_hide(struct ui_wm *m);
+static void win_pin_states(struct ui_wm *m);
+
 /* The close button: the guide's close style (ui_widget.c), filled at the
  * window's top-right corner only, with the window's radius. */
 static const struct ui_button_style window_close = {
@@ -146,6 +151,18 @@ void ui_wm_init(struct ui_wm *m, int32_t width, int32_t height, int32_t bar_y, u
     m->changes = 0;
     m->shown_changes = 0;
     m->minall_n = 0;
+    m->npins = 0;                       /* 1.5 stage 15f */
+    m->pin_pressed = -1;
+    m->pin_open = -1;
+    m->tip_slot = -1;
+    m->tip_block = -1;
+    m->tip_shown = -1;
+    m->tip_since = 0;
+    m->tip_on = false;
+    m->tip_r = (struct rect){ 0, 0, 0, 0 };
+    m->tip_text[0] = '\0';
+    m->kfocus = -1;
+    m->font = 0;
 }
 
 void ui_wm_clear_events(struct ui_wm *m)
@@ -170,6 +187,7 @@ static struct ui_wm_event *event_state(struct ui_wm *m, enum ui_wm_event_kind ki
     e->sc = UI_SC_UP;
     e->count = 0;
     e->restored = false;
+    e->text = 0;                        /* 1.5 stage 15f */
     return e;
 }
 
@@ -279,11 +297,14 @@ enum ui_hit ui_wm_hit(const struct ui_wm *m, int32_t x, int32_t y, struct ui_win
         return UI_HIT_BODY;
     }
     if (y >= m->bar_y) {
-        for (uint32_t k = 0; k < m->n; k++)                     /* 1.5 stage 8: the window buttons */
-            if (ui_rect_contains(ui_wm_task_rect(m, k), x, y)) {
-                *w = m->order[k];
-                return UI_HIT_TASKBUTTON;
-            }
+        /* 1.5 stage 8: the window buttons; 1.5 stage 15f: the pins' first */
+        struct ui_task_slot sl[UI_TASK_SLOTS];
+        uint32_t n = ui_wm_task_slots(m, sl);
+        int k = ui_wm_task_at(m, x, y);
+        if (k >= 0 && (uint32_t)k < n) {
+            *w = sl[k].w;
+            return sl[k].w ? UI_HIT_TASKBUTTON : UI_HIT_TASKPIN;
+        }
         return UI_HIT_TASKBAR;
     }
     return UI_HIT_DESKTOP;
@@ -342,7 +363,7 @@ static enum ui_button_state win_task_state(const struct ui_wm *m, const struct u
     bool over = ui_wm_hit(m, m->x, m->y, &at) == UI_HIT_TASKBUTTON && at == w;
     if (m->task_pressed)
         return m->task_pressed == w && over ? UI_BUTTON_PRESSED : UI_BUTTON_NORMAL;
-    return over && !m->left && !m->pressed ? UI_BUTTON_HOVER : UI_BUTTON_NORMAL;
+    return over && !m->left && !m->pressed && m->pin_pressed < 0 ? UI_BUTTON_HOVER : UI_BUTTON_NORMAL;
 }
 
 /* The title-bar buttons' and the taskbar buttons' states, after any change
@@ -380,6 +401,8 @@ static void update_close_states(struct ui_wm *m)
             event_state(m, UI_EV_TASK_STATE, w, st);
         }
     }
+    win_pin_states(m);                  /* 1.5 stage 15f */
+    win_tip_update(m);
 }
 
 enum ui_button_state ui_wm_part_state(const struct ui_wm *m, const struct ui_window *w, enum ui_hit part)
@@ -554,8 +577,17 @@ static void press(struct ui_wm *m)
     m->click_w = 0;
     m->press_x = m->x;
     m->press_y = m->y;
+    ui_wm_tip_press(m);                     /* 1.5 stage 15f: the tooltip hidden, the keyboard focus left */
     if (hit == UI_HIT_TASKBUTTON) {         /* 1.5 stage 8: pressed; its action on the release */
         m->task_pressed = w;
+        return;
+    }
+    if (hit == UI_HIT_TASKPIN) {            /* 1.5 stage 15f: a pin's button; opened on the release */
+        struct ui_task_slot sl[UI_TASK_SLOTS];
+        uint32_t n = ui_wm_task_slots(m, sl);
+        int k = ui_wm_task_at(m, m->x, m->y);
+        if (k >= 0 && (uint32_t)k < n)
+            m->pin_pressed = sl[k].pin;
         return;
     }
     if (hit == UI_HIT_TASKBAR)
@@ -747,6 +779,21 @@ static void release(struct ui_wm *m)
                 ui_wm_activate(m, w);
         }
     }
+    if (m->pin_pressed >= 0) {              /* 1.5 stage 15f: a pin's button clicked */
+        int p = m->pin_pressed;
+        struct ui_task_slot sl[UI_TASK_SLOTS];
+        uint32_t n = ui_wm_task_slots(m, sl);
+        int k = ui_wm_task_at(m, m->x, m->y);
+        m->pin_pressed = -1;
+        if (k >= 0 && (uint32_t)k < n && sl[k].pin == p && !sl[k].w && (uint32_t)p < m->npins) {
+            m->pin_open = p;
+            struct ui_wm_event *e = event_state(m, UI_EV_PIN_OPEN, 0, UI_BUTTON_NORMAL);
+            if (e) {
+                e->count = (uint32_t)p;
+                e->text = m->pins[p].title;
+            }
+        }
+    }
 }
 
 void ui_wm_pointer(struct ui_wm *m, int32_t x, int32_t y, bool down, bool up)
@@ -818,6 +865,7 @@ void ui_wm_cancel(struct ui_wm *m)
     }
     m->pressed = 0;
     m->task_pressed = 0;                    /* 1.5 stage 8 */
+    m->pin_pressed = -1;                    /* 1.5 stage 15f */
     m->click_w = 0;
     update_close_states(m);
 }
@@ -844,28 +892,17 @@ void ui_wm_set_taskbar(struct ui_wm *m, int32_t x0, int32_t x1)
     m->task_x1 = x1;
 }
 
-/* Each button's width: the span shared evenly (4 dp gaps), at most 160 dp,
- * never under 40 dp. */
-static int32_t win_task_width(const struct ui_wm *m)
-{
-    int32_t gap = ui_px(4, m->scale), most = ui_px(160, m->scale), least = ui_px(40, m->scale);
-    if (m->n == 0)
-        return 0;
-    int64_t room = (int64_t)m->task_x1 - m->task_x0 - (int64_t)(m->n - 1) * gap;
-    int64_t w = room < 0 ? 0 : room / m->n;
-    if (w > most)
-        w = most;
-    if (w < least)
-        w = least;
-    return (int32_t)w;
-}
-
+/* 1.5 stage 15f: every button 40 dp wide (icon-only), 4 dp apart. */
 struct rect ui_wm_task_rect(const struct ui_wm *m, uint32_t k)
 {
-    if (k >= m->n)
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    if (k >= ui_wm_task_slots(m, sl))
         return (struct rect){ 0, 0, 0, 0 };
-    int32_t top = m->bar_y + ui_window_edge(m->scale), bw = win_task_width(m), gap = ui_px(4, m->scale);
-    return (struct rect){ m->task_x0 + (int32_t)k * (bw + gap), top, bw, m->height - top };
+    int32_t top = m->bar_y + ui_window_edge(m->scale), bw = ui_px(40, m->scale), gap = ui_px(4, m->scale);
+    int32_t x = m->task_x0 + (int32_t)k * (bw + gap);
+    if ((int64_t)x + bw > m->task_x1)       /* past the span: neither drawn nor hit */
+        return (struct rect){ 0, 0, 0, 0 };
+    return (struct rect){ x, top, bw, m->height - top };
 }
 
 struct rect ui_wm_task_strip(const struct ui_wm *m)
@@ -891,33 +928,35 @@ static void win_trace(const struct ui_canvas *c, int kind, uint32_t rgb, int64_t
 
 void ui_wm_draw_taskbar(const struct ui_canvas *c, const struct ui_wm *m, const struct ui_fonts *f)
 {
+    (void)f;                            /* 1.5 stage 15f: icon-only (the title in the tooltip) */
     uint32_t s = m->scale;
-    for (uint32_t k = 0; k < m->n; k++) {
-        const struct ui_window *w = m->order[k];
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    uint32_t n = ui_wm_task_slots(m, sl);
+    for (uint32_t k = 0; k < n; k++) {
+        const struct ui_window *w = sl[k].w;
         struct rect b = ui_wm_task_rect(m, k);
         struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, b) };
-        if (ui_rect_empty(in.clip))
+        if (ui_rect_empty(b) || ui_rect_empty(in.clip))
             continue;
-        bool bar = m->focus == w || w->task_st == UI_BUTTON_PRESSED;
-        if (bar || w->task_st == UI_BUTTON_HOVER) {
-            win_trace(&in, bar ? UI_TRACE_CARRIED_BAR : UI_TRACE_CARRIED_POINTER, UI_SURFACE_ACTIVE,
+        enum ui_button_state st = w ? w->task_st : m->pins[sl[k].pin].st;
+        bool focused = w && m->focus == w, pressed = st == UI_BUTTON_PRESSED;
+        bool line_long = w && (focused || pressed);
+        if (focused || pressed || st == UI_BUTTON_HOVER) {
+            win_trace(&in, line_long ? UI_TRACE_CARRIED_BAR : UI_TRACE_CARRIED_POINTER, UI_SURFACE_ACTIVE,
                       (int64_t)b.x + b.w / 2, (int64_t)b.y + b.h / 2);
             ui_fill(&in, b, UI_SURFACE_ACTIVE);
         }
-        if (bar) {
-            int32_t h = ui_px(2, s);
-            struct rect line = { b.x, b.y + b.h - h, b.w, h };
+        if (w) {                        /* a window: the line under its icon (24 dp focused or pressed) */
+            int32_t h = ui_px(2, s), lw = ui_px(line_long ? 24 : 16, s);
+            struct rect line = { b.x + (b.w - lw) / 2, b.y + b.h - h, lw, h };
             win_trace(&in, UI_TRACE_STATE, UI_ACCENT, (int64_t)line.x + line.w / 2, line.y);
             ui_fill(&in, line, UI_ACCENT);
         }
-        int32_t ip = ui_px(16, s);
-        ui_icon_draw(&in, w->icon, b.x + ui_px(8, s), b.y + (b.h - ip) / 2, ip, UI_TEXT);
-        int32_t tx = b.x + ui_px(32, s);
-        struct ui_canvas t = { c->s, ui_rect_intersect(in.clip,
-                                                      (struct rect){ tx, b.y, b.x + b.w - ui_px(8, s) - tx, b.h }) };
-        if (!ui_rect_empty(t.clip))
-            ui_text(&t, f->regular, tx, b.y + (b.h - (int32_t)f->regular->height) / 2, w->title, UI_TEXT);
-        if (m->switching && m->target == w) {   /* the Alt+Tab mark */
+        int icon = sl[k].pin >= 0 ? m->pins[sl[k].pin].icon : w->icon;
+        int32_t ip = ui_px(24, s);
+        ui_icon_draw(&in, icon, b.x + (b.w - ip) / 2, b.y + (b.h - ip) / 2, ip,
+                     icon >= UI_CICON_FIRST ? UI_TEXT : UI_ACCENT);
+        if ((m->switching && w && m->target == w) || m->kfocus == (int)k) {  /* the Alt+Tab mark, the focus */
             int32_t g = ui_px(2, s);
             struct rect ring = ui_rect_inflate(b, -g);
             win_trace(&in, UI_TRACE_STATE, UI_ACCENT, (int64_t)ring.x + ring.w / 2, ring.y);
@@ -1160,4 +1199,350 @@ uint32_t ui_wm_shortcut(struct ui_wm *m, enum ui_wm_shortcut sc)
     }
     update_close_states(m);
     return n;
+}
+
+/* ---- 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): the taskbar's pins,
+ * the tooltip and the keyboard focus ---- */
+
+static bool win_same(const char *a, const char *b)
+{
+    if (!a || !b)
+        return false;
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+void ui_wm_set_pins(struct ui_wm *m, uint32_t n, const struct ui_task_pin *pins)
+{
+    if (n > UI_TASK_PINS_MAX)
+        n = UI_TASK_PINS_MAX;
+    win_tip_hide(m);
+    for (uint32_t i = 0; i < n; i++) {
+        m->pins[i].key = pins[i].key;
+        m->pins[i].title = pins[i].title;
+        m->pins[i].icon = pins[i].icon;
+        m->pins[i].st = UI_BUTTON_NORMAL;
+    }
+    m->npins = n;
+    m->pin_pressed = -1;
+    m->pin_open = -1;
+    m->tip_slot = -1;
+    m->tip_block = -1;
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    uint32_t slots = ui_wm_task_slots(m, sl);
+    if (m->kfocus >= (int)slots)
+        m->kfocus = slots ? (int)slots - 1 : -1;
+    task_damage(m);
+    update_close_states(m);
+}
+
+int ui_wm_pin_of(const struct ui_wm *m, const char *key)
+{
+    for (uint32_t i = 0; key && i < m->npins; i++)
+        if (win_same(m->pins[i].key, key))
+            return (int)i;
+    return -1;
+}
+
+uint32_t ui_wm_task_slots(const struct ui_wm *m, struct ui_task_slot *out)
+{
+    bool used[UI_WINDOWS_MAX] = { false };
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < m->npins; i++) {
+        out[n].pin = (int)i;
+        out[n].w = 0;
+        for (uint32_t k = 0; k < m->n; k++)
+            if (!used[k] && win_same(m->order[k]->pin_key, m->pins[i].key)) {
+                used[k] = true;
+                out[n].w = m->order[k];
+                break;
+            }
+        n++;
+    }
+    for (uint32_t k = 0; k < m->n; k++)
+        if (!used[k]) {
+            out[n].pin = -1;
+            out[n].w = m->order[k];
+            n++;
+        }
+    return n;
+}
+
+int ui_wm_task_at(const struct ui_wm *m, int32_t x, int32_t y)
+{
+    if (y < m->bar_y)
+        return -1;
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    uint32_t n = ui_wm_task_slots(m, sl);
+    for (uint32_t k = 0; k < n; k++)
+        if (ui_rect_contains(ui_wm_task_rect(m, k), x, y))
+            return (int)k;
+    return -1;
+}
+
+int ui_wm_task_slot_of(const struct ui_wm *m, const struct ui_window *w)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    uint32_t n = ui_wm_task_slots(m, sl);
+    for (uint32_t k = 0; w && k < n; k++)
+        if (sl[k].w == w)
+            return (int)k;
+    return -1;
+}
+
+int ui_wm_take_pin_open(struct ui_wm *m)
+{
+    int p = m->pin_open;
+    m->pin_open = -1;
+    return p;
+}
+
+void ui_wm_set_font(struct ui_wm *m, const struct font *f)
+{
+    m->font = f;
+}
+
+/* The pins' buttons with no window: as a window button's state (pressed
+ * while the press on it is held over it, hover while the pointer is over
+ * it with nothing held or pressed). */
+static void win_pin_states(struct ui_wm *m)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    uint32_t n = ui_wm_task_slots(m, sl);
+    int at = m->drag || m->resize ? -1 : ui_wm_task_at(m, m->x, m->y);
+    for (uint32_t k = 0; k < n; k++) {
+        int p = sl[k].pin;
+        if (p < 0)
+            continue;
+        enum ui_button_state st = UI_BUTTON_NORMAL;
+        bool over = at == (int)k;
+        if (sl[k].w)
+            st = UI_BUTTON_NORMAL;      /* the window's task_st is drawn */
+        else if (m->pin_pressed >= 0)
+            st = m->pin_pressed == p && over ? UI_BUTTON_PRESSED : UI_BUTTON_NORMAL;
+        else if (over && !m->left && !m->pressed && !m->task_pressed)
+            st = UI_BUTTON_HOVER;
+        if (st == m->pins[p].st)
+            continue;
+        m->pins[p].st = st;
+        task_damage(m);
+        if (!sl[k].w) {
+            struct ui_wm_event *e = event_state(m, UI_EV_PIN_STATE, 0, st);
+            if (e) {
+                e->count = (uint32_t)p;
+                e->text = m->pins[p].title;
+            }
+        }
+    }
+}
+
+/* Button k's title (its window's, or its pin's), or null. */
+static const char *win_slot_title(const struct ui_wm *m, int k)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    uint32_t n = ui_wm_task_slots(m, sl);
+    if (k < 0 || (uint32_t)k >= n)
+        return 0;
+    if (sl[k].w)
+        return sl[k].w->title;
+    return m->pins[sl[k].pin].title;
+}
+
+static int32_t win_text_w(const struct ui_wm *m, const char *s)
+{
+    if (m->font)
+        return ui_text_width(m->font, s);
+    int32_t n = 0;
+    while (s[n])
+        n++;
+    return n * 8;
+}
+
+/* title into m->tip_text, cut with "..." to max pixels. */
+static void win_tip_fit(struct ui_wm *m, const char *title, int32_t max)
+{
+    uint32_t n = 0;
+    while (title[n] && n + 1 < UI_WM_TIP_TEXT) {
+        m->tip_text[n] = title[n];
+        n++;
+    }
+    m->tip_text[n] = '\0';
+    if (!title[n] && win_text_w(m, m->tip_text) <= max)
+        return;
+    while (n > 0) {                     /* the longest beginning that fits with "..." */
+        n--;
+        if (n + 4 > UI_WM_TIP_TEXT)
+            continue;
+        m->tip_text[n] = '.';
+        m->tip_text[n + 1] = '.';
+        m->tip_text[n + 2] = '.';
+        m->tip_text[n + 3] = '\0';
+        if (win_text_w(m, m->tip_text) <= max)
+            return;
+    }
+}
+
+static void win_tip_hide(struct ui_wm *m)
+{
+    if (!m->tip_on)
+        return;
+    m->tip_on = false;
+    m->tip_shown = -1;
+    damage(m, m->tip_r);
+    event_state(m, UI_EV_TIP_HIDE, 0, UI_BUTTON_NORMAL);
+}
+
+/* The tooltip of button k shown (the rules in ui_window.h). */
+static void win_tip_show(struct ui_wm *m, int k)
+{
+    const char *title = win_slot_title(m, k);
+    struct rect b = ui_wm_task_rect(m, (uint32_t)k);
+    if (!title || ui_rect_empty(b))
+        return;
+    if (m->tip_on && m->tip_shown == k)
+        return;
+    win_tip_hide(m);
+    uint32_t s = m->scale;
+    win_tip_fit(m, title, ui_px(320, s));
+    int32_t pad = ui_px(8, s), w = win_text_w(m, m->tip_text) + 2 * pad, h = ui_px(28, s);
+    int32_t x = b.x + b.w / 2 - w / 2, lo = ui_px(8, s), hi = m->width - ui_px(8, s) - w;
+    if (x > hi)
+        x = hi;
+    if (x < lo)
+        x = lo;
+    m->tip_r = (struct rect){ x, m->bar_y - ui_px(8, s) - h, w, h };
+    m->tip_on = true;
+    m->tip_shown = k;
+    damage(m, m->tip_r);
+    struct ui_wm_event *e = event_state(m, UI_EV_TIP_SHOW, 0, UI_BUTTON_NORMAL);
+    if (e) {
+        e->count = (uint32_t)k;
+        e->r = m->tip_r;
+        e->text = title;
+    }
+}
+
+/* After the pointer or the windows changed: the button the pointer rests
+ * on (nothing held or pressed, no drag), its clock started again when it
+ * changes; a tooltip shown elsewhere hidden. */
+static void win_tip_update(struct ui_wm *m)
+{
+    int at = m->drag || m->resize ? -1 : ui_wm_task_at(m, m->x, m->y);
+    if (m->tip_block >= 0 && at != m->tip_block)
+        m->tip_block = -1;
+    if (m->kfocus >= 0)
+        return;                         /* the keyboard's tooltip stays */
+    bool idle = !m->left && !m->pressed && !m->task_pressed && m->pin_pressed < 0;
+    int k = idle && at != m->tip_block ? at : -1;
+    if (k != m->tip_slot) {
+        m->tip_slot = k;
+        m->tip_since = m->now;
+    }
+    if (m->tip_on && m->tip_shown != k)
+        win_tip_hide(m);
+}
+
+void ui_wm_tip_press(struct ui_wm *m)
+{
+    int at = ui_wm_task_at(m, m->x, m->y);
+    m->tip_block = at;
+    m->tip_slot = -1;
+    win_tip_hide(m);
+    ui_wm_task_unfocus(m);
+}
+
+void ui_wm_tip_poll(struct ui_wm *m, uint64_t now, bool allowed)
+{
+    if (!allowed) {
+        win_tip_hide(m);
+        return;
+    }
+    if (m->kfocus >= 0) {
+        win_tip_show(m, m->kfocus);
+        return;
+    }
+    if (m->tip_on && !win_slot_title(m, m->tip_shown))
+        win_tip_hide(m);                /* its button gone */
+    if (m->tip_slot >= 0 && !m->tip_on && now - m->tip_since >= UI_WM_TIP_TICKS)
+        win_tip_show(m, m->tip_slot);
+}
+
+void ui_wm_draw_tip(const struct ui_canvas *c, const struct ui_wm *m, const struct ui_fonts *f)
+{
+    if (!m->tip_on)
+        return;
+    struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, m->tip_r) };
+    if (ui_rect_empty(in.clip))
+        return;
+    uint32_t s = m->scale;
+    struct rect r = m->tip_r;
+    ui_fill_round(&in, r, ui_px(4, s), UI_CORNERS_ALL, UI_SURFACE);
+    ui_frame_round(&in, r, ui_px(4, s), ui_px(1, s), UI_CORNERS_ALL, UI_BORDER_PANEL);
+    ui_text(&in, f->regular, r.x + ui_px(8, s), r.y + (r.h - (int32_t)f->regular->height) / 2, m->tip_text, UI_TEXT);
+}
+
+bool ui_wm_task_focus(struct ui_wm *m)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    if (!ui_wm_task_slots(m, sl))
+        return false;
+    m->kfocus = -1;
+    ui_wm_task_move(m, 1);
+    return true;
+}
+
+void ui_wm_task_move(struct ui_wm *m, int dir)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    int n = (int)ui_wm_task_slots(m, sl);
+    if (n == 0) {
+        ui_wm_task_unfocus(m);
+        return;
+    }
+    int k = m->kfocus < 0 ? 0 : ((m->kfocus + (dir < 0 ? n - 1 : 1)) % n);
+    m->kfocus = k;
+    task_damage(m);
+    struct ui_wm_event *e = event_state(m, UI_EV_TASK_FOCUS, 0, UI_BUTTON_NORMAL);
+    if (e) {
+        e->count = (uint32_t)k;
+        e->text = win_slot_title(m, k);
+    }
+    win_tip_show(m, k);
+}
+
+void ui_wm_task_unfocus(struct ui_wm *m)
+{
+    if (m->kfocus < 0)
+        return;
+    m->kfocus = -1;
+    task_damage(m);
+    win_tip_hide(m);
+    m->tip_slot = -1;
+    event_state(m, UI_EV_TASK_UNFOCUS, 0, UI_BUTTON_NORMAL);
+}
+
+void ui_wm_task_enter(struct ui_wm *m)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    int n = (int)ui_wm_task_slots(m, sl), k = m->kfocus;
+    ui_wm_task_unfocus(m);
+    if (k < 0 || k >= n)
+        return;
+    struct ui_window *w = sl[k].w;
+    if (!w) {
+        m->pin_open = sl[k].pin;
+        struct ui_wm_event *e = event_state(m, UI_EV_PIN_OPEN, 0, UI_BUTTON_NORMAL);
+        if (e) {
+            e->count = (uint32_t)sl[k].pin;
+            e->text = m->pins[sl[k].pin].title;
+        }
+    } else if (!w->minimised && m->focus == w) {
+        ui_wm_minimise(m, w);
+    } else {
+        ui_wm_activate(m, w);
+    }
+    update_close_states(m);
 }

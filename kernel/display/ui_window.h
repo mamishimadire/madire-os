@@ -87,6 +87,35 @@
  *     it: a minimised window is restored (raised and focused), the focused
  *     one minimised, any other raised and focused. A middle press on a
  *     button closes its window (ui_wm_middle);
+ *   - 1.5 stage 15f (docs/plans/1.5.md, note (17)(e), the owner's
+ *     decisions of 2026-12-07): the buttons above are icon-only. The
+ *     taskbar's pins (ui_wm_set_pins, at most UI_TASK_PINS_MAX) come
+ *     first, in their order, then the open windows no pin names (in the
+ *     order they opened): an open window whose pin_key is a pin's key uses
+ *     that pin's button (the first such window in m->order). Each button
+ *     (ui_wm_task_rect, button k of ui_wm_task_slots) is 40 dp wide, 4 dp
+ *     apart, from task_x0 (one past task_x1 is neither drawn nor hit),
+ *     from below the taskbar's 1 dp top line to its bottom. Drawn: its
+ *     icon (the pin's, or the window's), 24 dp, centred (a stroke icon in
+ *     `accent`, a colour icon in its own colours); a button with a window
+ *     (minimised included): a 2 dp `accent` line along its bottom, 16 dp
+ *     wide, centred; the focused window's button and a pressed one: a
+ *     `surface.active` plate and the line 24 dp wide (a pressed pin with
+ *     no window: the plate alone); hover: the plate alone. A left click
+ *     on a pin's button with no window leaves the pin in pin_open
+ *     (UI_EV_PIN_OPEN; the owner opens it); on a button with a window, as
+ *     the window buttons above. The Alt+Tab ring and the keyboard focus's
+ *     ring: 2 dp `accent`, radius 4 dp, 2 dp inside the button;
+ *   - 1.5 stage 15f: the tooltip: the pointer resting on a button (no
+ *     button held, nothing pressed) for UI_WM_TIP_TICKS (ui_wm_tip_poll)
+ *     shows its title (the window's, or the pin's) in the regular font
+ *     cut with "..." to 320 dp, `text` on a `surface` plate of radius 4
+ *     dp with a 1 dp `border.panel` edge, 8 dp beside the text and 28 dp
+ *     tall, centred across over the button, its bottom 8 dp above the
+ *     taskbar's top, kept 8 dp inside the screen's sides; it hides when
+ *     the pointer leaves the button, and a press (ui_wm_tip_press) hides
+ *     it until the pointer leaves the button. With the taskbar's keyboard
+ *     focus (ui_wm_task_focus) the focused button's tooltip shows at once;
  *   - Alt+Tab (ui_wm_switch_*): the windows in most-recently-focused order
  *     (minimised ones included); the first step marks the one after the
  *     focused window (back: the last), each further step the next
@@ -166,6 +195,10 @@
 #define UI_WINDOWS_MAX   6      /* 1.5 stage 8: 4 -> 6 (C4) */
 #define UI_WM_EVENTS     32     /* 1.5 stage 8: 16 -> 32 (a restore logs more) */
 #define UI_WM_DCLICK_TICKS 50u  /* 1.5 stage 8: 500 ms at 100 Hz */
+#define UI_TASK_PINS_MAX 9      /* 1.5 stage 15f: the taskbar's pins (pins_core.h's TPINS_MAX) */
+#define UI_TASK_SLOTS    (UI_TASK_PINS_MAX + UI_WINDOWS_MAX)
+#define UI_WM_TIP_TICKS  50u    /* 1.5 stage 15f: the tooltip after 500 ms at 100 Hz */
+#define UI_WM_TIP_TEXT   128    /* the tooltip's text as shown (cut with "...") */
 
 /* 1.5 stage 8: a window's title-bar buttons beside close. */
 #define UI_WIN_MINIMISE 0x1u
@@ -212,12 +245,33 @@ struct ui_window {
     enum ui_button_state min_st, max_st;    /* the minimise and maximise buttons' states */
     enum ui_button_state task_st;           /* its taskbar button's state */
     uint32_t snapped;           /* 1.5 stage 9b: UI_SNAP_* (normal_r kept as for maximise) */
+    /* 1.5 stage 15f: what a taskbar pin of this window names ("Files", "Console", "About", or the Text
+     * Viewer's file), set by the window's owner; null: it cannot be pinned. */
+    const char *pin_key;
+};
+
+/* 1.5 stage 15f: a taskbar pin as the window manager shows it (the owner's
+ * pins, ui_wm_set_pins): what it names (a window whose pin_key is the
+ * same uses its button), its title (the tooltip, the log) and its icon. */
+struct ui_task_pin {
+    const char *key;
+    const char *title;
+    int icon;
+    enum ui_button_state st;    /* its button's state while no window uses it */
+};
+
+/* 1.5 stage 15f: a taskbar button: a pin (from 0; -1 none) and the window
+ * using it (or none), or a window not pinned (pin -1). */
+struct ui_task_slot {
+    int pin;
+    struct ui_window *w;
 };
 
 enum ui_hit {
     UI_HIT_DESKTOP, UI_HIT_TASKBAR, UI_HIT_BODY, UI_HIT_TITLE, UI_HIT_CLOSE,
     UI_HIT_MINIMISE, UI_HIT_MAXIMISE, UI_HIT_TASKBUTTON,    /* 1.5 stage 8 */
-    UI_HIT_RESIZE                                           /* 1.5 stage 9: the grab band */
+    UI_HIT_RESIZE,                                          /* 1.5 stage 9: the grab band */
+    UI_HIT_TASKPIN                                          /* 1.5 stage 15f: a pin's button, no window */
 };
 
 enum ui_wm_event_kind {
@@ -228,7 +282,11 @@ enum ui_wm_event_kind {
     UI_EV_MAX_STATE, UI_EV_TASK_STATE, UI_EV_SWITCH_SELECT, UI_EV_SWITCH_CHOSEN, UI_EV_SWITCH_CANCEL,
     UI_EV_RESIZE,               /* 1.5 stage 9 */
     UI_EV_SNAP, UI_EV_UNSNAP, UI_EV_SHORTCUT, UI_EV_CLOSE_KEY,    /* 1.5 stage 9b */
-    UI_EV_CLOSE_MENU            /* 1.5 stage 15c: a window menu's Close (ui_wm_close_menu) */
+    UI_EV_CLOSE_MENU,           /* 1.5 stage 15c: a window menu's Close (ui_wm_close_menu) */
+    /* 1.5 stage 15f: a pin's button state (count: the pin; state), a pin's button clicked (count: the pin;
+     * the owner opens it: ui_wm_take_pin_open), the tooltip shown (count: the button; r; text: the title)
+     * and hidden, the taskbar's keyboard focus on a button (count; text) and left */
+    UI_EV_PIN_STATE, UI_EV_PIN_OPEN, UI_EV_TIP_SHOW, UI_EV_TIP_HIDE, UI_EV_TASK_FOCUS, UI_EV_TASK_UNFOCUS
 };
 
 struct ui_wm_event {
@@ -239,6 +297,7 @@ struct ui_wm_event {
     enum ui_wm_shortcut sc;     /* 1.5 stage 9b: SHORTCUT: which one */
     uint32_t count;             /* SHORTCUT: the windows it changed; SNAP: the half */
     bool restored;              /* SHORTCUT Super+D: it restored (else minimised) */
+    const char *text;           /* 1.5 stage 15f: TIP_SHOW, TASK_FOCUS, PIN_*: the button's title */
 };
 
 struct ui_wm {
@@ -286,6 +345,22 @@ struct ui_wm {
     uint32_t changes, shown_changes;
     struct ui_window *minall_set[UI_WINDOWS_MAX];
     uint32_t minall_n;
+    /* 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): the taskbar's pins,
+     * the pin whose button is pressed (-1), the pin clicked for the owner
+     * to open (-1), the tooltip (the button the pointer rests on and since
+     * when, the button a press blocked until the pointer leaves it, shown
+     * or not, on which button, its rectangle and text), the button with
+     * the keyboard focus (-1) and the font the tooltip is measured with. */
+    struct ui_task_pin pins[UI_TASK_PINS_MAX];
+    uint32_t npins;
+    int pin_pressed, pin_open;
+    int tip_slot, tip_block, tip_shown;
+    uint64_t tip_since;
+    bool tip_on;
+    struct rect tip_r;
+    char tip_text[UI_WM_TIP_TEXT];
+    int kfocus;
+    const struct font *font;
 };
 
 /* Pixels of the frame: the title bar (32 dp), the edge (1 dp), the corner
@@ -427,5 +502,53 @@ uint32_t ui_wm_shortcut(struct ui_wm *m, enum ui_wm_shortcut sc);
 /* 1.5 stage 15c: closes w (a window menu's Close; UI_EV_CLOSE_MENU), as the
  * close button does; nothing if w is not open. */
 void ui_wm_close_menu(struct ui_wm *m, struct ui_window *w);
+
+/* ---- 1.5 stage 15f: the taskbar's pins, the tooltip, the keyboard focus ---- */
+
+/* The taskbar's pins: n of them (at most UI_TASK_PINS_MAX), their key,
+ * title and icon copied (the strings stay the owner's). */
+void ui_wm_set_pins(struct ui_wm *m, uint32_t n, const struct ui_task_pin *pins);
+
+/* The pin naming key (or a window's pin_key), or -1. */
+int ui_wm_pin_of(const struct ui_wm *m, const char *key);
+
+/* The taskbar's buttons in order (the rules above) into out (at least
+ * UI_TASK_SLOTS of them); their number. */
+uint32_t ui_wm_task_slots(const struct ui_wm *m, struct ui_task_slot *out);
+
+/* The button at (x, y) (from 0), or -1; the button window w uses, or -1. */
+int ui_wm_task_at(const struct ui_wm *m, int32_t x, int32_t y);
+int ui_wm_task_slot_of(const struct ui_wm *m, const struct ui_window *w);
+
+/* The pin a click left to open (UI_EV_PIN_OPEN), or -1; cleared. */
+int ui_wm_take_pin_open(struct ui_wm *m);
+
+/* The font the tooltip is measured and drawn with (the regular font). */
+void ui_wm_set_font(struct ui_wm *m, const struct font *f);
+
+/* A press anywhere (the left, right or middle button; the owner's for the
+ * right and middle): the tooltip hidden until the pointer leaves the
+ * button it is on; the keyboard focus left. */
+void ui_wm_tip_press(struct ui_wm *m);
+
+/* The tooltip's clock (now in ticks): shown once the pointer rested on a
+ * button UI_WM_TIP_TICKS; with `allowed` false (a menu or a dialog open)
+ * hidden. */
+void ui_wm_tip_poll(struct ui_wm *m, uint64_t now, bool allowed);
+
+/* Draws the tooltip (if shown; the rules above). */
+void ui_wm_draw_tip(const struct ui_canvas *c, const struct ui_wm *m, const struct ui_fonts *f);
+
+/* The taskbar's keyboard focus (Super+T): its first button focused, its
+ * tooltip shown; false with no button. */
+bool ui_wm_task_focus(struct ui_wm *m);
+
+/* With the keyboard focus: dir 1 the next button, -1 the one before
+ * (wrapping around); ui_wm_task_enter: its button clicked (as a left
+ * click), the focus left; ui_wm_task_unfocus: the focus left (Esc, Tab, a
+ * press). */
+void ui_wm_task_move(struct ui_wm *m, int dir);
+void ui_wm_task_enter(struct ui_wm *m);
+void ui_wm_task_unfocus(struct ui_wm *m);
 
 #endif

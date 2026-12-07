@@ -76,6 +76,9 @@ struct files_app_env {
      * alternative (alt: the Pin row as Unpin from M panel). */
     void (*menu)(enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint16_t greyed, uint16_t ticked,
                  uint16_t alt);
+    /* 1.5 stage 15f: the taskbar's pins changed (ui_wm_set_pins); the
+     * strings stay in Files' memory. */
+    void (*taskbar)(uint32_t n, const struct ui_task_pin *pins);
 };
 
 /* The test options: filesnomem (the last page's allocation fails on
@@ -263,5 +266,42 @@ struct files_app_csel *files_app_console_sel(void);
 const struct ui_menu_tile *files_app_panel_tiles(void);
 uint32_t files_app_panel_count(void);
 void files_app_panel_action(enum ui_menu_action a, int tile);
+
+/* 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): the taskbar's pins in
+ * Files' memory (pins_core.h: TPINS_FILE, at most TPINS_MAX, the app names
+ * Files, Console and About allowed), read when the desktop starts (none
+ * in Live mode, none without Files' memory), saved after every change as
+ * the M panel's (logged "Taskbar: ..."), handed to the desktop (the env's
+ * taskbar) each time the taskbar is laid out:
+ *   - files_app_taskbar_layout: when the desktop starts, after every
+ *     change, when a window opens or closes: each path pin's item looked
+ *     at, a pin whose item is gone dropped and the file saved again
+ *     (logged); the buttons' keys, titles (an app's name, a path's last
+ *     part) and icons (an app's: Files' colour folder, the Console's and
+ *     About's stroke icons; a path's as its M panel tile's);
+ *   - files_app_tpin_key: Pin to taskbar (or Unpin) of key (an app name
+ *     or a path: a taskbar button's or a tile's menu); with the taskbar
+ *     full, the desktop's dialog says "The taskbar is full (9 pins at
+ *     most)." and nothing changes;
+ *   - files_app_tile_key: a pinned M panel tile's path (null for none);
+ *   - files_app_tpin_open: pin i's button clicked (or its menu's Open):
+ *     an app's index (0 Files, 1 Console, 2 About; the desktop opens it),
+ *     else -1: a folder opened in Files, a text file in the Text Viewer,
+ *     any other file as Files' info panel in its folder (never run); a
+ *     pin whose item is gone dropped with the dialog "This item is no
+ *     longer there: its pin was removed.";
+ *   - files_app_tpin_remove: pin i unpinned (its button's menu).
+ * The desktop icon and Files item menus' Pin to taskbar row (row 9):
+ * greyed unless every selected item can be pinned, or, not all pinned,
+ * when the taskbar holds 9 pins; shown as Unpin from taskbar when every
+ * one is pinned already. Pinning more than fit pins what fits and says
+ * "The taskbar is full (9 pins at most)." (Files' status line or the
+ * desktop's dialog).
+ */
+void files_app_taskbar_layout(void);
+void files_app_tpin_key(const char *key, bool unpin);
+const char *files_app_tile_key(int tile);
+int files_app_tpin_open(int i);
+void files_app_tpin_remove(int i);
 
 #endif

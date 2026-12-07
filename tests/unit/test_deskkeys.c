@@ -96,6 +96,7 @@ static void test_shortcuts(void)
         { KEY_CHAR, 'm', 0, DK_MINIMISE_ALL }, { KEY_CHAR, 'M', KEY_CAPS, DK_MINIMISE_ALL },
         { KEY_CHAR, 'M', KEY_SHIFT, DK_RESTORE_ALL }, { KEY_CHAR, 'm', KEY_SHIFT | KEY_CAPS, DK_RESTORE_ALL },
         { KEY_CHAR, 'e', 0, DK_FILES }, { KEY_CHAR, 'E', KEY_CAPS, DK_FILES }, { KEY_CHAR, 'q', 0, DK_TAKEN },
+        { KEY_CHAR, 't', 0, DK_TASKBAR }, { KEY_CHAR, 'T', KEY_CAPS, DK_TASKBAR },     /* 1.5 stage 15f */
         { KEY_F4, 0, KEY_ALT, DK_TAKEN }, { KEY_ENTER, '\n', 0, DK_TAKEN },
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {

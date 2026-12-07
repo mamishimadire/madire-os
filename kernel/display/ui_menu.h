@@ -184,6 +184,25 @@
  * a divider at 323 dp, from 328 dp (368 dp): its alternative (the `alt`
  * bit 8 set: what is selected is pinned) Unpin from M panel; a row's label
  * and action are its alternative's while its `alt` bit is set.
+ * 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): "Pin to taskbar" (no
+ * icon, the owner's decision of 2026-12-07; its alternative "Unpin from
+ * taskbar" while its `alt` bit is set: what it is on is pinned): Files
+ * item and Desktop item row 9 from 364 dp, after Pin to M panel (404 dp);
+ * M app tile: Open, a divider at 44, Pin to taskbar from 49 dp (89 dp); M
+ * pinned tile: row 3 from 121 dp (161 dp); a minimised window's taskbar
+ * button: Taskbar button minimised: Restore, Maximise, Close as before, a
+ * divider at 125, Pin to taskbar from 130 dp (170 dp); its no-maximise
+ * kind: Restore, a divider at 44, Close from 49, a divider at 89, Pin to
+ * taskbar from 94 dp (134 dp). A shown window's taskbar button has its
+ * own kinds now (the title bar's window menus have no Pin row): Taskbar
+ * button (UI_MENU_TASK_WIN: Minimise, Maximise, Close, then as the
+ * minimised one's: 170 dp), Taskbar button maximised (Restore, Minimise,
+ * Close, Pin: 170 dp), Taskbar button min only (Minimise, a divider at
+ * 44, Close from 49, a divider at 89, Pin from 94 dp: 134 dp), Taskbar
+ * button close only (Close, a divider at 44, Pin from 49 dp: 89 dp; a
+ * window with no minimise or maximise button, About), with the window
+ * menus' hints; a pin's button with no window: Taskbar pin (Open
+ * "Enter", a divider at 44, Unpin from taskbar from 49 dp: 89 dp).
  */
 
 #include <stdbool.h>
@@ -192,7 +211,7 @@
 #include "kernel/display/ui_draw.h"
 #include "kernel/display/ui_font.h"
 
-#define UI_MENU_ROWS_MAX 9          /* 1.5 stage 13: 3 -> 7 (the Files item menu); 1.5 stage 15d: 8; 15e: 9 */
+#define UI_MENU_ROWS_MAX 10         /* 1.5 stage 13: 3 -> 7 (the Files item menu); 1.5 stage 15d: 8; 15e: 9; 15f: 10 */
 #define UI_MENU_APPS 3              /* 1.5 stage 15e: the M panel's app tiles (Files, Console, About) */
 #define UI_MENU_PINS_MAX 32         /* its pins (pins_core.h's PINS_MAX) */
 #define UI_MENU_TILES_MAX (UI_MENU_APPS + UI_MENU_PINS_MAX)
@@ -211,6 +230,11 @@ enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILE
                     UI_MENU_PATH_PART, UI_MENU_PATH_SHOWN, UI_MENU_FIELD, UI_MENU_CONSOLE_WIN, UI_MENU_VIEWER,
                     UI_MENU_ABOUT_WIN,
                     UI_MENU_M_APP, UI_MENU_M_PIN,       /* 1.5 stage 15e: the M panel's tiles' menus */
+                    /* 1.5 stage 15f (note (17)(e)): a shown window's taskbar button menus (with the maximise
+                     * button, maximised, the minimise button only, the close button only) and a pin's button
+                     * with no window */
+                    UI_MENU_TASK_WIN, UI_MENU_TASK_WIN_MAX, UI_MENU_TASK_WIN_MIN, UI_MENU_TASK_WIN_CLOSE,
+                    UI_MENU_TASK_PIN,
                     UI_MENU_KINDS };
 enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
                       /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
@@ -231,7 +255,9 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                       UI_MENU_E_SELECT_ALL,
                       /* 1.5 stage 15e: Pin to M panel and Unpin from M panel (the item menus' row 8, a pinned
                        * tile's menu), and a pinned tile chosen in the M panel (ui_menus_take_tile) */
-                      UI_MENU_PIN, UI_MENU_UNPIN, UI_MENU_M_TILE };
+                      UI_MENU_PIN, UI_MENU_UNPIN, UI_MENU_M_TILE,
+                      /* 1.5 stage 15f: Pin to taskbar and Unpin from taskbar */
+                      UI_MENU_TPIN, UI_MENU_TUNPIN };
 
 /* 1.5 stage 15e: an M panel tile as drawn: its label and its icon (an app's
  * stroke icon, drawn in `accent`, or a colour icon). */

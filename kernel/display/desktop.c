@@ -272,6 +272,7 @@ static void desk_overlay_layer(void *ctx, struct surface *b, struct rect r)
     if (ui_rect_empty(c.clip))
         return;
     files_app_badge_paint(&c);          /* 1.5 stage 14b: a drag's badge, above the windows */
+    ui_wm_draw_tip(&c, &wm, &fonts);    /* 1.5 stage 15f: the taskbar's tooltip, under the menus */
     if (desk_menus.menu_open && desk_menus.panel_under)     /* 1.5 stage 15e: the panel under a tile's menu */
         ui_menu_draw_tiles(&c, &desk_menus.panel, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
                            files_app_panel_tiles());
@@ -510,7 +511,11 @@ static const char *const desk_menu_names[UI_MENU_KINDS] = { "M panel", "desktop"
                                                             "path bar part", "path bar folder shown", "text field",
                                                             "Console window", "Text Viewer", "About window",
                                                             /* 1.5 stage 15e (note (17)(d)) */
-                                                            "M app tile", "M pinned tile" };
+                                                            "M app tile", "M pinned tile",
+                                                            /* 1.5 stage 15f (note (17)(e)) */
+                                                            "Taskbar button", "Taskbar button maximised",
+                                                            "Taskbar button min only", "Taskbar button close only",
+                                                            "Taskbar pin" };
 static const char *const desk_whys[] = { "the mouse", "the Windows key", "Esc", "a click outside", "the Windows key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard",       /* 1.5 stage 13: UI_WHY_KEYBOARD */
@@ -660,9 +665,19 @@ static void desk_files_check(void)
     desk_viewer_was_open = viewer_win.w.open;
 }
 
+/* 1.5 stage 15f: the taskbar laid out again (files_app_taskbar_layout)
+ * after a window opened or closed. */
+static bool desk_relayout;
+
 static void log_events(void)
 {
     desk_files_check();
+    for (uint32_t i = 0; i < wm.n_ev; i++) {
+        enum ui_wm_event_kind k = wm.ev[i].kind;
+        if (k == UI_EV_OPEN || k == UI_EV_CLOSE_BUTTON || k == UI_EV_CLOSE_ESC || k == UI_EV_CLOSE_MIDDLE ||
+            k == UI_EV_CLOSE_KEY || k == UI_EV_CLOSE_MENU)
+            desk_relayout = true;
+    }
     /* 1.5 stage 15b (C7): the desktop gained the focus (no window focused
      * any more): its icons read again. */
     for (uint32_t i = 0; i < wm.n_ev; i++)
@@ -671,6 +686,11 @@ static void log_events(void)
     desk_log_menus();
     if (!logging) {
         ui_wm_clear_events(&wm);
+        if (desk_relayout) {
+            desk_relayout = false;
+            files_app_taskbar_layout();     /* 1.5 stage 15f */
+            ui_wm_clear_events(&wm);
+        }
         return;
     }
     for (uint32_t i = 0; i < wm.n_ev; i++) {
@@ -755,6 +775,26 @@ static void log_events(void)
         case UI_EV_SHORTCUT:
             desk_log_shortcut(e);
             break;
+        /* 1.5 stage 15f (note (17)(e)) */
+        case UI_EV_PIN_STATE:
+            kserialf("desktop: taskbar pin %s: %s\n", e->text ? e->text : "?", close_states[e->state]);
+            break;
+        case UI_EV_PIN_OPEN:
+            kserialf("desktop: taskbar pin %s clicked\n", e->text ? e->text : "?");
+            break;
+        case UI_EV_TIP_SHOW:
+            kserialf("desktop: tooltip '%s' shown at (%d, %d) %dx%d\n", e->text ? e->text : "", e->r.x, e->r.y, e->r.w,
+                     e->r.h);
+            break;
+        case UI_EV_TIP_HIDE:
+            kserialf("desktop: tooltip hidden\n");
+            break;
+        case UI_EV_TASK_FOCUS:
+            kserialf("desktop: taskbar focus %u '%s'\n", e->count, e->text ? e->text : "");
+            break;
+        case UI_EV_TASK_UNFOCUS:
+            kserialf("desktop: taskbar focus left\n");
+            break;
         }
     }
     if (wm.lost_ev) {
@@ -762,6 +802,18 @@ static void log_events(void)
         wm.lost_ev = 0;
     }
     ui_wm_clear_events(&wm);
+    if (desk_relayout) {                    /* 1.5 stage 15f: its own lines on the next call */
+        desk_relayout = false;
+        files_app_taskbar_layout();
+    }
+}
+
+/* 1.5 stage 15f: the taskbar's pins from files_app (ui_wm_set_pins). */
+static void desk_taskbar_pins(uint32_t n, const struct ui_task_pin *pins)
+{
+    ui_wm_set_pins(&wm, n, pins);
+    if (logging)
+        kserialf("desktop: taskbar pins %u\n", wm.npins);
 }
 
 /* ---- The background cache (slot 506's third area) ---- */
@@ -927,6 +979,7 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     console_win.w.h = h;
     console_win.w.paint = desk_console_paint;   /* 1.3 stage 4b */
     console_win.w.buttons = UI_WIN_MINIMISE;    /* 1.5 stage 8: 80x25 stays: minimise only (C4) */
+    console_win.w.pin_key = "Console";          /* 1.5 stage 15f: the app's taskbar pin */
     ksnprintf(about_display, sizeof(about_display), "%ux%ux%u", fi->width, fi->height, fi->bpp);
     ksnprintf(about_memory, sizeof(about_memory), "%u MB", usable_mb);
     ui_about_setup(&about, scale, &fonts, MADIRE_OS_VERSION, loader_name, about_display, about_memory,
@@ -946,6 +999,7 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     about_win.w.w = w;
     about_win.w.h = h;
     about_win.w.esc_closes = true;
+    about_win.w.pin_key = "About";              /* 1.5 stage 15f */
     about_win.w.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;   /* 1.5 stage 8 (C4) */
     about_win.w.resizable = true;       /* 1.5 stage 9 (C4): it grows; its own size is the smallest */
     about_win.w.min_w = w;
@@ -1237,10 +1291,46 @@ static void desk_pointer_busy_once(const char *why)
         kserialf("desktop: pointer busy (%s)\n", why);
 }
 
+/* 1.5 stage 15f: taskbar pin p opened (its button clicked, Enter on it,
+ * its menu's Open): an app opened here (the Console window: true, the
+ * caller starts the console), a path by files_app. */
+static bool desk_pin_open(int p)
+{
+    int app = files_app_tpin_open(p);
+    if (app == 0) {
+        desk_open_files();
+    } else if (app == 1) {
+        if (ui_wm_open(&wm, &console_win.w)) {
+            klogf("Desktop: a taskbar pin opened the Console window\n");
+            log_events();
+            return true;
+        }
+    } else if (app == 2) {
+        if (ui_wm_open(&wm, &about_win.w))
+            desk_about_values();
+    }
+    log_events();
+    return false;
+}
+
 static enum ui_menu_action desk_menu_done(void)
 {
     enum ui_menu_action a = ui_menus_take_done(&desk_menus);
-    if (a == UI_MENU_ABOUT)
+    int pin = ui_menus_take_pin(&desk_menus);           /* 1.5 stage 15f: a taskbar button's menu */
+    struct ui_window *pw = ui_menus_take_win(&desk_menus);
+    if (pin >= 0 && (a == UI_MENU_F_OPEN || a == UI_MENU_TUNPIN)) {
+        log_events();
+        if (a == UI_MENU_TUNPIN) {
+            files_app_tpin_remove(pin);
+            log_events();
+        } else if (desk_pin_open(pin)) {
+            a = UI_MENU_CONSOLE;
+        }
+    } else if (pw && (a == UI_MENU_TPIN || a == UI_MENU_TUNPIN)) {
+        log_events();
+        files_app_tpin_key(pw->pin_key, a == UI_MENU_TUNPIN);
+        log_events();
+    } else if (a == UI_MENU_ABOUT)
         desk_about_values();
     else if (a == UI_MENU_CONSOLE)
         klogf("Desktop: a menu opened the Console window\n");
@@ -1259,8 +1349,8 @@ static enum ui_menu_action desk_menu_done(void)
         else if (a == UI_MENU_E_SELECT_ALL)
             desk_console_select_all();
         log_events();
-    } else if (desk_menus.done_tile >= 0 &&
-               (a == UI_MENU_M_TILE || a == UI_MENU_F_COPY_PATH || a == UI_MENU_UNPIN)) {
+    } else if (desk_menus.done_tile >= 0 && (a == UI_MENU_M_TILE || a == UI_MENU_F_COPY_PATH || a == UI_MENU_UNPIN ||
+                                             a == UI_MENU_TPIN || a == UI_MENU_TUNPIN)) {
         int tile = ui_menus_take_tile(&desk_menus);
         log_events();                       /* the panel's lines name its tiles before the action changes them */
         files_app_panel_action(a, tile);    /* 1.5 stage 15e: a pinned tile */
@@ -1386,9 +1476,11 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     /* 1.5 stage 8: the window buttons from 4 dp after the M cell to 16 dp
      * before the clock. */
     ui_wm_set_taskbar(&wm, lay.m_cell.x + lay.m_cell.w + ui_px(4, scale), lay.clock_box.x - ui_px(16, scale));
+    ui_wm_set_font(&wm, fonts.regular);     /* 1.5 stage 15f: the tooltip's */
     ui_menus_init(&desk_menus, &wm, &about_win.w, &console_win.w, lay.m_cell, &fonts);
     desk_menus.clock = lay.clock_box;   /* 1.5 stage 15c: no menu on the clock */
     desk_menus.panel_tiles = files_app_panel_count;     /* 1.5 stage 15e: the M panel's tiles, its pins checked */
+    desk_menus.tile_key = files_app_tile_key;           /* 1.5 stage 15f: a pinned tile's path */
     deskkeys_init(&desk_keys, keyboard_dropped());     /* 1.5 stage 9b */
     size_t menu_need = ui_menu_scratch(scale, fi->width, fi->height);
     if (menu_need > UI_ABOUT_SCRATCH)
@@ -1408,6 +1500,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     desk_files_env.open = desk_files_open;
     desk_files_env.logging = logging;
     desk_files_env.menu = desk_files_menu;      /* 1.5 stage 13 */
+    desk_files_env.taskbar = desk_taskbar_pins; /* 1.5 stage 15f */
     files_app_setup(&desk_files_env);
     /* 1.5 stage 15b (D1): Files' memory and the desktop icons', mapped
      * once now (after the slot-506 plans above, so their figures stay). */
@@ -1454,6 +1547,10 @@ void desktop_poll(void)
      * and ends, its frames; keys changed what is under it). */
     files_app_mods(desk_mods);
     desk_pointer_kind(desk_px, desk_py, timer_ticks(), true);
+    /* 1.5 stage 15f: the taskbar's tooltip after the pointer rested (none while a menu or a dialog is open) */
+    ui_wm_tip_poll(&wm, timer_ticks(), !desk_menus.menu_open && !desk_menus.dlg_open && !files_app_dialog_open());
+    if (wm.n_ev)
+        log_events();
     compose();
 }
 
@@ -1489,7 +1586,12 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
      * (nothing while a menu or the dialog is open). */
     if (middle_down && !desk_menus.menu_open && !desk_menus.dlg_open)
         ui_wm_middle(&wm, x, y);
+    if (right_down || middle_down)
+        ui_wm_tip_press(&wm);           /* 1.5 stage 15f: the tooltip hidden, the taskbar's focus left */
     log_events();
+    int pin = ui_wm_take_pin_open(&wm); /* 1.5 stage 15f: a pin's button clicked */
+    if (pin >= 0 && desk_pin_open(pin))
+        desk_console_wanted = true;
     /* 1.5 stage 12: Files and the Text Viewer see the pointer after the
      * window manager (a press on a window's body raised and focused it);
      * `top` the window whose body is under it, none over a title bar, a
@@ -1654,6 +1756,8 @@ static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t f
         klogf("Desktop: a key event was lost: the Super key state cleared\n");
     if (a == DK_PASS)
         return false;
+    if (a != DK_TAKEN && a != DK_TASKBAR)
+        ui_wm_task_unfocus(&wm);        /* 1.5 stage 15f: another shortcut leaves the taskbar's focus */
     if (a == DK_MENU) {
         ui_menus_key(&desk_menus, UI_MKEY_WINDOWS, true);   /* as the Super key's press did before */
     } else if (a == DK_FILES) {
@@ -1662,6 +1766,14 @@ static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t f
         if (logging)
             kserialf("desktop: shortcut Super+E\n");     /* 1.5 stage 12 */
         desk_open_files();
+    } else if (a == DK_TASKBAR) {       /* 1.5 stage 15f: the taskbar's keyboard focus */
+        if (desk_menus.menu_open)
+            ui_menus_close(&desk_menus);
+        if (wm.switching)
+            ui_wm_switch_cancel(&wm);
+        bool any = ui_wm_task_focus(&wm);
+        if (logging)
+            kserialf("desktop: shortcut Super+T%s\n", any ? "" : ": no taskbar button");
     } else if (a != DK_TAKEN) {
         if (desk_menus.menu_open)
             ui_menus_close(&desk_menus);
@@ -1687,6 +1799,32 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
     if (desk_keys_first(keycode, ascii, pressed, flags))
         return DESKTOP_KEY_TAKEN;
     enum desktop_key_route out = DESKTOP_KEY_TAKEN;
+    /* 1.5 stage 15f: the taskbar's keyboard focus (Super+T) keeps every key:
+     * Left and Right move it, Enter clicks the button, the Menu key or
+     * Shift+F10 opens its menu, Esc and Tab leave; the rest does nothing. */
+    if (wm.kfocus >= 0 && !desk_menus.menu_open && !desk_menus.dlg_open) {
+        if (pressed) {
+            enum ui_menus_key mk = desk_key_of(keycode, flags);
+            int k = wm.kfocus;
+            if (mk == UI_MKEY_LEFT || mk == UI_MKEY_RIGHT) {
+                ui_wm_task_move(&wm, mk == UI_MKEY_LEFT ? -1 : 1);
+            } else if (mk == UI_MKEY_ENTER) {
+                ui_wm_task_enter(&wm);
+                log_events();
+                int pin = ui_wm_take_pin_open(&wm);
+                if (pin >= 0 && desk_pin_open(pin))
+                    out = DESKTOP_KEY_OPENED;
+            } else if (mk == UI_MKEY_MENU) {
+                struct rect b = ui_wm_task_rect(&wm, (uint32_t)k);
+                ui_wm_task_unfocus(&wm);
+                ui_menus_task_menu(&desk_menus, k, b.x + b.w / 2, b.y, true);
+            } else if (mk == UI_MKEY_ESC || mk == UI_MKEY_TAB) {
+                ui_wm_task_unfocus(&wm);
+            }
+        }
+        log_events();
+        return out;
+    }
     /* 1.5 stage 8: Alt+Tab and Shift+Alt+Tab, before the menus and the
      * Console window see the key (desktop.h); with no menu and no dialog
      * open. Plain Tab goes on as before. */

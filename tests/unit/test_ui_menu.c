@@ -131,20 +131,33 @@ static void test_sizes_and_rows(void)
     CHECK(strcmp(a2.label, "About") == 0 && a2.icon == UI_ICON_ABOUT);
     CHECK(strcmp(a3.label, "") == 0 && a3.icon == UI_ICON_NONE);
     /* The tiles' menus. */
+    /* 1.5 stage 15f (CHANGED, note (17)(e)): Pin to taskbar after a divider: 44 -> 89 dp, 1 -> 2 rows. */
     ui_menu_size(UI_MENU_M_APP, 4, &w, &h);
-    CHECK(w == 264 && h == 44 && ui_menu_rows(UI_MENU_M_APP) == 1);
+    CHECK(w == 264 && h == 89 && ui_menu_rows(UI_MENU_M_APP) == 2);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M_APP, 1), "Pin to taskbar") == 0 && ui_menu_hint(UI_MENU_M_APP, 1) == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_M_APP, 1), UI_MENU_TPIN);
+    CHECK_EQ(ui_menu_icon(UI_MENU_M_APP, 1), UI_ICON_NONE);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_M_APP, 1, 0x002), "Unpin from taskbar") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_M_APP, 0), "Open") == 0 && strcmp(ui_menu_hint(UI_MENU_M_APP, 0), "Enter") == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_M_APP, 0), UI_MENU_F_OPEN);
     ui_menu_size(UI_MENU_M_PIN, 4, &w, &h);
-    CHECK(w == 264 && h == 125 && ui_menu_rows(UI_MENU_M_PIN) == 3);
+    CHECK(w == 264 && h == 161 && ui_menu_rows(UI_MENU_M_PIN) == 4);     /* 1.5 stage 15f (CHANGED): 125 -> 161, 3 -> 4 */
+    CHECK(strcmp(ui_menu_label(UI_MENU_M_PIN, 3), "Pin to taskbar") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_M_PIN, 3), UI_MENU_TPIN);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_M_PIN, 3, 0x008), "Unpin from taskbar") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_M_PIN, 1), "Copy as path") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_M_PIN, 2), "Unpin from M panel") == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_M_PIN, 0), UI_MENU_F_OPEN);
     CHECK_EQ(ui_menu_action(UI_MENU_M_PIN, 1), UI_MENU_F_COPY_PATH);
     CHECK_EQ(ui_menu_action(UI_MENU_M_PIN, 2), UI_MENU_UNPIN);
     struct ui_menu q;
-    ui_menu_init(&q, UI_MENU_M_PIN, 4, (struct rect){ 100, 100, 264, 125 });
+    ui_menu_init(&q, UI_MENU_M_PIN, 4, (struct rect){ 100, 100, 264, 161 });
     CHECK(same_rect(ui_menu_row_rect(&q, 2), 101, 185, 262, 36));
+    CHECK(same_rect(ui_menu_row_rect(&q, 3), 101, 221, 262, 36));
+    CHECK_EQ(ui_menu_row_action(&q, 3), UI_MENU_TPIN);
+    q.alt = 0x008;
+    CHECK_EQ(ui_menu_row_action(&q, 3), UI_MENU_TUNPIN);
+    q.alt = 0;
     CHECK_EQ(ui_menu_row_at(&q, 200, 182), -1);     /* the divider at 80 dp */
 }
 
@@ -389,18 +402,25 @@ static void test_files_menus(void)
     int32_t w = 0, h = 0;
     /* 1.5 stage 15d (CHANGED): Copy as path, row 3: 287 -> 323 dp, the rows
      * after it one down. 1.5 stage 15e (CHANGED, note (17)(d)): Pin to M
-     * panel, row 8 after a divider at 323 dp: 323 -> 368 dp. */
+     * panel, row 8 after a divider at 323 dp: 323 -> 368 dp. 1.5 stage 15f
+     * (CHANGED, note (17)(e)): Pin to taskbar, row 9: 368 -> 404 dp. */
     ui_menu_size(UI_MENU_FILES_ITEM, 4, &w, &h);
-    CHECK(w == 264 && h == 368);
+    CHECK(w == 264 && h == 404);
     ui_menu_size(UI_MENU_FILES_ITEM, 8, &w, &h);
-    CHECK(w == 528 && h == 736);
+    CHECK(w == 528 && h == 808);
     ui_menu_size(UI_MENU_FILES_SPACE, 4, &w, &h);
     CHECK(w == 264 && h == 206);        /* 1.5 stage 15b (CHANGED): Refresh, 170 -> 206 dp */
     ui_menu_size(UI_MENU_TRASH_ITEM, 4, &w, &h);
     CHECK(w == 264 && h == 134);
     ui_menu_size(UI_MENU_TRASH_SPACE, 4, &w, &h);
     CHECK(w == 264 && h == 125);
-    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_ITEM), 9);    /* 1.5 stage 15e (CHANGED): 8 -> 9 */
+    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_ITEM), 10);   /* 1.5 stage 15e (CHANGED): 8 -> 9; 15f (CHANGED): 10 */
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 9), "Pin to taskbar") == 0);
+    CHECK(ui_menu_hint(UI_MENU_FILES_ITEM, 9) == 0 && ui_menu_icon(UI_MENU_FILES_ITEM, 9) == UI_ICON_NONE);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 9), UI_MENU_TPIN);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_FILES_ITEM, 9, 0x200), "Unpin from taskbar") == 0);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_FILES_ITEM, 9, 0x100), "Pin to taskbar") == 0);  /* the M panel's bit alone */
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_DESK_ITEM, 9, 0x200), "Unpin from taskbar") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 8), "Pin to M panel") == 0);
     CHECK(ui_menu_hint(UI_MENU_FILES_ITEM, 8) == 0 && ui_menu_icon(UI_MENU_FILES_ITEM, 8) == UI_ICON_NONE);
     CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 8), UI_MENU_PIN);
@@ -439,12 +459,12 @@ static void test_files_menus(void)
     CHECK_EQ(ui_menu_icon(UI_MENU_FILES_SPACE, 4), UI_ICON_NONE);
     /* 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's. */
     ui_menu_size(UI_MENU_DESK_ITEM, 4, &w, &h);
-    CHECK(w == 264 && h == 368);        /* 1.5 stage 15d (CHANGED): with Copy as path; 15e (CHANGED): Pin */
+    CHECK(w == 264 && h == 404);        /* 1.5 stage 15d (CHANGED): with Copy as path; 15e (CHANGED): Pin; 15f (CHANGED): 404 */
     ui_menu_size(UI_MENU_DESK_TRASH, 4, &w, &h);
     CHECK(w == 264 && h == 80);
-    CHECK_EQ(ui_menu_rows(UI_MENU_DESK_ITEM), 9);    /* 1.5 stage 15e (CHANGED): 8 -> 9 */
+    CHECK_EQ(ui_menu_rows(UI_MENU_DESK_ITEM), 10);   /* 1.5 stage 15e (CHANGED): 8 -> 9; 15f (CHANGED): 10 */
     CHECK_EQ(ui_menu_rows(UI_MENU_DESK_TRASH), 2);
-    for (int r = 0; r < 9; r++) {
+    for (int r = 0; r < 10; r++) {
         CHECK(strcmp(ui_menu_label(UI_MENU_DESK_ITEM, r), ui_menu_label(UI_MENU_FILES_ITEM, r)) == 0);
         CHECK_EQ(ui_menu_action(UI_MENU_DESK_ITEM, r), ui_menu_action(UI_MENU_FILES_ITEM, r));
     }
@@ -457,7 +477,13 @@ static void test_files_menus(void)
     /* Placement by the menu's own size; the rows. */
     struct ui_menu m;
     ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, ui_menu_place_kind(UI_MENU_FILES_ITEM, 4, 1024, 728, 1000, 700));
-    CHECK(same_rect(m.r, 1024 - 264, 728 - 368, 264, 368));     /* 1.5 stage 15e (CHANGED): 368 dp */
+    CHECK(same_rect(m.r, 1024 - 264, 728 - 404, 264, 404));     /* 1.5 stage 15e (CHANGED): 368 dp; 15f: 404 */
+    CHECK(same_rect(ui_menu_row_rect(&m, 9), m.r.x + 1, m.r.y + 364, 262, 36));
+    CHECK_EQ(ui_menu_row_action(&m, 9), UI_MENU_TPIN);
+    m.alt = 0x200;                      /* what is selected is on the taskbar: Unpin from taskbar */
+    CHECK_EQ(ui_menu_row_action(&m, 9), UI_MENU_TUNPIN);
+    CHECK_EQ(ui_menu_row_action(&m, 8), UI_MENU_PIN);
+    m.alt = 0;
     CHECK(same_rect(ui_menu_row_rect(&m, 8), m.r.x + 1, m.r.y + 328, 262, 36));
     CHECK_EQ(ui_menu_row_at(&m, m.r.x + 100, m.r.y + 325), -1);       /* the divider at 323 dp */
     CHECK_EQ(ui_menu_row_action(&m, 8), UI_MENU_PIN);
@@ -469,28 +495,28 @@ static void test_files_menus(void)
     CHECK(same_rect(ui_menu_row_rect(&m, 5), m.r.x + 1, m.r.y + 202, 262, 36));
     CHECK_EQ(ui_menu_row_at(&m, m.r.x + 100, m.r.y + 46), -1);        /* the divider at 44 dp */
     /* The keyboard skips greyed rows. */
-    m.greyed = 0x1EF;                   /* nothing selected: only Paste (1.5 stage 15d: row 4; 15e: Pin, 0x100) */
+    m.greyed = 0x3EF;                   /* nothing selected: only Paste (1.5 stage 15d: row 4; 15e: Pin, 0x100; 15f: 0x200) */
     CHECK_EQ(ui_menu_next(&m, 1), 4);
     CHECK_EQ(ui_menu_next(&m, -1), 4);
     m.sel = 4;
     CHECK_EQ(ui_menu_next(&m, 1), 4);
     CHECK(ui_menu_row_live(&m, 4) && !ui_menu_row_live(&m, 0) && !ui_menu_row_live(&m, 7) &&
-          !ui_menu_row_live(&m, 8));
-    m.greyed = 0x1FF;                   /* 1.5 stage 15e (CHANGED): 9 rows */
+          !ui_menu_row_live(&m, 8) && !ui_menu_row_live(&m, 9));
+    m.greyed = 0x3FF;                   /* 1.5 stage 15e (CHANGED): 9 rows; 15f (CHANGED): 10 */
     m.sel = -1;
     CHECK_EQ(ui_menu_next(&m, 1), -1);
     CHECK_EQ(ui_menu_next(&m, -1), -1);
     m.greyed = 0x02;                    /* Cut greyed: Open -> Copy */
     m.sel = 0;
     CHECK_EQ(ui_menu_next(&m, 1), 2);
-    CHECK_EQ(ui_menu_next(&m, -1), 8);              /* 1.5 stage 15e (CHANGED): Up from Open: Pin, the last */
+    CHECK_EQ(ui_menu_next(&m, -1), 9);              /* 1.5 stage 15f (CHANGED): Up from Open: Pin to taskbar, the last */
     /* The picture: a greyed row's label muted, a live row's in text; the
      * hint right-aligned 16 dp before the right; the tick. */
     struct ui_fonts f4 = fonts_for(4);
     struct surface u = screen(800, 600, 4);
     struct ui_canvas cu;
     ui_canvas_init(&cu, &u);
-    ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, (struct rect){ 100, 100, 264, 368 });     /* 1.5 stage 15e: 368 */
+    ui_menu_init(&m, UI_MENU_FILES_ITEM, 4, (struct rect){ 100, 100, 264, 404 });     /* 1.5 stage 15f: 404 */
     m.greyed = 1u << 4;                 /* Paste (1.5 stage 15d: row 4, from 157 dp) */
     CHECK(ui_menu_draw(&cu, &m, &f4, scratch, UI_ABOUT_SCRATCH));
     struct rect lab0 = { 144, 104 + 10, 40, 16 }, lab3 = { 144, 257 + 10, 40, 16 };
@@ -532,7 +558,9 @@ static void test_s15c_menus(void)
     ui_menu_size(UI_MENU_WIN_CLOSE, 4, &w, &h);
     CHECK(w == 264 && h == 44);
     ui_menu_size(UI_MENU_TASK_MIN_NOMAX, 4, &w, &h);
-    CHECK(w == 264 && h == 89);
+    CHECK(w == 264 && h == 134);        /* 1.5 stage 15f (CHANGED): Pin to taskbar: 89 -> 134 */
+    ui_menu_size(UI_MENU_TASK_MIN, 4, &w, &h);
+    CHECK(w == 264 && h == 170);        /* 1.5 stage 15f: 125 -> 170 */
     ui_menu_size(UI_MENU_TASKBAR, 4, &w, &h);
     CHECK(w == 304 && h == 116);
     ui_menu_size(UI_MENU_TASKBAR, 8, &w, &h);
@@ -545,8 +573,8 @@ static void test_s15c_menus(void)
     CHECK_EQ(ui_menu_rows(UI_MENU_WIN_MAX), 3);
     CHECK_EQ(ui_menu_rows(UI_MENU_WIN_MIN), 2);
     CHECK_EQ(ui_menu_rows(UI_MENU_WIN_CLOSE), 1);
-    CHECK_EQ(ui_menu_rows(UI_MENU_TASK_MIN), 3);
-    CHECK_EQ(ui_menu_rows(UI_MENU_TASK_MIN_NOMAX), 2);
+    CHECK_EQ(ui_menu_rows(UI_MENU_TASK_MIN), 4);          /* 1.5 stage 15f (CHANGED): 3 -> 4 */
+    CHECK_EQ(ui_menu_rows(UI_MENU_TASK_MIN_NOMAX), 3);    /* 1.5 stage 15f (CHANGED): 2 -> 3 */
     CHECK_EQ(ui_menu_rows(UI_MENU_TASKBAR), 3);
     CHECK_EQ(ui_menu_rows(UI_MENU_PC_CARD), 3);          /* 1.5 stage 15d (CHANGED): Copy as path */
     CHECK_EQ(ui_menu_rows(UI_MENU_PC_SPACE), 1);
@@ -576,6 +604,51 @@ static void test_s15c_menus(void)
     CHECK_EQ(ui_menu_action(UI_MENU_TASK_MIN, 0), UI_MENU_W_UNMINIMISE);
     CHECK(ui_menu_hint(UI_MENU_TASK_MIN, 0) == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_TASK_MIN_NOMAX, 1), "Close") == 0);
+    /* 1.5 stage 15f (note (17)(e)): Pin to taskbar last in every taskbar button menu, its alternative
+     * Unpin from taskbar; a shown window's button menus; a pin's button with no window. */
+    CHECK(strcmp(ui_menu_label(UI_MENU_TASK_MIN, 3), "Pin to taskbar") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASK_MIN, 3), UI_MENU_TPIN);
+    CHECK(strcmp(ui_menu_label(UI_MENU_TASK_MIN_NOMAX, 2), "Pin to taskbar") == 0);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_TASK_MIN, 3, 0x008), "Unpin from taskbar") == 0);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_TASK_MIN_NOMAX, 2, 0x004), "Unpin from taskbar") == 0);
+    ui_menu_size(UI_MENU_TASK_WIN, 4, &w, &h);
+    CHECK(w == 264 && h == 170 && ui_menu_rows(UI_MENU_TASK_WIN) == 4);
+    ui_menu_size(UI_MENU_TASK_WIN_MAX, 4, &w, &h);
+    CHECK(w == 264 && h == 170 && ui_menu_rows(UI_MENU_TASK_WIN_MAX) == 4);
+    ui_menu_size(UI_MENU_TASK_WIN_MIN, 4, &w, &h);
+    CHECK(w == 264 && h == 134 && ui_menu_rows(UI_MENU_TASK_WIN_MIN) == 3);
+    ui_menu_size(UI_MENU_TASK_WIN_CLOSE, 4, &w, &h);
+    CHECK(w == 264 && h == 89 && ui_menu_rows(UI_MENU_TASK_WIN_CLOSE) == 2);
+    CHECK(strcmp(ui_menu_label(UI_MENU_TASK_WIN_CLOSE, 0), "Close") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASK_WIN_CLOSE, 0), UI_MENU_W_CLOSE);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASK_WIN_CLOSE, 1), UI_MENU_TPIN);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_TASK_WIN_CLOSE, 1, 0x002), "Unpin from taskbar") == 0);
+    ui_menu_size(UI_MENU_TASK_PIN, 4, &w, &h);
+    CHECK(w == 264 && h == 89 && ui_menu_rows(UI_MENU_TASK_PIN) == 2);
+    for (int r = 0; r < 3; r++) {
+        CHECK(strcmp(ui_menu_label(UI_MENU_TASK_WIN, r), ui_menu_label(UI_MENU_WIN, r)) == 0);
+        CHECK_EQ(ui_menu_action(UI_MENU_TASK_WIN, r), ui_menu_action(UI_MENU_WIN, r));
+        CHECK(strcmp(ui_menu_label(UI_MENU_TASK_WIN_MAX, r), ui_menu_label(UI_MENU_WIN_MAX, r)) == 0);
+        CHECK_EQ(ui_menu_action(UI_MENU_TASK_WIN_MAX, r), ui_menu_action(UI_MENU_WIN_MAX, r));
+    }
+    for (int r = 0; r < 2; r++)
+        CHECK_EQ(ui_menu_action(UI_MENU_TASK_WIN_MIN, r), ui_menu_action(UI_MENU_WIN_MIN, r));
+    CHECK(strcmp(ui_menu_label(UI_MENU_TASK_WIN, 3), "Pin to taskbar") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASK_WIN_MAX, 3), UI_MENU_TPIN);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASK_WIN_MIN, 2), UI_MENU_TPIN);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_TASK_WIN, 3, 0x008), "Unpin from taskbar") == 0);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_TASK_WIN_MAX, 3, 0x008), "Unpin from taskbar") == 0);
+    CHECK(strcmp(ui_menu_label_alt(UI_MENU_TASK_WIN_MIN, 2, 0x004), "Unpin from taskbar") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_TASK_PIN, 0), "Open") == 0 &&
+          strcmp(ui_menu_label(UI_MENU_TASK_PIN, 1), "Unpin from taskbar") == 0);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASK_PIN, 0), UI_MENU_F_OPEN);
+    CHECK_EQ(ui_menu_action(UI_MENU_TASK_PIN, 1), UI_MENU_TUNPIN);
+    {
+        struct ui_menu tm;
+        ui_menu_init(&tm, UI_MENU_TASK_WIN, 4, (struct rect){ 100, 100, 264, 170 });
+        CHECK(same_rect(ui_menu_row_rect(&tm, 3), 101, 230, 262, 36));
+        CHECK_EQ(ui_menu_row_at(&tm, 200, 227), -1);     /* the divider at 125 dp */
+    }
     /* The taskbar's menu. */
     CHECK(strcmp(ui_menu_label(UI_MENU_TASKBAR, 0), "Show the desktop") == 0 &&
           strcmp(ui_menu_label(UI_MENU_TASKBAR, 2), "Restore all") == 0);
