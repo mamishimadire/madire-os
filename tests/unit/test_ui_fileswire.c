@@ -1162,10 +1162,11 @@ static void test_s15d_wired(void)
  * apps, then the pin's name and icon), a pin whose item is gone dropped
  * when the panel opens and the file saved again at once, a pins file
  * refused whole on a bad line. */
+/* The filesystem read-only (vfs_ops' writable: 0 writable, else the error). */
 static int fw_readonly(void *fs)
 {
     (void)fs;
-    return 0;
+    return -FS_EROFS;
 }
 
 /* Pin to M panel on the desktop icon `name` alone (its menu's row 8). */
