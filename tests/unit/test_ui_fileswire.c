@@ -1162,6 +1162,29 @@ static void test_s15d_wired(void)
  * apps, then the pin's name and icon), a pin whose item is gone dropped
  * when the panel opens and the file saved again at once, a pins file
  * refused whole on a bad line. */
+static int fw_readonly(void *fs)
+{
+    (void)fs;
+    return 0;
+}
+
+/* Pin to M panel on the desktop icon `name` alone (its menu's row 8). */
+static void fw_pin_desk(const char *name)
+{
+    int32_t i = fw_desk_icon(name);
+    CHECK(i > 0);
+    if (i <= 0)
+        return;
+    files_app_desk_space();
+    fw_clear();
+    struct rect c = desk_icons_cell(&fa_di, i);
+    fw_menu_calls = 0;
+    CHECK(files_app_desk_right(c.x + 40, c.y + 30));
+    fw_opened(UI_MENU_DESK_ITEM, false);
+    CHECK_EQ(fw_greyed & 0x100, 0);
+    fw_choose(8);
+}
+
 static void test_pins_wired(void)
 {
     char buf[256];
@@ -1230,6 +1253,45 @@ static void test_pins_wired(void)
     CHECK_EQ(fa_m->pins.n, 1);
     CHECK_EQ(files_app_panel_count(), 4);
     CHECK(strcmp(t[3].label, "Desktop") == 0 && t[3].icon == UI_ICON_DESKTOP);     /* a home folder's emblem */
+    pins_init(&fa_m->pins);
+    fw_clear();
+    /* The owner's decision (2026-12-07): pins that can't be saved (/home
+     * read-only here) stay until the power-off; the message comes once a
+     * boot, for two failed saves, in the desktop's dialog, its third line
+     * making the dialog 192 dp tall with its OK 20 dp lower. */
+    fw_dir("/home/user/Desktop/RoA");
+    fw_dir("/home/user/Desktop/RoB");
+    files_app_desk_focus();
+    fw_desk_settle();
+    fw_ops.writable = fw_readonly;
+    CHECK(!fa_m->pins_said);
+    fw_pin_desk("RoA");
+    CHECK(fa_m->pins_said && files_app_dialog_open() && fa_dlg == FA_DLG_MESSAGE);
+    CHECK(strcmp(fa_dlg_l1, "Pins can't be saved because /home is") == 0);
+    CHECK(strcmp(fa_dlg_l2, "read-only. They'll last until you turn") == 0);
+    CHECK(strcmp(fa_dlg_l3, "Madire off.") == 0);
+    CHECK_EQ(fa_dlgd.w.r.h, ui_px(192, 4));
+    struct rect ok = ui_desk_dialog_button(&fa_dlgd, 0);
+    CHECK(ok.y - fa_dlgd.w.r.y == 136 && ok.h == 32);
+    CHECK(files_app_dialog_key(KEY_ENTER, true));       /* OK */
+    files_app_dialog_key(KEY_ENTER, false);
+    CHECK(!files_app_dialog_open());
+    CHECK_EQ(fa_m->pins.n, 1);                          /* kept until the power-off */
+    fw_pin_desk("RoB");                                 /* a second failed save: no message */
+    CHECK(!files_app_dialog_open());
+    CHECK_EQ(fa_m->pins.n, 2);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, PINS_FILE, &n) == 0 && n->size == 19);  /* as last written */
+    fw_ops.writable = 0;
+    /* A message two lines hold keeps the 172 dp dialog, its third line empty. */
+    char a1[FILES_OPS_LINE_MAX], a2[FILES_OPS_LINE_MAX], a3[FILES_OPS_LINE_MAX];
+    ui_desk_wrap3(fa_env.fonts->regular, "The paths are too long to copy (4 KiB at most).", ui_px(312, 4), a1, a2, a3,
+                  sizeof(a1));
+    CHECK(strcmp(a1, "The paths are too long to copy (4 KiB") == 0 && strcmp(a2, "at most).") == 0 && a3[0] == '\0');
+    fa_dlg_message("This item is no longer there: its pin was removed.");
+    CHECK(fa_dlg_l3[0] == '\0' && fa_dlgd.w.r.h == ui_px(172, 4));
+    CHECK(ui_desk_dialog_button(&fa_dlgd, 0).y - fa_dlgd.w.r.y == 116);
+    CHECK(files_app_dialog_key(KEY_ENTER, true));
+    files_app_dialog_key(KEY_ENTER, false);
     pins_init(&fa_m->pins);
     fw_clear();
 }

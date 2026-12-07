@@ -113,15 +113,24 @@
  * While it is open the arrows move the selection through the grid
  * (ui_menu_grid_move), Enter chooses, Esc closes; a right press on a tile,
  * or the Menu key (UI_MKEY_MENU: also Shift+F10, the caller's) on the
- * selected tile, closes it (UI_WHY_TILE_MENU) and opens the tile's menu
- * (M app tile at an app, M pinned tile at a pin) at the pointer, or by the
- * keyboard at the tile's centre with its first row selected. Choosing: an
- * app tile (or its menu's Open) as the M menu's row did (Files leaves
- * UI_MENU_FILES, Console and About open their windows); a pinned tile (or
- * its menu's Open) leaves UI_MENU_M_TILE, the menu's Copy as path and
- * Unpin from M panel their actions, with the tile in done_tile; Power...
- * opens the dialog. The item menus' Pin row leaves UI_MENU_PIN or, shown
- * as its alternative, UI_MENU_UNPIN.
+ * selected tile, opens the tile's menu (M app tile at an app, M pinned
+ * tile at a pin) over the panel (the owner's decision, 2026-12-07: the
+ * panel stays open under it, in `panel`, panel_under set, that tile
+ * selected), at the pointer, or by the keyboard at the tile's centre with
+ * its first row selected. Esc, or a press outside the menu but on the
+ * panel, closes the menu alone: the panel is shown again with the same
+ * tile selected (an "opened" event, UI_WHY_TILE_MENU). Open and Copy as
+ * path close both (two "closed" events), as do the Windows key and a press
+ * outside both; Unpin from M panel closes the menu alone and leaves the
+ * panel open: the caller removes the pin, then ui_menus_panel_refresh
+ * takes the tiles again and moves the selection to the next tile (the one
+ * before when it was the last). Choosing: an app tile (or its menu's
+ * Open) as the M menu's row did (Files leaves UI_MENU_FILES, Console and
+ * About open their windows); a pinned tile (or its menu's Open) leaves
+ * UI_MENU_M_TILE, the menu's Copy as path and Unpin from M panel their
+ * actions, with the tile in done_tile; Power... opens the dialog. The
+ * item menus' Pin row leaves UI_MENU_PIN or, shown as its alternative,
+ * UI_MENU_UNPIN.
  */
 
 #include <stdbool.h>
@@ -147,7 +156,7 @@ enum ui_menus_press { UI_MPRESS_NONE, UI_MPRESS_M, UI_MPRESS_MENU, UI_MPRESS_OUT
 enum ui_menus_why { UI_WHY_MOUSE, UI_WHY_KEY, UI_WHY_ESC, UI_WHY_OUTSIDE, UI_WHY_WINDOWS, UI_WHY_M_BUTTON,
                     UI_WHY_CHOSEN, UI_WHY_CANCEL, UI_WHY_CLOSE_BUTTON,
                     UI_WHY_KEYBOARD,            /* 1.5 stage 13: a Files menu opened by the Menu key or Shift+F10 */
-                    UI_WHY_TILE_MENU };         /* 1.5 stage 15e: the M panel closed for a tile's menu */
+                    UI_WHY_TILE_MENU };         /* 1.5 stage 15e: the M panel shown again after a tile's menu */
 
 enum ui_menus_ev_kind {
     UI_MEV_MENU_OPEN,           /* menu, why (mouse or key), r; with key: row 0 selected */
@@ -201,6 +210,8 @@ struct ui_menus {
      * caller: ui_menus_take_tile), the tile whose menu is open. */
     uint32_t (*panel_tiles)(void);
     int16_t done_tile, menu_tile;
+    bool panel_under;           /* 1.5 stage 15e: a tile's menu is open over the panel (kept in `panel`) */
+    struct ui_menu panel;
     struct ui_menus_event ev[UI_MENUS_EVENTS];
     uint32_t n_ev;
     uint32_t lost_ev;
@@ -233,6 +244,13 @@ void ui_menus_open_alt(struct ui_menus *m, enum ui_menu_kind k, int32_t x, int32
  * UI_MENU_F_COPY_PATH or UI_MENU_UNPIN left in done is about (an M panel
  * tile, from 0), or -1; cleared. */
 int ui_menus_take_tile(struct ui_menus *m);
+
+/* 1.5 stage 15e: after the caller removed tile `removed` (Unpin from M
+ * panel, the panel left open): the panel's tiles taken again
+ * (panel_tiles), the panel placed again, tile `removed` selected (the
+ * next one), or the last when it was the last; nothing unless the panel
+ * is open. */
+void ui_menus_panel_refresh(struct ui_menus *m, int removed);
 
 /* The window a row opened since the last call (UI_MENU_ABOUT or
  * UI_MENU_CONSOLE; 1.5 stage 13: or the Files row chosen, UI_MENU_F_*), or

@@ -499,24 +499,32 @@ static void test_s15c_window_menus(void)
     clear();
 }
 
-/* 1.5 stage 15e (note (17)(d)): the M panel with the caller's tiles
- * (panel_tiles: 10 here, two rows), placed by them; a pinned tile chosen
- * leaves UI_MENU_M_TILE and the tile (ui_menus_take_tile); a right press on
- * a tile closes the panel (UI_WHY_TILE_MENU) and opens its menu at the
- * press (M pinned tile at a pin, M app tile at an app); its Open is the
- * tile's choice, its Copy as path and Unpin from M panel leave the tile;
+/* 1.5 stage 15e (note (17)(d); the owner's decisions, 2026-12-07): the M
+ * panel with the caller's tiles (panel_tiles: 10 here, two rows), placed by
+ * them; a pinned tile chosen leaves UI_MENU_M_TILE and the tile
+ * (ui_menus_take_tile); a right press on a tile opens its menu over the
+ * panel at the press (M pinned tile at a pin, M app tile at an app), the
+ * panel kept under it with that tile selected; Esc, or a press on the panel
+ * outside the menu, closes the menu alone (the panel again, the same tile
+ * selected); Open and Copy as path close both, as do the Windows key and a
+ * press outside both; Unpin from M panel leaves the panel open and, after
+ * the caller removed the pin, ui_menus_panel_refresh selects the next tile
+ * (the one before when it was the last; the panel shrinks with its rows);
  * an app tile's Open as the app's tile; the Menu key on the selected tile
  * by the keyboard (its first row, the ring), nothing on Power...; the item
  * menus' Pin row, and its alternative while the caller's alt bit is set. */
-static uint32_t ten_tiles(void)
+static uint32_t panel_n = 10;
+
+static uint32_t panel_count(void)
 {
-    return 10;
+    return panel_n;
 }
 
 static void test_s15e_panel(void)
 {
     setup();
-    mn.panel_tiles = ten_tiles;
+    panel_n = 10;
+    mn.panel_tiles = panel_count;
     click(20, 748);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.tiles == 10);
     CHECK(same_rect(mn.menu.r, 8, 459, 556, 261));
@@ -535,48 +543,123 @@ static void test_s15e_panel(void)
     CHECK_EQ(ui_menus_take_tile(&mn), 8);
     CHECK_EQ(ui_menus_take_tile(&mn), -1);
     clear();
-    /* A pinned tile's menu at the press: tile 5 at (400, 519). */
+    /* A pinned tile's menu at the press, over the panel: tile 5 at (400, 519). */
     click(20, 748);
     clear();
     right(430, 540);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == -1);
     CHECK(same_rect(mn.menu.r, 430, 540, 264, 125));
-    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 1);
-    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_TILE_MENU);
+    CHECK(mn.panel_under && mn.panel.kind == UI_MENU_M && mn.panel.sel == 5 && mn.panel.tiles == 10);
+    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 0);       /* the panel stays open under it */
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
-    click(480, 540 + 40 + 18);                      /* Copy as path */
-    CHECK(!mn.menu_open);
+    CHECK_EQ(mn.m_state, UI_M_OPEN);
+    /* Esc closes the menu alone: the panel again, tile 5 still selected. */
+    clear();
+    CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under && mn.menu.sel == 5);
+    CHECK(same_rect(mn.menu.r, 8, 459, 556, 261));
+    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 1);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_ESC);
+    CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_TILE_MENU);
+    CHECK_EQ(mn.m_state, UI_M_OPEN);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
+    clear();
+    /* A press on the panel outside the menu: the menu alone too. */
+    right(430, 540);
+    CHECK(mn.panel_under);
+    clear();
+    tpress(50, 530);                                /* on tile 0, outside the menu */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under && mn.menu.sel == 5);
+    trelease(50, 530);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_OUTSIDE);
+    clear();
+    /* A press outside both: both close. */
+    right(430, 540);
+    clear();
+    tpress(900, 300);
+    trelease(900, 300);
+    CHECK(!mn.menu_open && !mn.panel_under);
+    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 2);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_OUTSIDE);
+    clear();
+    /* Copy as path closes both (the menu's and the panel's "closed"). */
+    click(20, 748);
+    right(430, 540);
+    clear();
+    click(480, 540 + 40 + 18);
+    CHECK(!mn.menu_open && !mn.panel_under);
+    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 2);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_F_COPY_PATH);
     CHECK_EQ(ui_menus_take_tile(&mn), 5);
     clear();
+    /* Open closes both: the tile's choice. */
     click(20, 748);
     right(430, 540);
-    click(480, 540 + 4 + 18);                       /* Open: the tile's choice */
+    click(480, 540 + 4 + 18);
+    CHECK(!mn.menu_open && !mn.panel_under);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
     CHECK_EQ(ui_menus_take_tile(&mn), 5);
     clear();
+    /* Unpin from M panel: the menu closes, the panel stays; once the
+     * caller removed the pin, the next tile (now at 5) is selected. */
     click(20, 748);
     right(430, 540);
-    click(480, 540 + 85 + 18);                      /* Unpin from M panel */
+    clear();
+    click(480, 540 + 85 + 18);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under && mn.menu.sel == 5);
+    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 1);
+    CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_TILE_MENU);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
     CHECK_EQ(ui_menus_take_tile(&mn), 5);
+    panel_n = 9;                                    /* the caller removed pin 5 */
+    ui_menus_panel_refresh(&mn, 5);
+    CHECK(mn.menu_open && mn.menu.tiles == 9 && mn.menu.sel == 5);
+    CHECK(same_rect(mn.menu.r, 8, 459, 556, 261));
     clear();
-    /* An app tile's menu: Open alone, as the app's tile (Console: tile 1 at (96, 519)). */
+    /* The last tile unpinned: the one before selected. Tile 8 of 9 at (96, 595). */
+    right(130, 620);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.panel_under && mn.panel.sel == 8);
+    CHECK(same_rect(mn.menu.r, 130, 603, 264, 125));    /* moved up, above the taskbar */
+    click(200, 603 + 85 + 18);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
+    CHECK_EQ(ui_menus_take_tile(&mn), 8);
+    panel_n = 8;
+    ui_menus_panel_refresh(&mn, 8);
+    CHECK(mn.menu_open && mn.menu.tiles == 8 && mn.menu.sel == 7);
+    clear();
+    /* Down to one row of tiles: the panel shrinks (tile 7 of 8 at (20, 595)). */
+    right(50, 620);
+    click(100, 603 + 85 + 18);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
+    CHECK_EQ(ui_menus_take_tile(&mn), 7);
+    panel_n = 7;
+    ui_menus_panel_refresh(&mn, 7);
+    CHECK(mn.menu_open && mn.menu.tiles == 7 && mn.menu.sel == 6);
+    CHECK(same_rect(mn.menu.r, 8, 535, 556, 185));
+    CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_TILE_MENU);
+    key(UI_MKEY_ESC);
+    CHECK(!mn.menu_open);
+    clear();
+    panel_n = 10;
+    /* An app tile's menu: Open alone, as the app's tile, closing both (Console: tile 1 at (96, 519)). */
     click(20, 748);
     right(130, 540);
-    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.panel_under);
     CHECK(same_rect(mn.menu.r, 130, 540, 264, 44));
     click(200, 540 + 4 + 18);
-    CHECK(!mn.menu_open && console.open && wm.focus == &console);
+    CHECK(!mn.menu_open && !mn.panel_under && console.open && wm.focus == &console);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
     CHECK_EQ(ui_menus_take_tile(&mn), -1);
     clear();
     /* No menu on Power... or the header: the panel stays. */
     click(20, 748);
     right(480, 459 + 221 + 18);
-    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under);
     right(300, 480);
-    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under);
     key(UI_MKEY_ESC);
     clear();
     /* By the keyboard: the Menu key on tile 3 (248, 519) opens its menu at its centre. */
@@ -587,18 +670,34 @@ static void test_s15e_panel(void)
     CHECK_EQ(mn.menu.sel, 3);
     clear();
     CHECK_EQ(key(UI_MKEY_MENU), UI_MENUS_TAKEN);
-    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == 0 && mn.menu.ring);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == 0 && mn.menu.ring && mn.panel_under);
     CHECK(same_rect(mn.menu.r, 248 + 38, 519 + 38, 264, 125));
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_KEYBOARD);
+    /* Esc: back to the panel, tile 3 still selected with the ring. */
+    CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == 3 && mn.menu.ring && !mn.panel_under);
+    CHECK_EQ(key(UI_MKEY_MENU), UI_MENUS_TAKEN);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN);
     CHECK_EQ(key(UI_MKEY_ENTER), UI_MENUS_TAKEN);
+    CHECK(!mn.menu_open && !mn.panel_under);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
     CHECK_EQ(ui_menus_take_tile(&mn), 3);
+    clear();
+    /* The Windows key closes a tile's menu and the panel under it. */
+    key(UI_MKEY_WINDOWS);
+    key(UI_MKEY_MENU);                              /* Files, an app tile */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.panel_under);
+    clear();
+    CHECK_EQ(key(UI_MKEY_WINDOWS), UI_MENUS_TAKEN);
+    CHECK(!mn.menu_open && !mn.panel_under);
+    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 2);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_WINDOWS);
     clear();
     key(UI_MKEY_WINDOWS);
     key(UI_MKEY_LEFT);                              /* Power... */
     CHECK_EQ(mn.menu.sel, 10);
     key(UI_MKEY_MENU);
-    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under);
     key(UI_MKEY_ESC);
     clear();
     /* The item menus' Pin row and its alternative. */

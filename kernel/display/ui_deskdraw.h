@@ -51,6 +51,10 @@
  * action, last) from 240 to 336 dp; a message's one button "OK" from 240
  * to 336 dp (ui_style_restart). The focused button (Cancel when a
  * question opens) has the focus ring while the ring is on.
+ * 1.5 stage 15e (the owner's decision, 2026-12-07): a message too long for
+ * two lines gets a third, 96 dp down; only then the dialog is 360 x 192 dp
+ * and its buttons 20 dp lower (136 to 168 dp down). A message that fits two
+ * lines, and every question, keeps the 172 dp dialog as before.
  */
 
 #include <stdbool.h>
@@ -96,6 +100,7 @@ struct ui_desk_dialog {
     struct ui_fonts fonts;
     const char *line1, *line2;
     const char *label[2];               /* the buttons left to right */
+    const char *line3;                  /* 1.5 stage 15e: a third line (null or empty: none, 172 dp) */
     int buttons;                        /* 1 (a message) or 2 (a question) */
     enum ui_button_state st[2];
     int focus;
@@ -108,6 +113,11 @@ struct ui_desk_dialog {
  * button normal. d's window paints d itself: d is not to be copied. */
 void ui_desk_dialog_init(struct ui_desk_dialog *d, uint32_t s, const struct ui_fonts *f, int32_t width, int32_t bar_y,
                          const char *line1, const char *line2, const char *action, bool ring);
+/* 1.5 stage 15e: the same with a third line (a message's; null or empty:
+ * as ui_desk_dialog_init); with one, the dialog is 192 dp tall. */
+void ui_desk_dialog_init3(struct ui_desk_dialog *d, uint32_t s, const struct ui_fonts *f, int32_t width,
+                          int32_t bar_y, const char *line1, const char *line2, const char *line3, const char *action,
+                          bool ring);
 
 /* Button b's rectangle on the screen. */
 struct rect ui_desk_dialog_button(const struct ui_desk_dialog *d, int b);
@@ -121,5 +131,11 @@ void ui_desk_dialog_draw(const struct ui_canvas *c, const struct ui_desk_dialog 
  * cut), the second the rest (cut with "..." when it does not fit);
  * each out buffer `size` bytes. */
 void ui_desk_wrap(const struct font *f, const char *text, int32_t max_px, char *line1, char *line2, uint32_t size);
+/* 1.5 stage 15e: the same in three lines: the first two each broken after a
+ * space as above, the third the rest (cut with "..." when it does not
+ * fit); line3 empty when two lines hold the text (then line1 and line2 are
+ * ui_desk_wrap's). */
+void ui_desk_wrap3(const struct font *f, const char *text, int32_t max_px, char *line1, char *line2, char *line3,
+                   uint32_t size);
 
 #endif

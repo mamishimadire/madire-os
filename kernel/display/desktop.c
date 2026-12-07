@@ -272,6 +272,9 @@ static void desk_overlay_layer(void *ctx, struct surface *b, struct rect r)
     if (ui_rect_empty(c.clip))
         return;
     files_app_badge_paint(&c);          /* 1.5 stage 14b: a drag's badge, above the windows */
+    if (desk_menus.menu_open && desk_menus.panel_under)     /* 1.5 stage 15e: the panel under a tile's menu */
+        ui_menu_draw_tiles(&c, &desk_menus.panel, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
+                           files_app_panel_tiles());
     if (desk_menus.menu_open)           /* 1.5 stage 15e: the M panel's pins from files_app */
         ui_menu_draw_tiles(&c, &desk_menus.menu, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
                            desk_menus.menu.kind == UI_MENU_M ? files_app_panel_tiles() : 0);
@@ -511,7 +514,7 @@ static const char *const desk_menu_names[UI_MENU_KINDS] = { "M panel", "desktop"
 static const char *const desk_whys[] = { "the mouse", "the Windows key", "Esc", "a click outside", "the Windows key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard",       /* 1.5 stage 13: UI_WHY_KEYBOARD */
-                                         "a tile's menu" };    /* 1.5 stage 15e: UI_WHY_TILE_MENU */
+                                         "a tile's menu" };    /* 1.5 stage 15e: UI_WHY_TILE_MENU (unused) */
 
 /* 1.5 stage 13: a Files menu's rows as one '0' or '1' each (row k bit k). */
 static void desk_row_flags(uint16_t bits, int rows, char out[UI_MENU_ROWS_MAX + 1])
@@ -557,6 +560,13 @@ static void desk_log_menus(void)
                          e->why != UI_WHY_KEYBOARD ? "" : e->row >= 0 ? ", " : ", no row selected",
                          e->why == UI_WHY_KEYBOARD && e->row >= 0 ? ui_menu_label_alt(e->menu, e->row, e->alt) : "",
                          e->why == UI_WHY_KEYBOARD && e->row >= 0 ? " selected" : "");
+                break;
+            }
+            /* 1.5 stage 15e: the M panel shown again after a tile's menu (Esc, a press on the panel, Unpin) */
+            if (e->why == UI_WHY_TILE_MENU) {
+                kserialf("desktop: menu %s shown again at (%d, %d) %dx%d, %u tiles, %s selected\n", menu, e->r.x,
+                         e->r.y, e->r.w, e->r.h, (uint32_t)e->tiles,
+                         e->row >= 0 ? desk_row_label(e->menu, e->row, e->alt, e->tiles) : "nothing");
                 break;
             }
             /* 1.5 stage 15e: the M panel with its tiles; by the Windows key its first tile selected */
@@ -1243,9 +1253,12 @@ static enum ui_menu_action desk_menu_done(void)
         else if (a == UI_MENU_E_SELECT_ALL)
             desk_console_select_all();
         log_events();
-    } else if (a == UI_MENU_M_TILE || (desk_menus.menu.kind == UI_MENU_M_PIN &&
-                                         (a == UI_MENU_F_COPY_PATH || a == UI_MENU_UNPIN))) {
-        files_app_panel_action(a, ui_menus_take_tile(&desk_menus));    /* 1.5 stage 15e: a pinned tile */
+    } else if (desk_menus.done_tile >= 0 &&
+               (a == UI_MENU_M_TILE || a == UI_MENU_F_COPY_PATH || a == UI_MENU_UNPIN)) {
+        int tile = ui_menus_take_tile(&desk_menus);
+        files_app_panel_action(a, tile);    /* 1.5 stage 15e: a pinned tile */
+        if (a == UI_MENU_UNPIN)
+            ui_menus_panel_refresh(&desk_menus, tile);     /* the panel stays open, the selection moved */
         log_events();
     } else if (a >= UI_MENU_F_OPEN) {
         files_app_menu(a);              /* 1.5 stage 13: a Files menu's row */

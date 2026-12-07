@@ -129,7 +129,21 @@ void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const
 void ui_desk_dialog_init(struct ui_desk_dialog *d, uint32_t s, const struct ui_fonts *f, int32_t width, int32_t bar_y,
                          const char *line1, const char *line2, const char *action, bool ring)
 {
-    int32_t w = ui_px(360, s), h = ui_px(172, s), y = (bar_y - h) / 2;
+    ui_desk_dialog_init3(d, s, f, width, bar_y, line1, line2, 0, action, ring);
+}
+
+/* 1.5 stage 15e: d's extra height for a third line (dp). */
+static int32_t dd_extra(const struct ui_desk_dialog *d)
+{
+    return d->line3 && d->line3[0] ? 20 : 0;
+}
+
+void ui_desk_dialog_init3(struct ui_desk_dialog *d, uint32_t s, const struct ui_fonts *f, int32_t width,
+                          int32_t bar_y, const char *line1, const char *line2, const char *line3, const char *action,
+                          bool ring)
+{
+    d->line3 = line3;                   /* 1.5 stage 15e: a third line makes the dialog 192 dp tall */
+    int32_t w = ui_px(360, s), h = ui_px(172 + dd_extra(d), s), y = (bar_y - h) / 2;
     /* Field by field: no struct copy the compiler could turn into a library call. */
     d->w.name = UI_DESK_DLG_TITLE;
     d->w.title = UI_DESK_DLG_TITLE;
@@ -161,17 +175,18 @@ void ui_desk_dialog_init(struct ui_desk_dialog *d, uint32_t s, const struct ui_f
     d->ring = ring;
 }
 
-/* Button b in a dialog at r: a question's from 136 and 240 dp, a message's one from 240. */
-static struct rect dd_button_at(struct rect r, uint32_t s, int buttons, int b)
+/* Button b in a dialog at r: a question's from 136 and 240 dp, a message's one from 240; 116 dp down (1.5
+ * stage 15e: `extra` dp lower with a third line). */
+static struct rect dd_button_at(struct rect r, uint32_t s, int buttons, int b, int32_t extra)
 {
     int32_t a = buttons == 2 && b == 0 ? 136 : 240;
-    int32_t x0 = ui_px(a, s), x1 = ui_px(a + 96, s), y0 = ui_px(116, s), y1 = ui_px(148, s);
+    int32_t x0 = ui_px(a, s), x1 = ui_px(a + 96, s), y0 = ui_px(116 + extra, s), y1 = ui_px(148 + extra, s);
     return (struct rect){ r.x + x0, r.y + y0, x1 - x0, y1 - y0 };
 }
 
 struct rect ui_desk_dialog_button(const struct ui_desk_dialog *d, int b)
 {
-    return dd_button_at(d->w.r, d->scale, d->buttons, b);
+    return dd_button_at(d->w.r, d->scale, d->buttons, b, dd_extra(d));
 }
 
 void ui_desk_dialog_paint(const struct ui_canvas *c, struct rect r, void *ctx)
@@ -183,9 +198,13 @@ void ui_desk_dialog_paint(const struct ui_canvas *c, struct rect r, void *ctx)
     ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(56, s), cut, UI_TEXT);
     ui_text_fit(d->fonts.regular, d->line2 ? d->line2 : "", ui_px(312, s), cut, sizeof(cut));
     ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(76, s), cut, UI_TEXT);
+    if (dd_extra(d)) {                  /* 1.5 stage 15e: the third line */
+        ui_text_fit(d->fonts.regular, d->line3, ui_px(312, s), cut, sizeof(cut));
+        ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(96, s), cut, UI_TEXT);
+    }
     for (int b = 0; b < d->buttons && b < 2; b++) {
         bool primary = b == d->buttons - 1;     /* the last button: the action, or a message's OK */
-        struct ui_button btn = { dd_button_at(r, s, d->buttons, b), d->label[b], UI_ICON_NONE, 0 };
+        struct ui_button btn = { dd_button_at(r, s, d->buttons, b, dd_extra(d)), d->label[b], UI_ICON_NONE, 0 };
         ui_button_draw(c, &btn, primary ? &ui_style_restart : &ui_style_cancel, d->st[b], d->ring && d->focus == b, s,
                        &d->fonts);
     }
@@ -196,12 +215,12 @@ void ui_desk_dialog_draw(const struct ui_canvas *c, const struct ui_desk_dialog 
     ui_window_draw(c, &d->w, d->w.r, true, d->w.close, d->scale, &d->fonts);
 }
 
-void ui_desk_wrap(const struct font *f, const char *text, int32_t max_px, char *line1, char *line2, uint32_t size)
+/* One line of text into line (size bytes): as much as fits in max_px,
+ * broken after a space where one is (else cut); the rest after it (its
+ * leading spaces skipped). */
+static const char *dd_wrap_line(const struct font *f, const char *text, int32_t max_px, char *line, uint32_t size)
 {
     uint32_t n = 0, cut = 0, space = 0;
-    line1[0] = line2[0] = '\0';
-    if (!text || size < 2)
-        return;
     /* The longest start that fits (in bytes), and its last space. */
     char probe[2] = { 0, 0 };
     int32_t w = 0;
@@ -217,10 +236,32 @@ void ui_desk_wrap(const struct font *f, const char *text, int32_t max_px, char *
     }
     cut = !text[n] ? n : space ? space : n;
     for (uint32_t i = 0; i < cut; i++)
-        line1[i] = text[i];
-    line1[cut] = '\0';
+        line[i] = text[i];
+    line[cut] = '\0';
     const char *rest = text + cut;
     while (*rest == ' ')
         rest++;
-    ui_text_fit(f, rest, max_px, line2, size);
+    return rest;
+}
+
+void ui_desk_wrap(const struct font *f, const char *text, int32_t max_px, char *line1, char *line2, uint32_t size)
+{
+    line1[0] = line2[0] = '\0';
+    if (!text || size < 2)
+        return;
+    ui_text_fit(f, dd_wrap_line(f, text, max_px, line1, size), max_px, line2, size);
+}
+
+void ui_desk_wrap3(const struct font *f, const char *text, int32_t max_px, char *line1, char *line2, char *line3,
+                   uint32_t size)
+{
+    line1[0] = line2[0] = line3[0] = '\0';
+    if (!text || size < 2)
+        return;
+    const char *rest = dd_wrap_line(f, text, max_px, line1, size);
+    if (ui_text_width(f, rest) <= max_px) {     /* two lines hold it: ui_desk_wrap's */
+        ui_text_fit(f, rest, max_px, line2, size);
+        return;
+    }
+    ui_text_fit(f, dd_wrap_line(f, rest, max_px, line2, size), max_px, line3, size);
 }

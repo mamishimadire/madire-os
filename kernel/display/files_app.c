@@ -119,6 +119,7 @@ struct fa_mem {
     struct ui_menu_tile tiles[UI_MENU_TILES_MAX];
     uint8_t pin_kind[UI_MENU_PINS_MAX];
     char pin_path[FILES_PATH_MAX + 1];
+    bool pins_said;                     /* the pins' "can't be saved" message shown (once a boot) */
 };
 _Static_assert(PINS_MAX == UI_MENU_PINS_MAX, "the M panel shows every pin");
 _Static_assert(FA_CHUNK >= PINS_FILE_MAX, "the pins file fits the chunk");
@@ -307,6 +308,7 @@ static enum fa_dlg fa_dlg;
 static struct ui_desk_dialog fa_dlgd;
 static int fa_dlg_press = -1;
 static char fa_dlg_l1[FILES_OPS_LINE_MAX], fa_dlg_l2[FILES_OPS_LINE_MAX];
+static char fa_dlg_l3[FILES_OPS_LINE_MAX];  /* 1.5 stage 15e: a message's third line (empty: none) */
 static uint32_t fa_dcur;                /* the folder shown (0 or 1) */
 
 static const char *const fa_place_paths[7] = {
@@ -5156,6 +5158,8 @@ static void fa_dlg_log(void)
     }
     kserialf("files: dialog text %s\n", fa_dlg_l1);
     kserialf("files: dialog text2 %s\n", fa_dlg_l2);
+    if (fa_dlg_l3[0])
+        kserialf("files: dialog text3 %s\n", fa_dlg_l3);      /* 1.5 stage 15e: only with a third line */
     kserialf("files: dialog buttons %s|%s\n", fa_dlgd.label[0], fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "");
     kserialf("files: dialog state at=%d,%d,%d,%d focus=%d ring=%u st=%u%u close=%u\n", fa_dlgd.w.r.x, fa_dlgd.w.r.y,
              fa_dlgd.w.r.w, fa_dlgd.w.r.h, fa_dlgd.focus, fa_dlgd.ring ? 1u : 0u, (uint32_t)fa_dlgd.st[0],
@@ -5166,19 +5170,22 @@ static void fa_dlg_open_with(enum fa_dlg kind, const char *action, bool by_key)
 {
     if (fa_dlg != FA_DLG_NONE)
         fa_desk_damage(fa_dlgd.w.r);
-    ui_desk_dialog_init(&fa_dlgd, fa_env.scale, fa_env.fonts, fa_env.area_w, fa_env.area_h, fa_dlg_l1, fa_dlg_l2,
-                        action, by_key);
+    ui_desk_dialog_init3(&fa_dlgd, fa_env.scale, fa_env.fonts, fa_env.area_w, fa_env.area_h, fa_dlg_l1, fa_dlg_l2,
+                         fa_dlg_l3, action, by_key);   /* 1.5 stage 15e: a third line makes it 192 dp */
     fa_dlg = kind;
     fa_dlg_press = -1;
     fa_desk_damage(fa_dlgd.w.r);
-    klogf("Desktop: dialog: '%s%s%s' (%s%s%s)\n", fa_dlg_l1, fa_dlg_l2[0] ? " " : "", fa_dlg_l2, fa_dlgd.label[0],
-          fa_dlgd.buttons == 2 ? ", " : "", fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "");
+    klogf("Desktop: dialog: '%s%s%s%s%s' (%s%s%s)\n", fa_dlg_l1, fa_dlg_l2[0] ? " " : "", fa_dlg_l2,
+          fa_dlg_l3[0] ? " " : "", fa_dlg_l3, fa_dlgd.label[0], fa_dlgd.buttons == 2 ? ", " : "",
+          fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "");
     fa_dlg_log();
 }
 
 static void fa_dlg_message(const char *text)
 {
-    ui_desk_wrap(fa_env.fonts->regular, text, ui_px(312, fa_env.scale), fa_dlg_l1, fa_dlg_l2, FILES_OPS_LINE_MAX);
+    /* 1.5 stage 15e: a third line when two do not hold the text */
+    ui_desk_wrap3(fa_env.fonts->regular, text, ui_px(312, fa_env.scale), fa_dlg_l1, fa_dlg_l2, fa_dlg_l3,
+                  FILES_OPS_LINE_MAX);
     fa_dlg_open_with(FA_DLG_MESSAGE, 0, false);
 }
 
@@ -5186,6 +5193,7 @@ static void fa_dlg_ask(bool by_key)
 {
     fa_copy(fa_dlg_l1, sizeof(fa_dlg_l1), fa_m->ask1);
     fa_copy(fa_dlg_l2, sizeof(fa_dlg_l2), fa_m->ask2);
+    fa_dlg_l3[0] = '\0';               /* 1.5 stage 15e: a question has two lines */
     fa_dlg_open_with(FA_DLG_ASK, fa_m->ask_label, by_key);
 }
 
@@ -6159,9 +6167,9 @@ static void fa_pins_load(void)
 }
 
 /* Saved after every change (why: for the log): the folders made if
- * missing, pins.new written whole, renamed over pins. False (logged) if
- * it failed: the pins are kept until the power-off. */
-static bool fa_pins_save(const char *why)
+ * missing, pins.new written whole, renamed over pins. The error (logged)
+ * if it failed, else 0: the pins are kept until the power-off. */
+static int fa_pins_save(const char *why)
 {
     char rb[24];
     uint32_t len = pins_format(&fa_m->pins, (char *)fa_m->chunk, FA_CHUNK);
@@ -6200,10 +6208,30 @@ static bool fa_pins_save(const char *why)
     if (r < 0) {
         klogf("M panel: the pins file not saved (%s): %s: the pins kept until the power-off\n", why,
               fa_reason(r, rb, sizeof(rb)));
-        return false;
+        return r;
     }
     klogf("M panel: the pins file saved (%s): %u pins, %u bytes\n", why, fa_m->pins.n, len);
-    return true;
+    return 0;
+}
+
+/* The pins not saved (error r): said once a boot (the owner's decision,
+ * 2026-12-07), in Files' status line or the desktop's dialog (desk), and
+ * logged; after that only the save's own log line. */
+static void fa_pins_unsaved_say(int r, bool desk)
+{
+    char rb[24], msg[160];
+    if (fa_m->pins_said) {
+        klogf("M panel: the pins not saved again: the message was shown once already\n");
+        return;
+    }
+    fa_m->pins_said = true;
+    ksnprintf(msg, sizeof(msg), "Pins can't be saved because %s. They'll last until you turn Madire off.",
+              fa_reason(r, rb, sizeof(rb)));
+    klogf("M panel: said once this boot: %s\n", msg);
+    if (desk)
+        fa_dlg_message(msg);
+    else
+        fa_status(msg, true);
 }
 
 /* Pin i's icon: a home folder's emblem (the six folders directly in
@@ -6352,8 +6380,11 @@ static void fa_pin_do(bool unpin, bool desk)
         msg = "The M panel has no room for more pins (4 KiB of paths at most).";
     else if (bad != PINS_OK)
         msg = "Some items can't be pinned.";
-    if (done && !fa_pins_save(unpin ? "unpinned" : "pinned") && !msg)
-        msg = "The pins could not be saved: they last until the power-off.";
+    int sr = done ? fa_pins_save(unpin ? "unpinned" : "pinned") : 0;
+    if (sr < 0 && !msg) {
+        fa_pins_unsaved_say(sr, desk);  /* once a boot */
+        return;
+    }
     if (msg) {
         if (bad != PINS_OK)
             klogf("M panel: Pin to M panel: %s\n", pins_reason(bad));
@@ -6380,8 +6411,9 @@ void files_app_panel_action(enum ui_menu_action a, int tile)
     if (a == UI_MENU_UNPIN) {
         klogf("M panel: '%s' unpinned (its tile's menu)\n", p);
         pins_remove(&fa_m->pins, (uint32_t)i);
-        if (!fa_pins_save("unpinned"))
-            fa_dlg_message("The pins could not be saved: they last until the power-off.");
+        int sr = fa_pins_save("unpinned");
+        if (sr < 0)
+            fa_pins_unsaved_say(sr, true);      /* once a boot */
         return;
     }
     if (a != UI_MENU_M_TILE)
