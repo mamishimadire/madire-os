@@ -562,8 +562,8 @@ bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, cons
     ui_fill(c, (struct rect){ x0, d0, x1 - x0, ui_px(57, s) - ui_px(56, s) }, UI_BORDER);
     ui_fill(c, (struct rect){ x0, d1, x1 - x0, ui_px(1, s) }, UI_BORDER);
     int32_t ip = ui_px(PANEL_ICON, s);
-    int32_t hy = r.y + ui_px(PANEL_HEAD_Y, s), hh = ui_px(PANEL_HEAD_Y + 40, s) - ui_px(PANEL_HEAD_Y, s);
-    ui_text(c, f->bold, r.x + ui_px(PANEL_GRID_X, s), hy + (hh - (int32_t)f->bold->height) / 2, PANEL_HEADING,
+    int32_t gy = r.y + ui_px(PANEL_HEAD_Y, s), gh = ui_px(PANEL_HEAD_Y + 40, s) - ui_px(PANEL_HEAD_Y, s);
+    ui_text(c, f->bold, r.x + ui_px(PANEL_GRID_X, s), gy + (gh - (int32_t)f->bold->height) / 2, PANEL_HEADING,
             UI_TEXT);
     for (int k = 0; k < (int)m->tiles; k++) {
         struct rect t = panel_tile_rect(m, k);

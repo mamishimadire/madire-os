@@ -303,6 +303,8 @@ static struct surface screen(uint32_t w, uint32_t h, uint32_t bpp)
     return s;
 }
 
+static int count_in(struct surface *u, struct rect r, uint32_t rgb);     /* 1.5 stage 15e: below */
+
 static void test_picture(void)
 {
     struct ui_fonts f = fonts_for(4);

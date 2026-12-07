@@ -1537,7 +1537,7 @@ void desktop_wheel(int32_t x, int32_t y, int32_t notches)
         return;
     struct ui_window *w = 0;
     const char *why = 0;
-    if (ui_menus_wheel(&desk_menus, x, y, notches)) {   /* 1.5 stage 15e: over the open M panel, it scrolls */
+    if (ui_menus_wheel(&desk_menus, x, y, notches)) {   /* 1.5 stage 15e: over the open M panel, a page */
         if (logging)
             kserialf("desktop: wheel %c%u over the M panel\n", notches < 0 ? '-' : '+',
                      (uint32_t)(notches < 0 ? -notches : notches));
