@@ -263,6 +263,7 @@ Every text and icon colour against each background it appears on. Ratios are WCA
 | `warning` | `bg.deep` | the full Trash icon's sheet on the desktop (1.5 stage 15b) | 8.97:1 | N | pass |
 | `surface.active` | `bg.deep` | a selected desktop icon's fill alone (1.5 stage 15b) | 1.19:1 | N | **fail alone**: a selected desktop icon also carries its `accent` bar, which passes (4.28:1 on `surface.active`), as a selected grid cell (section 13) |
 | `surface.hover` | `bg.deep` | a desktop icon as a drop target (1.5 stage 15b) | 1.68:1 | N | **fail alone**: the drop target is shown by the pointer over it (the drag pointer and the badge at the pointer) and by its 1 dp `accent` frame, which passes (3.04:1 on `surface.hover`) |
+| `accent.hover` | `surface.bar` | the folder icon's back and tab on an icon-only taskbar button (1.5 stage 15f) | 7.35:1 | N | pass |
 
 **Not under a rule (1.5 stage 12):** the colour icons' inner details (the folder's `accent.light` line, the file's folded corner, the Trash's slots, the link badge's disc against the icon under it: each icon is identified by its outline and emblem, which pass above); a button's resting `surface` fill and its 1 dp `border` edge (decorative: a button is identified by its icon and label, which pass); the Files window's dividers and the tooltip's `border.panel` frame. **The chosen view button** (List or Grid) is told by its `accent` edge on `surface.active` (`accent` on `surface.active` passes, 4.28:1), as a selected row by its bar.
 
