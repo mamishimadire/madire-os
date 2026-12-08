@@ -218,6 +218,24 @@ of tiles (the owner's decision, 2026-12-07), to:pdot@I is page dot I's
 centre; the wheel's notches, PgUp and PgDn and a dot change the page ("desktop:
 menu M panel page N of M").
 
+1.5 stage 15f (the taskbar's pins; docs/plans/1.5.md, note (17)(e)): the
+model's taskbar has the pins first, each window on the pin its pin key
+names (Files, Console, About, the Text Viewer's file), the pins' buttons'
+states ("desktop: taskbar pin NAME: STATE", "... clicked"), Super+T and
+the taskbar's keyboard focus ("desktop: taskbar focus K 'TITLE'", "...
+left"; Left, Right, Enter, the Menu key or Shift+F10, Esc, Tab). Each
+screen draws the tooltip of the kernel's last "desktop: tooltip 'TITLE'
+shown at (X, Y) WxH" line up to it (none after "desktop: tooltip
+hidden"), its title cut as the kernel cuts it. The window lines leave out
+"desktop: taskbar pins N" (desktop.c's own line after files_app lays the
+pins out). More steps:
+    tpins         the pins the kernel just laid out: wait for the next
+                  "desktop: taskbar pins N" line after the sync point and
+                  give the model the "files: tpin I K KEY" lines before
+                  it; prints TPINS <n>: <keys>;
+    to:tbtn@K     the centre of taskbar button K (the pins first); to:task@NAME
+                  is window NAME's button wherever the pins put it.
+
 1.5 stage 9 (resizing by the edges and corners; docs/plans/1.5.md, C4)
 more steps (the window lines now include "desktop: resize ..."):
     to:edge-SIDE@NAME  a point of window NAME's grab band (8 dp inside its
@@ -395,8 +413,11 @@ def screen(qmp, serial, dump, n, pointer_at):
 
 # 1.5 stage 9: resize lines too.
 # 1.5 stage 9b: snap, unsnap and shortcut lines too.
-WIN_EVENT = re.compile(r"^desktop: (open|raise|focus|drag|close|minimise|restore|maximise|unmaximise|switch:|taskbar|"
-                       r"resize|snap|unsnap|shortcut) ")
+# 1.5 stage 15f (CHANGED): "desktop: taskbar pins N" left out (desktop.c's own line each time files_app
+# lays the taskbar's pins out, after the window lines; the tpins step reads it); the pins' lines
+# ("taskbar pin", "taskbar focus") are the window manager's and stay.
+WIN_EVENT = re.compile(r"^desktop: (open|raise|focus|drag|close|minimise|restore|maximise|unmaximise|switch:|"
+                       r"taskbar(?! pins )|resize|snap|unsnap|shortcut) ")
 MENU_EVENT = re.compile(r"^desktop: (menu|dialog|M button)[ :]")      # 1.3 stage 5
 # 1.5 stage 13: a Files menu's "opened" line (desktop.c's).
 # 1.5 stage 15b: the desktop menu and the desktop icons' menus too.
@@ -414,6 +435,11 @@ FILES_MENU_OPEN = re.compile(r"^desktop: menu ((?:Files|Trash) (?:item|space)|de
                              r"(?: alt ([01]+))?")                  # 1.5 stage 15e: the rows shown as Unpin
 # 1.5 stage 15e: files_app.c's pins lines (desktoplog).
 PINS_LINE = re.compile(r"^files: pin (\d+) ([DFLEN]) (.*)$")
+# 1.5 stage 15f: the taskbar's pins (files_app.c's fa_tpins_log; A an app's name), the tooltip (desktop.c).
+TPINS_LINE = re.compile(r"^files: tpin (\d+) ([ADFLEN]) (.*)$")
+TASK_PINS_SET = re.compile(r"^desktop: taskbar pins (\d+)$")
+TIP_LINE = re.compile(r"^desktop: tooltip '(.*)' shown at \((-?\d+), (-?\d+)\) (\d+)x(\d+)$")
+TPIN_APP_ICONS = {"Files": "folder", "Console": "console", "About": "about"}
 # 1.5 stage 14b: desktop.c's pointer lines (desktoplog).
 POINTER_KIND = re.compile(r"^desktop: pointer ([a-z-]+) (?:at \(-?\d+, -?\d+\)|\(.*\))$")
 
@@ -544,6 +570,19 @@ class Windows:
         if self.menus.done == "files":
             self.menus.done = None
             self.files_open()
+        # 1.5 stage 15f: a pin's button clicked (or Enter on it), or a Taskbar pin menu's Open: an app's
+        # window opened (desktop.c's desk_pin_open); a folder's or a file's comes with the fopen or vopen step.
+        p = self.wm.take_pin_open()
+        if p < 0 and self.menus.done == "f_open" and self.menus.done_pin >= 0:
+            p, self.menus.done = self.menus.done_pin, None
+        if self.menus.done_pin >= 0:
+            self.menus.done_pin = -1
+        if 0 <= p < len(self.wm.pins):
+            key = self.wm.pins[p]["key"]
+            if key == "Files":
+                self.files_open()
+            elif key in ("Console", "About"):
+                self.menus.wm_open(key)
         if self.menus.done_tile >= 0:
             tile, self.menus.done_tile = self.menus.done_tile, -1
             if self.menus.done == "unpin":
@@ -623,8 +662,13 @@ class Windows:
                 labels = [lab.decode() for lab in desktop_ref.DIALOG_LABELS]
                 c = desktop_ref.dialog_button(mn.dlg["r"], self.s, labels.index(where[4:]))
             return c[0] + c[2] // 2, c[1] + c[3] // 2
+        if where.startswith("tbtn@"):                   # 1.5 stage 15f: taskbar button K (the pins first)
+            c = desktop_ref.task_rect(self.wm, int(where[5:]))
+            if c[2] <= 0:
+                raise RuntimeError("no taskbar button %s (model)" % where[5:])
+            return c[0] + c[2] // 2, c[1] + c[3] // 2
         if where == "tbspace":                          # 1.5 stage 15c: the empty taskbar
-            k = len(self.wm.order)
+            k = len(desktop_ref.task_slots(self.wm))    # 1.5 stage 15f: after the pins too
             x0 = desktop_ref.task_rect(self.wm, k)[0] if k else self.wm.task_x0
             x = (x0 + mn.clock[0]) // 2
             y = self.wm.bar + (self.h - self.wm.bar) // 2
@@ -702,8 +746,9 @@ class Windows:
             win = next((w for w in self.wm.z if w["name"] == name), None)
             if win is None:
                 raise RuntimeError("no open window %s (model)" % name)
-            if part == "task":
-                c = desktop_ref.task_rect(self.wm, self.wm.order.index(win))
+            if part == "task":                  # 1.5 stage 15f: its button after the pins (or a pin's)
+                c = desktop_ref.task_rect(self.wm, next(k for k, (_, w) in enumerate(desktop_ref.task_slots(self.wm))
+                                                        if w is win))
             else:
                 c = desktop_ref.part_rect(win["r"], self.s, win["buttons"],
                                           {"min": "minimise", "max": "maximise", "close": "close"}[part])
@@ -1037,6 +1082,17 @@ class Windows:
                               self.wm.switching, self.wm.focus is not None)
         if a == "none":
             return "taken"
+        if a not in ("pass", "taken", "taskbar"):
+            self.wm.task_unfocus()                      # 1.5 stage 15f: another shortcut leaves the taskbar
+        if a == "taskbar":                              # 1.5 stage 15f: Super+T
+            if self.menus.menu:
+                self.menus.close()
+            if self.wm.switching:
+                self.wm.switch_cancel()
+            n = len(desktop_ref.task_slots(self.wm))
+            self.wm.ev("shortcut Super+T" + ("" if n else ": no taskbar button"))
+            self.wm.task_focus()
+            return "taken"
         if a != "pass":
             if a == "files":                            # 1.5 stage 12: Super+E
                 if self.menus.menu:
@@ -1052,6 +1108,24 @@ class Windows:
                 self.wm.shortcut(a)
                 if a == "about":
                     self.menus.wm_open("About")
+            return "taken"
+        # 1.5 stage 15f: the taskbar's keyboard focus keeps every key (desktop_key): Left and Right move
+        # it, Enter clicks the button, the Menu key or Shift+F10 opens its menu, Esc and Tab leave.
+        if self.wm.kfocus >= 0 and not self.menus.menu and not self.menus.dlg:
+            if pressed:
+                plain = not mods & {"ctrl", "ctrl_r", "alt", "alt_r"}
+                k = self.wm.kfocus
+                if qcode in ("left", "right"):
+                    self.wm.task_move(-1 if qcode == "left" else 1)
+                elif qcode in ("ret", "kp_enter"):
+                    self.wm.task_enter()
+                    self.after_menus()
+                elif (qcode == "compose" and plain) or (qcode == "f10" and plain and mods & {"shift", "shift_r"}):
+                    b = desktop_ref.task_rect(self.wm, k)
+                    self.wm.task_unfocus()
+                    self.menus.task_menu(k, b[0] + b[2] // 2, b[1], True)
+                elif qcode in ("esc", "tab"):
+                    self.wm.task_unfocus()
             return "taken"
         if not self.menus.menu and not self.menus.dlg:
             alt = bool(mods & {"alt", "alt_r"}) and not mods & {"ctrl", "ctrl_r"}
@@ -1156,6 +1230,17 @@ def wtake(qmp, serial, dump, win, pointer_at):
         os.remove(mem)
     win.last_shadow = shadow
     shell = win.menus.view()                    # 1.3 stage 5
+    # 1.5 stage 15f: the taskbar's tooltip from the kernel's last tooltip line up to the screen (shown after
+    # the pointer rested 500 ms, or with the taskbar's keyboard focus); its title cut as the kernel cuts it.
+    shell["tip"] = None
+    for ln in reversed(win.cut_lines()):
+        if ln == "desktop: tooltip hidden":
+            break
+        mt = TIP_LINE.match(ln)
+        if mt:
+            r = tuple(int(v) for v in mt.groups()[1:])
+            shell["tip"] = (r, desktop_ref.tip_fit(mt.group(1).encode("latin-1"), win.s))
+            break
     if clock is None:
         return w, h, -1, None, "no 'desktop: clock' line after a frame marker", seen
     values = win.values(serial) if any(x["name"] == "About" for x in win.wm.z) else None
@@ -1211,6 +1296,8 @@ def wtake(qmp, serial, dump, win, pointer_at):
                                                              dl["btn"][0], dl["btn"][1], dl["close"])
     if badge is not None:
         desc += "; the drag's badge %r" % badge[1]
+    if shell["tip"] is not None:                # 1.5 stage 15f
+        desc += "; the tooltip %r at (%d, %d) %dx%d" % ((shell["tip"][1],) + shell["tip"][0])
     if pointer_at is not None:
         want, pdesc = pointer_ref.paint(want, w, h, *pointer_at, shape=kind)
         desc += "; " + pdesc
@@ -1349,7 +1436,8 @@ def drag_burst(qmp, serial, win, m, count, keys):
 # The steps main() hands to window_step (1.5 stage 8: one list each, so a
 # step window_step handles is never left out of main()'s router).
 WINDOW_STEPS = ("wshot", "press", "release", "esc", "click", "rpress", "rrelease", "mpress", "dclick", "fsync",
-                "fopen")                                                                # 1.5 stage 15b
+                "fopen",                                                                # 1.5 stage 15b
+                "tpins")                                                                # 1.5 stage 15f
 WINDOW_PREFIXES = ("to", "rel", "drag", "key", "dragburst", "kseq", "resize", "vopen",   # 1.5 stage 12: vopen
                    "fmenu")                                                             # 1.5 stage 13
 # 1.5 stage 9: to:edge-SIDE@NAME (ui_window.h's UI_EDGE_*; the top-right corner is the close button).
@@ -1380,6 +1468,36 @@ def window_step(step, qmp, serial, dump, win, m, shots):
         before = len(win.wm.events)
         win.viewer_open(step[6:].encode("latin-1"))
         wait_events(serial, win, before)
+        # 1.5 stage 15f: its file's taskbar pin key (files_app.c: the path, which here can always be pinned)
+        vw = next((w for w in win.wm.z if w["name"] == "Text Viewer"), None)
+        path = next((ln[len("Text Viewer: opened at "):].split(": ")[0] for ln in reversed(serial.lines)
+                     if ln.startswith("Text Viewer: opened at ")), None)
+        if vw is not None and path is not None:
+            vw["pin_key"] = path
+    elif step == "tpins":                                       # 1.5 stage 15f
+        i = serial.wait(lambda l: TASK_PINS_SET.match(l) is not None, 20, win.sync)
+        if i is None:
+            raise RuntimeError("no 'desktop: taskbar pins' line after line %d" % win.sync)
+        lines, j = serial.lines, i - 1
+        while j >= 0 and not lines[j].startswith("files: tpins "):
+            j -= 1
+        pins = []
+        for ln in lines[j + 1:i] if j >= 0 else []:
+            mm = TPINS_LINE.match(ln)
+            if mm:
+                key = mm.group(3)
+                if mm.group(2) == "A":
+                    pins.append({"key": key, "title": key.encode("latin-1"), "icon": TPIN_APP_ICONS[key]})
+                else:
+                    name, icon = desktop_ref.pin_tile(mm.group(2), key.encode("latin-1"))
+                    pins.append({"key": key, "title": name, "icon": icon})
+        if len(pins) != int(TASK_PINS_SET.match(lines[i]).group(1)):
+            raise RuntimeError("the taskbar's pins: %d lines, the kernel says %s" % (len(pins), lines[i]))
+        before = len(win.wm.events)
+        win.sync = i
+        win.wm.set_pins(pins)
+        wait_events(serial, win, before)
+        print("TPINS %d: %s" % (len(pins), ", ".join(p["key"] for p in pins)), flush=True)
     elif step.startswith("fmenu:"):                             # 1.5 stage 13
         by_key = step[6:] == "key"
         i = serial.wait(lambda l: FILES_MENU_OPEN.match(l) is not None, 20, win.sync)

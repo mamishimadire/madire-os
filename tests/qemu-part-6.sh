@@ -329,11 +329,12 @@ else
     fail "[1.5] Files: Paste into itself: $(grep -E "^(files: status 1|Files: pasted)" "$F13_E3" | tr '\n' ' ')"
 fi
 # 1.5 stage 15e (CHANGED): the item menus gain Pin to M panel, row 8 (264x323 -> 264x368, 8 -> 9 bits; live
-# for an item under /home/user).
-if grep -qE "^desktop: menu Files item opened by the mouse at \([0-9]+, [0-9]+\) 264x368, greyed 000000000 ticked 000000000$" "$F13_E3" &&
+# for an item under /home/user). 1.5 stage 15f (CHANGED): and Pin to taskbar, row 9 (264x368 -> 264x404,
+# 9 -> 10 bits; live as row 8).
+if grep -qE "^desktop: menu Files item opened by the mouse at \([0-9]+, [0-9]+\) 264x404, greyed 0000000000 ticked 0000000000$" "$F13_E3" &&
    f13_order "$F13_E3" "desktop: menu Files item: Copy chosen" "desktop: menu Files item closed (a row chosen)" \
        "Files: 1 items copied from $F13_DOC" && f13_ws 2 "$F13_O3"; then
-    pass "[1.5] Files (D5): a right click on an item opens its menu (Open, Cut, Copy, Copy as path, Paste, Rename, Move to Trash, Properties with their key hints, Pin to M panel; 264x368 dp; the screen pixel for pixel); Copy copies it"
+    pass "[1.5] Files (D5): a right click on an item opens its menu (Open, Cut, Copy, Copy as path, Paste, Rename, Move to Trash, Properties with their key hints, Pin to M panel, Pin to taskbar; 264x404 dp; the screen pixel for pixel); Copy copies it"
 else
     fail "[1.5] Files: the item's menu: $(grep -E '^desktop: menu Files item' "$F13_E3" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$F13_O3" | tr '\n' ' ')"
 fi
@@ -343,7 +344,7 @@ if f13_order "$F13_E3" "desktop: menu Files space: Paste chosen" "Files: pasted 
 else
     fail "[1.5] Files: the empty space's menu: $(grep -E '^(desktop: menu Files space|Files: pasted)' "$F13_E3" | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu Files item opened by the keyboard at \([0-9]+, [0-9]+\) 264x368, greyed 000000000 ticked 000000000, Open selected$" "$F13_E3" &&
+if grep -qE "^desktop: menu Files item opened by the keyboard at \([0-9]+, [0-9]+\) 264x404, greyed 0000000000 ticked 0000000000, Open selected$" "$F13_E3" &&
    f13_order "$F13_E3" "desktop: menu Files item closed (Esc)"; then
     pass "[1.5] Files (D5): the Menu key opens the selected item's menu at the item (Open selected, the focus ring); Esc closes it"
 else
@@ -1015,7 +1016,8 @@ if f14_order "$D15_J1" "files: desk field 5 0 1 b.txt" "Files: desktop: 'b.txt' 
 else
     fail "[1.5] Desktop: rename: $(grep -E "^(files: desk field|Files: desktop: '.*' renamed)" "$D15_J1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu Desktop item opened by the mouse at \(([0-9]+), ([0-9]+)\) 264x368, greyed 000010000 ticked 000000000$" "$D15_J1" &&
+# 1.5 stage 15f (CHANGED): 264x368 -> 264x404, 9 -> 10 bits (Pin to taskbar, row 9).
+if grep -qE "^desktop: menu Desktop item opened by the mouse at \(([0-9]+), ([0-9]+)\) 264x404, greyed 0000100000 ticked 0000000000$" "$D15_J1" &&
    grep -qxF "desktop: menu Desktop item closed (Esc)" "$D15_J1" &&
    grep -qE "^desktop: menu Trash icon opened by the mouse at $D15_XY 264x80, greyed 01 ticked 00$" "$D15_J1" &&
    grep -qxF "desktop: menu Trash icon closed (Esc)" "$D15_J1" && f14_ws 6 "$D15_O1"; then
@@ -1190,7 +1192,8 @@ if f14_order "$D15_J3" "files: drag over $D15_D/Box move" "files: drag over $D15
 else
     fail "[1.5] Desktop: a Ctrl copy by drag: $(grep -E "^(files: drag over $D15_D/Box|Files: (1 item )?dropped .*Box)" "$D15_J3" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
 fi
-if grep -qE '^desktop: menu Desktop item opened by the keyboard at \(56, 272\) 264x368, greyed 000010000 ticked 000000000,' "$D15_J3" &&
+# 1.5 stage 15f (CHANGED): 264x368 -> 264x404, 9 -> 10 bits (Pin to taskbar, row 9).
+if grep -qE '^desktop: menu Desktop item opened by the keyboard at \(56, 272\) 264x404, greyed 0000100000 ticked 0000000000,' "$D15_J3" &&
    grep -qxF "desktop: menu Desktop item closed (Esc)" "$D15_J3" && f14_ws 4 "$D15_O3"; then
     pass "[1.5] Desktop (D6): the Menu key opens the selected icon's menu below its cell (56, 272), its first row selected with the ring (the screen pixel for pixel); Esc closes it"
 else
@@ -1459,11 +1462,14 @@ if f14_rorder "$C15_M1" "^desktop: menu Window opened by the keyboard at \(160, 
 else
     fail "[1.5] Right-click: Alt+Space and the maximised window's menu: $(grep -E '^desktop: (menu Window|maximise Files|unmaximise Files)' "$C15_M1" | head -n 6 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
 fi
-if f14_rorder "$C15_M1" "^desktop: menu Window opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
-       "^desktop: menu Window: Minimise chosen\$" "^desktop: minimise Files" \
-       "^desktop: menu Taskbar button minimised opened by the mouse at $C15_XY 264x125, greyed 000 ticked 000\$" \
+# 1.5 stage 15f (CHANGED): a shown window's button has its own menu, Taskbar button (Window ... 264x125, 3
+# bits -> Taskbar button ... 264x170, 4 bits); both gain Pin to taskbar (Taskbar button minimised 264x125 ->
+# 264x170, 3 -> 4 bits).
+if f14_rorder "$C15_M1" "^desktop: menu Taskbar button opened by the mouse at $C15_XY 264x170, greyed 0000 ticked 0000\$" \
+       "^desktop: menu Taskbar button: Minimise chosen\$" "^desktop: minimise Files" \
+       "^desktop: menu Taskbar button minimised opened by the mouse at $C15_XY 264x170, greyed 0000 ticked 0000\$" \
        "^desktop: menu Taskbar button minimised: Restore chosen\$" "^desktop: restore Files" && f14_ws 3 "$C15_O1"; then
-    pass "[1.5] Right-click (note 17): a taskbar button's menu follows its window: Minimise, Maximise, Close for Files shown (Minimise minimises it); Restore, Maximise, Close once minimised (the screen pixel for pixel), Restore restores it"
+    pass "[1.5] Right-click (note 17): a taskbar button's menu follows its window: Minimise, Maximise, Close, Pin to taskbar for Files shown (Minimise minimises it); Restore, Maximise, Close, Pin to taskbar once minimised (the screen pixel for pixel), Restore restores it"
 else
     fail "[1.5] Right-click: the taskbar button's menus: $(grep -E '^desktop: (menu (Window|Taskbar)|minimise Files|restore Files)' "$C15_M1" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$C15_O1" | tr '\n' ' ')"
 fi
@@ -1653,7 +1659,8 @@ T15_O1=$DT_OUT
 grep -E "^(Files: |Desktop: (text|Console window)|desktop: menu [^:]* opened |desktop: console sel |files: field |rmdir: |mv: )" "$T15_D1" |
     grep -vE '^Files: read /home/user: ' | head -n 60 | sed 's/^/      /'
 grep -E "^(WSCREEN|GRID|EVENTS|MENUS|PACKETS|TRYWAIT|qmp_desktop)" <<< "$T15_O1" | sed 's/^/      T1: /'
-if f14_rorder "$T15_D1" "^desktop: menu Files item opened by the mouse at $T15_XY 264x368, greyed 010011100 ticked 000000000\$" \
+# 1.5 stage 15f (CHANGED): 264x368 -> 264x404, 9 -> 10 bits (Pin to taskbar, row 9).
+if f14_rorder "$T15_D1" "^desktop: menu Files item opened by the mouse at $T15_XY 264x404, greyed 0100111000 ticked 0000000000\$" \
        "^desktop: menu Files item closed \(Esc\)\$" && f14_ws 1 "$T15_O1"; then
     pass "[1.5] Protected folders (note 17): a right press on Documents opens its menu with Cut, Paste, Rename and Move to Trash greyed (Open, Copy, Copy as path, Properties live: the screen pixel for pixel)"
 else
@@ -1884,13 +1891,14 @@ if f14_order "$E15_P1" "desktop: menu Desktop item: Pin to M panel chosen" \
 else
     fail "[1.5] M panel: pinning from the desktop: $(grep -E '^(M panel: |desktop: menu Desktop item: )' "$E15_P1" | head -n 6 | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu Desktop item opened by the mouse at $E15_XY 264x368, greyed 000010000 ticked 000000000 alt 000000001\$" "$E15_P1" &&
+# 1.5 stage 15f (CHANGED): 264x368 -> 264x404, 9 -> 10 bits (Pin to taskbar, row 9).
+if grep -qE "^desktop: menu Desktop item opened by the mouse at $E15_XY 264x404, greyed 0000100000 ticked 0000000000 alt 0000000010\$" "$E15_P1" &&
    f14_ws 2 "$E15_O1"; then
     pass "[1.5] M panel (note 17): a pinned item's menu shows Unpin from M panel in the Pin row (alt bit 8 logged; the screen pixel for pixel)"
 else
     fail "[1.5] M panel: the Unpin row: $(grep -E '^desktop: menu Desktop item opened' "$E15_P1" | tail -n 1) $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$E15_O1" | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu Files item opened by the mouse at $E15_XY 264x368, greyed 010011100 ticked 000000000\$" "$E15_P1" &&
+if grep -qE "^desktop: menu Files item opened by the mouse at $E15_XY 264x404, greyed 0100111000 ticked 0000000000\$" "$E15_P1" &&
    f14_order "$E15_P1" "desktop: menu Files item: Pin to M panel chosen" \
        "M panel: Pin to M panel: 1 of 1 items pinned (Files), 3 pins now" "$E15_SAVED (pinned): 3 pins, 73 bytes" \
        "files: status 0 Pinned to the M panel."; then
@@ -1904,11 +1912,12 @@ if f14_rorder "$E15_P1" "^files: pins 3\$" "^files: pin 0 D $E15_D/Work\$" "^fil
 else
     fail "[1.5] M panel: the pins on the panel: $(grep -E '^(files: pins? |desktop: menu M panel opened)' "$E15_P1" | tail -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$E15_O1" | tr '\n' ' ')"
 fi
-if f14_rorder "$E15_P1" "^desktop: menu M pinned tile opened by the mouse at $E15_XY 264x125, greyed 000 ticked 000\$" \
+# 1.5 stage 15f (CHANGED): the pinned tile's menu gains Pin to taskbar (264x125 -> 264x161, 3 -> 4 bits).
+if f14_rorder "$E15_P1" "^desktop: menu M pinned tile opened by the mouse at $E15_XY 264x161, greyed 0000 ticked 0000\$" \
        "^desktop: menu M pinned tile closed \\(Esc\\)\$" "^desktop: menu M panel shown again $E15_PANEL, 6 tiles, note\\.txt selected\$" &&
    ! awk '/^desktop: menu M pinned tile opened by the mouse/ { on = 1 } on { print } on && /^desktop: menu M panel shown again/ { exit }' \
        "$E15_P1" | grep -qE "^desktop: menu M panel closed" && f14_ws 4 "$E15_O1" && f14_ws 5 "$E15_O1"; then
-    pass "[1.5] M panel (note 17): a right press on a pinned tile opens its menu over the panel (Open, Copy as path, Unpin from M panel; the panel stays: the screen pixel for pixel); Esc closes the menu alone, the panel shown again with the tile selected (pixel for pixel)"
+    pass "[1.5] M panel (note 17): a right press on a pinned tile opens its menu over the panel (Open, Copy as path, Unpin from M panel, Pin to taskbar; the panel stays: the screen pixel for pixel); Esc closes the menu alone, the panel shown again with the tile selected (pixel for pixel)"
 else
     fail "[1.5] M panel: the tile's menu and Esc: $(grep -E '^desktop: menu M (pinned tile|panel) (opened|closed|shown)' "$E15_P1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN [45] |qmp_desktop)' <<< "$E15_O1" | tr '\n' ' ')"
 fi
@@ -1926,7 +1935,7 @@ if f14_order "$E15_P1" "desktop: menu M panel: Work chosen" "M panel: '$E15_D/Wo
 else
     fail "[1.5] M panel: opening pins: $(grep -E "^(M panel: '|Text Viewer: opened|desktop: menu M panel: .* chosen)" "$E15_P1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$E15_O1" | tr '\n' ' ')"
 fi
-if [ "$(grep -cE '^desktop: menu M pinned tile opened by the keyboard at \(368, 156\) 264x125, greyed 000 ticked 000, Open selected$' "$E15_P1")" -eq 2 ] &&
+if [ "$(grep -cE '^desktop: menu M pinned tile opened by the keyboard at \(368, 156\) 264x161, greyed 0000 ticked 0000, Open selected$' "$E15_P1")" -eq 2 ] &&
    f14_order "$E15_P1" "desktop: menu M panel shown again at (8, 8) 640x712, 6 tiles, Work selected" \
        "desktop: menu M pinned tile: Unpin from M panel chosen" "M panel: '$E15_D/Work' unpinned (its tile's menu)" \
        "$E15_SAVED (unpinned): 2 pins, 49 bytes" "desktop: menu M panel shown again at (8, 8) 640x712, 5 tiles, note.txt selected" &&
@@ -2058,3 +2067,252 @@ else
     fail "[1.5] M panel: boots D1 and D2's lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$E15_OD1$E15_OD2" | tr '\n' ' ')"
 fi
 echo "      [1.5] the M panel and pinning (part 6): $(( $(date +%s) - E15_T0 )) s (report only)"
+
+section "[1.5] Pin to taskbar: Live boot T1, Disk-mode boots TD1 and TD2 (a restart) (test=desktop, 1024x768x32; stage 15f)"
+# docs/plans/1.5.md, note (17)(e), with the owner's decisions of
+# 2026-12-07 (the boots in part 6; at most 9 pins; the 4 KiB file
+# /home/user/.config/madire/taskbar-pins; every button icon-only, 40 dp
+# wide, 4 dp apart from (44, 729), the pins first; the title in a tooltip
+# 28 dp tall, 8 dp above the taskbar (y 692), 8 dp padding around its 8 px
+# characters, centred over its button). Each screen against
+# tests/desktop_ref.py (the taskbar's pins from the kernel's "files: tpin"
+# lines, read by the tpins step; the tooltip from its "desktop: tooltip"
+# line). Every value below was worked out from the rules: the pins file
+# holds each key and a line feed (Files 6 bytes, /home/user/Desktop/Work
+# 24, /home/user/Desktop/note.txt 28, Console 8, /home/user/Documents 21,
+# About 6). The tooltip and the keyboard focus are waited for on their
+# exact lines, never by a fixed delay.
+# T1 (Live): no pins file; Files pinned from its M panel tile's menu, Work
+# and note.txt from their desktop icons' menus, Console from its minimised
+# window's button's menu (4 pins; Console's window on its pin); the
+# pointer resting on Work's pin: its tooltip; a click on it opens Work in
+# Files (the Files window on the Files pin); Super+T, Right, Right: the
+# keyboard's ring and tooltip on note.txt's pin; Enter opens it in the
+# Text Viewer (on its pin); Super+T, Right three times, the Menu key:
+# Console's button's menu by the keyboard with Unpin from taskbar, chosen;
+# a right press on Work's pin: the Taskbar pin menu, Unpin from taskbar;
+# note.txt's desktop icon's menu shows Unpin from taskbar, chosen.
+# TD1 (Disk mode, a marked disk whose taskbar-pins file names Console,
+# Documents and /home/user/Old): the three pins read; a click on Console's
+# pin opens the Console window; Old removed there (rmdir); the window
+# closed: the gone pin dropped and the file saved at once; About opened
+# from the M panel and pinned from its button's menu; Shut down; the disk
+# read with debugfs (the file, no taskbar-pins.new) and e2fsck -fn. TD2
+# (the same disk, started again): the three pins read; Super+T and Right:
+# Documents' tooltip; Enter opens Documents in Files.
+F15_T0=$(date +%s)
+F15_D=/home/user/Desktop
+F15_T1=$OUT/serial-taskbar15f-t1.log
+F15_D1=$OUT/serial-taskbar15f-d1.log
+F15_D2=$OUT/serial-taskbar15f-d2.log
+F15_W=$OUT/taskbar15f
+F15_XY='\(-?[0-9]+, -?[0-9]+\)'
+F15_SAVED="Taskbar: the pins file saved"
+F15_FILE=/home/user/.config/madire/taskbar-pins
+rm -rf "${F15_W:?}" && mkdir -p "$F15_W"
+printf 'hello\n' > "$F15_W/note.txt"
+f15_read() { printf 'Files: desktop: %s read: %s items (%s shown), the Trash empty' "$F15_D" "$1" "$1"; }
+F15_SET1="type:mkdir $F15_D/Work{ret}{wait:1}echo hello > $F15_D/note.txt{ret}{wait:1}"
+desktop_iso "taskbar15f" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$F15_T1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$F15_SET1" \
+        to:min@Console click "wait:$(f15_read 2)" fsync \
+        to:m click "to:row@Files" rpress rrelease fsync "to:row@Pin to taskbar" click \
+        "wait:$F15_SAVED (pinned): 1 pins, 6 bytes" tpins \
+        to:dicon@1 rpress rrelease fmenu:mouse "to:row@Pin to taskbar" click "wait:$F15_SAVED (pinned): 2 pins, 30 bytes" tpins \
+        to:dicon@2 rpress rrelease fmenu:mouse "to:row@Pin to taskbar" click "wait:$F15_SAVED (pinned): 3 pins, 58 bytes" tpins \
+        to:task@Console rpress rrelease fsync "to:row@Pin to taskbar" click "wait:$F15_SAVED (pinned): 4 pins, 66 bytes" tpins \
+        to:desktop fsync wshot \
+        to:tbtn@1 "wait:desktop: tooltip 'Work' shown at (84, 692) 48x28" fsync wshot \
+        click "wait:Taskbar: '$F15_D/Work' opened" fopen "wait:Files: read $F15_D/Work: 0 entries in 1 holds of at most 16, 0 shown" \
+        fsync wshot to:desktop fsync \
+        "kseq:meta_l:down,t,meta_l:up" "wait:desktop: tooltip 'Files' shown at (36, 692) 56x28" \
+        "kseq:right" "wait:desktop: tooltip 'Work' shown at (84, 692) 48x28" \
+        "kseq:right" "wait:desktop: tooltip 'note.txt' shown at (112, 692) 80x28" fsync wshot \
+        "kseq:ret" vopen:note.txt fsync wshot \
+        "kseq:meta_l:down,t,meta_l:up" "kseq:right,right,right" "wait:desktop: tooltip 'Console' shown at (160, 692) 72x28" \
+        "kseq:compose" fsync wshot "kseq:up,ret" "wait:$F15_SAVED (unpinned): 3 pins, 58 bytes" tpins \
+        to:tbtn@1 rpress rrelease fsync wshot "to:row@Unpin from taskbar" click \
+        "wait:$F15_SAVED (unpinned): 2 pins, 34 bytes" tpins fsync wshot \
+        to:dicon@2 rpress rrelease fmenu:mouse fsync wshot "to:row@Unpin from taskbar" click \
+        "wait:$F15_SAVED (unpinned): 1 pins, 6 bytes" tpins fsync --viewerfile "$F15_W/note.txt"
+else : > "$F15_T1"; fi
+F15_O1=$DT_OUT
+grep -E "^(Taskbar: |files: tpins? |desktop: (taskbar (pin|focus|pins)|tooltip|shortcut Super\+T)|desktop: menu (M app tile|Desktop item|Taskbar)[^:]*( opened|: [^:]* chosen)|Text Viewer: opened)" "$F15_T1" |
+    head -n 90 | sed 's/^/      /'
+grep -E "^(WSCREEN|TPINS|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$F15_O1" | sed 's/^/      T1: /'
+if grep -qxF "Taskbar: no pins file (no pins)" "$F15_T1" && f14_rorder "$F15_T1" "^files: tpins 0\$" "^desktop: taskbar pins 0\$"; then
+    pass "[1.5] Pin to taskbar (note 17): in Live mode no taskbar-pins file: no pins (logged), the taskbar laid out with none"
+else
+    fail "[1.5] Pin to taskbar: no pins file: $(grep -E '^(Taskbar: |files: tpins |desktop: taskbar pins )' "$F15_T1" | head -n 3 | tr '\n' ' ')"
+fi
+if f14_rorder "$F15_T1" "^desktop: menu M app tile opened by the mouse at $F15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu M app tile: Pin to taskbar chosen\$" "^Taskbar: 'Files' pinned \\(a menu\\), 1 pins now\$" \
+       "^$F15_SAVED \\(pinned\\): 1 pins, 6 bytes\$"; then
+    pass "[1.5] Pin to taskbar (note 17): an M panel app tile's menu has Open and Pin to taskbar (264x89); Pin to taskbar pins the app by its name (Files: the file 6 bytes)"
+else
+    fail "[1.5] Pin to taskbar: from an app tile: $(grep -E "^(desktop: menu M app tile|Taskbar: 'Files'|$F15_SAVED)" "$F15_T1" | head -n 4 | tr '\n' ' ')"
+fi
+if [ "$(grep -cE "^desktop: menu Desktop item opened by the mouse at $F15_XY 264x404, greyed 0000100000 ticked 0000000000\$" "$F15_T1")" -eq 2 ] &&
+   f14_order "$F15_T1" "desktop: menu Desktop item: Pin to taskbar chosen" \
+       "Taskbar: Pin to taskbar: 1 of 1 items pinned (the desktop), 2 pins now" "$F15_SAVED (pinned): 2 pins, 30 bytes" \
+       "desktop: menu Desktop item: Pin to taskbar chosen" \
+       "Taskbar: Pin to taskbar: 1 of 1 items pinned (the desktop), 3 pins now" "$F15_SAVED (pinned): 3 pins, 58 bytes"; then
+    pass "[1.5] Pin to taskbar (note 17): a desktop icon's menu (264x404, row 9 Pin to taskbar) pins Work, then note.txt; the file written whole each time (30, then 58 bytes)"
+else
+    fail "[1.5] Pin to taskbar: from the desktop: $(grep -E '^(desktop: menu Desktop item|Taskbar: Pin to taskbar)' "$F15_T1" | head -n 6 | tr '\n' ' ')"
+fi
+if f14_rorder "$F15_T1" "^desktop: menu Taskbar button minimised no maximise opened by the mouse at $F15_XY 264x134, greyed 000 ticked 000\$" \
+       "^desktop: menu Taskbar button minimised no maximise: Pin to taskbar chosen\$" \
+       "^Taskbar: 'Console' pinned \\(a menu\\), 4 pins now\$" "^$F15_SAVED \\(pinned\\): 4 pins, 66 bytes\$" \
+       "^files: tpins 4\$" "^files: tpin 0 A Files\$" "^files: tpin 1 D $F15_D/Work\$" "^files: tpin 2 F $F15_D/note\\.txt\$" \
+       "^files: tpin 3 A Console\$" "^desktop: taskbar pins 4\$" && f14_ws 1 "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): a minimised window's button menu (Restore, Close, Pin to taskbar) pins Console; the taskbar shows the four pins first, Console's window on its own pin's button (icon-only, the 16 dp line: the screen pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: a window's button: $(grep -E "^(desktop: menu Taskbar button|Taskbar: 'Console'|files: tpins? )" "$F15_T1" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$F15_T1" "desktop: taskbar pin Work: hover" "desktop: tooltip 'Work' shown at (84, 692) 48x28" && f14_ws 2 "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): the pointer resting on a pin's button shows its title in a tooltip above it ('Work' at (84, 692) 48x28; the button's hover plate: the screen pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: the hover tooltip: $(grep -E "^desktop: (taskbar pin Work|tooltip 'Work')" "$F15_T1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$F15_T1" "desktop: tooltip 'Work' shown at (84, 692) 48x28" "desktop: tooltip hidden" \
+       "desktop: taskbar pin Work: pressed" "desktop: taskbar pin Work clicked" "Taskbar: '$F15_D/Work' opened" \
+       "Files: read $F15_D/Work: 0 entries in 1 holds of at most 16, 0 shown" && f14_ws 3 "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): a press hides the tooltip; a click on a pinned folder's button opens it in Files, whose window then sits on the Files pin's button (the plate and the 24 dp line: the screen pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: a pin clicked: $(grep -E "^(desktop: (taskbar pin Work|tooltip)|Taskbar: '$F15_D/Work')" "$F15_T1" | head -n 6 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$F15_T1" "desktop: shortcut Super+T" "desktop: taskbar focus 0 'Files'" "desktop: tooltip 'Files' shown at (36, 692) 56x28" \
+       "desktop: taskbar focus 1 'Work'" "desktop: tooltip 'Work' shown at (84, 692) 48x28" \
+       "desktop: taskbar focus 2 'note.txt'" "desktop: tooltip 'note.txt' shown at (112, 692) 80x28" && f14_ws 4 "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): Super+T gives the taskbar the keyboard focus (the first button); Right moves it; the selected button shows the ring and its tooltip, so every name can be read without a mouse (the screen pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: Super+T: $(grep -E '^desktop: (shortcut Super\+T|taskbar focus|tooltip)' "$F15_T1" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+if f14_order "$F15_T1" "desktop: taskbar focus 2 'note.txt'" "desktop: taskbar focus left" "desktop: taskbar pin note.txt clicked" \
+       "Taskbar: '$F15_D/note.txt' opened" && grep -qE "^Text Viewer: opened at $F15_D/note\\.txt: " "$F15_T1" &&
+   f14_ws 5 "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): Enter on the focused pin clicks it: note.txt opens in the Text Viewer, whose window sits on note.txt's pin (the screen pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: Enter on a pin: $(grep -E "^(desktop: taskbar (focus|pin note)|Taskbar: '$F15_D/note|Text Viewer: opened)" "$F15_T1" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$F15_T1" "^desktop: taskbar focus 3 'Console'\$" "^desktop: tooltip 'Console' shown at \\(160, 692\\) 72x28\$" \
+       "^desktop: taskbar focus left\$" \
+       "^desktop: menu Taskbar button minimised no maximise opened by the keyboard at $F15_XY 264x134, greyed 000 ticked 000 alt 001, Restore selected\$" \
+       "^Taskbar: 'Console' unpinned \\(a menu\\), 3 pins now\$" "^$F15_SAVED \\(unpinned\\): 3 pins, 58 bytes\$" &&
+   f14_ws 6 "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): the Menu key on the focused button opens its window's menu by the keyboard, its Pin row shown as Unpin from taskbar with the crossed pin (alt bit 2; the screen pixel for pixel); chosen, Console is unpinned (58 bytes)"
+else
+    fail "[1.5] Pin to taskbar: the Menu key and Unpin: $(grep -E "^(desktop: (taskbar focus 3|menu Taskbar button minimised no maximise opened by the keyboard)|Taskbar: 'Console')" "$F15_T1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+if f14_rorder "$F15_T1" "^desktop: menu Taskbar pin opened by the mouse at $F15_XY 264x89, greyed 00 ticked 00\$" \
+       "^desktop: menu Taskbar pin: Unpin from taskbar chosen\$" "^Taskbar: '$F15_D/Work' unpinned \\(its button's menu\\)\$" \
+       "^$F15_SAVED \\(unpinned\\): 2 pins, 34 bytes\$" && f14_ws 7 "$F15_O1" && f14_ws 8 "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): a right press on a pin's button with no window opens the Taskbar pin menu (Open, Unpin from taskbar with the crossed pin: the screen pixel for pixel); Unpin from taskbar removes the button (pixel for pixel; 34 bytes)"
+else
+    fail "[1.5] Pin to taskbar: the Taskbar pin menu: $(grep -E "^(desktop: menu Taskbar pin|Taskbar: '$F15_D/Work' unpinned)" "$F15_T1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN [78] |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+if grep -qE "^desktop: menu Desktop item opened by the mouse at $F15_XY 264x404, greyed 0000100000 ticked 0000000000 alt 0000000001\$" "$F15_T1" &&
+   f14_order "$F15_T1" "Taskbar: Unpin from taskbar: 1 of 1 items unpinned (the desktop), 1 pins now" \
+       "$F15_SAVED (unpinned): 1 pins, 6 bytes" && f14_ws 9 "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): a pinned item's menu shows Unpin from taskbar in its Pin row (alt bit 9 logged, the crossed pin: the screen pixel for pixel); chosen, note.txt is unpinned (6 bytes left: Files)"
+else
+    fail "[1.5] Pin to taskbar: the Unpin row: $(grep -E '^(desktop: menu Desktop item opened|Taskbar: Unpin from taskbar)' "$F15_T1" | tail -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 9 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+if f14_health "$F15_T1" "$F15_O1"; then
+    pass "[1.5] Pin to taskbar (note 17): boot T1's window and menu lines (the pins' buttons, the keyboard's focus, the button menus) equal the model's, every packet exact, no panic"
+else
+    fail "[1.5] Pin to taskbar: boot T1's lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
+fi
+# TD1 and TD2: Disk mode; the taskbar-pins file on the disk names Console,
+# Documents and /home/user/Old (44 bytes); TD2 starts the same disk again.
+mkdir -p "$F15_W/tree/user/.config/madire" "$F15_W/tree/user/Old"
+for d in Desktop Documents Downloads Pictures Music Videos; do mkdir -p "$F15_W/tree/user/$d"; done
+printf 'Console\n/home/user/Documents\n/home/user/Old\n' > "$F15_W/tree/user/.config/madire/taskbar-pins"
+F15_DOK=1
+disk_mkfs "$F15_W/fs.img" 24576 1024 256 256 "$F15_W/tree" > "$F15_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$F15_W/fs.img" "$F15_W/disk.img" > /dev/null 2>&1 || F15_DOK=0
+DT_OUT=""; DT_EXITED=no
+if [ -n "${F14_DISO:-}" ] && [ "$F15_DOK" -eq 1 ]; then
+    DT_DISK="$F15_W/disk.img" desktop_boot_end "$F15_D1" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:Taskbar: 3 pins read from $F15_FILE" tpins fsync wshot \
+        to:tbtn@0 click "wait:Desktop: a taskbar pin opened the Console window" \
+        "type:rmdir /home/user/Old{ret}{wait:1}" to:close@Console click \
+        "wait:$F15_SAVED (pins whose item is gone dropped): 2 pins, 29 bytes" tpins \
+        to:m click "to:row@About" click to:task@About rpress rrelease fsync "to:row@Pin to taskbar" click \
+        "wait:$F15_SAVED (pinned): 3 pins, 35 bytes" tpins fsync wshot \
+        to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)" --diskmode rw
+else : > "$F15_D1"; fi
+F15_OD1=$DT_OUT
+grep -E "^(Taskbar: |files: tpins? |desktop: (taskbar pin |menu Taskbar)|Desktop: a taskbar pin|Power: )" "$F15_D1" | head -n 30 | sed 's/^/      /'
+grep -E "^(WSCREEN|TPINS|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$F15_OD1" | sed 's/^/      TD1: /'
+F15_PART=$F15_W/part.img
+disk_image extract "$F15_W/disk.img" "$F15_PART" > /dev/null 2>&1 || F15_DOK=0
+F15_ONDISK=$(disk_debugfs "$F15_PART" "cat /user/.config/madire/taskbar-pins" 2>/dev/null | tr '\n' '|')
+F15_NEW=$(disk_debugfs "$F15_PART" "ls -p /user/.config/madire" 2>/dev/null | grep -c '/taskbar-pins\.new/')
+F15_FSCK=$(disk_fsck "$F15_PART"); F15_FRC=$?
+echo "      TD1 on disk: taskbar-pins [$F15_ONDISK] taskbar-pins.new entries $F15_NEW; e2fsck -fn exit $F15_FRC"
+if [ "$F15_DOK" -eq 1 ] && grep -qxF "Taskbar: 3 pins read from $F15_FILE" "$F15_D1" &&
+   f14_rorder "$F15_D1" "^files: tpins 3\$" "^files: tpin 0 A Console\$" "^files: tpin 1 D /home/user/Documents\$" \
+       "^files: tpin 2 D /home/user/Old\$" "^desktop: taskbar pins 3\$" && f14_ws 1 "$F15_OD1"; then
+    pass "[1.5] Pin to taskbar (note 17): in Disk mode the taskbar-pins file is read at the start: three pins' buttons (Console, Documents' emblem, a folder: the screen pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: the pins read: $(grep -E '^(Taskbar: |files: tpins? )' "$F15_D1" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$F15_OD1" | tr '\n' ' ')"
+fi
+if [ "$F15_DOK" -eq 1 ] && f14_order "$F15_D1" "desktop: taskbar pin Console clicked" "Taskbar: 'Console' opened" \
+       "Desktop: a taskbar pin opened the Console window" "Taskbar: a pin's item is gone: '/home/user/Old' dropped" \
+       "$F15_SAVED (pins whose item is gone dropped): 2 pins, 29 bytes"; then
+    pass "[1.5] Pin to taskbar (note 17): a click on an app's pin opens it (the Console window); a pin whose folder was removed is dropped when the taskbar is laid out again (the window closed), and the file is saved at once (29 bytes)"
+else
+    fail "[1.5] Pin to taskbar: the Console pin and the gone pin: $(grep -E "^(desktop: taskbar pin Console|Taskbar: |Desktop: a taskbar pin)" "$F15_D1" | head -n 6 | tr '\n' ' ')"
+fi
+if [ "$F15_DOK" -eq 1 ] && f14_rorder "$F15_D1" "^desktop: menu Taskbar button opened by the mouse at $F15_XY 264x170, greyed 0000 ticked 0000\$" \
+       "^desktop: menu Taskbar button: Pin to taskbar chosen\$" "^Taskbar: 'About' pinned \\(a menu\\), 3 pins now\$" \
+       "^$F15_SAVED \\(pinned\\): 3 pins, 35 bytes\$" && f14_ws 2 "$F15_OD1"; then
+    pass "[1.5] Pin to taskbar (note 17): a shown window's button menu (Minimise, Maximise, Close, Pin to taskbar; 264x170) pins About; its window then sits on its pin's button (the screen pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: About pinned: $(grep -E "^(desktop: menu Taskbar button|Taskbar: 'About')" "$F15_D1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$F15_OD1" | tr '\n' ' ')"
+fi
+if [ "$F15_DOK" -eq 1 ] && grep -qxF "Power: shutting down (Disk mode)" "$F15_D1" &&
+   [ "$F15_ONDISK" = "Console|/home/user/Documents|About|" ] && [ "$F15_NEW" -eq 0 ] && [ "$F15_FRC" -eq 0 ]; then
+    pass "[1.5] Pin to taskbar (note 17): in Disk mode the taskbar's pins are saved on the disk (taskbar-pins reads Console, Documents, About, one key a line, no taskbar-pins.new left; e2fsck -fn clean after Shut down)"
+else
+    fail "[1.5] Pin to taskbar: the pins on the disk: [$F15_ONDISK] taskbar-pins.new $F15_NEW, e2fsck $F15_FRC; $(grep -E '^Power: ' "$F15_D1" | tr '\n' ' ')"
+fi
+DT_OUT=""
+if [ -n "${F14_DISO:-}" ] && [ "$F15_DOK" -eq 1 ]; then
+    DT_DISK="$F15_W/disk.img" DT_UNTIL="" desktop_boot "$F15_D2" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:Taskbar: 3 pins read from $F15_FILE" tpins fsync wshot \
+        "kseq:meta_l:down,t,meta_l:up" "wait:desktop: tooltip 'Console' shown at (28, 692) 72x28" \
+        "kseq:right" "wait:desktop: tooltip 'Documents' shown at (64, 692) 88x28" fsync wshot \
+        "kseq:ret" "wait:Taskbar: '/home/user/Documents' opened" fopen \
+        "wait:Files: read /home/user/Documents: 0 entries in 1 holds of at most 16, 0 shown" fsync wshot --diskmode rw
+else : > "$F15_D2"; fi
+F15_OD2=$DT_OUT
+grep -E "^(Taskbar: |files: tpins? |desktop: (taskbar (pin|focus)|tooltip|shortcut Super\+T))" "$F15_D2" | head -n 20 | sed 's/^/      /'
+grep -E "^(WSCREEN|TPINS|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$F15_OD2" | sed 's/^/      TD2: /'
+if [ "$F15_DOK" -eq 1 ] && grep -qxF "Taskbar: 3 pins read from $F15_FILE" "$F15_D2" &&
+   f14_rorder "$F15_D2" "^files: tpins 3\$" "^files: tpin 0 A Console\$" "^files: tpin 1 D /home/user/Documents\$" \
+       "^files: tpin 2 A About\$" "^desktop: taskbar pins 3\$" && f14_ws 1 "$F15_OD2"; then
+    pass "[1.5] Pin to taskbar (note 17): after the restart the pins are read from the disk in their order (Console, Documents, About: the screen pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: the pins after the restart: $(grep -E '^(Taskbar: |files: tpins? )' "$F15_D2" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$F15_OD2" | tr '\n' ' ')"
+fi
+if f14_order "$F15_D2" "desktop: shortcut Super+T" "desktop: taskbar focus 0 'Console'" \
+       "desktop: tooltip 'Console' shown at (28, 692) 72x28" "desktop: taskbar focus 1 'Documents'" \
+       "desktop: tooltip 'Documents' shown at (64, 692) 88x28" "desktop: taskbar focus left" \
+       "desktop: taskbar pin Documents clicked" "Taskbar: '/home/user/Documents' opened" \
+       "Files: read /home/user/Documents: 0 entries in 1 holds of at most 16, 0 shown" &&
+   f14_ws 2 "$F15_OD2" && f14_ws 3 "$F15_OD2"; then
+    pass "[1.5] Pin to taskbar (note 17): by the keyboard alone (Super+T, Right: Documents' ring and tooltip, the screen pixel for pixel), Enter opens the pinned folder in Files (pixel for pixel)"
+else
+    fail "[1.5] Pin to taskbar: the keyboard after the restart: $(grep -E "^(desktop: (shortcut|taskbar (focus|pin)|tooltip)|Taskbar: '/home)" "$F15_D2" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN [23] |qmp_desktop)' <<< "$F15_OD2" | tr '\n' ' ')"
+fi
+if f14_health "$F15_D1" "$F15_OD1" && f14_health "$F15_D2" "$F15_OD2"; then
+    pass "[1.5] Pin to taskbar (note 17): boots TD1's and TD2's window and menu lines equal the model's, every packet exact, no panic"
+else
+    fail "[1.5] Pin to taskbar: boots TD1 and TD2's lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$F15_OD1$F15_OD2" | tr '\n' ' ')"
+fi
+echo "      [1.5] pin to taskbar (part 6): $(( $(date +%s) - F15_T0 )) s (report only)"

@@ -1211,7 +1211,8 @@ section "[1.5] The title-bar buttons, a maximised window and the taskbar's windo
 # its own size centred across); taskbuttons (the taskbar with six window
 # buttons: the focused window's fill and accent bar, hover, pressed with
 # a long title clipped, minimised, the Alt+Tab ring, normal; the span
-# shared). desktop_ref.py draws them from ui_window.h's rules. Five modes,
+# shared). 1.5 stage 15f (CHANGED): every button icon-only, 40 dp wide,
+# 4 dp apart; the title in a tooltip (stage 15f's section). desktop_ref.py draws them from ui_window.h's rules. Five modes,
 # both pixel formats, every scale but 125 %. The colour pairs they draw are
 # checked against the Design Guide's section 12 table as in 1.3 stage 4a
 # (their own pairs file; the hover fills carried by the pointer, the
@@ -1417,7 +1418,8 @@ section "[1.5] The Files window's icons and the Files window against tests/deskt
 # table, ui_files.h; the Design Guide, sections 5, 12 and 14. The host tool
 # (build/desktopdump) draws fileicons (every colour icon at 16 and 48 dp on
 # surface.window, surface and surface.active; the Files window's stroke
-# icons at 16 and 48 dp in eight colour pairs) and files (the Files window,
+# icons at 16 and 48 dp in eight colour pairs; 1.5 stage 15f (CHANGED): two
+# more, the pin and the crossed pin) and files (the Files window,
 # active: the Live bar, the path Home > Documents with its home icon,
 # Forward greyed, List chosen, Show hidden files on, New File on hover,
 # Open pressed, the tooltip of Back, Documents the current place, seven
@@ -1487,7 +1489,8 @@ section "[1.5] The Trash view, the question panel, the selected rename field and
 # Trash on hover), files_rename_sel (the folder view's six squares, the
 # rename field with the whole name selected, Paste on hover with its
 # tooltip), files_menu_item (the item's menu above the window: Paste greyed,
-# Cut selected, the key hints) and files_menu_space (the empty space's menu:
+# Cut selected, the key hints; 1.5 stage 15f (CHANGED): Pin to taskbar,
+# row 9, 264x404 dp, and the pin icon on rows 8 and 9) and files_menu_space (the empty space's menu:
 # Show hidden files ticked, New Folder selected by the keyboard with the
 # ring); desktop_ref.py draws them from the same rules. Five modes, both
 # pixel formats, every scale but 125 %; the colour pairs checked against
@@ -1521,7 +1524,7 @@ PYEOF
         files_trash) what="the Trash view (its command row, the three columns, an unknown original location and date, Trash the current place)" ;;
         files_ask) what="the question panel over the Trash view (Cancel focused with the ring, Empty Trash on hover)" ;;
         files_rename_sel) what="the folder view's six squares, the rename field with the whole name selected, Paste's tooltip" ;;
-        files_menu_item) what="the item's right-click menu (Paste greyed, Cut selected, the key hints)" ;;
+        files_menu_item) what="the item's right-click menu (Paste greyed, Cut selected, the key hints; Pin to M panel and Pin to taskbar with the pin icon)" ;;
         *) what="the empty space's right-click menu (Show hidden files ticked, New Folder selected by the keyboard)" ;;
     esac
     if [ "$n" = same ]; then
@@ -1819,7 +1822,8 @@ section "[1.5] The right-click menus, the This PC tree and a card's Properties a
 # (09:41), the new menus: rmenu_win (the window menu, the ring on Minimise),
 # rmenu_winmax (a maximised window's: Restore, Minimise, Close; Minimise
 # selected), rmenu_taskmin (a minimised window's taskbar button menu,
-# Close selected), rmenu_taskbar (the empty taskbar's: Restore all
+# Close selected; 1.5 stage 15f (CHANGED): and Pin to taskbar with the pin
+# icon, 264x170 dp), rmenu_taskbar (the empty taskbar's: Restore all
 # greyed), rmenu_pccard (a This PC card's: Open, Properties selected) and
 # rmenu_loc (a sidebar place's: Open, Properties). Five modes, both pixel
 # formats; the colour pairs checked against the Design Guide's section 12
@@ -1846,7 +1850,7 @@ PYEOF
         files_cardpanel) what="a This PC card's Properties (the disk's colour icon, Name, Type, Mounted at, Used, Free, Total, its bar and Close)" ;;
         rmenu_win) what="the window menu (Minimise, Maximise, Close with their shortcuts; the ring on Minimise)" ;;
         rmenu_winmax) what="a maximised window's menu (Restore, Minimise, Close; Minimise selected)" ;;
-        rmenu_taskmin) what="a minimised window's taskbar button menu (Restore, Maximise, Close; Close selected)" ;;
+        rmenu_taskmin) what="a minimised window's taskbar button menu (Restore, Maximise, Close, Pin to taskbar with the pin icon; Close selected)" ;;
         rmenu_taskbar) what="the empty taskbar's menu (Show the desktop, Minimise all, Restore all greyed)" ;;
         rmenu_pccard) what="a This PC card's menu (Open, Copy as path, Properties selected)" ;;
         *) what="a sidebar place's menu (Open, Copy as path, Properties)" ;;
@@ -1952,7 +1956,8 @@ section "[1.5] The M panel with pins against tests/desktop_ref.py, and its contr
 # mouse opens it, no tile selected), panel_hover (a pin on hover),
 # panel_power (Power... with the ring) and panel_tilemenu (a pinned tile's
 # menu over the panel at its tile's centre: Open, Copy as path on hover,
-# Unpin from M panel); and panel_ring, the panel full (32 pins, 35 tiles
+# Unpin from M panel; 1.5 stage 15f (CHANGED): Unpin with the crossed pin,
+# and Pin to taskbar with the pin, 264x161 dp); and panel_ring, the panel full (32 pins, 35 tiles
 # in 6 rows), the ring on the last tile, shown on its page: page 2 of 2
 # with the page dots in every mode (3 rows, 18 tiles a page, at 800x600;
 # 5 rows, 30 a page, in the others) (the owner's decision,
@@ -1981,7 +1986,7 @@ PYEOF
         panel_hover) what="the M panel with a pin on hover (its fill and accent bar)" ;;
         panel_ring) what="the M panel full (35 tiles) with the last tile selected by the keyboard (the ring), on its page with the page dots (no tile cut)" ;;
         panel_power) what="the M panel with Power... selected by the keyboard (its fill, bar and ring)" ;;
-        *) what="a pinned tile's menu (Open, Copy as path on hover, Unpin from M panel) over the M panel, the tile selected" ;;
+        *) what="a pinned tile's menu (Open, Copy as path on hover, Unpin from M panel with the crossed pin, Pin to taskbar with the pin) over the M panel, the tile selected" ;;
     esac
     if [ "$n" = same ]; then
         pass "[1.5] the scene $4 at $1x$2x$(($3 * 8)): $what equals tests/desktop_ref.py's rendering pixel for pixel"
@@ -2004,3 +2009,67 @@ else
     fail "[1.5] contrast: a colour pair of the S15e panel scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
 fi
 echo "      [1.5] the S15e static section: $(( $(date +%s) - W15E_T0 )) s (report only)"
+
+section "[1.5] Taskbar pins, the tooltip, the taskbar's keyboard focus and the taskbar button menus against tests/desktop_ref.py, and their contrast check (stage 15f)"
+# docs/plans/1.5.md, note (17)(e), with the owner's decisions of
+# 2026-12-07 (every button icon-only, 40 dp wide, 4 dp apart from (44,
+# 729) at 1024x768, the pins first; a pinned item's open window a 2 dp
+# accent line under its icon, 16 dp, 24 dp focused; the title in a tooltip
+# 28 dp tall, 8 dp above the taskbar, cut with "..." to 320 dp).
+# build/desktopdump draws, with desktop_ref.py drawing the same from the
+# rules, over the taskbar (09:41): taskpins (four pins: Files, Documents,
+# notes.txt, Console; Files' window on its pin, focused; Console's on its
+# pin, minimised; About and a long title after them; Documents on hover,
+# notes.txt pressed), tasktip (the pointer resting on the long title's
+# button: its tooltip, the title cut with "..."), taskfocus (Super+T and
+# Right twice: the ring and the tooltip on notes.txt's pin), rmenu_taskbtn
+# (a shown window's button menu: Minimise, Maximise, Close, Pin to taskbar
+# with its pin icon; Pin to taskbar selected) and rmenu_taskpin (a pin's
+# menu: Open, Unpin from taskbar with the crossed pin; Unpin selected).
+# Five modes, both pixel formats; their colour pairs checked against the
+# Design Guide's section 12 table (their own pairs file).
+W15F_T0=$(date +%s)
+PAIRS15F=$OUT/desktop-pairs-taskbar15f.txt
+rm -f "$PAIRS15F"
+desktop15f_static() {   # desktop15f_static <W> <H> <bytes per pixel> <scene>
+    local a=$OUT/desktop-c-$1x$2-$4.ppm b=$OUT/desktop-py-$1x$2-$4.ppm t0 n what
+    rm -f "$a" "$b"
+    DESKTOP_PAIRS=$PAIRS15F "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
+    t0=$(date +%s)
+    python3 "$DREF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
+    n=$(python3 - "$a" "$b" <<'PYEOF' 2>&1
+import sys
+a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+print("same" if a == b and len(a) > 100 else
+      "%d bytes differ" % sum(x != y for x, y in zip(a, b)) if len(a) == len(b) else "sizes differ")
+PYEOF
+)
+    echo "      $1x$2x$(($3 * 8)), scene $4: $n (the reference in $(( $(date +%s) - t0 )) s)"
+    case $4 in
+        taskpins) what="the taskbar with four pins and two windows after them (icon-only buttons; a pinned window's accent line, the focused one's plate and longer line, a minimised one's short line; a pin on hover, a pin pressed)" ;;
+        tasktip) what="the taskbar with the pointer resting on a window's button: its tooltip over the button, the long title cut with \"...\"" ;;
+        taskfocus) what="the taskbar with the keyboard focus (Super+T, Right twice): the ring and the tooltip on the third pin" ;;
+        rmenu_taskbtn) what="a shown window's taskbar button menu (Minimise, Maximise, Close, Pin to taskbar with the pin icon; Pin to taskbar selected)" ;;
+        *) what="a taskbar pin's menu (Open, Unpin from taskbar with the crossed pin icon; Unpin selected)" ;;
+    esac
+    if [ "$n" = same ]; then
+        pass "[1.5] the scene $4 at $1x$2x$(($3 * 8)): $what equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.5] the $4 scene at $1x$2x$(($3 * 8)): $n"
+    fi
+}
+for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
+    for scene in taskpins tasktip taskfocus rmenu_taskbtn rmenu_taskpin; do
+        # shellcheck disable=SC2086
+        desktop15f_static $mode $scene
+    done
+done
+CONTRAST15F=$(python3 "$DREF" --contrast "$PAIRS15F" 2>&1)
+printf '%s\n' "$CONTRAST15F" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$CONTRAST15F" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   printf '%s\n' "$CONTRAST15F" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 5 scenes \(rmenu_taskbtn rmenu_taskpin taskfocus taskpins tasktip\)$'; then
+    pass "[1.5] contrast: every colour pair the taskbar's pins, its tooltip, its keyboard focus and the taskbar button menus draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h"
+else
+    fail "[1.5] contrast: a colour pair of the S15f taskbar scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
+fi
+echo "      [1.5] the S15f static section: $(( $(date +%s) - W15F_T0 )) s (report only)"

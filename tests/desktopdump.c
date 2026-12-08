@@ -716,6 +716,77 @@ static int scene_taskbuttons(struct surface *s, const struct fbcon_layout *cl)
     return 0;
 }
 
+/* 1.5 stage 15f (note (17)(e)): the taskbar with four pins (Files, the
+ * Documents folder, notes.txt, Console) and four windows: Files on its pin
+ * (focused: the plate, a 24 dp line), Console on its pin (minimised: a
+ * 16 dp line), About and a long title after the pins (16 dp lines). variant
+ * 0 (taskpins): the Documents pin on hover, notes.txt's pressed; 1
+ * (tasktip): the pointer resting on the long title's button, its tooltip
+ * (cut with "..." to 320 dp); 2 (taskfocus): Super+T and Right twice, the
+ * keyboard's ring on notes.txt's pin and its tooltip. desktop_ref.py's
+ * scene_taskpins. */
+static const char *const task_scene_names[3] = { "taskpins", "tasktip", "taskfocus" };
+
+static int scene_taskpins(struct surface *s, const struct fbcon_layout *cl, int variant)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    static const struct ui_task_pin pins[4] = {
+        { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL },
+        { "/home/user/Documents", "Documents", UI_ICON_DOCUMENTS, UI_BUTTON_NORMAL },
+        { "/home/user/Desktop/notes.txt", "notes.txt", UI_ICON_TEXTFILE, UI_BUTTON_NORMAL },
+        { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL },
+    };
+    static const char *const names[4] = { "Files", "Console", "About", "Long" };
+    static const char *const titles[4] = { "Files", "Console", UI_ABOUT_TITLE,
+                                           "A title much longer than its button, cut in the tooltip" };
+    static const char *const keys[4] = { "Files", "Console", "About", 0 };
+    static const int icons[4] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_CALCULATOR };
+    struct ui_window win[4];
+    struct ui_wm wm;
+    desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "09:41");
+    ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
+    ui_wm_set_taskbar(&wm, l.m_cell.x + l.m_cell.w + ui_px(4, sc), l.clock_box.x - ui_px(16, sc));
+    ui_wm_set_font(&wm, f.regular);
+    ui_wm_set_pins(&wm, 4, pins);
+    for (int i = 0; i < 4; i++) {
+        win[i] = (struct ui_window){ .name = names[i], .title = titles[i], .icon = icons[i], .w = 100, .h = 100,
+                                     .pin_key = keys[i] };
+        if (!ui_wm_open(&wm, &win[i]))
+            return 1;
+    }
+    ui_wm_minimise(&wm, &win[1]);
+    ui_wm_activate(&wm, &win[0]);
+    if (variant == 0) {
+        wm.pins[1].st = UI_BUTTON_HOVER;
+        wm.pins[2].st = UI_BUTTON_PRESSED;
+    } else if (variant == 1) {
+        struct rect b = ui_wm_task_rect(&wm, 5);
+        ui_wm_set_now(&wm, 0);
+        ui_wm_pointer(&wm, b.x + b.w / 2, b.y + b.h / 2, false, false);
+        ui_wm_tip_poll(&wm, UI_WM_TIP_TICKS, true);
+    } else {
+        ui_wm_task_focus(&wm);
+        ui_wm_task_move(&wm, 1);
+        ui_wm_task_move(&wm, 1);
+    }
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    ui_wm_draw_taskbar(&c, &wm, &f);
+    ui_wm_draw_tip(&c, &wm, &f);
+    struct rect b0 = ui_wm_task_rect(&wm, 0);
+    printf("SCENE %s: scale %u %%, six buttons %dx%d from (%d, %d)", task_scene_names[variant], sc * 25, b0.w, b0.h,
+           b0.x, b0.y);
+    if (wm.tip_on)
+        printf(", the tooltip '%s' at (%d, %d) %dx%d", wm.tip_text, wm.tip_r.x, wm.tip_r.y, wm.tip_r.w, wm.tip_r.h);
+    printf("
+");
+    return 0;
+}
+
 /* ---- 1.3 stage 5: the menus, the M button and the Restart dialog ---- */
 
 static uint16_t menu_scratch[UI_ABOUT_SCRATCH];
@@ -1528,7 +1599,7 @@ static const struct {
     int sel;
     bool ring;
     uint8_t greyed;
-} rmenus[10] = {
+} rmenus[12] = {
     { "rmenu_win", UI_MENU_WIN, 400, 300, 0, true, 0 },
     { "rmenu_winmax", UI_MENU_WIN_MAX, 400, 300, 1, false, 0 },
     { "rmenu_taskmin", UI_MENU_TASK_MIN, 300, 10, 2, false, 0 },
@@ -1542,6 +1613,10 @@ static const struct {
     { "rmenu_field", UI_MENU_FIELD, 500, 300, 1, true, 4 },
     { "rmenu_console", UI_MENU_CONSOLE_WIN, 400, 200, 1, false, 0 },
     { "rmenu_viewer", UI_MENU_VIEWER, 300, 200, 1, false, 1 },
+    /* 1.5 stage 15f (note (17)(e)): a window's taskbar button menu (Pin to taskbar selected, the pin), a pin's
+     * button with no window (Open, Unpin from taskbar selected, the crossed pin) */
+    { "rmenu_taskbtn", UI_MENU_TASK_WIN, 300, 10, 3, false, 0 },
+    { "rmenu_taskpin", UI_MENU_TASK_PIN, 300, 10, 1, false, 0 },
 };
 
 static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const char *name)
@@ -1553,7 +1628,7 @@ static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const 
     uint32_t sc = cl->scale;
     int32_t W = (int32_t)s->width;
     int k = -1;
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < 12; i++)
         if (strcmp(name, rmenus[i].name) == 0)
             k = i;
     if (k < 0)
@@ -1707,6 +1782,12 @@ int main(int argc, char **argv)
         rc = scene_chrome(&s, &cl, 2);
     } else if (strcmp(argv[4], "taskbuttons") == 0) {
         rc = scene_taskbuttons(&s, &cl);
+    } else if (strcmp(argv[4], "taskpins") == 0) {                /* 1.5 stage 15f */
+        rc = scene_taskpins(&s, &cl, 0);
+    } else if (strcmp(argv[4], "tasktip") == 0) {
+        rc = scene_taskpins(&s, &cl, 1);
+    } else if (strcmp(argv[4], "taskfocus") == 0) {
+        rc = scene_taskpins(&s, &cl, 2);
     } else if (strcmp(argv[4], "textfield") == 0) {               /* 1.5 stage 10 */
         rc = scene_textfield(&c, (int32_t)w, (int32_t)h);
     } else if (strcmp(argv[4], "textfield_sel") == 0) {           /* 1.5 stage 15d */

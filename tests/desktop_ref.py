@@ -1330,6 +1330,35 @@ def task_rect(wm, k):
     return (x, top, bw, wm.h - top)
 
 
+def tip_fit(title, s):
+    """1.5 stage 15f (win_tip_fit): the tooltip's text: title (at most 127
+    bytes) if it fits 320 dp, else its longest beginning that fits with
+    "..." after it."""
+    cw, most = font(s, False)[1], px(320, s)
+    shown = title[:127]
+    if len(shown) == len(title) and len(shown) * cw <= most:
+        return shown
+    n = len(shown)
+    while n > 0:
+        n -= 1
+        if n + 4 > 128:
+            continue
+        shown = title[:n] + b"..."
+        if len(shown) * cw <= most:
+            break
+    return shown
+
+
+def task_tip(scr, tok, s, r, shown):
+    """1.5 stage 15f (ui_wm_draw_tip): the taskbar's tooltip: a surface
+    box, radius 4, a 1 dp border.panel edge, its text (already cut) 8 dp in,
+    centred down."""
+    f = font(s, False)
+    fill_round(scr, r, px(4, s), 15, tok["surface"])
+    frame_round(scr, r, px(4, s), px(1, s), 15, tok["border.panel"])
+    text(scr, f, r[0] + px(8, s), r[1] + (r[3] - f[2]) // 2, shown, tok["text"])
+
+
 def task_buttons(scr, tok, s, task):
     """The taskbar's buttons (ui_wm_draw_taskbar; 1.5 stage 15f, CHANGED:
     icon-only, the title in the tooltip): task is a list of dicts r, icon,
@@ -1491,6 +1520,11 @@ class WM:
         L = layout(w, h)
         self.task_x0, self.task_x1 = px(40, s) + px(4, s), L["clock"][0] - px(16, s)
         self.pins, self.kfocus = [], -1     # 1.5 stage 15f: the taskbar's pins (key, title, icon, state)
+        self.pin_pressed, self.pin_open = -1, -1    # 1.5 stage 15f: a pin's button pressed, clicked
+        self.tip = None                     # 1.5 stage 15f: the tooltip shown ((x, y, w, h), text) or None
+        # 1.5 stage 15f: a window opened or closed: the pins set again (desktop.c's files_app_taskbar_layout
+        # after the window lines: each pin's button normal, then its state again).
+        self.relayout_due = False
         self.events = []
 
     def clamp(self, r):
@@ -1615,7 +1649,114 @@ class WM:
         over = self.hit(self.x, self.y) == ("taskbutton", win)
         if self.task_pressed:
             return "pressed" if self.task_pressed is win and over else "normal"
-        return "hover" if over and not self.left and not self.pressed else "normal"
+        return "hover" if over and not self.left and not self.pressed and self.pin_pressed < 0 else "normal"
+
+    def task_at(self, x, y):
+        """1.5 stage 15f (ui_wm_task_at): the taskbar button at (x, y), or -1."""
+        if y < self.bar:
+            return -1
+        for k in range(len(task_slots(self))):
+            if self.inside(task_rect(self, k), x, y):
+                return k
+        return -1
+
+    def pin_states(self):
+        """1.5 stage 15f (win_pin_states): the pins' buttons with no window,
+        as a window button's state; a line when one with no window changes."""
+        at = -1 if self.drag or self.resize else self.task_at(self.x, self.y)
+        for k, (p, win) in enumerate(task_slots(self)):
+            if p < 0:
+                continue
+            over = at == k
+            if win is not None:
+                st = "normal"
+            elif self.pin_pressed >= 0:
+                st = "pressed" if self.pin_pressed == p and over else "normal"
+            elif over and not self.left and not self.pressed and not self.task_pressed:
+                st = "hover"
+            else:
+                st = "normal"
+            if st != self.pins[p].get("state", "normal"):
+                self.pins[p]["state"] = st
+                if win is None:
+                    self.ev("taskbar pin %s: %s" % (self.pins[p]["title"].decode("latin-1"), st))
+
+    def set_pins(self, pins):
+        """1.5 stage 15f (ui_wm_set_pins): the taskbar's pins (dicts key,
+        title, icon), each button normal again; the keyboard's focus kept
+        on a button that is still there."""
+        self.tip = None
+        self.pins = [{"key": p["key"], "title": p["title"], "icon": p["icon"], "state": "normal"} for p in pins[:9]]
+        self.pin_pressed = self.pin_open = -1
+        n = len(task_slots(self))
+        if self.kfocus >= n:
+            self.kfocus = n - 1 if n else -1
+        self.states()
+
+    def slot_title(self, k):
+        """win_slot_title: button k's window's title, else its pin's (bytes)."""
+        sl = task_slots(self)
+        if k < 0 or k >= len(sl):
+            return None
+        p, win = sl[k]
+        return win["look"][1] if win is not None else self.pins[p]["title"]
+
+    def tip_show(self, k):
+        """win_tip_show: button k's tooltip: its title cut with "..." to
+        320 dp, 8 dp padding, 28 dp tall, centred over the button, 8 dp
+        from the screen's edges and above the taskbar."""
+        title, b = self.slot_title(k), task_rect(self, k)
+        if title is None or b[2] <= 0:
+            return
+        cw, shown = font(self.s, False)[1], tip_fit(title, self.s)
+        pad, h = px(8, self.s), px(28, self.s)
+        w = len(shown) * cw + 2 * pad
+        x = b[0] + b[2] // 2 - w // 2
+        x = max(min(x, self.w - px(8, self.s) - w), px(8, self.s))
+        self.tip = ((x, self.bar - px(8, self.s) - h, w, h), shown)
+
+    def task_focus(self):
+        """ui_wm_task_focus (Super+T): the first button, its tooltip."""
+        if not task_slots(self):
+            return False
+        self.kfocus = -1
+        self.task_move(1)
+        return True
+
+    def task_move(self, d):
+        n = len(task_slots(self))
+        if n == 0:
+            self.task_unfocus()
+            return
+        self.kfocus = 0 if self.kfocus < 0 else (self.kfocus + (n - 1 if d < 0 else 1)) % n
+        self.ev("taskbar focus %d '%s'" % (self.kfocus, self.slot_title(self.kfocus).decode("latin-1")))
+        self.tip_show(self.kfocus)
+
+    def task_unfocus(self):
+        if self.kfocus < 0:
+            return
+        self.kfocus = -1
+        self.tip = None
+        self.ev("taskbar focus left")
+
+    def task_enter(self):
+        """ui_wm_task_enter: Enter on the focused button, as its click."""
+        sl, k = task_slots(self), self.kfocus
+        self.task_unfocus()
+        if 0 <= k < len(sl):
+            p, win = sl[k]
+            if win is None:
+                self.pin_open = p
+                self.ev("taskbar pin %s clicked" % self.pins[p]["title"].decode("latin-1"))
+            elif not win["minimised"] and self.focus is win:
+                self.minimise(win)
+            else:
+                self.activate(win)
+        self.states()
+
+    def take_pin_open(self):
+        p, self.pin_open = self.pin_open, -1
+        return p
 
     def states(self):
         for win in self.z:
@@ -1630,13 +1771,20 @@ class WM:
             if st != win["task"]:
                 win["task"] = st
                 self.ev("taskbar button %s: %s" % (win["name"], st))
+        self.pin_states()                               # 1.5 stage 15f
+        if self.relayout_due:
+            self.relayout_due = False
+            self.set_pins(self.pins)
 
     def open(self, name, w, h, esc, buttons=None, look=None):
         win = {"name": name, "w": w, "h": h, "esc": esc, "close": "normal", "min": "normal", "max": "normal",
                "task": "normal", "buttons": set(buttons or ()), "minimised": False, "maximised": False,
                "normal": None, "look": look or WINDOW_LOOK.get(name),
                "resizable": name in WINDOW_RESIZABLE, "min_size": (w, h),   # 1.5 stage 9
-               "snapped": 0}                                                # 1.5 stage 9b
+               "snapped": 0,                                                # 1.5 stage 9b
+               # 1.5 stage 15f: the key of the pin its button sits on (an app's name; the Text Viewer's
+               # file, set by the caller; files_app.c, desktop.c)
+               "pin_key": name if name in ("Files", "Console", "About") else None}
         win["r"] = self.place(w, h)
         self.changes += 1
         self.z.append(win)
@@ -1644,6 +1792,7 @@ class WM:
         self.mru.append(win)
         self.ev("open %s at (%d, %d) %dx%d" % ((name,) + win["r"]))
         self.set_focus(win)
+        self.relayout_due = True                        # 1.5 stage 15f
         self.states()
         return win
 
@@ -1668,6 +1817,7 @@ class WM:
         if self.switching and self.target is win:
             self.switching, self.target = False, None
         self.ev("close %s (%s)" % (win["name"], why))
+        self.relayout_due = True                        # 1.5 stage 15f
         if self.focus is win:
             self.focus = None
             top = self.top_shown()
@@ -1887,8 +2037,12 @@ class WM:
             part, win = self.hit(x, y)
             dclick = double and self.click_w is win and part == "title"
             self.click_w = None
+            self.tip = None
+            self.task_unfocus()                         # 1.5 stage 15f: ui_wm_tip_press
             if part == "taskbutton":
                 self.task_pressed = win
+            elif part == "taskpin":                     # 1.5 stage 15f: a pin's button; opened on the release
+                self.pin_pressed = win
             elif part == "desktop":
                 self.set_focus(None)
             elif part != "taskbar":
@@ -1931,6 +2085,12 @@ class WM:
                         self.activate(win)
                     else:
                         self.minimise(win)
+            if self.pin_pressed >= 0:                   # 1.5 stage 15f: a pin's button clicked
+                p, self.pin_pressed = self.pin_pressed, -1
+                sl, k = task_slots(self), self.task_at(x, y)
+                if 0 <= k < len(sl) and sl[k][0] == p and sl[k][1] is None and p < len(self.pins):
+                    self.pin_open = p
+                    self.ev("taskbar pin %s clicked" % self.pins[p]["title"].decode("latin-1"))
         self.states()
 
     def middle(self, x, y):
@@ -1940,6 +2100,13 @@ class WM:
         if part == "taskbutton":
             self.close(win, "middle click")
         self.states()
+
+    def tip_press(self):
+        """1.5 stage 15f (ui_wm_tip_press): a right or middle press
+        (desktop.c, after the menus): the tooltip hidden, the keyboard's
+        focus left."""
+        self.tip = None
+        self.task_unfocus()
 
     def switch_step(self, back):
         n = len(self.mru)
@@ -1996,6 +2163,7 @@ class WM:
                 self.ev("drag %s to (%d, %d) %dx%d" % ((win["name"],) + win["r"]))
         self.pressed = None
         self.task_pressed = None
+        self.pin_pressed = -1                           # 1.5 stage 15f
         self.click_w = None
         self.states()
 
@@ -2088,6 +2256,8 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
         if shell["m"] != "normal":
             taskbar(scr, tok, clock, shell["m"])
         task_buttons(scr, tok, s, shell.get("task", []))          # 1.5 stage 8
+        if shell.get("tip") is not None:                # 1.5 stage 15f: under the menus
+            task_tip(scr, tok, s, *shell["tip"])
         if shell.get("panel") is not None:              # 1.5 stage 15e: the panel under a tile's menu
             menu_draw(scr, tok, shell["panel"])
         if shell["menu"] is not None:
@@ -2169,6 +2339,48 @@ def scene_taskbuttons(scr, tok, s):
     task_buttons(scr, tok, s, wm.task_view())
     r = task_rect(wm, 0)
     return "six buttons %dx%d from (%d, %d)" % (r[2], r[3], r[0], r[1])
+
+
+# 1.5 stage 15f (note (17)(e)): tests/desktopdump.c's scene_taskpins: the
+# taskbar's pins (key, title, icon) and its windows (name, title, icon).
+TASK_PINS = [("Files", b"Files", "folder"), ("/home/user/Documents", b"Documents", "documents"),
+             ("/home/user/Desktop/notes.txt", b"notes.txt", "textfile"), ("Console", b"Console", "console")]
+TASK_PIN_WINDOWS = [("Files", b"Files", "folder"), ("Console", b"Console", "console"), ("About", ABOUT_TITLE, "about"),
+                    ("Long", b"A title much longer than its button, cut in the tooltip", "calculator")]
+TASK_PIN_SCENES = ("taskpins", "tasktip", "taskfocus")
+
+
+def scene_taskpins(scr, tok, s, name):
+    """tests/desktopdump.c's scene_taskpins: four pins, Files on its pin
+    (focused), Console on its pin (minimised), About and a long title
+    after them; taskpins: the Documents pin on hover, notes.txt's pressed;
+    tasktip: the pointer resting on the long title's button, its tooltip;
+    taskfocus: Super+T and Right twice (the ring and the tooltip on
+    notes.txt's pin)."""
+    taskbar(scr, tok, FIXED_CLOCK)
+    wm = WM(scr.w, scr.h, s)
+    wm.set_pins([{"key": k, "title": t, "icon": ic} for k, t, ic in TASK_PINS])
+    wins = [wm.open(n, 100, 100, False, None, (ic, t)) for n, t, ic in TASK_PIN_WINDOWS]
+    wm.minimise(wins[1])
+    wm.activate(wins[0])
+    if name == "taskpins":
+        wm.pins[1]["state"], wm.pins[2]["state"] = "hover", "pressed"
+    elif name == "tasktip":
+        b = task_rect(wm, 5)
+        wm.pointer(b[0] + b[2] // 2, b[1] + b[3] // 2)
+        wm.tip_show(5)
+    else:
+        wm.task_focus()
+        wm.task_move(1)
+        wm.task_move(1)
+    task_buttons(scr, tok, s, wm.task_view())
+    if wm.tip is not None:
+        task_tip(scr, tok, s, *wm.tip)
+    r = task_rect(wm, 0)
+    out = "six buttons %dx%d from (%d, %d)" % (r[2], r[3], r[0], r[1])
+    if wm.tip is not None:
+        out += ", the tooltip %r at (%d, %d) %dx%d" % ((wm.tip[1],) + wm.tip[0])
+    return out
 
 
 # ---- 1.5 stage 10: the text field, the list and grid views, the scroll
@@ -3330,6 +3542,9 @@ RMENU_SCENES = {
     "rmenu_field": ("text field", (500, 300), 1, True, 4),
     "rmenu_console": ("Console window", (400, 200), 1, False, 0),
     "rmenu_viewer": ("Text Viewer", (300, 200), 1, False, 1),
+    # 1.5 stage 15f (note (17)(e)): a window's taskbar button menu, a pin's button with no window.
+    "rmenu_taskbtn": ("Taskbar button", (300, 10), 3, False, 0),
+    "rmenu_taskpin": ("Taskbar pin", (300, 10), 1, False, 0),
 }
 
 
@@ -4113,7 +4328,8 @@ class DeskKeys:
 
     SUPER = {"meta_l": 1, "meta_r": 2}
     WITH_SUPER = {"up": "up", "down": "down", "left": "left", "right": "right", "pause": "about",
-                  "d": "show_desktop", "e": "files"}          # 1.5 stage 12: Super+E opens Files
+                  "d": "show_desktop", "e": "files",          # 1.5 stage 12: Super+E opens Files
+                  "t": "taskbar"}                             # 1.5 stage 15f: Super+T, the taskbar's focus
 
     def __init__(self):
         self.held, self.other = 0, False
@@ -4209,7 +4425,8 @@ class Menus:
         return {"m": self.m_state, "menu": dict(self.menu) if self.menu else None,
                 "panel": dict(self.panel) if self.panel else None,     # 1.5 stage 15e
                 "dialog": {**self.dlg, "btn": list(self.dlg["btn"])} if self.dlg else None,
-                "task": self.wm.task_view()}                    # 1.5 stage 8
+                "task": self.wm.task_view(),                    # 1.5 stage 8
+                "tip": self.wm.tip}                             # 1.5 stage 15f
 
     def state(self):
         m = self.menu
@@ -4289,6 +4506,20 @@ class Menus:
         self.open_files(kind, x, y, by_key, greyed, 0, alt)
         if self.menu and self.menu["kind"] == kind:
             self.menu_win = win
+
+    def task_menu(self, k, x, y, by_key):
+        """1.5 stage 15f (ui_menus_task_menu): taskbar button k's menu: its
+        window's (as a right press on it), or a pin's with no window."""
+        sl = task_slots(self.wm)
+        if self.menu or self.dlg or k < 0 or k >= len(sl):
+            return
+        p, win = sl[k]
+        if win is not None:
+            self.window_menu(win, x, y, by_key, True)
+            return
+        self.open_files("Taskbar pin", x, y, by_key, 0, 0)
+        if self.menu and self.menu["kind"] == "Taskbar pin":
+            self.menu_pin = p
 
     def tpin_bits(self, key, row):
         """1.5 stage 15f (menus_tpin_bits): (greyed, alt) for the Pin to
@@ -4625,6 +4856,8 @@ class Menus:
                     self.menu_pin = win
             elif part == "taskbar" and not WM.inside(self.clock, x, y):
                 self.open_files("taskbar", x, y, False, self.taskbar_greyed(), 0)
+        if right:
+            self.wm.tip_press()                         # 1.5 stage 15f
         self.update_m()
 
     def middle(self, x, y):
@@ -4633,6 +4866,7 @@ class Menus:
         self.dk.pointer()                               # 1.5 stage 9b
         if not self.menu and not self.dlg:
             self.wm.middle(x, y)
+        self.wm.tip_press()                             # 1.5 stage 15f
 
     def close(self):
         """1.5 stage 9b (ui_menus_close): a Super key shortcut closes an open
@@ -5155,6 +5389,7 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           "chrome_hover": lambda scr, tok, s: scene_chrome(scr, tok, s, "hover"),
           "chrome_max": lambda scr, tok, s: scene_chrome(scr, tok, s, "max"),
           "taskbuttons": scene_taskbuttons,
+          **{n: (lambda scr, tok, s, n=n: scene_taskpins(scr, tok, s, n)) for n in TASK_PIN_SCENES},   # 15f
           # 1.5 stage 10
           "textfield": scene_textfield, "list": scene_list, "grid": scene_grid, "scrollbar": scene_scrollbar}
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_menus(scr, tok, s, n)) for name in MENU_SCENES})

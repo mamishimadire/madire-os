@@ -1114,7 +1114,7 @@ grep -E "^desktop: (open|close|focus|minimise [A-Z]|restore|maximise [A-Z]|unmax
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$DT_OUT" | sed 's/^/      /'
 w8_ws() { grep -qE "^WSCREEN $1 size=1024x768 differ=0 " <<< "$DT_OUT"; }
 if grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$W8P_L" && w8_ws 1; then
-    pass "[1.5] window management: About and the Console window open, the taskbar shows a button for each (icon and title; the Console window's focused: the fill and the accent bar); the title bars show minimise and maximise (About) and minimise (the Console window); the screen equals the reference pixel for pixel"
+    pass "[1.5] window management: About and the Console window open, the taskbar shows a button for each (icon-only since 1.5 stage 15f, the title in a tooltip; the Console window's focused: the plate and the accent line); the title bars show minimise and maximise (About) and minimise (the Console window); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window management: two windows and their taskbar buttons: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see ${W8P_L##*/})"
 fi

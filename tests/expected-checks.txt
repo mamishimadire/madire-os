@@ -581,5 +581,28 @@
 # and menu_tiles, tests/screen_ref.py's references), the Files item and
 # Desktop item menus' size and bits (264x323 -> 264x368, 8 -> 9 bits:
 # part 6, part static's files_menu_item; test_ui_menu, test_ui_menus).
-1.5 544
+# Stage 15f: 45 more (note (17)(e) with the owner's decisions of
+# 2026-12-07): part static 26 (the scenes taskpins, tasktip, taskfocus,
+# rmenu_taskbtn and rmenu_taskpin in five modes, 25, and their contrast
+# check, 1); part 6 19 (boot T1, Live: no pins file, pinning from an M
+# panel app tile, two desktop icons and a minimised window's button, the
+# pins on the taskbar, a pin's tooltip, a click opening a pinned folder,
+# Super+T with the tooltips, Enter opening a pinned file, the Menu key's
+# button menu and Unpin, a pin's menu and Unpin, Unpin from a desktop
+# icon, the boot's lines, 12; boots TD1 and TD2, Disk mode: the pins read
+# from the disk, a gone pin dropped, pinning About from its button's menu,
+# the file on the disk and fsck, the pins read again after a restart,
+# Super+T and Enter, the boots' lines, 7). No unit suite added (new checks
+# in test_ui_menu, test_ui_menus, test_ui_window, test_pins_core,
+# test_deskkeys, test_ui_fileswire). Changed, not added (listed with the
+# stage): every taskbar screen (icon-only buttons: parts 3 and 5's window
+# screens, part static's taskbuttons), the item menus' size and bits
+# (264x368 -> 264x404, 9 -> 10 bits: part 6, part static's
+# files_menu_item), the M panel tile menus (264x44 -> 264x89, 264x125 ->
+# 264x161: part 6, part static's panel_tilemenu), the taskbar button menus
+# (a shown window's Window -> Taskbar button, 264x170; minimised 264x125 ->
+# 264x170: part 6, part static's rmenu_taskmin), the pin row icons (part
+# static's fileicons), tests/qmp_desktop.py's window lines (not "desktop:
+# taskbar pins N") and to:task@ (the window's slot after the pins).
+1.5 589
 unit-suites 123
