@@ -628,7 +628,7 @@ static void test_s15e_panel(void)
     /* The last tile unpinned: the one before selected. Tile 8 of 9 at (224, 200). */
     right(250, 230);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.panel_under && mn.panel.sel == 8);
-    CHECK(same_rect(mn.menu.r, 250, 230, 264, 125));
+    CHECK(same_rect(mn.menu.r, 250, 230, 264, 161));     /* 1.5 stage 15f (CHANGED): 125 -> 161 */
     click(300, 230 + 85 + 18);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
     CHECK_EQ(ui_menus_take_tile(&mn), 8);
