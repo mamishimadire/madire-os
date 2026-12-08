@@ -884,9 +884,10 @@ if (Want "graphics") {
 if (Want "desktop") {
     $planLines = @(Py -I (Join-Path $root "tests\screen_ref.py") desktop-plan 1024 768)
     $shots = @($planLines | Where-Object { $_ -match '^SHOT ' } | ForEach-Object { $_.Substring(5) })
-    Note ("desktop (report only): the plan: {0} mouse events, {1} key events, {2} texts, {3} shots" -f
+    Note ("desktop (report only): the plan: {0} mouse events, {1} key events, {2} texts, {3} shots, {4} waits for a line" -f
           @($planLines | Where-Object { $_ -match '^MOUSE ' }).Count, @($planLines | Where-Object { $_ -match '^KEYS ' }).Count,
-          @($planLines | Where-Object { $_ -match '^TYPE ' }).Count, $shots.Count)
+          @($planLines | Where-Object { $_ -match '^TYPE ' }).Count, $shots.Count,
+          @($planLines | Where-Object { $_ -match '^UNTIL ' }).Count)
     Start-Run
     $ready = Wait-Serial "^Desktop: shown on " 60
     Start-Sleep -Seconds 2
@@ -894,6 +895,8 @@ if (Want "desktop") {
     $session = $client.Session
     $client.VirtualBox.FindMachine($VM).LockMachine($session, 1)    # LockType_Shared: the console only, no setting
     $restarted = $false
+    $untilFrom = 0                      # 1.5 stage 16b: each UNTIL looks after the line the last one found
+    $untilMissed = New-Object System.Collections.Generic.List[string]
     try {
         $mouse = $session.Console.Mouse
         foreach ($p in $planLines) {
@@ -903,6 +906,21 @@ if (Want "desktop") {
                 "KEYS" { Key @($f[1] -split ' '); Start-Sleep -Milliseconds 400 }
                 "TYPE" { TypeText $f[1] }
                 "SHOT" { Start-Sleep -Seconds 1; Shot ("desktop-" + $f[1]) }
+                "UNTIL" {
+                    # 1.5 stage 16b (P1): a line starting with the text, after the line the
+                    # previous UNTIL found (Files opens twice), within 30 s.
+                    $hit = -1
+                    $until = (Get-Date).AddSeconds(30)
+                    do {
+                        $ls = @(Get-Content -LiteralPath $serial -ErrorAction SilentlyContinue)
+                        for ($i = $untilFrom; $i -lt $ls.Count; $i++) {
+                            if ($ls[$i].StartsWith($f[1], [StringComparison]::Ordinal)) { $hit = $i; break }
+                        }
+                        if ($hit -lt 0) { Start-Sleep -Milliseconds 300 }
+                    } while ($hit -lt 0 -and (Get-Date) -lt $until)
+                    if ($hit -lt 0) { $untilMissed.Add($f[1]) } else { $untilFrom = $hit + 1 }
+                    Start-Sleep -Milliseconds 500
+                }
                 "RESTART" {
                     # Restart in the dialog: the reset path; the second boot's desktop.
                     $until = (Get-Date).AddSeconds(90)
@@ -934,6 +952,31 @@ if (Want "desktop") {
                    @($lines | Where-Object { $_ -cmatch '^madire> ' }).Count -eq 5
         Note ("{0,-16} {1,-8} /every line typed in the Console window as sent: madire> clear (x3), version, echo ok; the opening key and the Super key not typed/" -f "desktop",
               $(if ($typedOk) { "OK" } else { "MISSING" }))
+        # 1.5 stage 16b (P1, D3-D5): Files, a new file to the Trash, Empty Trash (the first boot's
+        # lines, in order; every wait of the plan met).
+        $inOrder = {
+            param($want)
+            $k = 0
+            foreach ($l in $lines) {
+                if ($l -ceq "boot32: start" -and $k -gt 0 -and $k -lt $want.Count) { return $false }
+                if ($k -lt $want.Count -and $l -cmatch $want[$k]) { $k++ }
+            }
+            return $k -eq $want.Count
+        }
+        foreach ($m in $untilMissed) { Note "desktop (report only): a wait of the plan not met in 30 s: '$m'" }
+        $d3 = & $inOrder @("^Files: opened at /home/user: its window's part of the memory at 0x[0-9a-f]{16} zeroed \([0-9]+ bytes; mapped since the desktop started\)$")
+        Note ("{0,-16} {1,-8} /Super+E opened Files at /home/user: 'Files: opened at /home/user: its window's part of the memory at 0x... zeroed (N bytes; mapped since the desktop started)'/" -f "desktop",
+              $(if ($d3) { "OK" } else { "MISSING" }))
+        $d4 = & $inOrder @("^Files: desktop: file 'New File\.txt' made in /home/user/Desktop$",
+            "^Files: desktop: 'New File\.txt' renamed to 'x\.txt'$", "^Files: the Trash folders made in /home/user/\.local/share/Trash$",
+            "^Files: 'x\.txt' moved to the Trash as 'x\.txt' \(info file first\)$")
+        Note ("{0,-16} {1,-8} /New File on the desktop's menu, named x.txt, then Delete on its icon moves it to the Trash: 'Files: desktop: file 'New File.txt' made in /home/user/Desktop', 'Files: desktop: 'New File.txt' renamed to 'x.txt'', 'Files: the Trash folders made in /home/user/.local/share/Trash', 'Files: 'x.txt' moved to the Trash as 'x.txt' (info file first)'/" -f "desktop",
+              $(if ($d4) { "OK" } else { "MISSING" }))
+        $d5 = (& $inOrder @("^Files: the Trash's info files read: 1 items, 0 without a known original location$",
+            "^Files: asks 'Empty the Trash\? 1 item will be deleted permanently\.' \(Empty Trash, Cancel\)$",
+            "^Files: the Trash emptied: 1 items deleted$")) -and $untilMissed.Count -eq 0
+        Note ("{0,-16} {1,-8} /Files' Trash place lists it and Empty Trash empties it: 'Files: the Trash's info files read: 1 items, 0 without a known original location', 'Files: asks 'Empty the Trash? 1 item will be deleted permanently.' (Empty Trash, Cancel)', 'Files: the Trash emptied: 1 items deleted'/" -f "desktop",
+              $(if ($d5) { "OK" } else { "MISSING" }))
         # Slot 506 with the cache and the window surfaces (the first boot's lines).
         $first = @(); foreach ($l in $lines) { if ($l -ceq "boot32: start" -and $first.Count) { break }; $first += $l }
         $one = Join-Path $OutDir "$Prefix-desktop-first-boot.serial.log"

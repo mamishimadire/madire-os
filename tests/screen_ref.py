@@ -193,6 +193,11 @@ qmp_dump_base = ""
 VBOX_DESKTOP = [
     "shot:ready", "park", "rel:127,100", "shot:pointer",
     "to:m", "click", "shot:menu", "to:row@About", "click", "shot:about",
+    # 1.5 stage 16b (P1, D1 and D2): About maximised and restored by its
+    # title bar's button, then minimised by it and restored by its taskbar
+    # button (the window back where it was for the steps after it).
+    "to:max@About", "click", "shot:about-maximised", "to:max@About", "click",
+    "to:min@About", "click", "to:task@About", "click",
     "to:title", "drag:-120,-60", "shot:about-dragged", "to:close", "click", "shot:about-closed",
     "key:meta_l", "shot:winkey-menu", "key:esc", "shot:winkey-closed",
     "to:desktop", "key:spc", "type:clear", "key:ret", "shot:console-cleared",
@@ -202,15 +207,45 @@ VBOX_DESKTOP = [
     "type:echo ok", "key:ret", "type:clear", "key:ret",
     "to:m", "click", "to:row@Power...", "click", "shot:restart-dialog",
     "to:btn@Cancel", "click", "shot:restart-cancelled",
+    # 1.5 stage 16b (P1, D3-D5; no shot while Files is open: its dates and
+    # its view come from the real clock and the kernel, which the model
+    # cannot know here): Super+E opens Files at /home/user, closed; New File
+    # on the desktop's menu, named x.txt, Delete on its icon (the Trash);
+    # Files again, its Trash place, Empty Trash and the question's Empty
+    # Trash; Files closed. Each step waits for the kernel's line (UNTIL).
+    "chord:meta_l+e", "until:Files: opened at /home/user: ", "to:close@Files", "click",
+    "to:desktop", "rpress", "rrelease", "to:row@New File", "click",
+    "until:Files: desktop: file 'New File.txt' made in /home/user/Desktop", "desk:newfile",
+    "type:x.txt", "key:ret", "until:Files: desktop: 'New File.txt' renamed to 'x.txt'", "desk:x",
+    "to:dicon@1", "click", "key:delete", "until:Files: 'x.txt' moved to the Trash as 'x.txt' (info file first)",
+    "desk:trash", "chord:meta_l+e", "until:Files: opened at /home/user: ", "to:fplace@7", "click",
+    "until:Files: the Trash's info files read: 1 items, 0 without a known original location",
+    "to:fbtn@Empty Trash", "click",
+    "until:Files: asks 'Empty the Trash? 1 item will be deleted permanently.' (Empty Trash, Cancel)",
+    "to:fbtn@Ask OK", "click", "until:Files: the Trash emptied: 1 items deleted", "desk:empty",
+    "to:close@Files", "click",
     "to:m", "click", "to:row@Power...", "click", "to:btn@Restart", "click", "restart",
 ]
+
+
+def desktop_desks(w, h):
+    """1.5 stage 16b (P1): the desktop's icons the desktop group's steps
+    leave (the model has no serial log in VirtualBox): New File.txt being
+    renamed, x.txt, the Trash full, then empty again."""
+    import qmp_desktop      # noqa: E402
+    D = desktop_mod()
+    one = lambda n: [(n, qmp_desktop.desk_icon_of("F", n))]    # noqa: E731
+    return {"newfile": D.desk_view(w, h, one(b"New File.txt"), sel=(1,), renaming=1),
+            "x": D.desk_view(w, h, one(b"x.txt"), sel=(1,)),
+            "trash": D.desk_view(w, h, [], trash=True),
+            "empty": D.desk_view(w, h)}
 SCANCODES = {"meta_l": "e0 5b e0 db", "esc": "01 81", "spc": "39 b9", "ret": "1c 9c",
              "delete": "e0 53 e0 d3"}          # 1.5 stage 16a: the storage group's Delete
 # 1.5 stage 16a: a chord's keys (press, release), for "chord:a+b" (Super+E).
 CHORD_CODES = {"meta_l": ("e0 5b", "e0 db"), "e": ("12", "92")}
 
 
-def vbox_session(w, h, about=None, on_shot=None, desks=None):
+def vbox_session(w, h, about=None, on_shot=None, desks=None, files_bar=None):
     """Replays VBOX_DESKTOP through the model. Returns the plan's lines
     (MOUSE dx dy buttons / KEYS scancodes / TYPE text / SHOT name /
     RESTART; 1.5 stage 16a: UNTIL text / SHUTDOWN); on_shot(name, pixels)
@@ -224,7 +259,9 @@ def vbox_session(w, h, about=None, on_shot=None, desks=None):
     group waits for a serial line starting with text (the model has no
     log to wait on); "chord:a+b": a held while b is pressed and released;
     "shutdown": the power dialog's Shut down was chosen (the VM powers
-    itself off). The desktop group (VBOX_DESKTOP) uses none of them."""
+    itself off). 1.5 stage 16b (P1): the desktop group uses them too
+    (desktop_desks), and files_bar ("live": Live mode's bar, which moves
+    Files' parts down) places Files' targets without its lines."""
     from qmp_desktop import Windows  # noqa: E402
     from qmp_keys import text_to_actions  # noqa: E402
     D = desktop_mod()
@@ -232,6 +269,8 @@ def vbox_session(w, h, about=None, on_shot=None, desks=None):
     desk = [None]                       # 1.5 stage 16a: the desktop's icons now (desks' entry)
     if desks is not None:
         win.desk_lines = lambda: (desk[0] if desk[0] is not None else D.desk_view(w, h), None)
+    if files_bar is not None:           # 1.5 stage 16b: no "files:" lines in VirtualBox
+        win.files_view = lambda r: {"mode": "nomem", "bar": files_bar}
     x, y, moved, held = w // 2, h // 2, False, 0
     plan = []
 
@@ -387,7 +426,8 @@ def main():
             print(("DESKTOP_CONSOLE " if a[0] == "check-desktop-console" else "DESKTOP ") + out, flush=True)
             return 0
         if len(a) == 3 and a[0] == "desktop-plan":                      # 1.3 stage 8
-            for line in vbox_session(int(a[1]), int(a[2])):
+            w, h = int(a[1]), int(a[2])
+            for line in vbox_session(w, h, desks=desktop_desks(w, h), files_bar="live"):    # 1.5 stage 16b
                 print(line, flush=True)
             print("MASK %d %d %d %d (the clock's cells)" % clock_mask(int(a[1]), int(a[2])), flush=True)
             return 0
@@ -400,7 +440,7 @@ def main():
                     f.write(pix)
                 print(f"REFERENCE desktop-{name}.rgb {w}x{h} (the VirtualBox desktop group; tests/desktop_ref.py)",
                       flush=True)
-            vbox_session(w, h, about, save)
+            vbox_session(w, h, about, save, desktop_desks(w, h), "live")       # 1.5 stage 16b
             print("MASK %d %d %d %d (the clock's cells)" % clock_mask(w, h), flush=True)
             return 0
         if len(a) == 2 and a[0] == "check-console":
