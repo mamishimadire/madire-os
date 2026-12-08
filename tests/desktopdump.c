@@ -782,8 +782,7 @@ static int scene_taskpins(struct surface *s, const struct fbcon_layout *cl, int 
            b0.x, b0.y);
     if (wm.tip_on)
         printf(", the tooltip '%s' at (%d, %d) %dx%d", wm.tip_text, wm.tip_r.x, wm.tip_r.y, wm.tip_r.w, wm.tip_r.h);
-    printf("
-");
+    printf("\n");
     return 0;
 }
 
