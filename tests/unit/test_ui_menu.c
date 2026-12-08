@@ -136,7 +136,9 @@ static void test_sizes_and_rows(void)
     CHECK(w == 264 && h == 89 && ui_menu_rows(UI_MENU_M_APP) == 2);
     CHECK(strcmp(ui_menu_label(UI_MENU_M_APP, 1), "Pin to taskbar") == 0 && ui_menu_hint(UI_MENU_M_APP, 1) == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_M_APP, 1), UI_MENU_TPIN);
-    CHECK_EQ(ui_menu_icon(UI_MENU_M_APP, 1), UI_ICON_NONE);
+    CHECK_EQ(ui_menu_icon(UI_MENU_M_APP, 1), UI_ICON_PIN);         /* 1.5 stage 15f: the pin */
+    CHECK_EQ(ui_menu_icon_alt(UI_MENU_M_APP, 1, 0x002), UI_ICON_UNPIN);
+    CHECK_EQ(ui_menu_icon_alt(UI_MENU_M_APP, 0, 0x002), UI_ICON_OPEN);     /* no alternative: its own */
     CHECK(strcmp(ui_menu_label_alt(UI_MENU_M_APP, 1, 0x002), "Unpin from taskbar") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_M_APP, 0), "Open") == 0 && strcmp(ui_menu_hint(UI_MENU_M_APP, 0), "Enter") == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_M_APP, 0), UI_MENU_F_OPEN);
@@ -416,13 +418,21 @@ static void test_files_menus(void)
     CHECK(w == 264 && h == 125);
     CHECK_EQ(ui_menu_rows(UI_MENU_FILES_ITEM), 10);   /* 1.5 stage 15e (CHANGED): 8 -> 9; 15f (CHANGED): 10 */
     CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 9), "Pin to taskbar") == 0);
-    CHECK(ui_menu_hint(UI_MENU_FILES_ITEM, 9) == 0 && ui_menu_icon(UI_MENU_FILES_ITEM, 9) == UI_ICON_NONE);
+    CHECK(ui_menu_hint(UI_MENU_FILES_ITEM, 9) == 0 && ui_menu_icon(UI_MENU_FILES_ITEM, 9) == UI_ICON_PIN);
+    CHECK_EQ(ui_menu_icon_alt(UI_MENU_FILES_ITEM, 9, 0x200), UI_ICON_UNPIN);
+    CHECK_EQ(ui_menu_icon_alt(UI_MENU_FILES_ITEM, 9, 0x100), UI_ICON_PIN);
     CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 9), UI_MENU_TPIN);
     CHECK(strcmp(ui_menu_label_alt(UI_MENU_FILES_ITEM, 9, 0x200), "Unpin from taskbar") == 0);
     CHECK(strcmp(ui_menu_label_alt(UI_MENU_FILES_ITEM, 9, 0x100), "Pin to taskbar") == 0);  /* the M panel's bit alone */
     CHECK(strcmp(ui_menu_label_alt(UI_MENU_DESK_ITEM, 9, 0x200), "Unpin from taskbar") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_FILES_ITEM, 8), "Pin to M panel") == 0);
-    CHECK(ui_menu_hint(UI_MENU_FILES_ITEM, 8) == 0 && ui_menu_icon(UI_MENU_FILES_ITEM, 8) == UI_ICON_NONE);
+    /* 1.5 stage 15f (CHANGED, the owner's decision of 2026-12-07): the pin icon, UI_ICON_NONE -> UI_ICON_PIN. */
+    CHECK(ui_menu_hint(UI_MENU_FILES_ITEM, 8) == 0 && ui_menu_icon(UI_MENU_FILES_ITEM, 8) == UI_ICON_PIN);
+    CHECK_EQ(ui_menu_icon_alt(UI_MENU_FILES_ITEM, 8, 0x100), UI_ICON_UNPIN);
+    CHECK_EQ(ui_menu_icon(UI_MENU_M_PIN, 2), UI_ICON_UNPIN);         /* Unpin from M panel: the crossed pin */
+    CHECK_EQ(ui_menu_icon(UI_MENU_M_PIN, 3), UI_ICON_PIN);
+    CHECK_EQ(ui_menu_icon(UI_MENU_TASK_PIN, 1), UI_ICON_UNPIN);
+    CHECK_EQ(ui_menu_icon(UI_MENU_TASK_WIN_CLOSE, 1), UI_ICON_PIN);
     CHECK_EQ(ui_menu_action(UI_MENU_FILES_ITEM, 8), UI_MENU_PIN);
     CHECK(strcmp(ui_menu_label_alt(UI_MENU_FILES_ITEM, 8, 0x100), "Unpin from M panel") == 0);
     CHECK(strcmp(ui_menu_label_alt(UI_MENU_FILES_ITEM, 7, 0x080), "Properties") == 0);    /* no alternative */

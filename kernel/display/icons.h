@@ -53,6 +53,7 @@ enum {
     ICON_PLACE_VIDEOS, ICON_PLACE_TRASH, ICON_PLACE_THISPC,
     ICON_CUT, ICON_COPY, ICON_PASTE, ICON_RESTORE,                  /* 1.5 stage 13 */
     ICON_CHEVRON_DOWN,                                              /* 1.5 stage 15c: the This PC tree */
+    ICON_PIN, ICON_UNPIN,                                           /* 1.5 stage 15f: the Pin rows */
     ICON_S12_COUNT
 };
 

@@ -61,6 +61,13 @@
  *   restore     an arrow back: the head (9, 5) (5, 9) (9, 13); the path
  *               (5, 9), a half circle at (15, 14), radius 5, from the top
  *               clockwise to the bottom (15-degree steps), then (8, 19)
+ * 1.5 stage 15f (docs/plans/1.5.md, note (17)(e); the owner's decision of
+ * 2026-12-07), the Pin rows' icons:
+ *   pin         a push pin: its head (6, 3)-(18, 3); its body (8, 3) (8, 10)
+ *               (4, 15) (20, 15) (16, 10) (16, 3), flaring out at the
+ *               bottom; its needle (12, 15)-(12, 21)
+ *   unpin       the pin crossed out: the pin's three strokes and a slash
+ *               (3, 3)-(21, 21)
  * A circle's point at a degrees clockwise from the top is
  * (cx + r sin a, cy - r cos a), rounded to the nearest unit.
  */
@@ -177,6 +184,11 @@ const int16_t icon_points2[][2] = {
     { 159, 102 }, { 160, 112 }, { 159, 122 }, { 155, 132 }, { 148, 140 }, { 140, 147 }, { 130, 151 }, { 120, 152 },
     { 64, 152 },
     { 40, 72 }, { 96, 128 }, { 152, 72 },                           /* chevron_down (1.5 stage 15c) */
+    /* 1.5 stage 15f: pin, unpin */
+    { 48, 24 }, { 144, 24 }, { 64, 24 }, { 64, 80 }, { 32, 120 }, { 160, 120 }, { 128, 80 }, { 128, 24 },
+    { 96, 120 }, { 96, 168 },
+    { 48, 24 }, { 144, 24 }, { 64, 24 }, { 64, 80 }, { 32, 120 }, { 160, 120 }, { 128, 80 }, { 128, 24 },
+    { 96, 120 }, { 96, 168 }, { 24, 24 }, { 168, 168 },
 };
 
 const struct icon_poly icon_polys2[] = {
@@ -244,6 +256,13 @@ const struct icon_poly icon_polys2[] = {
     { 224, 3 },   /* restore */
     { 227, 15 },
     { 242, 3 },   /* chevron_down (1.5 stage 15c) */
+    { 245, 2 },   /* pin (1.5 stage 15f) */
+    { 247, 6 },
+    { 253, 2 },
+    { 255, 2 },   /* unpin */
+    { 257, 6 },
+    { 263, 2 },
+    { 265, 2 },
 };
 
 const struct icon_def icon_defs2[ICON_S12_COUNT] = {
@@ -268,6 +287,8 @@ const struct icon_def icon_defs2[ICON_S12_COUNT] = {
     [ICON_PASTE] = { 57, 4 },
     [ICON_RESTORE] = { 61, 2 },
     [ICON_CHEVRON_DOWN] = { 63, 1 },
+    [ICON_PIN] = { 64, 3 },             /* 1.5 stage 15f */
+    [ICON_UNPIN] = { 67, 4 },
 };
 
 const uint32_t icon_points2_count = sizeof(icon_points2) / sizeof(icon_points2[0]);

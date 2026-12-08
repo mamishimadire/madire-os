@@ -180,13 +180,15 @@
  * The tiles' menus, 264 dp wide, no header: M app tile: Open ("Enter")
  * from 4 dp (44 dp); M pinned tile: Open ("Enter"), Copy as path from 4
  * and 40 dp, a divider at 80, Unpin from M panel from 85 dp (125 dp).
- * Files item and Desktop item gain row 8, Pin to M panel (no icon), after
+ * Files item and Desktop item gain row 8, Pin to M panel (1.5 stage 15f: the pin icon), after
  * a divider at 323 dp, from 328 dp (368 dp): its alternative (the `alt`
  * bit 8 set: what is selected is pinned) Unpin from M panel; a row's label
  * and action are its alternative's while its `alt` bit is set.
- * 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): "Pin to taskbar" (no
- * icon, the owner's decision of 2026-12-07; its alternative "Unpin from
- * taskbar" while its `alt` bit is set: what it is on is pinned): Files
+ * 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): "Pin to taskbar" (the
+ * pin icon, the owner's decision of 2026-12-07, as Pin to M panel now; its
+ * alternative "Unpin from taskbar" while its `alt` bit is set: what it is
+ * on is pinned; every Unpin row, alternative or not, the crossed pin,
+ * unpin, so the flip changes the icon too): Files
  * item and Desktop item row 9 from 364 dp, after Pin to M panel (404 dp);
  * M app tile: Open, a divider at 44, Pin to taskbar from 49 dp (89 dp); M
  * pinned tile: row 3 from 121 dp (161 dp); a minimised window's taskbar
@@ -285,6 +287,9 @@ struct ui_menu {
 int ui_menu_rows(enum ui_menu_kind k);
 const char *ui_menu_label(enum ui_menu_kind k, int row);
 int ui_menu_icon(enum ui_menu_kind k, int row);
+/* 1.5 stage 15f: row `row`'s icon as shown with the alt bits `alt` (its
+ * alternative's, the crossed pin, while its bit is set). */
+int ui_menu_icon_alt(enum ui_menu_kind k, int row, uint16_t alt);
 enum ui_menu_action ui_menu_action(enum ui_menu_kind k, int row);
 /* 1.5 stage 13: a row's key hint (null for none). */
 const char *ui_menu_hint(enum ui_menu_kind k, int row);

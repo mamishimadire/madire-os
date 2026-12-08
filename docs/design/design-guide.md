@@ -111,6 +111,15 @@ Other numbers read on 2026-10-24, for the record: the About title bar averages `
 
 **The Files window's stroke icons (1.5 stage 12, the owner's mockup decisions):** a second stroke table (`kernel/display/icons.c`), the same grid, strokes and caps: new folder (a folder with a plus), new file (a page with its fold and a plus), open (an open folder), rename (a pencil), list (three lines with dots), grid (four squares), check (a tick, for the checkbox), and the sidebar's places: home (a roof, walls and a door; also the path bar's home icon), desktop (a monitor on a stand), documents (a page with two lines), downloads (an arrow onto a line), pictures (a frame with hills and a sun), music (two notes), videos (a play triangle), trash (a lid, a handle, a bin and two slots), This PC (a laptop). Sixteen icons; the buttons' in `text` (`text.muted` greyed), the places' in `accent` (`text.muted` for the places of later stages), the tick in `text.on.accent` on the checkbox's `accent`.
 
+**The Pin rows' icons (1.5 stage 15f, the owner's decision of 2026-12-07):** two more stroke icons in the second table, the same grid, strokes and caps, Madire's own drawing:
+
+| Icon | Drawn as | Where |
+|---|---|---|
+| pin | an upright push pin: its head (6, 3)–(18, 3); its body (8, 3), (8, 10), (4, 15), (20, 15), (16, 10), (16, 3), flaring out at the bottom; its needle (12, 15)–(12, 21) | the menus' Pin to M panel and Pin to taskbar rows (16 dp, the row's `text`, `text.muted` greyed) |
+| unpin | the pin's three strokes crossed out by a slash (3, 3)–(21, 21) | the menus' Unpin from M panel and Unpin from taskbar rows; a Pin row showing its alternative Unpin shows this icon too (the flip changes the icon and the label together) |
+
+The menus' sizes do not change: every row already has the 16 dp icon place at 16 dp from the menu's left, empty on the rows with no icon.
+
 **The colour icons (1.5 stage 12):** two designs each, on a 16 dp grid and a 48 dp grid (a box of at most 40 pixels uses the 16 dp design); filled rounded rectangles and polygons (4 × 4 samples a pixel) and 2 dp strokes, each in one token (`kernel/display/ui_cicon.h`, `cicons.c`):
 
 | Icon | Drawn as |

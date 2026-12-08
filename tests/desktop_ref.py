@@ -389,10 +389,15 @@ ICONS.update({
     "restore": [[(9, 5), (5, 9), (9, 13)], [(5, 9)] + arc(15, 14, 5, 0, 180, 15) + [(8, 19)]],
     # 1.5 stage 15c: the This PC tree's unfolded chevron.
     "chevron_down": [[(5, 9), (12, 16), (19, 9)]],
+    # 1.5 stage 15f (the owner's decision, 2026-12-07): the Pin rows' push pin and the pin crossed out.
+    "pin": [[(6, 3), (18, 3)], [(8, 3), (8, 10), (4, 15), (20, 15), (16, 10), (16, 3)], [(12, 15), (12, 21)]],
+    "unpin": [[(6, 3), (18, 3)], [(8, 3), (8, 10), (4, 15), (20, 15), (16, 10), (16, 3)], [(12, 15), (12, 21)],
+              [(3, 3), (21, 21)]],
 })
 S12_ICON_ORDER = ["new_folder", "new_file", "open", "rename", "list", "grid", "check", "place_home", "place_desktop",
                   "place_documents", "place_downloads", "place_pictures", "place_music", "place_videos",
-                  "place_trash", "place_thispc", "cut", "copy", "paste", "restore", "chevron_down"]
+                  "place_trash", "place_thispc", "cut", "copy", "paste", "restore", "chevron_down",
+                  "pin", "unpin"]
 ICON_ORDER = ["M", "console", "about", "restart", "calculator", "close", "plus", "minus", "times", "divide",
               "backspace", "chevron", "minimise", "maximise", "unmaximise", "power", "back", "forward", "up"]
 
@@ -3504,7 +3509,7 @@ MENU_DEFS = {
                    "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328, 364], "dividers": [44, 197, 278, 323],
                    "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
                               b"Properties", b"Pin to M panel", b"Pin to taskbar"],
-                   "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", None, None],
+                   "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", "pin", "pin"],
                    "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
                                "f_properties", "pin", "tpin"],
                    "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
@@ -3528,7 +3533,7 @@ MENU_DEFS = {
                      "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328, 364], "dividers": [44, 197, 278, 323],
                      "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
                                 b"Properties", b"Pin to M panel", b"Pin to taskbar"],
-                     "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", None, None],
+                     "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", "pin", "pin"],
                      "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
                                  "f_properties", "pin", "tpin"],
                      "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
@@ -3548,12 +3553,12 @@ MENU_DEFS = {
     # 1.5 stage 15f (note (17)(e)): every taskbar button menu ends with Pin to taskbar after a divider.
     "Taskbar button minimised": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
                                  "labels": [b"Restore", b"Maximise", b"Close", b"Pin to taskbar"],
-                                 "icons": ["restore", "maximise", "close", None],
+                                 "icons": ["restore", "maximise", "close", "pin"],
                                  "actions": ["w_unminimise", "w_maximise", "w_close", "tpin"],
                                  "hints": [None, None, None, None]},
     "Taskbar button minimised no maximise": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94],
                                              "dividers": [44, 89], "labels": [b"Restore", b"Close", b"Pin to taskbar"],
-                                             "icons": ["restore", "close", None],
+                                             "icons": ["restore", "close", "pin"],
                                              "actions": ["w_unminimise", "w_close", "tpin"], "hints": [None, None, None]},
     "taskbar": {"w": 304, "h": 116, "header": False, "rows": [4, 40, 76], "dividers": [],
                 "labels": [b"Show the desktop", b"Minimise all", b"Restore all"],
@@ -3605,39 +3610,40 @@ MENU_DEFS = {
     # 1.5 stage 15e (note (17)(d)): an M panel app tile's menu, a pinned tile's.
     # 1.5 stage 15f (note (17)(e)): both gain Pin to taskbar.
     "M app tile": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
-                   "labels": [b"Open", b"Pin to taskbar"], "icons": ["open", None], "actions": ["f_open", "tpin"],
+                   "labels": [b"Open", b"Pin to taskbar"], "icons": ["open", "pin"], "actions": ["f_open", "tpin"],
                    "hints": [b"Enter", None]},
     "M pinned tile": {"w": 264, "h": 161, "header": False, "rows": [4, 40, 85, 121], "dividers": [80],
                       "labels": [b"Open", b"Copy as path", b"Unpin from M panel", b"Pin to taskbar"],
-                      "icons": ["open", None, None, None], "actions": ["f_open", "f_copy_path", "unpin", "tpin"],
+                      "icons": ["open", None, "unpin", "pin"], "actions": ["f_open", "f_copy_path", "unpin", "tpin"],
                       "hints": [b"Enter", None, None, None]},
     # 1.5 stage 15f (note (17)(e)): a shown window's taskbar button menus, a pin's button with no window.
     "Taskbar button": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
                        "labels": [b"Minimise", b"Maximise", b"Close", b"Pin to taskbar"],
-                       "icons": ["minimise", "maximise", "close", None],
+                       "icons": ["minimise", "maximise", "close", "pin"],
                        "actions": ["w_minimise", "w_maximise", "w_close", "tpin"],
                        "hints": [b"Super+Down", b"Super+Up", b"Alt+F4", None]},
     "Taskbar button maximised": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
                                  "labels": [b"Restore", b"Minimise", b"Close", b"Pin to taskbar"],
-                                 "icons": ["unmaximise", "minimise", "close", None],
+                                 "icons": ["unmaximise", "minimise", "close", "pin"],
                                  "actions": ["w_restore", "w_minimise", "w_close", "tpin"],
                                  "hints": [b"Super+Down", None, b"Alt+F4", None]},
     "Taskbar button min only": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94], "dividers": [44, 89],
                                 "labels": [b"Minimise", b"Close", b"Pin to taskbar"],
-                                "icons": ["minimise", "close", None], "actions": ["w_minimise", "w_close", "tpin"],
+                                "icons": ["minimise", "close", "pin"], "actions": ["w_minimise", "w_close", "tpin"],
                                 "hints": [b"Super+Down", b"Alt+F4", None]},
     "Taskbar button close only": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
-                                  "labels": [b"Close", b"Pin to taskbar"], "icons": ["close", None],
+                                  "labels": [b"Close", b"Pin to taskbar"], "icons": ["close", "pin"],
                                   "actions": ["w_close", "tpin"], "hints": [b"Alt+F4", None]},
     "Taskbar pin": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
-                    "labels": [b"Open", b"Unpin from taskbar"], "icons": ["open", None],
+                    "labels": [b"Open", b"Unpin from taskbar"], "icons": ["open", "unpin"],
                     "actions": ["f_open", "tunpin"], "hints": [b"Enter", None]},
 }
 
 # 1.5 stage 15e: the rows with an alternative, shown while the menu's alt bit is set (ui_menu.c's menu_alts).
-MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin"), ("Desktop item", 8): (b"Unpin from M panel", "unpin"),
+MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin", "unpin"),
+             ("Desktop item", 8): (b"Unpin from M panel", "unpin", "unpin"),
              # 1.5 stage 15f: Pin to taskbar's alternative (what it is on is pinned).
-             **{(k, r): (b"Unpin from taskbar", "tunpin")
+             **{(k, r): (b"Unpin from taskbar", "tunpin", "unpin")
                 for k, r in (("Files item", 9), ("Desktop item", 9), ("M app tile", 1), ("M pinned tile", 3),
                              ("Taskbar button minimised", 3), ("Taskbar button minimised no maximise", 2),
                              ("Taskbar button", 3), ("Taskbar button maximised", 3), ("Taskbar button min only", 2),
@@ -4007,6 +4013,9 @@ def menu_draw(scr, tok, m):
         grey, tick = (m.get("greyed", 0) >> i) & 1, (m.get("ticked", 0) >> i) & 1     # 1.5 stage 13
         fg = tok["text.muted" if grey else "text"]
         ic = "check" if tick else d["icons"][i]
+        a = MENU_ALTS.get((m["kind"], i))                   # 1.5 stage 15f: its alternative's icon
+        if not tick and a and (m.get("alt", 0) >> i) & 1:
+            ic = a[2]
         if ic:
             icon(scr, ic, r[0] + px(16, s), row[1] + (row[3] - ip) // 2, ip, fg)
         ty = row[1] + (row[3] - f[2]) // 2
