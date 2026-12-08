@@ -144,12 +144,15 @@ More steps:
                   power dialog), to:dlgclose  the dialog's buttons' and
                   close button's centres;
     click         press, then release (the left button, no move);
+    wheel:N       (1.5 stage 16b) one packet turning the wheel N notches
+                  (tests/qmp_wheel.py: wheel-down +1 each, wheel-up -1),
+                  checked; only over the open M panel (the model pages it);
     rpress, rrelease  the right button, no move;
     windowed      no input: the steps after it are in window mode (type:
                   waits for its lines, wshot for a frame after them, the
                   EVENTS and MENUS lines at the end), for a boot that
                   begins with keys.
-type: keys go through the model's menus first (the Windows key is
+type: keys go through the model's menus first (the Super key is
 {meta_l}), and the step waits for the kernel's lines of what it changed
 (window and menu lines). to:desktop also avoids an open menu.
 
@@ -264,6 +267,7 @@ sys.dont_write_bytecode = True
 from qmp_menu import Qmp, wait_serial  # noqa: E402
 from qmp_keys import text_to_actions  # noqa: E402
 from qmp_mouse import Mouse, Serial, PACKET_WAIT  # noqa: E402
+from qmp_wheel import wheel as wheel_packet  # noqa: E402
 import desktop_ref  # noqa: E402
 import fbcon_ref  # noqa: E402
 import pointer_ref  # noqa: E402
@@ -1439,7 +1443,8 @@ WINDOW_STEPS = ("wshot", "press", "release", "esc", "click", "rpress", "rrelease
                 "fopen",                                                                # 1.5 stage 15b
                 "tpins")                                                                # 1.5 stage 15f
 WINDOW_PREFIXES = ("to", "rel", "drag", "key", "dragburst", "kseq", "resize", "vopen",   # 1.5 stage 12: vopen
-                   "fmenu")                                                             # 1.5 stage 13
+                   "fmenu",                                                             # 1.5 stage 13
+                   "wheel")                                                             # 1.5 stage 16b
 # 1.5 stage 9: to:edge-SIDE@NAME (ui_window.h's UI_EDGE_*; the top-right corner is the close button).
 EDGE_SIDES = {"left": 1, "right": 2, "top": 4, "bottom": 8, "topleft": 5, "bottomleft": 9, "bottomright": 10}
 
@@ -1525,6 +1530,17 @@ def window_step(step, qmp, serial, dump, win, m, shots):
     elif step == "mpress":                                      # 1.5 stage 8
         packet(m, win, serial, 0, 0, True, "middle")
         packet(m, win, serial, 0, 0, False, "middle")
+    elif step.startswith("wheel:"):                             # 1.5 stage 16b (B4)
+        n = int(step[6:])
+        if n == 0:
+            raise ValueError("wheel:0 sends no notch")
+        before = win.state()
+        m.check(*wheel_packet(m, n))
+        if not win.menus.wheel(m.x, m.y, n):
+            raise RuntimeError("wheel:%d at (%d, %d): the model turns the wheel only over the open M panel"
+                               % (n, m.x, m.y))
+        if win.changed(before):
+            win.sync = m.last_line
     elif step == "dclick":
         packet(m, win, serial, 0, 0, True)
         packet(m, win, serial, 0, 0, False)

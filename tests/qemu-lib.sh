@@ -827,7 +827,7 @@ power_boot() {
     boot_seconds "$log" "$t0"
 }
 
-# ---- 1.3 stage 5: the menus, the Restart dialog (1.5: the power dialog) and the Windows key ----
+# ---- 1.3 stage 5: the menus, the Restart dialog (1.5: the power dialog) and the Super key ----
 
 # desktop_boot_end <log> <iso> <WxH> <qmp_desktop.py steps...>: as
 # desktop_boot, for a boot that ends by itself (the Restart dialog's
@@ -881,11 +881,11 @@ desktop_boot_end() {
 # dialog (Cancel, Restart, Shut down; its desktoplog lines "desktop: dialog
 # Power ..."); the steps and checks above use them, Restart's path unchanged.
 # Boot 2, the decision 20 key session (the same options; no mouse packet):
-# the Windows key (meta_l) opens the M menu with About selected and the
+# the Super key (meta_l) opens the M menu with About selected and the
 # focus ring; Down, Down, Up; Esc; meta_l twice (open, close); with the
 # Console window focused and "ech" typed, meta_l opens the M menu and Esc
 # closes it, then "o key-line-ok" completes the line (nothing typed by the
-# Windows key, nothing in history); meta_l and Enter (About), meta_l, Down
+# Super key, nothing in history); meta_l and Enter (About), meta_l, Down
 # and Enter (Console, focused); meta_l, Up and Enter (Restart: the dialog,
 # the ring on Cancel); meta_l with the dialog open changes nothing; Tab;
 # Esc. Boot 3, no mouse (test=desktop test=mousefail=4 desktoplog mouselog:
@@ -1009,27 +1009,27 @@ desktop_menu_case() {
             "type:{esc}" "type:echo after-dialog-ok{ret}" "wait:after-dialog-ok" wshot --shadow "$shp"
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (menu|dialog|open|focus|close)" "$log" | head -n 40 | sed 's/^/      /'
-    if grep -qE "^desktop: menu M panel opened by the Windows key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 3 tiles, Files selected$" "$log" && ws 1; then
-        pass "[1.3] $label: the Windows key (meta_l) opens the M menu with its first row selected and the focus ring (1.5 stage 15e: the M panel, Files, logged); the screen pixel for pixel"
+    if grep -qE "^desktop: menu M panel opened by the Super key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 3 tiles, Files selected$" "$log" && ws 1; then
+        pass "[1.3] $label: the Super key (meta_l) opens the M menu with its first row selected and the focus ring (1.5 stage 15e: the M panel, Files, logged); the screen pixel for pixel"
     else
-        fail "[1.3] $label: the Windows key and the M menu: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
+        fail "[1.3] $label: the Super key and the M menu: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
     ok=0
     if grep -qxF "desktop: menu M panel: Power... selected (the keyboard)" "$log" &&
        [ "$(grep -cxF "desktop: menu M panel: Console selected (the keyboard)" "$log")" -ge 2 ] &&
-       grep -qxF "desktop: menu M panel closed (Esc)" "$log" && grep -qxF "desktop: menu M panel closed (the Windows key)" "$log" &&
+       grep -qxF "desktop: menu M panel closed (Esc)" "$log" && grep -qxF "desktop: menu M panel closed (the Super key)" "$log" &&
        ws 2 && ws 3 && ws 4; then ok=1; fi
     if [ "$ok" = 1 ]; then
         pass "[1.3] $label: the arrows move the selection (1.5 stage 15e: the M panel's grid: Right selects Console, Down Power... from the only row of tiles, Left twice Console again; the ring moves); Esc closes the menu; meta_l opens it and meta_l closes it; three screens pixel for pixel"
     else
-        fail "[1.3] $label: the arrows, Esc and the Windows key toggling: $(grep -E '^(WSCREEN [234]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
+        fail "[1.3] $label: the arrows, Esc and the Super key toggling: $(grep -E '^(WSCREEN [234]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
     if grep -qxF "madire> echo key-line-ok" "$log" && grep -qxF "key-line-ok" "$log" && ws 5 &&
        [ "$(grep -A4 -xF "madire> history" "$log" | sed -n '2,4p' | tr '\n' '|')" = "    1  echo hist-a|    2  echo key-line-ok|    3  history|" ] &&
        ! grep -qE "^madire> ech$" "$log"; then
         pass "[1.3] $label: with the Console window focused, meta_l opens the M menu over it and the console's line is unchanged (ech + o key-line-ok gives madire> echo key-line-ok); history holds only the commands typed"
     else
-        fail "[1.3] $label: the Windows key with the Console window focused: $(grep -E '^(WSCREEN 5|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see $log)"
+        fail "[1.3] $label: the Super key with the Console window focused: $(grep -E '^(WSCREEN 5|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see $log)"
     fi
     if [ "$(grep -cxF "desktop: menu M panel: About chosen" "$log")" -eq 1 ] && grep -qxF "desktop: menu M panel: Console chosen" "$log" &&
        grep -qxF "madire> echo enter-console-ok" "$log" && grep -qxF "enter-console-ok" "$log" && ws 6 && ws 7; then
@@ -1064,7 +1064,7 @@ desktop_menu_case() {
     grep -E "^Mouse|^Desktop|^desktop: (menu|open|close)" "$log" | head -n 16 | sed 's/^/      /'
     if grep -qE "^Mouse fault test: start-up step 4 failed on purpose" "$log" &&
        ! grep -qE "^(mouse: packet |pointer: drawn)" "$log" &&
-       grep -qE "^desktop: menu M panel opened by the Windows key at .*, 3 tiles, Files selected$" "$log" && ws 1; then
+       grep -qE "^desktop: menu M panel opened by the Super key at .*, 3 tiles, Files selected$" "$log" && ws 1; then
         pass "[1.3] $label, no mouse (test=mousefail=4): the mouse never starts (no packet, no pointer); meta_l opens the M menu with its first row selected (1.5 stage 15e: the M panel, Files); the screen pixel for pixel"
     else
         fail "[1.3] $label, no mouse: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see $log)"

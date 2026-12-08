@@ -1819,7 +1819,7 @@ section "[1.5] The M panel and pinning: Live boots P1 and P2, Disk-mode boots D1
 # Documents pinned from Files; the panel with the three pins; note.txt's
 # tile menu over the panel, Esc back to the panel (note.txt still
 # selected), its Copy as path (both close); Work's tile opens Files there;
-# note.txt's opens the Text Viewer; by the keyboard: the Windows key, Right
+# note.txt's opens the Text Viewer; by the keyboard: the Super key, Right
 # three times, the Menu key on Work (its menu at the tile's centre), Esc
 # (back, Work selected), Shift+F10, Down, Down, Enter: Unpin from M panel,
 # the panel stays with note.txt (the next tile) selected.
@@ -1834,8 +1834,11 @@ section "[1.5] The M panel and pinning: Live boots P1 and P2, Disk-mode boots D1
 # first and 26 folder pins appended with debugfs, so 31 tiles take 2
 # pages): the 28 pins read at the start (D1's first), the panel on page 1
 # of 2 with its dots; PgDn shows page 2 ("page 2 of 2" waited for); the
-# first page's dot shows page 1; the Windows key opens on page 1 (Files
-# selected), Up selects Power..., Up again the last tile on page 2. The
+# first page's dot shows page 1; the Super key opens on page 1 (Files
+# selected), Up selects Power..., Up again the last tile on page 2; (1.5
+# stage 16b, B4) the panel opened again by the mouse, over its first
+# page's dot the wheel's notch +1 shows page 2, -1 page 1 (qmp_desktop's
+# wheel step: the packet checked, the model pages the panel). The
 # save message once a boot on a read-only /home has
 # no QEMU boot (the owner's decision: none is added for it): the unit
 # suite test_ui_fileswire proves it.
@@ -2043,10 +2046,15 @@ if [ -n "${F14_DISO:-}" ] && [ "$E15_DOK" -eq 1 ]; then
         "kseq:pgdn" "wait:desktop: menu M panel page 2 of 2" fsync wshot \
         to:pdot@0 click "wait:desktop: menu M panel page 1 of 2" fsync "kseq:esc" fsync \
         "kseq:meta_l" "kseq:up" "kseq:up" "wait:desktop: menu M panel: P26 selected (the keyboard)" fsync wshot \
-        "kseq:esc" fsync
+        "kseq:esc" fsync to:m click fsync to:pdot@0 \
+        "wheel:1" "wait:desktop: menu M panel page 2 of 2" fsync wshot \
+        "wheel:-1" "wait:desktop: menu M panel page 1 of 2" fsync wshot "kseq:esc" fsync
 else : > "$E15_D2"; fi
 E15_OD2=$DT_OUT
-grep -E "^(M panel: |desktop: menu M panel (opened|page|closed))" "$E15_D2" | head -n 16 | sed 's/^/      /'
+grep -E "^(M panel: |desktop: menu M panel (opened|page|closed)|desktop: wheel )" "$E15_D2" | head -n 24 | sed 's/^/      /'
+# 1.5 stage 16b (B4): the pages check counts the page lines before the
+# first wheel line (the wheel check below has its own two).
+E15_PAGES=$(awk '/^desktop: wheel / { exit } /^desktop: menu M panel page / { n++ } END { print n + 0 }' "$E15_D2")
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$E15_OD2" | sed 's/^/      D2: /'
 if grep -qxF "M panel: 28 pins read from /home/user/.config/madire/pins" "$E15_D2" &&
    f14_rorder "$E15_D2" "^files: pin 0 D $E15_DOC\$" "^files: pin 1 D /home/user/Music\$" "^files: pin 27 D /home/user/Pins/P26\$" \
@@ -2056,13 +2064,20 @@ else
     fail "[1.5] M panel: the pins after the restart: $(grep -E '^(M panel: |desktop: menu M panel opened)' "$E15_D2" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$E15_OD2" | tr '\n' ' ')"
 fi
 if f14_order "$E15_D2" "desktop: menu M panel page 2 of 2" "desktop: menu M panel page 1 of 2" \
-       "desktop: menu M panel opened by the Windows key at (8, 8) 640x712, 31 tiles, Files selected" \
+       "desktop: menu M panel opened by the Super key at (8, 8) 640x712, 31 tiles, Files selected" \
        "desktop: menu M panel: Power... selected (the keyboard)" "desktop: menu M panel page 2 of 2" \
        "desktop: menu M panel: P26 selected (the keyboard)" &&
-   [ "$(grep -cE '^desktop: menu M panel page ' "$E15_D2")" -eq 3 ] && f14_ws 2 "$E15_OD2" && f14_ws 3 "$E15_OD2"; then
-    pass "[1.5] M panel (note 17; pages, the owner's decision): PgDn shows page 2 of 2 (one tile, no tile cut: the screen pixel for pixel); a click on the first page's dot shows page 1; the Windows key opens page 1 with Files selected; Up selects Power..., Up again the last tile, crossing to page 2 (pixel for pixel); each change of page logged"
+   [ "$E15_PAGES" -eq 3 ] && f14_ws 2 "$E15_OD2" && f14_ws 3 "$E15_OD2"; then
+    pass "[1.5] M panel (note 17; pages, the owner's decision): PgDn shows page 2 of 2 (one tile, no tile cut: the screen pixel for pixel); a click on the first page's dot shows page 1; the Super key opens page 1 with Files selected; Up selects Power..., Up again the last tile, crossing to page 2 (pixel for pixel); each change of page logged"
 else
     fail "[1.5] M panel: the pages: $(grep -E '^desktop: menu M panel (page|opened by the Windows)' "$E15_D2" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN [23] |qmp_desktop)' <<< "$E15_OD2" | tr '\n' ' ')"
+fi
+if f14_order "$E15_D2" "desktop: wheel +1 over the M panel" "desktop: menu M panel page 2 of 2" \
+       "desktop: wheel -1 over the M panel" "desktop: menu M panel page 1 of 2" &&
+   [ "$(grep -c '^desktop: wheel ' "$E15_D2")" -eq 2 ] && f14_ws 4 "$E15_OD2" && f14_ws 5 "$E15_OD2"; then
+    pass "[1.5] M panel (note 17; pages): over the open panel the wheel turns the page: a notch +1 shows page 2 of 2, a notch -1 page 1 of 2 ('desktop: wheel +1 over the M panel', 'desktop: wheel -1 over the M panel', each change of page logged); both screens pixel for pixel"
+else
+    fail "[1.5] M panel: the wheel: $(grep -E '^desktop: (wheel |menu M panel page )' "$E15_D2" | tail -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN [45] |qmp_desktop)' <<< "$E15_OD2" | tr '\n' ' ')"
 fi
 if f14_health "$E15_D1" "$E15_OD1" && f14_health "$E15_D2" "$E15_OD2"; then
     pass "[1.5] M panel (note 17): boots D1's and D2's window and menu lines equal the model's, every packet exact, no panic"

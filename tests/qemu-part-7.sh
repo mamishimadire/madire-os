@@ -1392,7 +1392,7 @@ e8_rw() {
     local log=$1
     [ "$E8_OK" -eq 1 ] && [ -f "$log" ] && [ "$(grep -c '^mount: ' "$log")" -eq 4 ] && e8_fsline "$log" "$2" &&
         [ "$(grep -cE "^mount: ext2 'madire-test' \(port 0, partition 1\) on /home as filesystem 1, read-write; the RAM folder /home is under it, / and /tmp stay in memory; [0-9]+ disk reads, 0 failed; save 0 \(the volume marked not clean on the disk\): [1-9][0-9]* writes, [1-9][0-9]* flushes$" "$log")" -eq 1 ] &&
-        [ "$(grep -cE '^mount: changes are kept in memory \(([0-9]+) KiB, \1 chunks of 1 KiB\) until a save writes them, at most 8 disk commands per hold of the VFS lock; automatic save every 5 s: off \(a test= boot\)$' "$log")" -eq 1 ] &&
+        [ "$(grep -cE '^mount: changes are kept in memory \(([0-9]+) KiB, \1 chunks of 1 KiB\) until a save writes them, at most 8 disk commands per hold of the disk lock; automatic save every 5 s: off \(a test= boot\)$' "$log")" -eq 1 ] &&
         [ "$(grep '^Storage: ' "$log" | grep -cF ", writes would be ALLOWED on partition 1$E8_RWTAIL")" -eq 1 ] &&
         [ "$(grep -c '^Storage: ' "$log")" -eq 1 ] && ! grep -qE '^ahci: port [0-9]+: .* failed: ' "$log"
 }
@@ -1954,7 +1954,7 @@ read -r e10_c1 e10_w1 e10_c2 e10_w2 <<< "${E10_CRC:-x y z w}"
 if [ "$E10_OK" -eq 1 ] && [ "$e10_c1" = "$e10_w1" ] && [ "$e10_c2" = "$e10_w2" ] &&
    grep -qxF "diskwrite: DONE (1 MiB written, saved, read back; rewritten, truncated, saved, read back; removed and saved)" "$E10_DWLOG" &&
    grep -qE '^diskwrite: disk writes: [1-9][0-9]* commands, ' "$E10_DWLOG" &&
-   grep -qE '^diskwrite: the longest VFS lock hold: a write call [0-9]+ us \([0-9]+ ticks\), a save piece [0-9]+ us \([0-9]+ ticks\); ' "$E10_DWLOG" &&
+   grep -qE '^diskwrite: the longest lock holds: a write call \(the VFS lock\) [0-9]+ us \([0-9]+ ticks\), a save piece \(the disk lock\) [0-9]+ us \([0-9]+ ticks\); ' "$E10_DWLOG" &&
    grep -qE "^mount: ext2 'madire-test' \(port 0, partition 1\) on /home as filesystem 1, read-write; " "$E10_DWLOG" &&
    grep -qE '^mount: changes are kept in memory .*; automatic save every 5 s: off \(a test= boot\)$' "$E10_DWLOG" &&
    e10_health "$E10_DWLOG"; then
@@ -2271,8 +2271,8 @@ boot_text "$E11_ASLOG" 120 "System ready." "x{wait:1}echo $E11_ASTEXT > auto.txt
     -drive file="$E11_AS/disk.img",if=none,id=e11as-disk,format=raw -device ich9-ahci,id=e11as-ahci,addr=0x5 \
     -device ide-hd,drive=e11as-disk,bus=e11as-ahci.0
 grep -E '^(mount: changes|ext2: automatic save|madire> echo|madire> sync|Saving files)' "$E11_ASLOG" | sed 's/^/      autosave: /'
-E11_HOLD=$(sed -nE 's/^ext2: automatic save \(test=autosave\): .*; the longest VFS lock hold in a save so far ([0-9]+ us \([0-9]+ ticks\)).*/\1/p' "$E11_ASLOG" | tail -n 1)
-echo "      [1.4] the longest VFS lock hold of a save after System ready (the automatic save; report only, the owner's 2-tick rule): ${E11_HOLD:-none}"
+E11_HOLD=$(sed -nE 's/^ext2: automatic save \(test=autosave\): .*; the longest disk lock hold in a save so far ([0-9]+ us \([0-9]+ ticks\)).*/\1/p' "$E11_ASLOG" | tail -n 1)
+echo "      [1.4] the longest disk lock hold of a save after System ready (the automatic save; report only, the owner's 2-tick rule): ${E11_HOLD:-none}"
 if [ "$E11_ASOK" -eq 1 ] && dc_health "$E11_ASLOG" &&
    grep -qE '^mount: changes are kept in memory .*; automatic save every 5 s: on \(test=autosave\)$' "$E11_ASLOG" &&
    grep -qxF "madire> echo $E11_ASTEXT > auto.txt" "$E11_ASLOG" &&

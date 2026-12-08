@@ -567,7 +567,7 @@ bool ext2_disk_mount(uint32_t port, uint32_t partition, uint64_t first, uint64_t
         if (autosave)
             ext2_d_saver = thread_create("autosave", ext2_d_autosave, 0, true);
         klogf("mount: changes are kept in memory (%u KiB, %u chunks of 1 KiB) until a save writes them, at most "
-              "%u disk commands per hold of the VFS lock; automatic save every 5 s: %s\n", ext2_d_store_n * 4u,
+              "%u disk commands per hold of the disk lock; automatic save every 5 s: %s\n", ext2_d_store_n * 4u,
               ext2_d_store_n * 4u, EXT2_D_PIECE,
               autosave ? (ext2_d_saver < 0 ? "off (no thread)" : tested ? "on (test=autosave)"
                           : slow ? "on (test=blkslow)" : "on")
@@ -619,7 +619,8 @@ enum ext2_d_piece_end {
  * a save is in progress (blk_sv_put refuses), and the holder keeps
  * preemption on, so the desktop, the clock and programs that make no file
  * call run while the disk works. The hold figures (hold_cycles,
- * hold_ticks; the log lines still say "VFS lock hold") are this hold's.
+ * hold_ticks; the log lines say "disk lock hold" since 1.5 stage 16b) are
+ * this hold's.
  * 1.5 stage 6: the piece itself is ext2_d_piece_held(), for a caller that
  * already owns the disk lock (the save before power-off keeps it from the
  * first piece to the S5 write: taking it again would break L3). */
@@ -743,7 +744,7 @@ enum ext2_disk_save ext2_disk_sync(uint64_t *blocks)
     enum ext2_disk_save s = ext2_d_full_save(0, &saves);
     uint64_t bytes = ext2_d_figs.write_bytes - bytes0, bs = ext2_d_w.fs.block_size ? ext2_d_w.fs.block_size : 1024u;
     *blocks = (bytes + bs - 1u) / bs;
-    klogf("ext2: sync: %s; %llu blocks saved (%u saves, %llu writes, %llu flushes); the longest VFS lock hold in a "
+    klogf("ext2: sync: %s; %llu blocks saved (%u saves, %llu writes, %llu flushes); the longest disk lock hold in a "
           "save so far %llu us (%llu ticks) (report only)\n", s == EXT2_DISK_SAVED ? "saved" : "not saved (a disk write failed)",
           (ull)*blocks, saves, (ull)(ext2_d_figs.writes - w0), (ull)(ext2_d_figs.flushes - f0),
           (ull)ext2_disk_us(ext2_d_figs.hold_cycles), (ull)ext2_d_figs.hold_ticks);
@@ -851,7 +852,7 @@ static int32_t ext2_d_autosave(void *arg)
         if (s == EXT2_DISK_SAVED && saves)
             ext2_d_figs.autosaves++;
         if ((ext2_d_flags & EXT2_DISK_AUTOSAVE) && saves)
-            klogf("ext2: automatic save (test=autosave): %s; %u saves, %llu writes, %llu flushes; the longest VFS "
+            klogf("ext2: automatic save (test=autosave): %s; %u saves, %llu writes, %llu flushes; the longest disk "
                   "lock hold in a save so far %llu us (%llu ticks) (report only)\n",
                   s == EXT2_DISK_SAVED ? "saved" : "not saved", saves, (ull)(ext2_d_figs.writes - w0),
                   (ull)(ext2_d_figs.flushes - f0), (ull)ext2_disk_us(ext2_d_figs.hold_cycles),
@@ -959,7 +960,7 @@ void ext2_disk_home(void)
     uint64_t w0 = ext2_d_figs.writes;
     enum ext2_disk_save s = ext2_d_full_save(0, &saves);
     klogf("home: %u folders made, %u already there (/home/user with Desktop, Documents, Downloads, Pictures, "
-          "Music and Videos); %s: %u saves, %llu writes; the longest VFS lock hold in a save %llu us "
+          "Music and Videos); %s: %u saves, %llu writes; the longest disk lock hold in a save %llu us "
           "(%llu ticks) (report only, before System ready)\n", made, there, s == EXT2_DISK_SAVED ? "saved" : "NOT saved",
           saves, (ull)(ext2_d_figs.writes - w0), (ull)ext2_disk_us(ext2_d_figs.hold_cycles),
           (ull)ext2_d_figs.hold_ticks);

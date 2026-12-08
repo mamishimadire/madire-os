@@ -873,7 +873,7 @@ if (Want "graphics") {
 # which the QEMU [1.3] sessions prove against the kernel): relative mouse
 # events through COM IMouse.PutMouseEvent (the pointer parked at 0, 0 by
 # moves the clamp stops, then moved 1:1; at most 127 per event), the
-# Windows key as the scancodes e0 5b / e0 db, other keys and text through
+# Super key as the scancodes e0 5b / e0 db, other keys and text through
 # keyboardputscancode / keyboardputstring. After the run every shot's
 # reference is rendered (tests/screen_ref.py desktop-render, the About
 # window's memory from this boot's serial log) and each screenshot is
@@ -932,7 +932,7 @@ if (Want "desktop") {
               $(if ($ready -and $restarted -and $chosen -eq 1 -and $boots -eq 2) { "OK" } else { "MISSING" }), $chosen, $boots)
         $typedOk = @($lines | Where-Object { $_ -cmatch '^madire> (echo ok|version|clear)$' }).Count -eq 5 -and
                    @($lines | Where-Object { $_ -cmatch '^madire> ' }).Count -eq 5
-        Note ("{0,-16} {1,-8} /every line typed in the Console window as sent: madire> clear (x3), version, echo ok; the opening key and the Windows key not typed/" -f "desktop",
+        Note ("{0,-16} {1,-8} /every line typed in the Console window as sent: madire> clear (x3), version, echo ok; the opening key and the Super key not typed/" -f "desktop",
               $(if ($typedOk) { "OK" } else { "MISSING" }))
         # Slot 506 with the cache and the window surfaces (the first boot's lines).
         $first = @(); foreach ($l in $lines) { if ($l -ceq "boot32: start" -and $first.Count) { break }; $first += $l }
@@ -2492,15 +2492,15 @@ if (Want "storage") {
         $sl = @($lines | Where-Object { $_ -cmatch '^(PCI|ahci|blk|part|guard|ext2|mount|home|Storage|sync|time): ' -or $_ -ceq "boot32: start" })
         $sl | Set-Content -Path (Join-Path $OutDir "$Prefix-storage-lines.txt") -Encoding ascii
         foreach ($l in @($lines | Where-Object { $_ -cmatch '^(ext2|mount|home|sync|time): ' })) { Note "storage (report only): $l" }
-        $syncHold = @($lines | Where-Object { $_ -cmatch '^ext2: sync: .*the longest VFS lock hold in a save so far ([0-9]+) us \(([0-9]+) ticks\)' } |
+        $syncHold = @($lines | Where-Object { $_ -cmatch '^ext2: sync: .*the longest disk lock hold in a save so far ([0-9]+) us \(([0-9]+) ticks\)' } |
                       ForEach-Object { [void]($_ -cmatch 'so far ([0-9]+) us \(([0-9]+) ticks\)'); @([long]$Matches[1], [long]$Matches[2]) })
         if ($syncHold.Count -ge 2) {
             $us = $syncHold[0]; $tk = $syncHold[1]
-            if ($tk -gt 2) { Note ("storage (report only): REPORTED (the revised rule: above 2 ticks after System ready): the longest save piece's VFS lock hold {0} us ({1} ticks)" -f $us, $tk) }
-            Note ("{0,-16} {1,-8} /the longest save piece's VFS lock hold after System ready (sync's figure: the home folders' save reset it; every automatic save and sync after it) at most 20 ticks: {2} us ({3} ticks)/" -f "storage",
+            if ($tk -gt 2) { Note ("storage (report only): REPORTED (the revised rule: above 2 ticks after System ready): the longest save piece's disk lock hold {0} us ({1} ticks)" -f $us, $tk) }
+            Note ("{0,-16} {1,-8} /the longest save piece's disk lock hold after System ready (sync's figure: the home folders' save reset it; every automatic save and sync after it) at most 20 ticks: {2} us ({3} ticks)/" -f "storage",
                   $(if ($tk -le 20) { "OK" } else { "MISSING" }), $us, $tk)
         } else {
-            Note ("{0,-16} {1,-8} /the longest save piece's VFS lock hold after System ready (no 'ext2: sync:' line)/" -f "storage", "MISSING")
+            Note ("{0,-16} {1,-8} /the longest save piece's disk lock hold after System ready (no 'ext2: sync:' line)/" -f "storage", "MISSING")
         }
     }
     # 1.5 stage 16a: boot 3's rows (S6, S7).

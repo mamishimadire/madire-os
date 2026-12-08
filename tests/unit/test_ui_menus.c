@@ -9,7 +9,7 @@
  * does nothing else; the desktop menu on a right click on the desktop only
  * (not on a window or the taskbar), placed at the hot spot; Up, Down,
  * Enter and Esc in a menu, and every key kept while one is open; the
- * Windows key: it opens the M menu with About selected and the ring (1.5
+ * Super key: it opens the M menu with About selected and the ring (1.5
  * stage 15e: the M panel with its first tile, Files, selected), closes
  * it, replaces the desktop menu, is never passed on (also with a window
  * focused), does nothing while the dialog is open, and lets go of a drag;
@@ -510,7 +510,7 @@ static void test_s15c_window_menus(void)
  * panel at the press (M pinned tile at a pin, M app tile at an app), the
  * panel kept under it with that tile selected; Esc, or a press on the panel
  * outside the menu, closes the menu alone (the panel again, the same tile
- * selected); Open and Copy as path close both, as do the Windows key and a
+ * selected); Open and Copy as path close both, as do the Super key and a
  * press outside both; Unpin from M panel leaves the panel open and, after
  * the caller removed the pin, ui_menus_panel_refresh selects the next tile
  * (the one before when it was the last; the panel shrinks with its rows);
@@ -689,7 +689,7 @@ static void test_s15e_panel(void)
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
     CHECK_EQ(ui_menus_take_tile(&mn), 3);
     clear();
-    /* The Windows key closes a tile's menu and the panel under it. */
+    /* The Super key closes a tile's menu and the panel under it. */
     key(UI_MKEY_WINDOWS);
     key(UI_MKEY_MENU);                              /* Files, an app tile */
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.panel_under);
@@ -736,7 +736,7 @@ static void test_s15e_panel(void)
  * taken outside it; PgDn and PgUp change the page, the keyboard's
  * selection moving to the new page's first tile; a press on a dot shows
  * its page; with a tile's menu over the panel the wheel is not the
- * panel's; the Windows key opens on page 1 with Files selected. */
+ * panel's; the Super key opens on page 1 with Files selected. */
 static uint32_t panel_35(void)
 {
     return 35;
@@ -1039,7 +1039,7 @@ static void test_windows_key_routing(void)
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TO_WM);     /* no menu: Esc goes on */
     clear();
-    /* The Windows key replaces the desktop menu with the M menu. */
+    /* The Super key replaces the desktop menu with the M menu. */
     right(100, 100);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_DESKTOP);
     clear();
@@ -1047,7 +1047,7 @@ static void test_windows_key_routing(void)
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == 0);
     CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 1);
     CHECK_EQ(mevents(UI_MEV_MENU_OPEN), 1);
-    /* With the dialog open the Windows key does nothing. */
+    /* With the dialog open the Super key does nothing. */
     key(UI_MKEY_UP);
     key(UI_MKEY_ENTER);
     CHECK(mn.dlg_open);
@@ -1184,7 +1184,7 @@ static void test_windows_key_ends_drag(void)
     trelease(456, 201);                              /* the release that follows does nothing */
     CHECK(mn.menu_open && about.r.x == 356 && about.open);
     clear();
-    /* The close button pressed, then the Windows key: nothing closes. */
+    /* The close button pressed, then the Super key: nothing closes. */
     setup();
     ui_wm_open(&wm, &about);
     tpress(672, 191);

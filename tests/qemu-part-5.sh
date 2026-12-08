@@ -525,7 +525,7 @@ reject "$LOG" 'PANIC|events dropped|Keyboard lights: not acknowledged' \
 
 # ---- 1.3 stage 5: the menus at 800x600x24 (moved unchanged from part 3 in 1.5 stage 10, A3) ----
 
-section "[1.3] The menus at 800x600x24: the M button and menu, the right-click menu, the Restart dialog, the Windows key, no mouse (stage 5)"
+section "[1.3] The menus at 800x600x24: the M button and menu, the right-click menu, the Restart dialog, the Super key, no mouse (stage 5)"
 # desktop_menu_case (tests/qemu-lib.sh): 18 checks, three boots (the mouse,
 # ending with Restart; the decision 20 key session; test=mousefail=4).
 desktop_menu_case 800 800x600x24 100 "menus at 800x600x24" "resolution: 800x600x24"
@@ -1434,7 +1434,7 @@ else
     fail "[1.5] window snapping and shortcuts (boot A): the lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$R9B_AOUT" | tr '\n' ' ')"
 fi
 if r9b_ws 1 "$R9B_BOUT" && r9b_ws 2 "$R9B_BOUT" && r9b_ws 3 "$R9B_BOUT" &&
-   [ "$(grep -cE "^desktop: menu M panel opened by the Windows key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 3 tiles, Files selected$" "$R9B_B")" -eq 1 ] &&
+   [ "$(grep -cE "^desktop: menu M panel opened by the Super key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 3 tiles, Files selected$" "$R9B_B")" -eq 1 ] &&
    grep -qxF "desktop: menu M panel closed (Esc)" "$R9B_B"; then
     pass "[1.5] the Super key: held, no menu (the screen pixel for pixel); released alone, the M menu opens with its first row selected (1.5 stage 15e, CHANGED: the M panel with its first tile, Files, focused; pixel for pixel); held while the mouse clicks, no menu when it is released (one menu line in the boot; the screen pixel for pixel)"
 else

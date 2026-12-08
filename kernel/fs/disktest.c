@@ -306,9 +306,9 @@ void disktest_write(void)
           (ull)(f1.writes - f0.writes), (ull)(dbytes / 1024u),
           (ull)dus, (ull)(dus ? dbytes / 1024u * 1000000u / dus : 0), (ull)nfl, (ull)flus,
           (ull)fd_cycles_us(f1.flush_longest, per));
-    klogf("diskwrite: the longest VFS lock hold: a write call %llu us (%llu ticks), a save piece %llu us (%llu "
-          "ticks); %llu saves in %llu pieces, %llu saves an operation needed; the longest turn %llu ticks (%s) "
-          "(report only)\n", (ull)fd_cycles_us(w->writes.cycles, per), (ull)w->writes.ticks,
+    klogf("diskwrite: the longest lock holds: a write call (the VFS lock) %llu us (%llu ticks), a save piece "
+          "(the disk lock) %llu us (%llu ticks); %llu saves in %llu pieces, %llu saves an operation needed; the "
+          "longest turn %llu ticks (%s) (report only)\n", (ull)fd_cycles_us(w->writes.cycles, per), (ull)w->writes.ticks,
           (ull)fd_cycles_us(f1.hold_cycles, per), (ull)f1.hold_ticks, (ull)(f1.saves - f0.saves),
           (ull)(f1.pieces - f0.pieces), (ull)(f1.retries - f0.retries), (ull)turn, owner);
     klogf("diskwrite: read back after the sync: CRC32 0x%08x (expected 0x%08x); after the rewrite, the truncate to "
@@ -505,7 +505,7 @@ void disktest_cut(void)
     if (fail)
         klogf("diskcut: FAILED (%s)\n", fail);
     else
-        klogf("diskcut: DONE (uncut: %llu disk writes and %llu flushes since the mount; the longest VFS lock hold in a "
+        klogf("diskcut: DONE (uncut: %llu disk writes and %llu flushes since the mount; the longest disk lock hold in a "
               "save %llu us (%llu ticks))\n", (ull)f.writes, (ull)f.flushes, (ull)ext2_disk_us(f.hold_cycles),
               (ull)f.hold_ticks);
 }
@@ -586,7 +586,7 @@ void disktest_churn(void)
     ext2_disk_figures(&f1);
     klogf("diskchurn: %u cycles (create, write 1000 to 4072 bytes, close, delete), a sync every %u (%u syncs) and one "
           "at the end; free blocks %u -> %u, free inodes %u -> %u; %llu saves, %llu writes, %llu flushes; the "
-          "longest VFS lock hold in a save %llu us (%llu ticks) (report only)\n", done, DT_CHURN_SAVE, syncs, b0, b1,
+          "longest disk lock hold in a save %llu us (%llu ticks) (report only)\n", done, DT_CHURN_SAVE, syncs, b0, b1,
           i0, i1, (ull)(f1.saves - f0.saves), (ull)(f1.writes - f0.writes), (ull)(f1.flushes - f0.flushes),
           (ull)ext2_disk_us(f1.hold_cycles), (ull)f1.hold_ticks);
     if (fail)

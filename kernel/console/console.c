@@ -1731,7 +1731,7 @@ void console_handle_key(const struct key_event *e)
     if (awaiting_key) {
         /* 0.12 stage 2: "presskey" ends at the next key press, which is not
          * typed; Ctrl+C cancels it. Releases and Shift, Ctrl, Alt, the lock
-         * keys and the Windows keys alone are ignored. The key itself is
+         * keys and the Super keys alone are ignored. The key itself is
          * never logged. */
         if (!(e->flags & KEY_PRESSED))
             return;

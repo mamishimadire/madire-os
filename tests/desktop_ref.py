@@ -4352,8 +4352,8 @@ MENU_NAMES = {"M": "M panel", "desktop": "desktop", "Files item": "Files item", 
               **{k: k for k in ("Taskbar button", "Taskbar button maximised", "Taskbar button min only",
                                 "Taskbar button close only", "Taskbar pin")}}      # 1.5 stage 15f
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
-       "mouse": "the mouse", "key": "the Windows key", "esc": "Esc", "outside": "a click outside",
-       "windows": "the Windows key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
+       "mouse": "the mouse", "key": "the Super key", "esc": "Esc", "outside": "a click outside",
+       "windows": "the Super key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
        "close": "the close button"}
 KEYS = {"up": "up", "down": "down", "ret": "enter", "kp_enter": "enter", "tab": "tab", "esc": "esc",
         "meta_l": "windows", "meta_r": "windows",

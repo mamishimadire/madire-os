@@ -41,8 +41,8 @@
  *   - the dialog open: it keeps every key: Enter pressed presses the
  *     focused button, Tab moves the focus to the next one (Cancel, Restart,
  *     Shut down, Cancel ...; the ring on), Esc cancels; nothing else does
- *     anything (the Windows key included);
- *   - the Windows key (decision 20), pressed: closes the M menu if it is
+ *     anything (the Super key included);
+ *   - the Super key (decision 20), pressed: closes the M menu if it is
  *     open; else closes the desktop menu if it is open, lets go of a left
  *     press (the menus' and the window manager's: ui_wm_cancel) and opens
  *     the M menu with its first row (About) selected and the focus ring.
@@ -109,7 +109,7 @@
  * 1.5 stage 15e (docs/plans/1.5.md, note (17)(d)): the M menu is the M
  * panel (ui_menu.h). It opens as the M menu did, with the tiles
  * panel_tiles gives (the caller drops the pins whose item is gone first),
- * by the Windows key with the first tile (Files) selected and the ring on.
+ * by the Super key with the first tile (Files) selected and the ring on.
  * While it is open the arrows move the selection through the grid
  * (ui_menu_grid_move), Enter chooses, Esc closes; a right press on a tile,
  * or the Menu key (UI_MKEY_MENU: also Shift+F10, the caller's) on the
@@ -120,7 +120,7 @@
  * its first row selected. Esc, or a press outside the menu but on the
  * panel, closes the menu alone: the panel is shown again with the same
  * tile selected (an "opened" event, UI_WHY_TILE_MENU). Open and Copy as
- * path close both (two "closed" events), as do the Windows key and a press
+ * path close both (two "closed" events), as do the Super key and a press
  * outside both; Unpin from M panel closes the menu alone and leaves the
  * panel open: the caller removes the pin, then ui_menus_panel_refresh
  * takes the tiles again and moves the selection to the next tile (the one

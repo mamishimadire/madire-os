@@ -74,7 +74,7 @@
  * ui_dialog.h; docs/plans/1.3.md, C5, decisions 9 and 20): the M button
  * (hover, pressed, open) and the M menu (About, Console, Restart), the
  * desktop menu on a right click (Open Console, About Madire OS), the
- * Restart dialog (Cancel, Restart), and the Windows key, which toggles the
+ * Restart dialog (Cancel, Restart), and the Super key, which toggles the
  * M menu from anywhere and never reaches a window. They are painted above
  * everything else, into the back buffer during composition. A row that
  * opens the About window logs its values ("desktop: about ..."); one that

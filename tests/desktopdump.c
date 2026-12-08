@@ -74,7 +74,7 @@
  * with the taskbar (the clock 09:41) and its M button: mbutton_hover,
  * mbutton_pressed (the button alone); menu_mouse (the M menu as the mouse
  * opens it, no row selected, the M button open), menu_key (About selected
- * with the focus ring, as the Windows key opens it), menu_hover (Restart
+ * with the focus ring, as the Super key opens it), menu_hover (Restart
  * selected by the pointer; 1.5 stage 6: the row Power...); menu_desktop
  * (the desktop menu for a hot spot 10 dp left of the screen's right edge
  * and above the taskbar, so moved left and up, its second row selected);

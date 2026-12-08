@@ -516,7 +516,7 @@ static const char *const desk_menu_names[UI_MENU_KINDS] = { "M panel", "desktop"
                                                             "Taskbar button", "Taskbar button maximised",
                                                             "Taskbar button min only", "Taskbar button close only",
                                                             "Taskbar pin" };
-static const char *const desk_whys[] = { "the mouse", "the Windows key", "Esc", "a click outside", "the Windows key",
+static const char *const desk_whys[] = { "the mouse", "the Super key", "Esc", "a click outside", "the Super key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard",       /* 1.5 stage 13: UI_WHY_KEYBOARD */
                                          "a tile's menu" };    /* 1.5 stage 15e: UI_WHY_TILE_MENU (unused) */
@@ -577,7 +577,7 @@ static void desk_log_menus(void)
                          e->row >= 0 ? desk_row_label(e->menu, e->row, e->alt, e->tiles) : "nothing");
                 break;
             }
-            /* 1.5 stage 15e: the M panel with its tiles; by the Windows key its first tile selected */
+            /* 1.5 stage 15e: the M panel with its tiles; by the Super key its first tile selected */
             kserialf("desktop: menu %s opened by %s at (%d, %d) %dx%d, %u tiles%s%s%s\n", menu, desk_whys[e->why],
                      e->r.x, e->r.y, e->r.w, e->r.h, (uint32_t)e->tiles, e->why == UI_WHY_KEY ? ", " : "",
                      e->why == UI_WHY_KEY ? desk_row_label(e->menu, e->row, e->alt, e->tiles) : "",
@@ -1860,7 +1860,7 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
             }
         }
     }
-    /* 1.3 stage 5: the dialog, the Windows key and an open menu first. */
+    /* 1.3 stage 5: the dialog, the Super key and an open menu first. */
     if (ui_menus_key(&desk_menus, desk_key_of(keycode, flags), pressed) == UI_MENUS_TO_WM) {
         if (wm.focus == &files_win.w || wm.focus == &viewer_win.w) {
             /* 1.5 stage 12: the focused Files or Text Viewer window takes
