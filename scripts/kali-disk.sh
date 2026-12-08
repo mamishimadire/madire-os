@@ -26,13 +26,21 @@
 #       volume is clean, and debugfs's tree equals the expected tree
 #       (scripts/vbox-storage.py seed for the pristine "marked" copy,
 #       expected for a disk the storage group used).
+#       session only (1.5 stage 16a): the Trash's file and info file read
+#       with debugfs: KDISK_TRASH (files/p-moved.txt, its size and SHA-256
+#       against the expected) and KDISK_TRASHINFO (info/p-moved.txt.trashinfo:
+#       [Trash Info], its Path, a DeletionDate of the form
+#       YYYY-MM-DDThh:mm:ss); the expected tree then holds the info file
+#       with that date (vbox-storage.py expected <dir> <date>), so the tree's
+#       comparison checks its bytes too.
 #       session only (docs/testing.md, step 4): VirtualBox's clock holds the
 #       host's local time, which Madire stores as UTC, so the superblock's
 #       last mount and write times can be ahead of Kali's UTC clock. e2fsck
 #       may then add its two "in the future ... by less than a day" notices
 #       and nothing else (exit 0); both times must lie inside the storage
-#       group's session (the boots' clock lines and saves before Restart in
-#       its serial log, <serial log>) and be ahead of Kali's UTC clock by at
+#       group's session (the boots' clock lines and saves before Restart or
+#       power-off in its serial log, <serial log>: 1.5 stage 16a, its three
+#       boots' lines, <Prefix>-storage-all.serial.log) and be ahead of Kali's UTC clock by at
 #       most the host's UTC offset (<UTC offset s>, from Windows) and a
 #       margin; e2fsck.conf(5)'s paragraphs on accept_time_fudge and
 #       broken_system_clock are logged from Kali's manual page as evidence,
@@ -99,10 +107,11 @@ kdisk_fsck() {
 # s_wtime, offset 48: the raw 32-bit values, equal to debugfs's stats read
 # with TZ=UTC0) must each lie inside the storage group's session (from the
 # first boot's clock base to the last boot's base plus its last "uptime: N s"
-# line before its save before Restart plus 5 s, widened by TIME_MARGIN), be
+# line before its save before Restart or power-off, 1.5 stage 16a, plus 5 s, widened by TIME_MARGIN), be
 # ahead of Kali's UTC clock by at most the host's UTC offset plus
 # AHEAD_MARGIN, and, if e2fsck gave its notice for that time, be ahead of it.
-# The serial log must have a save before Restart after every boot's clock line.
+# The serial log must have a save before Restart (or, 1.5 stage 16a, before
+# power-off) after every boot's clock line.
 kdisk_times() {
     local img=$1 log=$2 off=$3 now=$4 good=1 line base first="" lastbase="" up=0 hi=""
     local boots=0 saves=0 saved=0 lo dbg name pos raw txt t ahead inwin note verdict
@@ -116,16 +125,17 @@ kdisk_times() {
             lastbase=$base; up=0; saved=0; boots=$(( boots + 1 ))
         elif [[ $line =~ $up_re ]]; then
             up=${BASH_REMATCH[1]}
-        elif [[ $line == "ext2: save before restart: done "* ]] && [ -n "$lastbase" ]; then
+        elif [[ $line == "ext2: save before restart: done "* || $line == "ext2: save before power-off: done "* ]] &&
+             [ -n "$lastbase" ]; then
             saves=$(( saves + 1 )); saved=1; hi=$(( lastbase + up + 5 ))
         fi
     done < "$log"
     if [ "$boots" -eq 0 ] || [ "$saved" -ne 1 ] || [ "$saves" -ne "$boots" ]; then
-        echo "KDISK_TIME window: NOT FOUND in the serial log ($boots boots' clock lines, $saves saves before Restart; the last boot saved: $([ "$saved" -eq 1 ] && echo yes || echo no))"
+        echo "KDISK_TIME window: NOT FOUND in the serial log ($boots boots' clock lines, $saves saves before Restart or power-off; the last boot saved: $([ "$saved" -eq 1 ] && echo yes || echo no))"
         return 1
     fi
     lo=$(( first - TIME_MARGIN )); hi=$(( hi + TIME_MARGIN ))
-    echo "KDISK_TIME window: $boots boots, each ended by its save before Restart; the first boot's clock base $first ($(date -u -d "@$first" '+%F %T') as UTC), the last boot's $lastbase ($(date -u -d "@$lastbase" '+%F %T')) plus its last uptime line before the save ($up s) plus 5 s; with $TIME_MARGIN s each side: $lo .. $hi"
+    echo "KDISK_TIME window: $boots boots, each ended by its save before Restart or power-off; the first boot's clock base $first ($(date -u -d "@$first" '+%F %T') as UTC), the last boot's $lastbase ($(date -u -d "@$lastbase" '+%F %T')) plus its last uptime line before the save ($up s) plus 5 s; with $TIME_MARGIN s each side: $lo .. $hi"
     echo "KDISK_TIME Kali UTC before e2fsck: $now ($(date -u -d "@$now" '+%F %T')); host UTC offset $off s ($(printf '%s%02d:%02d' "$([ "$off" -lt 0 ] && echo - || echo +)" $(( ${off#-} / 3600 )) $(( ${off#-} % 3600 / 60 )))); a time may be ahead of Kali's clock by at most $(( off + AHEAD_MARGIN )) s (the offset plus $AHEAD_MARGIN s)"
     dbg=$(export TZ=UTC0; disk_debugfs "$img" stats)
     for name in mount write; do
@@ -175,11 +185,12 @@ kdisk_man() {
     return 1
 }
 
-# kdisk_tree <fs image> <seed|expected>: debugfs's tree against the
-# expected tree (tests/ext2_tree.py compare).
+# kdisk_tree <fs image> <seed|expected> [date]: debugfs's tree against the
+# expected tree (tests/ext2_tree.py compare); 1.5 stage 16a: date, the
+# Trash info file's DeletionDate (KDISK_TRASHINFO's).
 kdisk_tree() {
     rm -rf want
-    python3 -I vbox-storage.py "$2" want > want-listing.txt
+    python3 -I vbox-storage.py "$2" want ${3:+"$3"} > want-listing.txt
     sed "s/^/KDISK_WANT ($2): /" want-listing.txt
     python3 -I -B ext2_tree.py compare "$1" want > tree.txt 2>&1 || true
     { grep -vE '^  want ' tree.txt || true; } | sed 's/^/KDISK_TREE_LINE: /'
@@ -284,7 +295,27 @@ check)
     echo "KDISK_STATE=${state:-unknown}"
     [ "$state" = clean ] || ok=0
     want=$([ "$EXPECT" = seed ] && echo seed || echo expected)
-    kdisk_tree part.img "$want" || { echo "KDISK_TREE_DIFFERS"; ok=0; }
+    tdate=""
+    if [ "$EXPECT" = session ]; then
+        # 1.5 stage 16a: the Trash's file and its info file (the storage group's boot 1).
+        tlen=$(disk_debugfs part.img "cat /user/.local/share/Trash/files/p-moved.txt" | wc -c)
+        tsha=$(disk_debugfs part.img "cat /user/.local/share/Trash/files/p-moved.txt" | sha256sum | cut -d' ' -f1)
+        wsha=$(printf 'picture\n' | sha256sum | cut -d' ' -f1)
+        echo "KDISK_TRASH files/p-moved.txt $tlen bytes, SHA-256 $tsha: $([ "$tlen" -eq 8 ] && [ "$tsha" = "$wsha" ] && echo "equal to the expected" || echo "NOT the expected (8 bytes, $wsha)")"
+        [ "$tlen" -eq 8 ] && [ "$tsha" = "$wsha" ] || ok=0
+        ti=$(disk_debugfs part.img "cat /user/.local/share/Trash/info/p-moved.txt.trashinfo" || true)
+        tdate=$(sed -nE 's/^DeletionDate=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})$/\1/p' <<< "$ti")
+        if [ "$(printf '%s\n' "$ti" | wc -l)" -eq 3 ] && [ "$(sed -n 1p <<< "$ti")" = "[Trash Info]" ] &&
+           [ "$(sed -n 2p <<< "$ti")" = "Path=/home/user/Desktop/p-moved.txt" ] && [ -n "$tdate" ] &&
+           [ "$(sed -n 3p <<< "$ti")" = "DeletionDate=$tdate" ]; then
+            echo "KDISK_TRASHINFO info/p-moved.txt.trashinfo: '[Trash Info]', 'Path=/home/user/Desktop/p-moved.txt', 'DeletionDate=$tdate' (the form YYYY-MM-DDThh:mm:ss): OK"
+        else
+            echo "KDISK_TRASHINFO_BAD $(tr '\n' '|' <<< "$ti")"
+            ok=0
+            tdate=""
+        fi
+    fi
+    kdisk_tree part.img "$want" "$tdate" || { echo "KDISK_TREE_DIFFERS"; ok=0; }
     { python3 -I -B ext2_view.py blocks part.img | grep -E ' /(seed|user)/' || true; } | sed 's/^/KDISK_BLOCKMAP: /'
     rm -f part.img
     [ "$ok" -eq 1 ] || { echo "KDISK_CHECK_FAILED"; exit 9; }

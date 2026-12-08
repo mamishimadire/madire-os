@@ -46,7 +46,8 @@
 # made by scripts\vbox-disk-prepare.ps1 (-EmptyVdi, -MarkedVdi, each checked
 # against its SHA-256 before anything starts, and the attached disk must be
 # in its resting state, "empty"); it puts "marked" over the attached disk
-# file with the VM powered off, boots twice, copies the used disk into the
+# file with the VM powered off, boots three times (1.5 stage 16a: Restart,
+# then the power dialog's Shut down, then poweroff -y), copies the used disk into the
 # result folder and puts "empty" back (also after an error, in Finish-Run).
 # The keywindow group also keeps each boot's timing in
 # <Prefix>-keywindow-timings.txt.
@@ -878,7 +879,7 @@ if (Want "graphics") {
 # window's memory from this boot's serial log) and each screenshot is
 # compared with it, the clock's cells masked; the serial log is checked
 # for the default path's lines, the Console window's commands, the
-# Restart dialog (Cancel keeps running, Restart restarts) and, by
+# power dialog (1.5 stage 6; Cancel keeps running, Restart restarts) and, by
 # tests/pagetables.py, slot 506 with the cache and the window surfaces.
 if (Want "desktop") {
     $planLines = @(Py -I (Join-Path $root "tests\screen_ref.py") desktop-plan 1024 768)
@@ -921,13 +922,13 @@ if (Want "desktop") {
         "^Desktop: the pointer shown from the first mouse movement: 12x18 pixels \(scale 100 %\), first at \(512, 384\)$",
         "^Desktop: a key opened the Console window \(the key is not typed\)$", "^console: started$",
         "^madire> version$", "^Madire OS v$VRe \(64-bit x86-64, Multiboot 1\)$", "^madire> echo ok$",
-        "^Desktop: Restart chosen in the Restart dialog: restarting$")
+        "^Desktop: Restart chosen in the power dialog: restarting$")     # 1.5 stage 16a (CHANGED): the power dialog since stage 6
     $log = Join-Path $OutDir "$Prefix-desktop.serial.log"
     if (Test-Path $log) {
         $lines = @(Get-Content $log)
-        $chosen = @($lines | Where-Object { $_ -ceq "Desktop: Restart chosen in the Restart dialog: restarting" }).Count
+        $chosen = @($lines | Where-Object { $_ -ceq "Desktop: Restart chosen in the power dialog: restarting" }).Count
         $boots = @($lines | Where-Object { $_ -ceq "boot32: start" }).Count
-        Note ("{0,-16} {1,-8} /Restart then Cancel keeps running, Restart then Restart restarts: 1 restart chosen ({2}), 2 boots ({3}), the second boot's desktop seen/" -f "desktop",
+        Note ("{0,-16} {1,-8} /Power... then Cancel keeps running, Power... then Restart restarts: 1 restart chosen ({2}), 2 boots ({3}), the second boot's desktop seen/" -f "desktop",
               $(if ($ready -and $restarted -and $chosen -eq 1 -and $boots -eq 2) { "OK" } else { "MISSING" }), $chosen, $boots)
         $typedOk = @($lines | Where-Object { $_ -cmatch '^madire> (echo ok|version|clear)$' }).Count -eq 5 -and
                    @($lines | Where-Object { $_ -cmatch '^madire> ' }).Count -eq 5
@@ -2133,28 +2134,36 @@ if (Want "wheel") {
 # made, D18): the desktop, the About window (Disk mode's Mode row), a key
 # opens the Console window, a session from /home writes files (one through
 # the single indirect block at 1 KiB blocks), makes and removes folders,
-# moves files between folders, removes one, "time sync", df, du, disk, one
-# more file after the sync, clear; the Restart dialog ("Files in /home are
-# saved first."), Restart: the save before Restart marks the volume clean.
-# Boot 2: the volume found clean, the home folders not made again, the same
-# screens, a session that lists every folder and prints every file
-# (tests/ext2_tree.py session against scripts/vbox-storage.py expected),
-# then Restart again (the volume marked clean again); the VM is powered off
-# as soon as that save's line is logged, before the third boot's kernel
-# could mount the disk. The serial log keeps both boots. The used disk is
-# copied into the result folder (checked on Kali: scripts\kali-disk.ps1
-# -Step check -Vdi ... -Expect session -SerialLog ... -Image ..., as the
-# row says) and "empty" put back. The screens follow
-# scripts/vbox-storage.py plan (tests/screen_ref.py's model, the desktop
-# group's) and are compared with its Disk-mode references, the clock
-# masked. Report only: every storage line, the boot mounts' VFS lock holds
+# moves files between folders (p.txt to the Desktop as p-moved.txt),
+# removes one, "time sync", df, du, disk, one more file after the sync,
+# clear; 1.5 stage 16a: a click on the desktop (it reads its folder again),
+# Delete on p-moved.txt's icon moves it to the Trash; the power dialog
+# ("Files in /home are saved first."), Restart: the save before Restart
+# marks the volume clean. Boot 2: the volume found clean, the home folders
+# not made again, the same screens, a session that lists every folder and
+# prints every file (tests/ext2_tree.py session against scripts/
+# vbox-storage.py expected; p-moved.txt from the Trash's files folder, its
+# info file by "time cat", checked by its own row); 1.5 stage 16a: Super+E
+# opens Files, its Trash place lists p-moved.txt (across the restart);
+# then the power dialog's Shut down: the save before power-off, and the VM
+# reaches poweroff by itself (the script never powers it off for that
+# row). Boot 3 (1.5 stage 16a, started by the script): the volume found
+# clean, poweroff -y: the VM powers itself off again. Boots 1 and 2 share
+# one serial log (Restart is the guest's own reset), boot 3 has its own.
+# The used disk is copied into the result folder (checked on Kali:
+# scripts\kali-disk.ps1 -Step check -Vdi ... -Expect session -SerialLog ...
+# -Image ..., as the row says; it reads the Trash's files and info file
+# too) and "empty" put back. The screens follow scripts/vbox-storage.py
+# plan (tests/screen_ref.py's model, the desktop group's; one plan per
+# boot) and are compared with its Disk-mode references, the clock masked.
+# Report only: every storage line, the boot mounts' VFS lock holds
 # (exempt: before System ready), the home folders' save, the longest save
 # piece's hold after System ready as "sync" logs it (the revised rule:
 # above 2 ticks reported, above 20 a MISSING row), "time sync" (the whole
 # save with its FLUSH CACHE EXT commands; S12's kernel logs no FLUSH time
-# on a normal boot) and the two saves before Restart. VirtualBox may ignore
-# FLUSH CACHE (risk 32): this group proves what is written and read back,
-# not power-loss safety.
+# on a normal boot) and the saves before Restart and power-off. VirtualBox
+# may ignore FLUSH CACHE (risk 32): this group proves what is written and
+# read back, not power-loss safety.
 if (Want "storage") {
     $shellSeq = New-Object System.Collections.Generic.List[string]
     $shellPrompt = "madire> "
@@ -2163,13 +2172,28 @@ if (Want "storage") {
     $CP = "^console: cp: [0-9]+ bytes in [0-9]+ chunks, "
     $OUTL = "^console: output to '"
     $TIMEL = "^time: [0-9]+ ticks? \([0-9]+\.[0-9]{2} s\)$"
-    $planLines = @(Py -I (Join-Path $root "scripts\vbox-storage.py") plan 1024 768)
-    $plan = @($planLines | Where-Object { $_ -notmatch '^MASK ' })
-    Note ("storage (report only): the plan per boot: {0} mouse events, {1} key events, {2} texts, {3} shots, {4} session" -f
-          @($plan | Where-Object { $_ -match '^MOUSE ' }).Count, @($plan | Where-Object { $_ -match '^KEYS ' }).Count,
-          @($plan | Where-Object { $_ -match '^TYPE ' }).Count, @($plan | Where-Object { $_ -match '^SHOT ' }).Count,
-          @($plan | Where-Object { $_ -eq 'SESSION' }).Count)
-    $shots = @($plan | Where-Object { $_ -match '^SHOT ' } | ForEach-Object { $_.Substring(5) })
+    # The power dialog's and poweroff's lines (tests/qemu-part-6.sh's and part static's).
+    $ACPIL = "^ACPI: RSDP at 0x[0-9a-f]+ \(revision [0-9]+\), (RSDT|XSDT) at 0x[0-9a-f]+ \([0-9]+ entries\), FADT at 0x[0-9a-f]+ \([0-9]+ bytes\), DSDT at 0x[0-9a-f]+ \([0-9]+ bytes\); _S5 SLP_TYPa [0-7], SLP_TYPb [0-7]; PM1a_CNT 0x[0-9a-f]+, PM1b_CNT (0x[0-9a-f]+|none); SCI_EN (set|set after ACPI_ENABLE 0x[0-9a-f]+ to SMI_CMD 0x[0-9a-f]+)$"
+    $POFFL = "^ext2: save before power-off: done in [0-9]+ ms \([0-9]+ saves, [0-9]+ writes; 0 open files with no name left forgotten first\); the volume marked clean$"
+    $TRASHF = "user/.local/share/Trash/files"
+    $TRASHI = "user/.local/share/Trash/info"
+    # 1.5 stage 16a: one plan per boot (scripts/vbox-storage.py plan <w> <h> <boot>).
+    $plans = @{}
+    $shotsOf = @{}
+    foreach ($b in @(1, 2)) {
+        $planLines = @(Py -I (Join-Path $root "scripts\vbox-storage.py") plan 1024 768 $b)
+        $bad = @($planLines | Where-Object { $_ -match '^vbox-storage: ERROR' })
+        if ($bad.Count -or -not @($planLines | Where-Object { $_ -match '^SHOT ' }).Count) {
+            throw "storage: the plan of boot ${b}: $($bad -join ' ')"
+        }
+        $p = @($planLines | Where-Object { $_ -notmatch '^MASK ' })
+        $plans[$b] = $p
+        $shotsOf[$b] = @($p | Where-Object { $_ -match '^SHOT ' } | ForEach-Object { $_.Substring(5) })
+        Note ("storage (report only): the plan in boot {0}: {1} mouse events, {2} key events, {3} texts, {4} shots, {5} session, {6} waits for a line" -f
+              $b, @($p | Where-Object { $_ -match '^MOUSE ' }).Count, @($p | Where-Object { $_ -match '^KEYS ' }).Count,
+              @($p | Where-Object { $_ -match '^TYPE ' }).Count, $shotsOf[$b].Count,
+              @($p | Where-Object { $_ -eq 'SESSION' }).Count, @($p | Where-Object { $_ -match '^UNTIL ' }).Count)
+    }
 
     # The marked disk: no VM running, the pristine copy checked again, copied, checked.
     $runningNow = @(VBox list runningvms | ForEach-Object { if ($_ -match '^"(.+)" \{') { $Matches[1] } })
@@ -2230,19 +2254,26 @@ if (Want "storage") {
                      "^  Write guard: ALLOWED on partition 1$", "^  Use:         ext2 'madire-test' mounted read-write on /home \(Disk mode\)$")
         CmdWait "echo after sync > user/Documents/work/late.txt" @("^console: output to 'user/Documents/work/late\.txt': 11 bytes in 1 writes, largest 11$") $OUTL
     }
-    # Boot 2's session: every folder listed and every file printed (tests/ext2_tree.py session).
+    # Boot 2's session: every folder listed and every file printed (tests/ext2_tree.py session);
+    # 1.5 stage 16a: the Trash's two folders too, p-moved.txt from its files folder, and its
+    # info file by "time cat" (ext2_tree.py counts only "ls -l" and "cat"; its date differs
+    # every run: its own row checks it).
     $session2 = {
         Start-Sleep -Seconds 1
         Cmd "pwd" @("^/home/user$")
         Cmd "cd /home"
-        foreach ($d in @("", " seed", " user", " user/Documents", " user/Documents/work", " user/Desktop", " user/Pictures", " user/Music")) { Cmd ("ls -l" + $d) }
-        foreach ($f in @("user/Documents/work/one.txt", "user/Documents/work/late.txt", "user/Desktop/p-moved.txt", "user/Documents/notes.txt")) { CmdWait "cat $f" @() $CAT }
+        foreach ($d in @("", " seed", " user", " user/Documents", " user/Documents/work", " user/Desktop", " user/Pictures", " user/Music",
+                         " $TRASHF", " $TRASHI")) { Cmd ("ls -l" + $d) }
+        foreach ($f in @("user/Documents/work/one.txt", "user/Documents/work/late.txt", "$TRASHF/p-moved.txt", "user/Documents/notes.txt")) { CmdWait "cat $f" @() $CAT }
         $c = CountLines $CAT
         Cmd "cat seed/big.txt"
         WaitMore $CAT $c 60
         $c = CountLines $CAT
         Cmd "cat user/Documents/big2.txt"
         WaitMore $CAT $c 90
+        $c = CountLines '^time: '
+        Cmd "time cat $TRASHI/p-moved.txt.trashinfo"
+        WaitMore '^time: ' $c 30
         Cmd "echo end-of-storage-session" @("^end-of-storage-session$")
     }
     $restart1 = "^ext2: save before restart: done in [0-9]+ ms \([0-9]+ saves, [0-9]+ writes; 0 open files with no name left forgotten first\); the volume marked clean$"
@@ -2253,13 +2284,14 @@ if (Want "storage") {
     $session = $client.Session
     $client.VirtualBox.FindMachine($VM).LockMachine($session, 1)    # LockType_Shared: the console only, no setting
     $restarted = $false
-    $endSeen = $false
-    $offAfterMs = -1
+    $bootFrom = 0                       # 1.5 stage 16a: UNTIL looks at this boot's lines only
+    $untilMissed = New-Object System.Collections.Generic.List[string]
+    $offBy = $false; $offState = ""; $offSecs = -1
     try {
         $mouse = $session.Console.Mouse
         foreach ($b in @(1, 2)) {
             if ($b -eq 2 -and -not $restarted) { break }
-            foreach ($p in $plan) {
+            foreach ($p in $plans[$b]) {
                 $f = $p -split ' ', 2
                 switch ($f[0]) {
                     "MOUSE" { $v = @($f[1] -split ' ' | ForEach-Object { [int]$_ }); $mouse.PutMouseEvent($v[0], $v[1], 0, 0, $v[2]); Start-Sleep -Milliseconds 60 }
@@ -2267,48 +2299,96 @@ if (Want "storage") {
                     "TYPE" { TypeText $f[1] }
                     "SHOT" { Start-Sleep -Seconds 1; Shot ("storage{0}-{1}" -f $b, $f[1]) }
                     "SESSION" { if ($b -eq 1) { & $session1 } else { & $session2 } }
+                    "UNTIL" {
+                        # 1.5 stage 16a: a line of this boot starting with the text, within 30 s.
+                        $hit = $false
+                        $until = (Get-Date).AddSeconds(30)
+                        do {
+                            $ls = @(Get-Content -LiteralPath $serial -ErrorAction SilentlyContinue)
+                            for ($i = $bootFrom; $i -lt $ls.Count; $i++) {
+                                if ($ls[$i].StartsWith($f[1], [StringComparison]::Ordinal)) { $hit = $true; break }
+                            }
+                            if (-not $hit) { Start-Sleep -Milliseconds 300 }
+                        } while (-not $hit -and (Get-Date) -lt $until)
+                        if (-not $hit) { $untilMissed.Add(("boot {0}: '{1}'" -f $b, $f[1])) }
+                        Start-Sleep -Milliseconds 500
+                    }
                     "RESTART" {
-                        if ($b -eq 1) {
-                            # The save before Restart, the reset, then boot 2's desktop.
-                            Expect @("^Desktop: Restart chosen in the Restart dialog: restarting$", $restart1,
-                                     "^Restart: keyboard controller reset \(0xfe to port 0x64\)$", "^boot32: start$",
-                                     "^ext2: port 0 partition 1: revision 1, 1024-byte blocks, 65536 blocks \([0-9]+ free\), 4096 inodes \([0-9]+ free\), [0-9]+ groups, 256-byte inodes, label 'madire-test'; features .*; state 0x1 \(clean, error bit not set\)$",
-                                     "^mount: ext2 'madire-test' \(port 0, partition 1\) on /home as filesystem 1, read-write; ",
-                                     "^Storage: AHCI .*, writes would be ALLOWED on partition 1; ext2 'madire-test' mounted read-write on /home \(Disk mode\)$",
-                                     "^home: /home/user and its 6 folders are already there; nothing made \(D18: never recreated\)$",
-                                     "^System ready\.", "^Desktop: shown on ",
-                                     "^Disk mode: files in /home are saved on the disk\.$")
-                            $until = (Get-Date).AddSeconds(150)
-                            do {
-                                Start-Sleep -Milliseconds 500
-                                $n = @(Select-String -Path $serial -Pattern '^Desktop: shown on ' -ErrorAction SilentlyContinue).Count
-                            } while ($n -lt 2 -and (Get-Date) -lt $until)
-                            $restarted = $n -ge 2
-                            Start-Sleep -Seconds 2
-                        } else {
-                            # The second save before Restart: powered off at its line, before boot 3's kernel.
-                            Expect @("^Desktop: Restart chosen in the Restart dialog: restarting$", $restart1,
-                                     "^Restart: keyboard controller reset \(0xfe to port 0x64\)$")
-                            $until = (Get-Date).AddSeconds(60)
-                            do {
-                                Start-Sleep -Milliseconds 200
-                                $n = @(Select-String -Path $serial -Pattern '^ext2: save before restart: ' -ErrorAction SilentlyContinue).Count
-                            } while ($n -lt 2 -and (Get-Date) -lt $until)
-                            $endSeen = $n -ge 2
-                            $t0 = Get-Date
-                            VBox controlvm $VM poweroff | Out-Null
-                            $offAfterMs = [int]((Get-Date) - $t0).TotalMilliseconds
+                        # The save before Restart, the reset, then boot 2's desktop.
+                        Expect @("^Desktop: Restart chosen in the power dialog: restarting$", $restart1,
+                                 "^Restart: keyboard controller reset \(0xfe to port 0x64\)$", "^boot32: start$",
+                                 "^ext2: port 0 partition 1: revision 1, 1024-byte blocks, 65536 blocks \([0-9]+ free\), 4096 inodes \([0-9]+ free\), [0-9]+ groups, 256-byte inodes, label 'madire-test'; features .*; state 0x1 \(clean, error bit not set\)$",
+                                 "^mount: ext2 'madire-test' \(port 0, partition 1\) on /home as filesystem 1, read-write; ",
+                                 "^Storage: AHCI .*, writes would be ALLOWED on partition 1; ext2 'madire-test' mounted read-write on /home \(Disk mode\)$",
+                                 "^home: /home/user and its 6 folders are already there; nothing made \(D18: never recreated\)$",
+                                 "^System ready\.", "^Desktop: shown on ",
+                                 "^Disk mode: files in /home are saved on the disk\.$")
+                        $until = (Get-Date).AddSeconds(150)
+                        do {
+                            Start-Sleep -Milliseconds 500
+                            $n = @(Select-String -Path $serial -Pattern '^Desktop: shown on ' -ErrorAction SilentlyContinue).Count
+                        } while ($n -lt 2 -and (Get-Date) -lt $until)
+                        $restarted = $n -ge 2
+                        Start-Sleep -Seconds 2
+                        $bootFrom = @(Get-Content -LiteralPath $serial -ErrorAction SilentlyContinue).Count
+                    }
+                    "SHUTDOWN" {
+                        # 1.5 stage 16a: the power dialog's Shut down: the save before power-off, then
+                        # the VM reaches poweroff by itself (never powered off by the script here).
+                        Expect @("^Desktop: Shut down chosen in the power dialog: shutting down$", "^Power: shutting down \(Disk mode\)$",
+                                 $POFFL, $ACPIL)
+                        $t0 = Get-Date
+                        for ($i = 0; $i -lt 60; $i++) {         # 30 s, every 0.5 s
+                            $offState = (Get-VMInfo)["VMState"]
+                            if ($offState -eq "poweroff") { break }
+                            Start-Sleep -Milliseconds 500
                         }
+                        $offSecs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+                        $offBy = $offState -eq "poweroff"
                     }
                     default { }
                 }
             }
         }
     } finally { try { $session.UnlockMachine() } catch {} }
+    foreach ($u in $untilMissed) { Note "storage (report only): no line within 30 s: $u" }
     if ((Get-VMInfo)["VMState"] -eq "running") { VBox controlvm $VM poweroff | Out-Null }
     Start-Sleep -Seconds 2
     $log = Join-Path $OutDir "$Prefix-storage.serial.log"
     if (Test-Path $serial) { Copy-Item $serial $log -Force } else { Note "storage: NO SERIAL LOG" }
+
+    # 1.5 stage 16a: boot 3 (its own serial log): the volume found clean after the power
+    # dialog's Shut down; a key opens the Console window; poweroff -y; the VM powers itself off.
+    $off3 = $false; $state3 = ""; $secs3 = -1
+    if ($offBy) {
+        Start-Run
+        $ready3 = Wait-Serial "^Desktop: shown on " 120
+        Start-Sleep -Seconds 2
+        Key 39 b9; Start-Sleep -Seconds 2       # a key opens the Console window (not typed)
+        TypeText "poweroff -y"; Enter
+        $t0 = Get-Date
+        for ($i = 0; $i -lt 60; $i++) {         # 30 s, every 0.5 s
+            $state3 = (Get-VMInfo)["VMState"]
+            if ($state3 -eq "poweroff") { break }
+            Start-Sleep -Milliseconds 500
+        }
+        $secs3 = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+        $off3 = $ready3 -and $state3 -eq "poweroff"
+        if ($state3 -ne "poweroff") { Shot "storage3-after-30s"; VBox controlvm $VM poweroff | Out-Null }
+        Start-Sleep -Seconds 2
+    }
+    $log3 = Join-Path $OutDir "$Prefix-storage-boot3.serial.log"
+    if ($offBy) { if (Test-Path $serial) { Copy-Item $serial $log3 -Force } else { Note "storage: NO SERIAL LOG (boot 3)" } }
+    # The Kali check's serial log (-SerialLog): the three boots' lines (its time window
+    # reaches the last save before power-off, boot 3's).
+    $logAll = Join-Path $OutDir "$Prefix-storage-all.serial.log"
+    if (Test-Path $log) {
+        Copy-Item $log $logAll -Force
+        if (Test-Path $log3) { Get-Content -LiteralPath $log3 | Add-Content -LiteralPath $logAll -Encoding ascii }
+        Note ("storage (report only): the Kali check's -SerialLog: {0} (boots 1 to 3), SHA-256 {1}" -f (Split-Path $logAll -Leaf),
+              (Get-FileHash -LiteralPath $logAll -Algorithm SHA256).Hash.ToLower())
+    }
+
     # The used disk into the result folder, then "empty" back.
     $used = Join-Path $OutDir "$Prefix-storage-used.vdi"
     Copy-Item -LiteralPath $disk -Destination $used
@@ -2328,34 +2408,79 @@ if (Want "storage") {
             Note ("{0,-16} {1,-8} /{2} (once in each boot: {3})/" -f "storage", $(if ($n -eq 2) { "OK" } else { "MISSING" }), $p, $n)
         }
         $boots = @($lines | Where-Object { $_ -ceq "boot32: start" }).Count
-        $chosen = @($lines | Where-Object { $_ -ceq "Desktop: Restart chosen in the Restart dialog: restarting" }).Count
+        $chosen = @($lines | Where-Object { $_ -ceq "Desktop: Restart chosen in the power dialog: restarting" }).Count
         $saved = @($lines | Where-Object { $_ -cmatch $restart1 }).Count
-        Note ("{0,-16} {1,-8} /two boots, each ended by Restart in the dialog with the save before Restart (the volume marked clean): {2} boots, {3} restarts chosen, {4} saves done; powered off {5} ms after the second save's line (before a third boot's kernel)/" -f "storage",
-              $(if ($ready1 -and $restarted -and $endSeen -and $boots -eq 2 -and $chosen -eq 2 -and $saved -eq 2) { "OK" } else { "MISSING" }), $boots, $chosen, $saved, $offAfterMs)
+        # 1.5 stage 16a (S3, was "two boots, each ended by Restart ..."): boot 1 alone ends by Restart.
+        Note ("{0,-16} {1,-8} /boot 1 ended by Restart in the power dialog with the save before Restart (the volume marked clean), then boot 2's desktop: {2} boots so far, {3} restarts chosen, {4} saves before Restart/" -f "storage",
+              $(if ($ready1 -and $restarted -and $boots -eq 2 -and $chosen -eq 1 -and $saved -eq 1) { "OK" } else { "MISSING" }), $boots, $chosen, $saved)
+        # Boot 1 and boot 2 apart (each from its "boot32: start").
+        $starts = @(); for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -ceq "boot32: start") { $starts += $i } }
+        $one = @(if ($starts.Count -ge 2) { $lines[0..($starts[1] - 1)] } else { $lines })
+        $twoL = @(if ($starts.Count -ge 2) { $lines[$starts[1]..($lines.Count - 1)] })
+        # S1: boot 1's Delete on the desktop's icon.
+        $tm1 = @($one | Where-Object { $_ -ceq "Files: the Trash folders made in /home/user/.local/share/Trash" }).Count
+        $mv1 = @($one | Where-Object { $_ -ceq "Files: 'p-moved.txt' moved to the Trash as 'p-moved.txt' (info file first)" }).Count
+        $okS1 = $tm1 -eq 1 -and $mv1 -eq 1
+        if ($okS1) {
+            $a = [array]::IndexOf($one, "Files: the Trash folders made in /home/user/.local/share/Trash")
+            $z = [array]::IndexOf($one, "Files: 'p-moved.txt' moved to the Trash as 'p-moved.txt' (info file first)")
+            $okS1 = $a -ge 0 -and $z -gt $a
+        }
+        Note ("{0,-16} {1,-8} /boot 1: Delete on the desktop's icon p-moved.txt moves it to the Trash: 'Files: the Trash folders made in /home/user/.local/share/Trash' once, then 'Files: 'p-moved.txt' moved to the Trash as 'p-moved.txt' (info file first)'/" -f "storage",
+              $(if ($okS1) { "OK" } else { "MISSING" }))
+        # S2: boot 2's Files, the Trash place, across the restart.
+        $ti2 = [array]::IndexOf($twoL, "Files: the Trash's info files read: 1 items, 0 without a known original location")
+        $tf2 = [array]::IndexOf($twoL, "Files: read /home/user/.local/share/Trash/files: 1 entries in 1 holds of at most 16, 1 shown")
+        $op2 = @($twoL | Where-Object { $_ -cmatch "^Files: opened at /home/user: " }).Count
+        $tm2 = @($twoL | Where-Object { $_ -cmatch "^Files: the Trash folders made" }).Count
+        Note ("{0,-16} {1,-8} /boot 2 (after Restart): Files (Super+E) at the Trash place lists it: 'Files: the Trash's info files read: 1 items, 0 without a known original location', 'Files: read /home/user/.local/share/Trash/files: 1 entries in 1 holds of at most 16, 1 shown'; the Trash folders not made again/" -f "storage",
+              $(if ($op2 -ge 1 -and $ti2 -ge 0 -and $tf2 -ge 0 -and $tm2 -eq 0) { "OK" } else { "MISSING" }))
+        # S4: the info file as "time cat" printed it (its lines up to the next prompt, the console's own aside).
+        $ti = [array]::IndexOf($twoL, "madire> time cat $TRASHI/p-moved.txt.trashinfo")
+        $info = @()
+        if ($ti -ge 0) {
+            for ($i = $ti + 1; $i -lt $twoL.Count -and -not $twoL[$i].StartsWith("madire> "); $i++) {
+                if ($twoL[$i] -notmatch '^(console: |time: |\[pid [0-9]+\] |\[process [0-9]+ |uptime: [0-9]+ s$|key: |ext2: |blk: |ahci: )') { $info += $twoL[$i] }
+            }
+        }
+        $okS4 = $info.Count -eq 3 -and $info[0] -ceq "[Trash Info]" -and $info[1] -ceq "Path=/home/user/Desktop/p-moved.txt" -and
+                $info[2] -cmatch '^DeletionDate=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$'
+        Note ("{0,-16} {1,-8} /boot 2: cat user/.local/share/Trash/info/p-moved.txt.trashinfo prints exactly '[Trash Info]', 'Path=/home/user/Desktop/p-moved.txt' and one 'DeletionDate=YYYY-MM-DDThh:mm:ss' line/" -f "storage",
+              $(if ($okS4) { "OK" } else { "MISSING" }))
+        Note ("storage (report only): the info file's lines: {0}" -f ($info -join ' | '))
+        # S5: boot 2 ended by the power dialog's Shut down; the VM off by itself.
+        $sd = [array]::IndexOf($twoL, "Desktop: Shut down chosen in the power dialog: shutting down")
+        $pw = [array]::IndexOf($twoL, "Power: shutting down (Disk mode)")
+        $sv = @(); $ac = @()
+        for ($i = 0; $i -lt $twoL.Count; $i++) {
+            if ($twoL[$i] -cmatch $POFFL) { $sv += $i }
+            if ($twoL[$i] -cmatch $ACPIL) { $ac += $i }
+        }
+        $okS5 = $offBy -and $sd -ge 0 -and $pw -gt $sd -and $sv.Count -eq 1 -and $sv[0] -gt $pw -and $ac.Count -eq 1 -and $ac[0] -gt $sv[0]
+        Note ("{0,-16} {1,-8} /boot 2 ended by Shut down in the power dialog: 'Desktop: Shut down chosen in the power dialog: shutting down', 'Power: shutting down (Disk mode)', the save before power-off once (the volume marked clean), one ACPI: line; the VM reached poweroff by itself within 30 s: VMState '{2}' after {3} s (the script did not power it off)/" -f "storage",
+              $(if ($okS5) { "OK" } else { "MISSING" }), $offState, $offSecs)
         # Boot 2 alone (LF), then every "ls -l" and "cat" of its session against the expected tree.
-        $at = -1; $k = 0
-        for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -ceq "boot32: start") { $k++; if ($k -eq 2) { $at = $i; break } } }
         $two = Join-Path $OutDir "$Prefix-storage-boot2.serial.log"
         $exp = Join-Path $OutDir "storage-expected"
         $sess = @()
-        if ($at -ge 0) {
-            [IO.File]::WriteAllText($two, (($lines[$at..($lines.Count - 1)] -join "`n") + "`n"), [Text.Encoding]::ASCII)
+        if ($twoL.Count) {
+            [IO.File]::WriteAllText($two, (($twoL -join "`n") + "`n"), [Text.Encoding]::ASCII)
             Py -I (Join-Path $root "scripts\vbox-storage.py") expected $exp | Set-Content -Path (Join-Path $OutDir "$Prefix-storage-expected.txt") -Encoding ascii
             $old = $ErrorActionPreference; $ErrorActionPreference = "Continue"
             try { $sess = @(& $Python -I -B (Join-Path $root "tests\ext2_tree.py") session $two $exp 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $old }
             $sess | Set-Content -Path (Join-Path $OutDir "$Prefix-storage-session.txt") -Encoding ascii
             foreach ($l in $sess) { Note "storage (report only): $l" }
         }
-        Note ("{0,-16} {1,-8} /boot 2 reads everything back exactly: 8 folders listed and 6 files printed as the expected tree holds them (tests/ext2_tree.py session: {2})/" -f "storage",
-              $(if (@($sess | Where-Object { $_ -ceq "SESSION ok 14 commands" }).Count -eq 1) { "OK" } else { "MISSING" }), $(if ($sess.Count) { $sess[-1] } else { "not run" }))
+        Note ("{0,-16} {1,-8} /boot 2 reads everything back exactly: 10 folders listed and 6 files printed as the expected tree holds them, p-moved.txt from the Trash's files folder (tests/ext2_tree.py session: {2})/" -f "storage",
+              $(if (@($sess | Where-Object { $_ -ceq "SESSION ok 16 commands" }).Count -eq 1) { "OK" } else { "MISSING" }), $(if ($sess.Count) { $sess[-1] } else { "not run" }))
         # The screens against the Disk-mode references (rendered now: the About window shows this boot's memory).
         $mb = $null
         foreach ($l in $lines) { if ($l -cmatch '^Memory: [0-9]+ MB detected, ([0-9]+) MB usable below 4 GiB, ') { $mb = $Matches[1]; break } }
         if ($mb) {
-            foreach ($l in (Py -I (Join-Path $root "scripts\vbox-storage.py") render 1024 768 $refDir $mb)) { Note "reference (report only): $l" }
             foreach ($b in @(1, 2)) {
-                foreach ($s in $shots) {
-                    $d = Get-MaskedDiffer ("storage{0}-{1}" -f $b, $s) "storage-$s.rgb"
+                foreach ($l in (Py -I (Join-Path $root "scripts\vbox-storage.py") render 1024 768 $refDir $mb $b)) { Note "reference (report only): $l" }
+                foreach ($s in $shotsOf[$b]) {
+                    $d = Get-MaskedDiffer ("storage{0}-{1}" -f $b, $s) ("storage{0}-{1}.rgb" -f $b, $s)
                     Note ("{0,-16} {1,-8} /boot {2}: the screen '{3}' equals its Disk-mode reference (scripts/vbox-storage.py render, the clock's box masked): {4} pixels differ outside the clock's box/" -f "storage",
                           $(if ($d[0] -eq 0) { "OK" } else { "MISSING" }), $b, $s, $d[0])
                 }
@@ -2378,6 +2503,23 @@ if (Want "storage") {
             Note ("{0,-16} {1,-8} /the longest save piece's VFS lock hold after System ready (no 'ext2: sync:' line)/" -f "storage", "MISSING")
         }
     }
+    # 1.5 stage 16a: boot 3's rows (S6, S7).
+    $l3 = @(if (Test-Path $log3) { Get-Content -LiteralPath $log3 })
+    $clean3 = @($l3 | Where-Object { $_ -cmatch "^ext2: port 0 partition 1: revision 1, 1024-byte blocks, 65536 blocks \([0-9]+ free\), 4096 inodes \([0-9]+ free\), [0-9]+ groups, 256-byte inodes, label 'madire-test'; features .*; state 0x1 \(clean, error bit not set\)$" }).Count
+    $home3 = @($l3 | Where-Object { $_ -ceq "home: /home/user and its 6 folders are already there; nothing made (D18: never recreated)" }).Count
+    Note ("{0,-16} {1,-8} /boot 3 found the volume clean after the power dialog's Shut down (state 0x1) and the home folders already there (nothing made)/" -f "storage",
+          $(if ($clean3 -eq 1 -and $home3 -eq 1) { "OK" } else { "MISSING" }))
+    $cf3 = [array]::IndexOf($l3, "console: power-off confirmed (-y)")
+    $pw3 = [array]::IndexOf($l3, "Power: shutting down (Disk mode)")
+    $sv3 = @(); $ac3 = @(); $dn3 = -1
+    for ($i = 0; $i -lt $l3.Count; $i++) {
+        if ($l3[$i] -cmatch $POFFL) { $sv3 += $i }
+        if ($l3[$i] -cmatch $ACPIL) { $ac3 += $i }
+        if ($dn3 -lt 0 -and $l3[$i] -ceq "Saving files... done.") { $dn3 = $i }
+    }
+    $okS7 = $off3 -and $cf3 -ge 0 -and $pw3 -gt $cf3 -and $sv3.Count -eq 1 -and $sv3[0] -gt $pw3 -and $dn3 -gt $sv3[0] -and $ac3.Count -eq 1 -and $ac3[0] -gt $dn3
+    Note ("{0,-16} {1,-8} /boot 3 ended by poweroff -y: 'console: power-off confirmed (-y)', 'Power: shutting down (Disk mode)', the save before power-off once (the volume marked clean), 'Saving files... done.', one ACPI: line; the VM reached poweroff by itself within 30 s: VMState '{2}' after {3} s/" -f "storage",
+          $(if ($okS7) { "OK" } else { "MISSING" }), $state3, $secs3)
     Absent "storage" "PANIC"
     Absent "storage" "FAILED"
     Absent "storage" "^ahci: port [0-9]+: .* failed: "

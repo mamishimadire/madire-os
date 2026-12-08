@@ -54,7 +54,7 @@ param(
     [ValidateSet("", "seed", "session")][string]$Expect = "",
     [string]$Image = "",                # check, optional: the marked image (seed: held exactly; session: sectors 0-2047)
     [string]$ImageSha256 = "",
-    [string]$SerialLog = "",            # check session, required: the storage group's serial log (both boots)
+    [string]$SerialLog = "",            # check session, required: the storage group's serial log (1.5 stage 16a: <Prefix>-storage-all.serial.log, its three boots)
     [string]$SerialLogSha256 = "",
     [string]$OutDir = "",               # default: build\kali-disk-<step>-<date>-<time>
     [int]$MinFreeMB = 4500,             # the Kali steps' threshold

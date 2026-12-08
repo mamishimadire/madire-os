@@ -204,18 +204,34 @@ VBOX_DESKTOP = [
     "to:btn@Cancel", "click", "shot:restart-cancelled",
     "to:m", "click", "to:row@Power...", "click", "to:btn@Restart", "click", "restart",
 ]
-SCANCODES = {"meta_l": "e0 5b e0 db", "esc": "01 81", "spc": "39 b9", "ret": "1c 9c"}
+SCANCODES = {"meta_l": "e0 5b e0 db", "esc": "01 81", "spc": "39 b9", "ret": "1c 9c",
+             "delete": "e0 53 e0 d3"}          # 1.5 stage 16a: the storage group's Delete
+# 1.5 stage 16a: a chord's keys (press, release), for "chord:a+b" (Super+E).
+CHORD_CODES = {"meta_l": ("e0 5b", "e0 db"), "e": ("12", "92")}
 
 
-def vbox_session(w, h, about=None, on_shot=None):
+def vbox_session(w, h, about=None, on_shot=None, desks=None):
     """Replays VBOX_DESKTOP through the model. Returns the plan's lines
     (MOUSE dx dy buttons / KEYS scancodes / TYPE text / SHOT name /
-    RESTART); on_shot(name, pixels) for each shot when `about` (the About
-    window's values: version, loader, display, memory as bytes) is given."""
+    RESTART; 1.5 stage 16a: UNTIL text / SHUTDOWN); on_shot(name, pixels)
+    for each shot when `about` (the About window's values: version,
+    loader, display, memory as bytes) is given.
+    1.5 stage 16a (the storage group, scripts/vbox-storage.py): desks, a
+    dict of the desktop's icons (desk_view's, or None: the default) by
+    name, chosen by "desk:<name>" steps; with no serial log the model
+    cannot read the kernel's desktop lines, so the group says what its own
+    steps leave in /home/user/Desktop and the Trash. "until:<text>": the
+    group waits for a serial line starting with text (the model has no
+    log to wait on); "chord:a+b": a held while b is pressed and released;
+    "shutdown": the power dialog's Shut down was chosen (the VM powers
+    itself off). The desktop group (VBOX_DESKTOP) uses none of them."""
     from qmp_desktop import Windows  # noqa: E402
     from qmp_keys import text_to_actions  # noqa: E402
     D = desktop_mod()
     win = Windows((w, h), False)
+    desk = [None]                       # 1.5 stage 16a: the desktop's icons now (desks' entry)
+    if desks is not None:
+        win.desk_lines = lambda: (desk[0] if desk[0] is not None else D.desk_view(w, h), None)
     x, y, moved, held = w // 2, h // 2, False, 0
     plan = []
 
@@ -247,7 +263,7 @@ def vbox_session(w, h, about=None, on_shot=None):
         values = D.about_values(win.s, *about) if any(z["name"] == "About" for z in win.wm.z) else None
         # 1.5 stage 8: the title-bar buttons, minimised windows left out (desktop_ref.wm_shown).
         shown = D.wm_shown(win.wm, values, lambda: D.shadow_grid(console_cleared()))
-        pix = D.desktop_windows(w, h, b"00:00", shown, win.menus.view())
+        pix = D.desktop_windows(w, h, b"00:00", shown, win.menus.view(), desk[0])
         if moved:
             import pointer_ref  # noqa: E402
             pix, _ = pointer_ref.paint(pix, w, h, x, y)
@@ -288,6 +304,20 @@ def vbox_session(w, h, about=None, on_shot=None):
                 keys(value)
         elif step == "restart":
             plan.append("RESTART")
+        elif step.startswith("desk:") and desks is not None:    # 1.5 stage 16a
+            desk[0] = desks[step[5:]]
+        elif step.startswith("until:"):
+            plan.append("UNTIL " + step[6:])
+        elif step.startswith("chord:"):
+            a, b = step[6:].split("+")
+            plan.append("KEYS %s %s %s %s" % (CHORD_CODES[a][0], CHORD_CODES[b][0], CHORD_CODES[b][1],
+                                              CHORD_CODES[a][1]))
+            win.key(a, True)
+            win.key(b, True)
+            win.key(b, False)
+            win.key(a, False)
+        elif step == "shutdown":
+            plan.append("SHUTDOWN")
         else:
             raise ValueError("unknown step %r" % step)
     return plan
