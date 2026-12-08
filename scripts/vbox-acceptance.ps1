@@ -67,6 +67,15 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\vbox-acceptance.ps1 -Iso <iso> -IsoSha256 <sha256> `
 #       -Only wheel                                                 # the wheel probe
+#
+# 1.5 stage 17 (docs/plans/1.5.md, note (18)): keep-awake while the run
+# lasts (scripts\owner-run-lib.ps1: no power setting changed; off at the
+# end, also after an error), and at the end the paste block: the text the
+# owner pastes back instead of the result folder (each group's counts and
+# times, the screens' differing pixels, every line with the OK rows
+# shortened, the exit status; paths rewritten), also saved as
+# <Prefix>-paste.txt. The risk13 group also reports each boot's phase
+# splits from its boot-phase: lines (report only).
 param(
     [string]$VM = "MadireOS-Test",
     [string]$VBoxManage = "",
@@ -96,6 +105,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = (Get-Item (Split-Path $PSScriptRoot -Parent)).FullName
 $build = Join-Path $root "build"
+. (Join-Path $PSScriptRoot "owner-run-lib.ps1")     # 1.5 stage 17: keep-awake and the paste block
 if (-not $Iso) { $Iso = Join-Path $build "madire-os.iso" }
 if (-not $ModuleIso) { $ModuleIso = Join-Path $build "madire-os-module.iso" }
 if (-not $OutDir) { $OutDir = Join-Path $build ("vbox-acceptance-" + (Get-Date -Format "yyyyMMdd-HHmmss")) }
@@ -264,7 +274,7 @@ New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OutDir = (Get-Item $OutDir).FullName
 $summary = Join-Path $OutDir "$Prefix-summary.txt"
 $results = New-Object System.Collections.Generic.List[string]
-function Note([string]$s) { Write-Host $s; $script:results.Add($s) }
+function Note([string]$s) { Write-Host $s; $script:results.Add($s); Add-OwnerRunLine $s }
 $memSamples -join "`r`n" | Set-Content -Path (Join-Path $OutDir "$Prefix-host-memory.txt") -Encoding ascii
 Note ("started {0}; {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"), $memLine)
 # 1.5 stage 1: the commit the scripts came from, and whether the working
@@ -674,6 +684,7 @@ function Finish-Run {
     } catch { Note ("{0,-16} {1,-8} /showvminfo after the run: {2}/" -f "vm", "MISSING", $_) }
 }
 
+Note (Enable-KeepAwake)                 # 1.5 stage 17: off again in the finally below
 try {
 Attach $Iso
 
@@ -1839,6 +1850,21 @@ if ($Risk13 -gt 0 -and (Want "risk13")) {
     $sec = { param($x) if ($null -eq $x) { "none" } else { ([double]$x).ToString("0.0", $inv) } }
     $deskRgb = Join-Path $refDir "desktop.rgb"
     $r13 = New-Object System.Collections.Generic.List[object]
+    # 1.5 stage 17 (docs/plans/1.5.md, C10 and note (18)): the boot's six
+    # "boot-phase: <name> tsc=<n> ticks=<n>" lines, as the time from each
+    # phase to the next (TSC counts in millions, timer ticks); report only.
+    $phaseSplits = {
+        param($log)
+        $ph = @(Select-String -Path $log -Pattern '^boot-phase: (.+) tsc=([0-9]+) ticks=([0-9]+)$' -CaseSensitive |
+                Select-Object -First 6 | ForEach-Object {
+                    [pscustomobject]@{ Name = $_.Matches[0].Groups[1].Value; Tsc = [decimal]$_.Matches[0].Groups[2].Value; Ticks = [decimal]$_.Matches[0].Groups[3].Value } })
+        $sp = @()
+        for ($i = 1; $i -lt $ph.Count; $i++) {
+            $sp += [pscustomobject]@{ Name = "{0} > {1}" -f $ph[$i - 1].Name, $ph[$i].Name
+                                      M = [double](($ph[$i].Tsc - $ph[$i - 1].Tsc) / 1000000); T = [long]($ph[$i].Ticks - $ph[$i - 1].Ticks) }
+        }
+        return ,$sp
+    }
     for ($n = 1; $n -le $Risk13; $n++) {
         $name = "risk13-{0:D2}" -f $n
         if (Test-Path $serial) { Remove-Item $serial -Confirm:$false }
@@ -1879,11 +1905,14 @@ if ($Risk13 -gt 0 -and (Want "risk13")) {
         $m = Select-String -Path $copy -Pattern '^Display: framebuffer ([0-9]+x[0-9]+x[0-9]+) at ' | Select-Object -First 1
         if ($m) { $mode = $m.Matches[0].Groups[1].Value }
         $ok = $bytes -gt 0 -and $readyAt -and $shownAt -and $frameAt -and $bad -eq 0
-        $r13.Add([pscustomobject]@{ Bytes = $bytes; Ready = $readyAt; Frame = $frameAt; First = $first; Ok = $ok })
+        $splits = & $phaseSplits $copy
+        $r13.Add([pscustomobject]@{ Bytes = $bytes; Ready = $readyAt; Frame = $frameAt; First = $first; Ok = $ok; Splits = $splits })
         Note ("{0,-16} {1,-8} /System ready and the desktop's first frame: {2} serial bytes, mode {3}, ready {4} s, desktop shown {5} s, first frame {6} s; first screenshot {7}; PANIC or FAILED lines {8}{9}/" -f
               $name, $(if ($ok) { "OK" } else { "MISSING" }), $bytes, $(if ($mode) { $mode } else { "none" }),
               (& $sec $readyAt), (& $sec $shownAt), (& $sec $frameAt), $(if ($first) { $first } else { "none" }), $bad,
               $(if ($bytes -eq 0) { "; a hang before the kernel started" } else { "" }))
+        Note ("{0} (report only): boot-phase splits (TSC millions, ticks): {1}" -f $name,
+              $(if ($splits.Count) { ($splits | ForEach-Object { "{0} {1} M, {2} t" -f $_.Name, $_.M.ToString("0.0", $inv), $_.T }) -join "; " } else { "no boot-phase lines" }))
     }
     $hangs = @($r13 | Where-Object { $_.Bytes -eq 0 }).Count
     $noReady = @($r13 | Where-Object { -not $_.Ready }).Count
@@ -1897,6 +1926,15 @@ if ($Risk13 -gt 0 -and (Want "risk13")) {
           (& $rangeS @($r13 | Where-Object { $_.Ready } | ForEach-Object { $_.Ready })),
           (& $rangeS @($r13 | Where-Object { $_.Frame } | ForEach-Object { $_.Frame })),
           $(if ($firsts) { $firsts } else { "none" }))
+    # 1.5 stage 17: each phase split's range over the boots that logged the lines (report only).
+    $withSplits = @($r13 | Where-Object { $_.Splits.Count -eq 5 })
+    $spRanges = for ($i = 0; $i -lt 5 -and $withSplits.Count; $i++) {
+        $mm = @($withSplits | ForEach-Object { $_.Splits[$i].M }) | Measure-Object -Minimum -Maximum
+        $tt = @($withSplits | ForEach-Object { $_.Splits[$i].T }) | Measure-Object -Minimum -Maximum
+        "{0} {1}-{2} M, {3}-{4} t" -f $withSplits[0].Splits[$i].Name, ([double]$mm.Minimum).ToString("0.0", $inv), ([double]$mm.Maximum).ToString("0.0", $inv), $tt.Minimum, $tt.Maximum
+    }
+    Note ("risk13 (report only): boot-phase splits over {0} of {1} boots (TSC millions, ticks; min-max): {2}" -f
+          $withSplits.Count, $r13.Count, $(if ($withSplits.Count) { $spRanges -join "; " } else { "none" }))
 }
 
 # 1.1: the key window: the 0.13 keyboard error repeated on this VM. In each
@@ -2581,6 +2619,7 @@ if ($script:ScreenWaits.Count) {
     Note ("{0,-16} {1,-8} /the run stopped on an error: {2}/" -f "run", "MISSING", $_)
 } finally {
     Finish-Run
+    Note (Disable-KeepAwake)
 }
 
 $missing =@($results | Where-Object { $_ -match ' MISSING ' -or $_ -match 'NO SERIAL LOG' }).Count
@@ -2588,4 +2627,7 @@ $results.Add(("exit status {0} ({1} missing)" -f $(if ($missing) { 1 } else { 0 
 $results | Set-Content -Path $summary -Encoding ascii
 Write-Host ""
 Write-Host "Summary: $summary ($missing missing)"
+# 1.5 stage 17: the paste block (scripts\owner-run-lib.ps1), its last line before the end marker the exit status.
+$null = Write-PasteBlock -Name "vbox-acceptance.ps1" -Lines $script:OwnerRunLog.ToArray() -Exit $results[$results.Count - 1] `
+    -File (Join-Path $OutDir "$Prefix-paste.txt") -Root $root -Rows
 if ($missing) { exit 1 }

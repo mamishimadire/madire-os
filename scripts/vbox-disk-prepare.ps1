@@ -58,6 +58,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\vbox-disk-prepare.ps1 `
 #       -Image <kali-disk-image folder>\madire-test-disk.img -ImageSha256 <sha256>
+#
+# 1.5 stage 17 (docs/plans/1.5.md, note (18)): showvminfo's changed
+# settings and list hdds's changed lines are counted once each (the
+# verdicts are unchanged), and at the end the paste block
+# (scripts\owner-run-lib.ps1: every noted line, paths rewritten; also saved
+# as disk-prepare-paste.txt).
 param(
     [Parameter(Mandatory = $true)][string]$Image,
     [Parameter(Mandatory = $true)][string]$ImageSha256,
@@ -73,6 +79,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = (Get-Item (Split-Path $PSScriptRoot -Parent)).FullName
 $build = Join-Path $root "build"
+. (Join-Path $PSScriptRoot "owner-run-lib.ps1")     # 1.5 stage 17: the paste block
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 if (-not $OutDir) { $OutDir = Join-Path $build "vbox-disk-prepare-$stamp" }
 if (-not $PristineDir) { $PristineDir = Join-Path $env:USERPROFILE "madire-vm-disks" }
@@ -291,12 +298,19 @@ try {
         $diff = @(Compare-Object $vmBefore $vmAfter)
         $other = @($diff | Where-Object { $_.InputObject -notmatch '^"?(SATA-[0-9]+-0|SATA-ImageUUID-[0-9]+-0|VMStateChangeTime)"?=' })
         foreach ($d in $diff) { Note ("showvminfo {0}: {1}" -f $(if ($d.SideIndicator -eq "<=") { "before" } else { "after " }), $d.InputObject) }
-        Note ("(e) showvminfo before and after: {0} lines differ, {1} other than the medium lines and VMStateChangeTime" -f $diff.Count, $other.Count)
+        # 1.5 stage 17 (as 1.5 stage 1 in vbox-acceptance.ps1): a changed setting appears
+        # once in each file; count it once (by the name before its "="); the verdict is unchanged.
+        $nDiff = @($diff | ForEach-Object { ($_.InputObject -split '=', 2)[0] } | Sort-Object -Unique).Count
+        $nOther = @($other | ForEach-Object { ($_.InputObject -split '=', 2)[0] } | Sort-Object -Unique).Count
+        Note ("(e) showvminfo before and after: {0} settings differ (each counted once), {1} other than the medium lines and VMStateChangeTime" -f $nDiff, $nOther)
         if ($other.Count) { $result = "FAIL" }
         $hddsAfter = Get-Hdds
         Write-Lf (Join-Path $OutDir "hdds-after.txt") $hddsAfter
         $hd = @(Compare-Object $hddsBefore $hddsAfter)
-        Note ("(e) registered disks (list hdds) before and after: {0} lines differ" -f $hd.Count)
+        # 1.5 stage 17: list hdds's lines have no name to count by; a changed line appears once
+        # on each side, so the larger side is the count of changed lines; the verdict is unchanged.
+        $nHd = [Math]::Max(@($hd | Where-Object { $_.SideIndicator -eq "<=" }).Count, @($hd | Where-Object { $_.SideIndicator -eq "=>" }).Count)
+        Note ("(e) registered disks (list hdds) before and after: {0} lines differ (each counted once)" -f $nHd)
         if ($hd.Count) { $result = "FAIL" }
         $running = @(VBox @("list", "runningvms") | ForEach-Object { if ($_ -match '^"(.+)" \{') { $Matches[1] } })
         Note ("(e) VMs running at the end: {0}" -f $(if ($running.Count) { $running -join ", " } else { "none" }))
@@ -308,6 +322,8 @@ try {
     $results.Add(("exit status {0}" -f $(if ($result -eq "PASS") { 0 } else { 1 })))
     Write-Lf (Join-Path $OutDir "disk-prepare-summary.txt") $results.ToArray()
     Write-Host "Summary: $(Join-Path $OutDir 'disk-prepare-summary.txt')"
+    $null = Write-PasteBlock -Name "vbox-disk-prepare.ps1" -Lines $results.ToArray() -Exit $results[$results.Count - 1] `
+        -File (Join-Path $OutDir "disk-prepare-paste.txt") -Root $root
     try { Stop-Transcript | Out-Null } catch {}
 }
 if ($result -ne "PASS") { exit 1 }

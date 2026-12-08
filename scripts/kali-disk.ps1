@@ -47,6 +47,13 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\kali-disk.ps1 -Step check `
 #       -Vdi <used disk file> -VdiSha256 <sha256> -Expect session `
 #       -SerialLog <serial log> -SerialLogSha256 <sha256> [-Image <image> -ImageSha256 <sha256>]
+#
+# 1.5 stage 17 (docs/plans/1.5.md, note (18)): keep-awake while Kali runs
+# (scripts\owner-run-lib.ps1: no power setting changed; off at the end,
+# also after an error); the Trash lines (KDISK_TRASH, KDISK_TRASHINFO,
+# KDISK_TRASHINFO_BAD) are noted with the other result lines; showvminfo's
+# changed settings are counted once each; and at the end the paste block
+# (every noted line, paths rewritten; also saved as kali-disk-paste.txt).
 param(
     [Parameter(Mandatory = $true)][ValidateSet("image", "check")][string]$Step,
     [string]$Vdi = "",                  # check: the disk file (a copy; never the attached disk)
@@ -70,6 +77,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = (Get-Item (Split-Path $PSScriptRoot -Parent)).FullName
 $build = Join-Path $root "build"
+. (Join-Path $PSScriptRoot "owner-run-lib.ps1")     # 1.5 stage 17: keep-awake and the paste block
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 if (-not $OutDir) { $OutDir = Join-Path $build "kali-disk-$Step-$stamp" }
 
@@ -214,6 +222,7 @@ function ScpFrom([string]$remote, [string]$local) {
 
 $result = "FAIL"
 $kaliStarted = $false
+Note (Enable-KeepAwake)                 # 1.5 stage 17: off again in the finally below
 try {
     $null = VBox @("startvm", $KaliVM, "--type", "headless")
     $kaliStarted = $true
@@ -241,7 +250,7 @@ try {
     $run = Ssh $shArgs -AllowFailure
     Write-Lf (Join-Path $OutDir "kali-disk.log") $run.Output
     foreach ($l in $run.Output) {
-        if ($l -match '^KDISK_(E2FSPROGS|QEMU_IMG|IMAGE_SHA256|FS_SHA256|IMAGE_SECTORS|VDI_SHA256|SERIAL_SHA256|COMPARE|REST_ZERO|HEAD |E2FSCK |E2FSCK_NOTICE|TIME |STATE|TREE_LINE: TREE|DONE|CHECK_FAILED|BAD_ARGS|.*_FAILED|.*_MISSING|.*_DIFFERS|.*_NOT_CLEAN)') { Note $l }
+        if ($l -match '^KDISK_(E2FSPROGS|QEMU_IMG|IMAGE_SHA256|FS_SHA256|IMAGE_SECTORS|VDI_SHA256|SERIAL_SHA256|COMPARE|REST_ZERO|HEAD |E2FSCK |E2FSCK_NOTICE|TIME |STATE|TREE_LINE: TREE|TRASH|DONE|CHECK_FAILED|BAD_ARGS|.*_FAILED|.*_MISSING|.*_DIFFERS|.*_NOT_CLEAN)') { Note $l }
     }
     if ($run.ExitCode -ne 0 -or -not ($run.Output -contains "KDISK_DONE")) { throw "kali-disk.sh $Step failed (exit $($run.ExitCode)); see kali-disk.log" }
     if ($Step -eq "image") {
@@ -290,13 +299,20 @@ try {
         $diff = @(Compare-Object $kaliBefore $after)
         $other = @($diff | Where-Object { $_.InputObject -notmatch '^VMStateChangeTime=' })
         foreach ($d in $diff) { Note ("showvminfo {0}: {1}" -f $(if ($d.SideIndicator -eq "<=") { "before" } else { "after " }), $d.InputObject) }
-        Note ("showvminfo of Kali before and after: {0} lines differ, {1} other than VMStateChangeTime" -f $diff.Count, $other.Count)
+        # 1.5 stage 17 (as 1.5 stage 1 in kali-module-iso.ps1): a changed setting appears
+        # once in each file; count it once (by the name before its "="); the verdict is unchanged.
+        $nDiff = @($diff | ForEach-Object { ($_.InputObject -split '=', 2)[0] } | Sort-Object -Unique).Count
+        $nOther = @($other | ForEach-Object { ($_.InputObject -split '=', 2)[0] } | Sort-Object -Unique).Count
+        Note ("showvminfo of Kali before and after: {0} settings differ (each counted once), {1} other than VMStateChangeTime" -f $nDiff, $nOther)
         if ($other.Count) { $result = "FAIL" }
     } catch { Note "showvminfo of Kali after: error: $($_.Exception.Message)"; $result = "FAIL" }
+    Note (Disable-KeepAwake)
     Note "RESULT=$result"
     $results.Add(("exit status {0}" -f $(if ($result -eq "PASS") { 0 } else { 1 })))
     Write-Lf (Join-Path $OutDir "kali-disk-summary.txt") $results.ToArray()
     Write-Host "Summary: $(Join-Path $OutDir 'kali-disk-summary.txt')"
+    $null = Write-PasteBlock -Name "kali-disk.ps1 -Step $Step" -Lines $results.ToArray() -Exit $results[$results.Count - 1] `
+        -File (Join-Path $OutDir "kali-disk-paste.txt") -Root $root
     try { Stop-Transcript | Out-Null } catch {}
 }
 if ($result -ne "PASS") { exit 1 }
