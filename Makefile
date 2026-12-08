@@ -329,8 +329,24 @@ $(GEN)/coverage_ref.h: tests/desktop_ref.py scripts/make-wallpaper.py tests/fbco
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/desktop_ref.py --coverage-table $@
 $(BUILD)/unit/test_coverage: $(GEN)/coverage_ref.h
 
-unit: $(UNIT_TESTS)
-	@for t in $(UNIT_TESTS); do $$t || exit 1; done
+# 1.5 stage 16a: every suite is built (-k: one that does not compile does
+# not stop the others) and run; each failed or unbuilt suite is named, and
+# the target fails at the end if any did (the f859f8c trial stopped at the
+# first failure, hiding 19 suites). The suites' "-> PASS" lines are as before.
+unit:
+	@built=yes; $(MAKE) --no-print-directory -k $(UNIT_TESTS) || built=no; \
+	bad=0; \
+	for t in $(UNIT_TESTS); do \
+	    if [ ! -x $$t ]; then \
+	        echo "UNIT SUITE NOT BUILT: $$t"; bad=$$((bad + 1)); \
+	    elif ! $$t; then \
+	        echo "UNIT SUITE FAILED: $$t"; bad=$$((bad + 1)); \
+	    fi; \
+	done; \
+	if [ $$built = no ]; then echo "make unit: a suite or a tool it needs did not build (see the errors above)"; fi; \
+	if [ $$bad -ne 0 ] || [ $$built = no ]; then \
+	    echo "make unit: $$bad of $(words $(UNIT_TESTS)) suites failed or not built"; exit 1; \
+	fi
 
 # 0.11: the kernel's ELF checks (kernel/proc/elf_core.c) as a host tool, for
 # the built programs and the malformed fixtures (tests/elf-fixtures.py);

@@ -834,6 +834,12 @@ section "Size report (1.2 stage 2; report only)"
          $NF == "madire.elf" || $NF ~ /^user\// { print $0 "\tshipped"; next }
          $NF ~ /^test-user\// { print $0 "\ttest-only"; next }
          { print }' | sed 's/^/SIZE /'
+# 1.5 stage 16a: the kernel's sections apart (size -A; `size` above adds
+# .rodata into text), on one line starting with SIZE (report only).
+(cd "$OUT" && size -A madire.elf 2>&1) |
+    awk '$1 ~ /^\.(text|rodata|data|bss)$/ { s[$1] = $2 }
+         END { printf "SIZE sections madire.elf .text %s .rodata %s .data %s .bss %s\n",
+                      s[".text"], s[".rodata"], s[".data"], s[".bss"] }'
 KEND=$(nm -n "$OUT/madire.elf" 2>/dev/null | awk '$3 == "__kernel_end" { print $1; exit }')
 if [ -n "$KEND" ]; then
     KMARGIN=$(( 0x400000 - (0x$KEND - 0xffffffff80000000) ))

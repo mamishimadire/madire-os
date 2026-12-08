@@ -80,6 +80,47 @@ MW = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(MW)
 K = MW.K                                    # Fixed(8): 24.8
 
+# 1.5 stage 16a: the wallpaper (make-wallpaper.py's wallpaper(), about 9 s
+# a size, once in every Python process that draws a desktop or a splash) is
+# kept on disk when MADIRE_REF_CACHE names a folder (tests/qemu-tests.sh
+# sets it in the build folder), so each test job computes each size once.
+# The file's name is the SHA-256 of everything that decides the pixels:
+# make-wallpaper.py's bytes (its code and fixed point), the width and
+# height, and the colours (read from the Design Guide), so a change to any
+# of them can never reuse an old file. The file holds the pixels and their
+# own SHA-256; a file of the wrong length or whose bytes do not match it
+# (damaged) is computed again. It is written under a temporary name and
+# renamed into place, so a partly written file is never read.
+_REF_CACHE = os.environ.get("MADIRE_REF_CACHE")
+if _REF_CACHE:
+    import hashlib
+    with open(_spec.origin, "rb") as _f:
+        _MW_SOURCE = hashlib.sha256(_f.read()).hexdigest()
+    _wallpaper_computed = MW.wallpaper
+
+    def _wallpaper_kept(width, height, tok=None):
+        tok = tok or MW.read_tokens()
+        key = hashlib.sha256(("wallpaper 2 %s %d %d %r" % (_MW_SOURCE, width, height,
+                                                           sorted(tok.items()))).encode()).hexdigest()
+        path = os.path.join(_REF_CACHE, "wallpaper-%s.rgb" % key)
+        n = width * height * 3
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            if len(data) == n + 32 and hashlib.sha256(data[:n]).digest() == data[n:]:
+                return bytearray(data[:n])
+        except OSError:
+            pass
+        out = _wallpaper_computed(width, height, tok)
+        os.makedirs(_REF_CACHE, exist_ok=True)
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        with open(tmp, "wb") as f:
+            f.write(bytes(out) + hashlib.sha256(bytes(out)).digest())
+        os.replace(tmp, path)
+        return out
+
+    MW.wallpaper = _wallpaper_kept
+
 FONTDIR = os.path.join(ROOT, "third_party", "terminus")
 FONT_PX = {4: 16, 5: 20, 6: 24, 8: 32}      # the font height per scale step (Design Guide, section 3)
 SCALES = (4, 5, 6, 8)

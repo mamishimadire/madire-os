@@ -107,6 +107,27 @@ function Invoke-Native {
     return [pscustomobject]@{ ExitCode = $exitCode; Output = $lines }
 }
 
+# 1.5 stage 16a: ssh and scp with a bounded retry (3 tries, 10 s apart),
+# only when the connection itself failed before anything ran on the other
+# side (the banner timeout recurred in S4 and S9): a remote command's own
+# failure, or a connection lost after it started, is never retried.
+function Invoke-SshTool {
+    param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string[]]$Arguments,
+          [switch]$AllowFailure)
+    $notConnected = 'Connection timed out during banner exchange|kex_exchange_identification|ssh: connect to host \S+ port \d+: (Connection refused|Connection timed out|Network is unreachable)'
+    for ($try = 1; ; $try++) {
+        $result = Invoke-Native -Exe $Exe -Arguments $Arguments -AllowFailure
+        $text = $result.Output -join [Environment]::NewLine
+        if ($result.ExitCode -eq 0 -or $try -ge 3 -or $text -notmatch $notConnected) { break }
+        Write-Host "REMOTE_RETRY $Exe (try $try of 3 did not connect); again in 10 s"
+        Start-Sleep -Seconds 10
+    }
+    if ($result.ExitCode -ne 0 -and -not $AllowFailure) {
+        throw "$Exe $($Arguments -join ' ') failed ($($result.ExitCode)): $text"
+    }
+    return $result
+}
+
 # Kali: key login only (no password ever), the host key pinned in its own
 # known_hosts file.
 function Get-KaliSshOptions {
@@ -123,7 +144,7 @@ function Invoke-Remote {
         $pollOptions = @()
         if ($Poll) { $pollOptions = @('-n', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4') }
         $arguments = @('-p', [string]$KaliPort) + (Get-KaliSshOptions) + $pollOptions + @("$KaliUser@127.0.0.1") + $RemoteArguments
-        return Invoke-Native -Exe 'ssh.exe' -Arguments $arguments -AllowFailure:$AllowFailure
+        return Invoke-SshTool -Exe 'ssh.exe' -Arguments $arguments -AllowFailure:$AllowFailure
     }
     $arguments = @('codespace', 'ssh', '-c', $Codespace, '--') + $RemoteArguments
     return Invoke-Gh -Arguments $arguments -AllowFailure:$AllowFailure
@@ -133,7 +154,7 @@ function Copy-ToRemote {
     param([string]$LocalPath, [string]$RemotePath)
     if ($Target -eq 'Kali') {
         $arguments = @('-q', '-P', [string]$KaliPort) + (Get-KaliSshOptions) + @($LocalPath, "${KaliUser}@127.0.0.1:$RemotePath")
-        return Invoke-Native -Exe 'scp.exe' -Arguments $arguments
+        return Invoke-SshTool -Exe 'scp.exe' -Arguments $arguments
     }
     return Invoke-Gh -Arguments @('codespace', 'cp', '-e', '-c', $Codespace, $LocalPath, "remote:$RemotePath")
 }
@@ -144,7 +165,7 @@ function Copy-FromRemote {
         $arguments = @('-q', '-P', [string]$KaliPort) + (Get-KaliSshOptions)
         if ($Recursive) { $arguments += '-r' }
         $arguments += @("${KaliUser}@127.0.0.1:$RemotePath", $LocalPath)
-        return Invoke-Native -Exe 'scp.exe' -Arguments $arguments
+        return Invoke-SshTool -Exe 'scp.exe' -Arguments $arguments
     }
     $arguments = @('codespace', 'cp', '-e')
     if ($Recursive) { $arguments += '-r' }
@@ -520,6 +541,11 @@ if grep -Eiq 'iso/boot/limine/limine\.conf.*(no such file|cannot stat|not found)
     exit 50
 fi
 echo REPRO_BOOT_CFG_NOTICES=NONE
+if [ ! -f build/madire.elf ]; then
+    make_exit=$(sed -n 's/^MAKE EXIT //p' "$log" | tail -n 1)
+    echo "KERNEL_NOT_BUILT (MAKE EXIT ${make_exit:-not logged})"
+    exit 55
+fi
 nm -u build/madire.elf > "$root/undefined.txt"
 if [ -s "$root/undefined.txt" ]; then cat "$root/undefined.txt"; exit 51; fi
 echo UNDEFINED_SYMBOLS=NONE
@@ -664,7 +690,7 @@ echo "TRIAL_EVIDENCE_PACKED=$(tar -tf "$root/trial-evidence.tar" | wc -l) files"
         $null = Invoke-Remote -RemoteArguments @('bash', "$remoteRoot/final-hash.sh")
         Copy-FromRemote -RemotePath "$remoteRoot/final.sha256" -LocalPath (Join-Path $resultsRoot 'final.sha256') | Out-Null
         $checks = Invoke-Remote -RemoteArguments @('bash', "$remoteRoot/checks.sh")
-        $checks.Output | Where-Object { $_ -match '^(REPRO_BOOT|UNDEFINED|LIBGCC|SSE_X87|KERNEL_END|KERNEL_MARGIN|TWO_MIB)' } | ForEach-Object { Write-Host $_ }
+        $checks.Output | Where-Object { $_ -match '^(REPRO_BOOT|UNDEFINED|LIBGCC|SSE_X87|KERNEL_END|KERNEL_MARGIN|KERNEL_NOT_BUILT|TWO_MIB)' } | ForEach-Object { Write-Host $_ }
         if ($Trial) {
             # 1.3 stage 9: the trial's evidence (make repro's hashes).
             $evidence = Invoke-Remote -RemoteArguments @('bash', "$remoteRoot/trial-evidence.sh")

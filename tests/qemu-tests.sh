@@ -28,6 +28,9 @@ if [ "${1:-}" = "--list-parts" ]; then echo "$PARTS"; exit 0; fi
 KERNEL=$1
 ISO=$2
 OUT=$(dirname "$KERNEL")
+# 1.5 stage 16a: tests/desktop_ref.py keeps the wallpaper it computes here,
+# one file per size, named by the SHA-256 of its inputs (never uploaded).
+export MADIRE_REF_CACHE="$OUT/refcache"
 : > "$OUT/helper-calls.trace"     # 0.12: see helper_trace
 rm -rf "$OUT/helper-logs"
 LOGO_PIXELS=293      # from: python3 scripts/logo-preview.py
