@@ -3851,13 +3851,28 @@ static bool fa_drag_target(bool on, int32_t x, int32_t y)
         ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v->bar != UI_FILES_BAR_NONE, &lay);
         fa_m->list.r = lay.content;
         enum ui_files_part part = ui_files_hit(&lay, v, fa_env.scale, fa_env.fonts->regular, x, y, &index);
-        if (part == UF_CONTENT && !v->thispc && v->mode == UI_FILES_LIST) {
-            int32_t i = ui_list_item_at(&fa_m->list, x, y);
-            if (i >= 0 && i < (int32_t)fa_m->folder.n) {
-                item = i;
-                path = fa_m->folder.e[i].kind == FILES_K_DIR &&
-                       fa_join(fa_m->drop_path, fa_m->path, files_entry_name(&fa_m->folder, (uint32_t)i));
+        if (part == UF_CONTENT && v->mode == UI_FILES_LIST) {
+            /* 1.5 stage 17 (note (19)(b)): a folder's row is that folder; a
+             * file's row or the empty space the folder shown; the Trash
+             * view the Trash; This PC nothing. */
+            int32_t i = v->thispc ? -1 : ui_list_item_at(&fa_m->list, x, y);
+            bool on_item = i >= 0 && i < (int32_t)fa_m->folder.n;
+            switch (files_ops_list_target(v->thispc, v->trash, on_item,
+                                          on_item && fa_m->folder.e[i].kind == FILES_K_DIR)) {
+            case FILES_LT_ITEM:
+                item = i;                       /* the row marked (list.drop); never a file's row */
+                path = fa_join(fa_m->drop_path, fa_m->path, files_entry_name(&fa_m->folder, (uint32_t)i));
                 t = path ? FILES_DT_FOLDER : FILES_DT_FILE;
+                break;
+            case FILES_LT_SHOWN:
+                path = fa_copy(fa_m->drop_path, sizeof(fa_m->drop_path), fa_m->path);
+                t = path ? FILES_DT_FOLDER : FILES_DT_NONE;
+                break;
+            case FILES_LT_TRASH:
+                t = FILES_DT_TRASH;
+                break;
+            case FILES_LT_NONE:
+                break;
             }
         } else if (part == UF_PLACE && index >= 0 && index < UI_FILES_PLACES) {
             place = index;

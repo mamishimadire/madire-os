@@ -169,6 +169,13 @@ struct files_drop_in {
 
 enum files_drop files_ops_drop(const struct files_drop_in *in, enum files_drop_why *why);
 
+/* 1.5 stage 17 (note (19)(b)): what a drop at a point of Files' list or
+ * grid targets: in This PC nothing; in the Trash view the Trash; on a
+ * folder's row that folder; on a file's row or the empty space the folder
+ * Files shows. */
+enum files_list_target { FILES_LT_NONE, FILES_LT_ITEM, FILES_LT_SHOWN, FILES_LT_TRASH };
+enum files_list_target files_ops_list_target(bool thispc, bool trash, bool on_item, bool item_dir);
+
 /* The words logged ("files: drag over ..."): "move", "copy", "trash", "no";
  * the reasons "ok", "nowhere", "not a folder", "here", "into itself",
  * "read-only", "source read-only", "from the Trash", "too many" (1.5 stage

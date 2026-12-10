@@ -96,7 +96,7 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | Undo | - | the owner, S12 (S18a list) |
 | Restore by drag: dragging items out of the Trash view onto a folder restores them there | - | the owner's decision Q6 of the S14 report (2026-11-26) |
 | Compress to ZIP | a ZIP writer (Madire's own, or an approved permissive library) | the owner, 2026-11-20 (note (13)) |
-| Pin to sidebar | saved settings | note (13) |
+| Pin to sidebar / Unpin from sidebar (right-click on the sidebar's places), v1.6 | saved settings | note (13); the owner, 2026-12-10 (1.5 S17) |
 | Copy path (Copy as path) | a text clipboard | note (13) |
 | Select none; Invert selection | - | the owner, 2026-11-20 |
 | Open Console here | the Console's start folder | note (13) |
@@ -154,6 +154,7 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | A browser path | networking, window interface | the owner, 2026-11-20 |
 | Sound; media apps: Picture Viewer, Music, Video (PipeWire and WirePlumber as library candidates, note (8)) | window interface; audio drivers | the owner, 2026-11-20; note (8) |
 | USB, Wi-Fi, Bluetooth | drivers | the owner, 2026-11-20 |
+| Drag and drop onto a USB drive follows note (14)/(19): another filesystem copies, write-protected refuses. | USB storage | the owner, 2026-12-10 (1.5 S17) |
 | Pins to items on removable drives: when the drive is absent, show the pin as not available instead of dropping it (M panel and taskbar pins); decide with USB. | USB storage | the owner, 2026-12-05 (1.5 S15e) |
 | The Madire Calculator (Standard, Scientific, Financial) | window interface | 1.3 checkpoint; plan section N |
 | Enterprise directory and sign-in (v2.x): LDAP and Kerberos clients, Active Directory domain join, Settings -> Accounts -> Access work or school | networking, musl/POSIX, users and permissions, true UTC time, TLS | note (5) |

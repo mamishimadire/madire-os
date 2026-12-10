@@ -49,8 +49,14 @@ function Disable-KeepAwake {
 }
 
 function ConvertTo-PasteText([string]$s, [string]$Root) {
-    if ($Root) { $s = $s -ireplace [regex]::Escape($Root.TrimEnd('\')), '<repo>' }
-    if ($env:USERPROFILE) { $s = $s -ireplace [regex]::Escape($env:USERPROFILE.TrimEnd('\')), '%USERPROFILE%' }
+    # 1.5 stage 17: also each path's form with doubled backslashes
+    # (showvminfo's "C:\\Users\\..."), the doubled form first.
+    foreach ($p in @(@($Root, '<repo>'), @($env:USERPROFILE, '%USERPROFILE%'))) {
+        if (-not $p[0]) { continue }
+        $t = $p[0].TrimEnd('\')
+        $s = $s -ireplace [regex]::Escape($t.Replace('\', '\\')), $p[1]
+        $s = $s -ireplace [regex]::Escape($t), $p[1]
+    }
     if ($env:USERNAME) { $s = $s -ireplace ('(?<![A-Za-z0-9_])' + [regex]::Escape($env:USERNAME) + '(?![A-Za-z0-9_])'), '<user>' }
     if ($env:COMPUTERNAME) { $s = $s -ireplace ('(?<![A-Za-z0-9_])' + [regex]::Escape($env:COMPUTERNAME) + '(?![A-Za-z0-9_])'), '<host>' }
     return $s

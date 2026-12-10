@@ -330,12 +330,31 @@ static void fo_drop_protected(void)
     CHECK_EQ(files_ops_drop(&in, &w), FILES_DROP_MOVE);
 }
 
+/* 1.5 stage 17 (note (19)(b)): a drop's target in Files' list or grid. */
+static void fo_list_target(void)
+{
+    CHECK_EQ(files_ops_list_target(false, false, true, true), FILES_LT_ITEM);      /* a folder's row */
+    CHECK_EQ(files_ops_list_target(false, false, true, false), FILES_LT_SHOWN);    /* a file's row */
+    CHECK_EQ(files_ops_list_target(false, false, false, false), FILES_LT_SHOWN);   /* the empty space */
+    CHECK_EQ(files_ops_list_target(false, true, true, true), FILES_LT_TRASH);      /* the Trash view, any row */
+    CHECK_EQ(files_ops_list_target(false, true, false, false), FILES_LT_TRASH);
+    CHECK_EQ(files_ops_list_target(true, false, false, false), FILES_LT_NONE);     /* This PC */
+    CHECK_EQ(files_ops_list_target(true, true, true, true), FILES_LT_NONE);
+    /* the folder shown, reached from another folder: a move; from itself: here */
+    enum files_drop_why w = FILES_DW_OK;
+    CHECK_EQ(fo_drop(FILES_DT_FOLDER, "/home/user/Pictures", 2, false, true, true, true, false, &w), FILES_DROP_MOVE);
+    CHECK_EQ(w, FILES_DW_OK);
+    CHECK_EQ(fo_drop(FILES_DT_FOLDER, "/home/user", 2, false, true, true, true, false, &w), FILES_DROP_NO);
+    CHECK_EQ(w, FILES_DW_HERE);
+}
+
 int main(void)
 {
     printf("files_ops unit tests\n");
     RUN(fo_drop_rules);
     RUN(fo_drag_limit);
     RUN(fo_drop_protected);         /* 1.5 stage 15d */
+    RUN(fo_list_target);            /* 1.5 stage 17 */
     RUN(fo_trashable);
     RUN(fo_into_itself);
     RUN(fo_parent_and_name);

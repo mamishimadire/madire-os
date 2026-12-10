@@ -729,7 +729,7 @@ static void test_drag_wired(void)
     CHECK_EQ(fw_pointer_kind(x0, y0), POINTER_DRAG_MOVE);
     fw_move(x1, y1);                            /* onto a.txt itself, a file: not allowed */
     CHECK_EQ(fw_pointer_kind(x1, y1), POINTER_NO_DROP);
-    CHECK_EQ(fa_drop_why, FILES_DW_NOT_FOLDER);
+    CHECK_EQ(fa_drop_why, FILES_DW_HERE);       /* 1.5 stage 17, note (19)(b): the folder shown, its own */
     CHECK_EQ(fa_m->list.drop, -1);
     fw_move(x0, y0);
     fw_release(x0, y0);                         /* the drop: the Paste job over the selection */

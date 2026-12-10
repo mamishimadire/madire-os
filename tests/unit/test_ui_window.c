@@ -1347,12 +1347,33 @@ static void test_shortcut_desktop(void)
     CHECK(!a.minimised && m.focus == &a);
 }
 
+/* 1.5 stage 17 (note (19)(a)): ui_wm_unfocus, as a left press on the
+ * desktop: no window focused, UI_EV_UNFOCUS once, nothing raised, the
+ * order of recent windows kept; a second call does nothing. */
+static void test_unfocus(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window a = win("A", 352, 377, false), b = win("B", 352, 377, false);
+    ui_wm_open(&m, &a);
+    ui_wm_open(&m, &b);
+    ui_wm_clear_events(&m);
+    b.dirty = false;
+    ui_wm_unfocus(&m);
+    CHECK(m.focus == 0 && count(&m, UI_EV_UNFOCUS) == 1 && m.n_ev == 1);
+    CHECK(m.z[0] == &a && m.z[1] == &b && m.mru[0] == &b && m.mru[1] == &a);
+    CHECK(b.dirty);                     /* its title bar drawn unfocused */
+    ui_wm_clear_events(&m);
+    ui_wm_unfocus(&m);
+    CHECK(m.focus == 0 && m.n_ev == 0);
+}
+
 int main(void)
 {
     printf("test_ui_window\n");
     RUN(test_frame_sizes);
     RUN(test_place_clamp);
     RUN(test_hit_z_focus);
+    RUN(test_unfocus);                  /* 1.5 stage 17 */
     RUN(test_drag);
     RUN(test_close_button);
     RUN(test_title_press_drags);

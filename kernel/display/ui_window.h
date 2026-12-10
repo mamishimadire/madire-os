@@ -551,4 +551,9 @@ void ui_wm_task_move(struct ui_wm *m, int dir);
 void ui_wm_task_enter(struct ui_wm *m);
 void ui_wm_task_unfocus(struct ui_wm *m);
 
+/* 1.5 stage 17 (note (19)(a)): no window focused (UI_EV_UNFOCUS once), as
+ * a left press on the desktop does; a right press on the desktop or an
+ * icon calls it before the menu opens. */
+void ui_wm_unfocus(struct ui_wm *m);
+
 #endif

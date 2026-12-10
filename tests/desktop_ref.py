@@ -4884,6 +4884,10 @@ class Menus:
             # 1.5 stage 15b: a right press on a desktop icon opens the icon's
             # menu (files_app.c, through ui_menus_open_at), not this one.
             part, win = self.wm.hit(x, y) if right and not self.wm.left else (None, None)
+            if part == "desktop" and not self.wm.switching:
+                # 1.5 stage 17 (note (19)(a), desktop.c's ui_wm_unfocus): a
+                # right press on the desktop or an icon unfocuses first.
+                self.wm.set_focus(None)
             if part == "desktop" and not self.icon_at(x, y):
                 self.open_menu("desktop", False)
             elif part == "title" and win is not None:      # 1.5 stage 15c

@@ -611,5 +611,11 @@
 # in desktop.c's logged reasons (B11: 8 checks, parts 2, 5 and 6), the
 # save pieces' "disk lock hold" (B10: 3 patterns, part 7), boot D2's pages
 # check counting the page lines before the first wheel line (B4).
-1.5 591
+# Stage 17: 12 more, all part 6 (note (19): boot N, the desktop's focus
+# on a right press, 4, and drops into the folder Files shows, 6, the
+# boot's lines, 1; boot L's copy onto /tmp, 1). No unit suite added (new cases in test_ui_window and
+# test_files_ops). Changed, not added: part 6's G2 drag over a file in
+# the items' own folder and test_ui_fileswire's ("not a folder" ->
+# "here", note (19)(b)).
+1.5 603
 unit-suites 123

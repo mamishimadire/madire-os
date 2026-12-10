@@ -703,10 +703,12 @@ else : > "$F14_G2"; fi
 F14_O2=$DT_OUT
 grep -E "^(Files: |files: (drag|drop [a-z]) )" "$F14_G2" | head -n 50 | sed 's/^/      /'
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$F14_O2" | sed 's/^/      G2: /'
-if f14_order "$F14_G2" "files: drag start 1 Box" "files: drag over c.txt no (not a folder)" "Files: drag cancelled (Esc): nothing changed" \
+# 1.5 stage 17 (CHANGED, docs/plans/1.5.md note (19)(b)): a file's row is
+# the folder shown, here the items' own: "here", was "not a folder".
+if f14_order "$F14_G2" "files: drag start 1 Box" "files: drag over $F14_DOC no (here)" "Files: drag cancelled (Esc): nothing changed" \
        "files: drag cancelled (Esc)" "files: drag start 1 a.txt" &&
-   ! grep -qxF "Files: drop refused (not a folder): nothing changed" "$F14_G2" && ! grep -qxF "desktop: close Files" "$F14_G2"; then
-    pass "[1.5] Files (note 15): a drag over a file is refused (\"files: drag over c.txt no (not a folder)\"); Esc cancels the drag with nothing changed and does not close Files"
+   ! grep -qxF "Files: drop refused (here): nothing changed" "$F14_G2" && ! grep -qxF "desktop: close Files" "$F14_G2"; then
+    pass "[1.5] Files (note 15; note (19)(b)): a drag over a file in the items' own folder is refused as a drop into the folder shown (\"files: drag over $F14_DOC no (here)\"); Esc cancels the drag with nothing changed and does not close Files"
 else
     fail "[1.5] Files: a drag onto a file, Esc: $(grep -E '^(files: drag|Files: drag)' "$F14_G2" | head -n 5 | tr '\n' ' ')"
 fi
@@ -939,7 +941,8 @@ section "[1.5] The desktop's icons, menus and dialog: Live boots J1-J3, K (no me
 # New Folder, New File, Paste and Refresh greyed; Files shows its message.
 # L (Disk mode, a marked read-write disk): New Folder renamed Kept, New
 # File renamed plan.txt, F2,
-# a drag into Files' Documents, Delete to the Trash, Shut down; then
+# a drag into Files' Documents, Delete to the Trash (stage 17: plan.txt
+# dropped on Files showing /tmp, copied), Shut down; then
 # debugfs and e2fsck -fn on the disk image.
 # Every value below was worked out from the rules.
 D15_T0=$(date +%s)
@@ -1308,6 +1311,12 @@ if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
         "wait:$(d15_read 3 empty)" fsync \
         to:dspace click to:dicon@2 click "kseq:delete" "wait:Files: 'old.txt' moved to the Trash as 'old.txt' (info file first)" \
         "wait:$(d15_read 2 full)" fsync to:dspace fsync wshot \
+        to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync \
+        to:fcard@0 dclick "wait:Files: This PC: 'Memory: /, /tmp' opened at /" \
+        "wait:Files: read /: 2 entries in 1 holds of at most 16, 2 shown" fsync \
+        to:fitem@1 dclick "wait:Files: read /tmp: 0 entries in 1 holds of at most 16, 0 shown" fsync \
+        to:dicon@2 press to:fempty fsync release "wait:Files: 1 item dropped into /tmp (copy)" \
+        "wait:Files: dropped 1 items into /tmp (copy)" "wait:Files: read /tmp: 1 entries in 1 holds of at most 16, 1 shown" fsync \
         to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
 else : > "$D15_L"; fi
 D15_OL=$DT_OUT
@@ -1363,6 +1372,17 @@ if [ "$D15_LOK" -eq 1 ] && [ "$D15_LDESK" = "Kept plan.txt 0 " ] && [ -z "$D15_L
 else
     fail "[1.5] Desktop: the disk after the power-off: Desktop [$D15_LDESK] Kept [$D15_LKEPT] Documents [$D15_LDOCS]"
 fi
+# 1.5 stage 17 (note (19)(c); note (14): another filesystem copies): plan.txt
+# (the disk's Desktop) dropped on the empty space of Files showing /tmp (memory).
+if [ "$D15_LOK" -eq 1 ] && f14_order "$D15_L" "Files: This PC: 'Memory: /, /tmp' opened at /" \
+       "Files: read /tmp: 0 entries in 1 holds of at most 16, 0 shown" "files: drag start 1 plan.txt" "files: drag over /tmp copy" \
+       "files: drop copy 1 /tmp" "Files: 1 item dropped into /tmp (copy)" "Files: dropped 1 items into /tmp (copy)" \
+       "Files: read /tmp: 1 entries in 1 holds of at most 16, 1 shown" &&
+   [ "$D15_LDESK" = "Kept plan.txt 0 " ] && ! grep -qE "^files: drop move 1 /tmp$" "$D15_L"; then
+    pass "[1.5] Desktop (Disk mode, notes (14) and (19)): a desktop icon on the disk (plan.txt) dropped on the empty space of Files showing /tmp (in memory) is copied, not moved: /tmp holds it and the disk's Desktop still holds plan.txt (debugfs)"
+else
+    fail "[1.5] Desktop: the copy onto /tmp: $(grep -E '^(files: (drag start 1 plan|drag over /tmp|drop [a-z]+ 1 /tmp)|Files: (1 item dropped into|dropped 1 items into|read) /tmp)' "$D15_L" | tr '\n' ' ') Desktop [$D15_LDESK]"
+fi
 if [ "$D15_LOK" -eq 1 ] && [ "$D15_LTF" = "old.txt 5 " ] && [[ "$D15_LTI" =~ ^old\.txt\.trashinfo\ [1-9][0-9]*\ $ ]] &&
    disk_debugfs "$D15_P" "cat /user/.local/share/Trash/info/old.txt.trashinfo" |
        grep -qxE "Path=$D15_D/old\.txt"; then
@@ -1376,6 +1396,139 @@ else
     fail "[1.5] Desktop: the disk's check or boot L's lines: state ${D15_LSTATE:-?}, e2fsck -fn exit $D15_LFRC${D15_LFX:+ ($D15_LFX)} $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D15_OL" | tr '\n' ' ')"
 fi
 echo "      [1.5] the desktop's icons, menus and dialog (part 6): $(( $(date +%s) - D15_T0 )) s (report only)"
+
+section "[1.5] The desktop's focus and drops into the folder Files shows: Live boot N (test=desktop livehome, 1024x768x32; stage 17)"
+# docs/plans/1.5.md, note (19). One Live boot (livehome, desktoplog,
+# mouselog): a.txt to e.txt on the desktop and f.txt in Documents made in
+# the Console, and the Trash's folders (so its view reads them); with the
+# Console focused (its taskbar button), the desktop menu's New File named
+# plan.txt and an icon's Rename (c.txt to memo.txt); with Files focused at
+# Documents and f.txt selected, an icon's Rename (d.txt to dd.txt; the
+# screen pixel for pixel); then drops: a.txt onto the empty space of Files
+# showing Documents (move), b.txt onto Documents' a.txt row (move, into
+# Documents; the row not marked), Files' a.txt onto its own empty space
+# (here), dd.txt onto the empty space of Files showing Pictures (move),
+# e.txt onto the Trash view's empty space (the Trash), memo.txt onto This
+# PC's empty space (nowhere). No second filesystem in a Live boot (one RAM
+# filesystem for / and /tmp), so no cross-filesystem copy here. Every
+# value below was worked out from the rules.
+D17_T0=$(date +%s)
+D17_N=$OUT/serial-desk17-n.log
+D17_PIC=/home/user/Pictures
+D17_SET="type:echo a > $D15_D/a.txt{ret}{wait:1}echo b > $D15_D/b.txt{ret}{wait:1}echo c > $D15_D/c.txt{ret}{wait:1}"
+D17_SET="${D17_SET}echo d > $D15_D/d.txt{ret}{wait:1}echo e > $D15_D/e.txt{ret}{wait:1}echo f > $D15_DOC/f.txt{ret}{wait:1}"
+D17_SET="${D17_SET}mkdir /home/user/.local{ret}{wait:1}mkdir /home/user/.local/share{ret}{wait:1}"
+D17_SET="${D17_SET}mkdir /home/user/.local/share/Trash{ret}{wait:1}mkdir $D15_TF{ret}{wait:1}"
+D17_SET="${D17_SET}mkdir /home/user/.local/share/Trash/info{ret}{wait:1}"
+# d17_last <log> <ERE> <line>: the last line matching ERE before the first line equal to <line>.
+d17_last() { RE="$2" AT="$3" awk '$0 == ENVIRON["AT"] { exit } $0 ~ ENVIRON["RE"] { l = $0 } END { print l }' "$1"; }
+desktop_iso "desk17" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$D17_N" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$D17_SET" \
+        to:min@Console click "wait:$(d15_read 5 empty)" fsync to:task@Console click fsync \
+        to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
+        "wait:files: desk field 12 4 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
+        "wait:$(d15_read 6 empty)" fsync \
+        to:task@Console click fsync \
+        to:dicon@3 rpress rrelease fmenu:mouse "to:row@Rename" click fsync "type:memo.txt{ret}" \
+        "wait:Files: desktop: 'c.txt' renamed to 'memo.txt'" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown" \
+        to:fplace@2 click "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync to:fitem@0 click fsync \
+        to:dicon@3 rpress rrelease fmenu:mouse "to:row@Rename" click fsync "type:dd.txt{ret}" \
+        "wait:Files: desktop: 'd.txt' renamed to 'dd.txt'" fsync wshot \
+        to:dicon@1 press to:fempty fsync release "wait:Files: 1 item dropped into $D15_DOC (move)" \
+        "wait:Files: read $D15_DOC: 2 entries in 1 holds of at most 16, 2 shown" "wait:$(d15_read 5 empty)" fsync \
+        to:dicon@1 press to:fitem@0 fsync release \
+        "wait:Files: read $D15_DOC: 3 entries in 1 holds of at most 16, 3 shown" "wait:$(d15_read 4 empty)" fsync \
+        to:fitem@0 press to:fempty fsync release "wait:Files: drop refused (here): nothing changed" fsync \
+        to:fplace@4 click "wait:Files: read $D17_PIC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
+        to:dicon@1 press to:fempty fsync release "wait:Files: 1 item dropped into $D17_PIC (move)" \
+        "wait:Files: read $D17_PIC: 1 entries in 1 holds of at most 16, 1 shown" "wait:$(d15_read 3 empty)" fsync \
+        to:fplace@7 click "wait:Files: the Trash's info files read: 0 items, 0 without a known original location" fsync \
+        to:dicon@1 press to:fempty fsync release "wait:Files: 1 item dropped on the Trash" \
+        "wait:Files: 'e.txt' moved to the Trash as 'e.txt' (info file first)" "wait:$(d15_read 2 full)" fsync \
+        to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync \
+        to:dicon@1 press to:fempty fsync release "wait:Files: drop refused (nowhere): nothing changed" fsync
+else : > "$D17_N"; fi
+D17_ON=$DT_OUT
+grep -E "^(Files: desktop: |Files: (1 item|dropped|drop refused)|files: (drag start|drop [a-z])|desktop: focus |madire> [a-z]+\.txt)" "$D17_N" |
+    head -n 50 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D17_ON" | sed 's/^/      N: /'
+D17_NF="Files: desktop: file 'New File.txt' made in $D15_D"
+if [ "$(d17_last "$D17_N" '^desktop: focus ' "$D17_NF")" = "desktop: focus none" ] &&
+   f14_rorder "$D17_N" "^desktop: focus Console$" "^desktop: focus none$" "^desktop: menu desktop opened by the mouse at $D15_XY " "^$D17_NF\$"; then
+    pass "[1.5] Desktop (note (19)(a)): with the Console focused, a right press on the desktop takes the focus from it (desktop: focus none, as a left press does) and opens the desktop menu"
+else
+    fail "[1.5] Desktop: the right press's focus: $(grep -E '^(desktop: focus |desktop: menu desktop opened )' "$D17_N" | tail -n 6 | tr '\n' ' ')"
+fi
+if f14_order "$D17_N" "$D17_NF" "files: desk field 12 4 1 New File.txt" "Files: desktop: 'New File.txt' renamed to 'plan.txt'" &&
+   ! grep -qxF "madire> plan.txt" "$D17_N" && ! grep -qE "^plan\.txt: (Unknown|unknown) command" "$D17_N"; then
+    pass "[1.5] Desktop (note (19)(a)): with the Console focused, the desktop menu's New File, plan.txt and Enter rename the new file; nothing typed into the Console (no \"madire> plan.txt\")"
+else
+    fail "[1.5] Desktop: New File with the Console focused: $(grep -E "^(Files: desktop: |madire> plan)" "$D17_N" | head -n 6 | tr '\n' ' ')"
+fi
+D17_RM="Files: desktop: 'c.txt' renamed to 'memo.txt'"
+if grep -qxF "$D17_RM" "$D17_N" && [ "$(d17_last "$D17_N" '^desktop: focus ' "$D17_RM")" = "desktop: focus none" ] &&
+   [ "$(grep -c '^desktop: focus Console$' "$D17_N")" -ge 3 ] && ! grep -qxF "madire> memo.txt" "$D17_N"; then
+    pass "[1.5] Desktop (note (19)(a)): with the Console focused, an icon's Rename, memo.txt and Enter rename c.txt to memo.txt; nothing typed into the Console"
+else
+    fail "[1.5] Desktop: an icon's Rename with the Console focused: $(grep -E "^(Files: desktop: 'c\.txt'|madire> memo|desktop: focus )" "$D17_N" | tail -n 6 | tr '\n' ' ')"
+fi
+D17_RD="Files: desktop: 'd.txt' renamed to 'dd.txt'"
+D17_ST=$(d17_last "$D17_N" '^files: state ' "files: drag start 1 a.txt")
+if grep -qxF "$D17_RD" "$D17_N" && [ "$(d17_last "$D17_N" '^desktop: focus ' "$D17_RD")" = "desktop: focus none" ] &&
+   [[ "$D17_ST" == *" rename=0 "* ]] && [[ "$D17_ST" == *" sel=0 "* ]] && ! grep -qF "moved to the Trash as 'f.txt'" "$D17_N" &&
+   ! grep -qE "^Text Viewer: opened at " "$D17_N" && f14_ws 1 "$D17_ON"; then
+    pass "[1.5] Desktop (note (19)(a)): with Files focused and f.txt selected, an icon's Rename, dd.txt and Enter rename d.txt; Files' selection untouched (sel=0, nothing moved to the Trash, nothing opened); the screen pixel for pixel"
+else
+    fail "[1.5] Desktop: an icon's Rename with Files focused: [${D17_ST:0:160}] $(grep -E "^(Files: desktop: 'd\.txt'|Text Viewer: opened)" "$D17_N" | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D17_ON" | tr '\n' ' ')"
+fi
+if f14_order "$D17_N" "files: drag start 1 a.txt" "files: drag over $D15_DOC move" "files: drop move 1 $D15_DOC" \
+       "Files: 1 item dropped into $D15_DOC (move)" "Files: dropped 1 items into $D15_DOC (move)" \
+       "Files: read $D15_DOC: 2 entries in 1 holds of at most 16, 2 shown"; then
+    pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on the empty space of Files showing Documents moves there (a.txt)"
+else
+    fail "[1.5] Desktop: a drop on Files' empty space: $(grep -E '^(files: (drag start|drag over|drop [a-z])|Files: (1 item|dropped))' "$D17_N" | head -n 6 | tr '\n' ' ')"
+fi
+if f14_order "$D17_N" "files: drag start 1 b.txt" "files: drop move 1 $D15_DOC" "Files: dropped 1 items into $D15_DOC (move)" \
+       "Files: read $D15_DOC: 3 entries in 1 holds of at most 16, 3 shown" && ! grep -qE "^files: drop [0-9]+ -1$" "$D17_N"; then
+    pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on a file's row in Files (Documents' a.txt) moves into the folder shown (b.txt); the file's row is never marked as the target"
+else
+    fail "[1.5] Desktop: a drop on a file's row: $(grep -E '^(files: (drag start 1 b|drop )|Files: dropped)' "$D17_N" | head -n 6 | tr '\n' ' ')"
+fi
+if f14_order "$D17_N" "Files: read $D15_DOC: 3 entries in 1 holds of at most 16, 3 shown" "files: drag over $D15_DOC no (here)" \
+       "files: drop no (here)" "Files: drop refused (here): nothing changed"; then
+    pass "[1.5] Files (note (19)(b)): an item dropped on the empty space of its own folder is refused (\"here\"), nothing changed"
+else
+    fail "[1.5] Files: a drop on its own folder's space: $(grep -E '^(files: (drag over .* no|drop no)|Files: drop refused)' "$D17_N" | tr '\n' ' ')"
+fi
+if f14_order "$D17_N" "Files: read $D17_PIC: 0 entries in 1 holds of at most 16, 0 shown" "files: drag start 1 dd.txt" \
+       "files: drop move 1 $D17_PIC" "Files: 1 item dropped into $D17_PIC (move)" \
+       "Files: read $D17_PIC: 1 entries in 1 holds of at most 16, 1 shown" "$(d15_read 3 empty)"; then
+    pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on the empty space of Files showing Pictures moves there (dd.txt)"
+else
+    fail "[1.5] Desktop: a drop into Pictures: $(grep -E "^(files: (drag start 1 dd|drop [a-z]+ 1 $D17_PIC)|Files: (1 item dropped into|read) $D17_PIC)" "$D17_N" | tr '\n' ' ')"
+fi
+if f14_order "$D17_N" "Files: the Trash's info files read: 0 items, 0 without a known original location" "files: drag start 1 e.txt" \
+       "files: drag over Trash trash" "files: drop trash 1" "Files: 1 item dropped on the Trash" \
+       "Files: 'e.txt' moved to the Trash as 'e.txt' (info file first)" "$(d15_read 2 full)"; then
+    pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on the empty space of Files' Trash view moves to the Trash (e.txt; the Trash icon full)"
+else
+    fail "[1.5] Desktop: a drop on the Trash view: $(grep -E "^(files: (drag start 1 e|drag over Trash|drop trash)|Files: (1 item dropped on|'e\.txt'))" "$D17_N" | tr '\n' ' ')"
+fi
+if f14_order "$D17_N" "Files: This PC: 2 storage areas" "files: drag start 1 memo.txt" "files: drop no (nowhere)" \
+       "Files: drop refused (nowhere): nothing changed" && ! grep -qE "^Files: .*'memo\.txt' (moved|copied)" "$D17_N"; then
+    pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on This PC's empty space is refused (\"nowhere\"), nothing changed"
+else
+    fail "[1.5] Desktop: a drop on This PC: $(grep -E '^(files: (drag start 1 memo|drop no)|Files: drop refused)' "$D17_N" | tr '\n' ' ')"
+fi
+if f14_health "$D17_N" "$D17_ON"; then
+    pass "[1.5] Desktop: boot N's window and menu lines equal the model's (EVENTS, MENUS), every packet exact, no panic"
+else
+    fail "[1.5] Desktop: boot N's lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D17_ON" | tr '\n' ' ')"
+fi
+echo "      [1.5] the desktop's focus and drops (part 6, stage 17): $(( $(date +%s) - D17_T0 )) s (report only)"
 
 section "[1.5] Right-click everywhere and the This PC tree: Live boot M1, Disk boot M2 with a CD drive (test=desktop, 1024x768x32; stage 15c)"
 # docs/plans/1.5.md, note (17)(b). Two boots at 1024x768 (desktoplog,

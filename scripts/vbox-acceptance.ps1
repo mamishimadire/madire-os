@@ -1127,7 +1127,8 @@ if (Want "commands") {
     Stop-Run "commands" @("^mem: Show memory information$", "^Usage: mem$",
         "^Madire OS madire $VRe x86_64$", "^madire$",
         "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} \(RTC; time zone not set\)$",
-        "^madire> dmesg 5$", "^ +[0-9]+  history$", "^  version  uptime  mem  cpu  uname  hostname  date  dmesg  reboot  display$",
+        "^madire> dmesg 5$", "^ +[0-9]+  history$", "^  version  uptime  mem  cpu  uname  hostname  date  dmesg  reboot  poweroff$",
+        "^  display$",
         "^Restart Madire OS now\? Type 'yes' to confirm:$", "^yes/no> no$", "^Restart cancelled\.$")
     $log = Join-Path $OutDir "$Prefix-commands.serial.log"
     if (Test-Path $log) {

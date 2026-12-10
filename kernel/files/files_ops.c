@@ -314,6 +314,15 @@ enum files_drop files_ops_drop(const struct files_drop_in *in, enum files_drop_w
     return d;
 }
 
+enum files_list_target files_ops_list_target(bool thispc, bool trash, bool on_item, bool item_dir)
+{
+    if (thispc)
+        return FILES_LT_NONE;
+    if (trash)
+        return FILES_LT_TRASH;
+    return on_item && item_dir ? FILES_LT_ITEM : FILES_LT_SHOWN;
+}
+
 const char *files_ops_drop_word(enum files_drop d)
 {
     static const char *const fo_drop_words[4] = { "no", "move", "copy", "trash" };

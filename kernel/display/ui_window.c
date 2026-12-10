@@ -1524,6 +1524,11 @@ void ui_wm_task_unfocus(struct ui_wm *m)
     event_state(m, UI_EV_TASK_UNFOCUS, 0, UI_BUTTON_NORMAL);
 }
 
+void ui_wm_unfocus(struct ui_wm *m)
+{
+    set_focus(m, 0);                    /* 1.5 stage 17 (note (19)(a)) */
+}
+
 void ui_wm_task_enter(struct ui_wm *m)
 {
     struct ui_task_slot sl[UI_TASK_SLOTS];
