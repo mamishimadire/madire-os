@@ -1376,7 +1376,7 @@ fi
 # (the disk's Desktop) dropped on the empty space of Files showing /tmp (memory).
 if [ "$D15_LOK" -eq 1 ] && f14_order "$D15_L" "Files: This PC: 'Memory: /, /tmp' opened at /" \
        "Files: read /tmp: 0 entries in 1 holds of at most 16, 0 shown" "files: drag start 1 plan.txt" "files: drag over /tmp copy" \
-       "files: drop copy 1 /tmp" "Files: 1 item dropped into /tmp (copy)" "Files: dropped 1 items into /tmp (copy)" \
+       "Files: 1 item dropped into /tmp (copy)" "files: drop copy 1 /tmp" "Files: dropped 1 items into /tmp (copy)" \
        "Files: read /tmp: 1 entries in 1 holds of at most 16, 1 shown" &&
    [ "$D15_LDESK" = "Kept plan.txt 0 " ] && ! grep -qE "^files: drop move 1 /tmp$" "$D15_L"; then
     pass "[1.5] Desktop (Disk mode, notes (14) and (19)): a desktop icon on the disk (plan.txt) dropped on the empty space of Files showing /tmp (in memory) is copied, not moved: /tmp holds it and the disk's Desktop still holds plan.txt (debugfs)"
@@ -1402,7 +1402,8 @@ section "[1.5] The desktop's focus and drops into the folder Files shows: Live b
 # mouselog): a.txt to e.txt on the desktop and f.txt in Documents made in
 # the Console, and the Trash's folders (so its view reads them); with the
 # Console focused (its taskbar button), the desktop menu's New File named
-# plan.txt and an icon's Rename (c.txt to memo.txt); with Files focused at
+# plan.txt and an icon's Rename (c.txt to memo.txt); the Console minimised
+# (no Console window on the screen shot below); with Files focused at
 # Documents and f.txt selected, an icon's Rename (d.txt to dd.txt; the
 # screen pixel for pixel); then drops: a.txt onto the empty space of Files
 # showing Documents (move), b.txt onto Documents' a.txt row (move, into
@@ -1432,7 +1433,7 @@ if [ -n "$DT_ISO" ]; then
         "wait:$(d15_read 6 empty)" fsync \
         to:task@Console click fsync \
         to:dicon@3 rpress rrelease fmenu:mouse "to:row@Rename" click fsync "type:memo.txt{ret}" \
-        "wait:Files: desktop: 'c.txt' renamed to 'memo.txt'" fsync \
+        "wait:Files: desktop: 'c.txt' renamed to 'memo.txt'" fsync to:min@Console click fsync \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@2 click "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync to:fitem@0 click fsync \
         to:dicon@3 rpress rrelease fmenu:mouse "to:row@Rename" click fsync "type:dd.txt{ret}" \
@@ -1484,8 +1485,8 @@ if grep -qxF "$D17_RD" "$D17_N" && [ "$(d17_last "$D17_N" '^desktop: focus ' "$D
 else
     fail "[1.5] Desktop: an icon's Rename with Files focused: [${D17_ST:0:160}] $(grep -E "^(Files: desktop: 'd\.txt'|Text Viewer: opened)" "$D17_N" | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D17_ON" | tr '\n' ' ')"
 fi
-if f14_order "$D17_N" "files: drag start 1 a.txt" "files: drag over $D15_DOC move" "files: drop move 1 $D15_DOC" \
-       "Files: 1 item dropped into $D15_DOC (move)" "Files: dropped 1 items into $D15_DOC (move)" \
+if f14_order "$D17_N" "files: drag start 1 a.txt" "files: drag over $D15_DOC move" "Files: 1 item dropped into $D15_DOC (move)" \
+       "files: drop move 1 $D15_DOC" "Files: dropped 1 items into $D15_DOC (move)" \
        "Files: read $D15_DOC: 2 entries in 1 holds of at most 16, 2 shown"; then
     pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on the empty space of Files showing Documents moves there (a.txt)"
 else
@@ -1498,27 +1499,27 @@ else
     fail "[1.5] Desktop: a drop on a file's row: $(grep -E '^(files: (drag start 1 b|drop )|Files: dropped)' "$D17_N" | head -n 6 | tr '\n' ' ')"
 fi
 if f14_order "$D17_N" "Files: read $D15_DOC: 3 entries in 1 holds of at most 16, 3 shown" "files: drag over $D15_DOC no (here)" \
-       "files: drop no (here)" "Files: drop refused (here): nothing changed"; then
+       "Files: drop refused (here): nothing changed" "files: drop no (here)"; then
     pass "[1.5] Files (note (19)(b)): an item dropped on the empty space of its own folder is refused (\"here\"), nothing changed"
 else
     fail "[1.5] Files: a drop on its own folder's space: $(grep -E '^(files: (drag over .* no|drop no)|Files: drop refused)' "$D17_N" | tr '\n' ' ')"
 fi
 if f14_order "$D17_N" "Files: read $D17_PIC: 0 entries in 1 holds of at most 16, 0 shown" "files: drag start 1 dd.txt" \
-       "files: drop move 1 $D17_PIC" "Files: 1 item dropped into $D17_PIC (move)" \
+       "Files: 1 item dropped into $D17_PIC (move)" "files: drop move 1 $D17_PIC" \
        "Files: read $D17_PIC: 1 entries in 1 holds of at most 16, 1 shown" "$(d15_read 3 empty)"; then
     pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on the empty space of Files showing Pictures moves there (dd.txt)"
 else
     fail "[1.5] Desktop: a drop into Pictures: $(grep -E "^(files: (drag start 1 dd|drop [a-z]+ 1 $D17_PIC)|Files: (1 item dropped into|read) $D17_PIC)" "$D17_N" | tr '\n' ' ')"
 fi
 if f14_order "$D17_N" "Files: the Trash's info files read: 0 items, 0 without a known original location" "files: drag start 1 e.txt" \
-       "files: drag over Trash trash" "files: drop trash 1" "Files: 1 item dropped on the Trash" \
+       "files: drag over Trash trash" "Files: 1 item dropped on the Trash" "files: drop trash 1" \
        "Files: 'e.txt' moved to the Trash as 'e.txt' (info file first)" "$(d15_read 2 full)"; then
     pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on the empty space of Files' Trash view moves to the Trash (e.txt; the Trash icon full)"
 else
     fail "[1.5] Desktop: a drop on the Trash view: $(grep -E "^(files: (drag start 1 e|drag over Trash|drop trash)|Files: (1 item dropped on|'e\.txt'))" "$D17_N" | tr '\n' ' ')"
 fi
-if f14_order "$D17_N" "Files: This PC: 2 storage areas" "files: drag start 1 memo.txt" "files: drop no (nowhere)" \
-       "Files: drop refused (nowhere): nothing changed" && ! grep -qE "^Files: .*'memo\.txt' (moved|copied)" "$D17_N"; then
+if f14_order "$D17_N" "Files: This PC: 2 storage areas" "files: drag start 1 memo.txt" "Files: drop refused (nowhere): nothing changed" \
+       "files: drop no (nowhere)" && ! grep -qE "^Files: .*'memo\.txt' (moved|copied)" "$D17_N"; then
     pass "[1.5] Desktop (note (19)(b)): a desktop icon dropped on This PC's empty space is refused (\"nowhere\"), nothing changed"
 else
     fail "[1.5] Desktop: a drop on This PC: $(grep -E '^(files: (drag start 1 memo|drop no)|Files: drop refused)' "$D17_N" | tr '\n' ' ')"
