@@ -161,9 +161,24 @@ function VBox {
     return $lines
 }
 
+# 1.5 stage 17 (the owner's decision, 2026-12-11; S17 step 4's storage
+# group stopped on it): showvminfo read while the VM changes state can fail
+# with VBOX_E_INVALID_OBJECT_STATE; that failure is tried again, 3 tries in
+# all, 3 s apart, and each retry is noted; any other failure, or the third,
+# stops as before.
 function Get-VMInfo {
     $info = @{}
-    foreach ($line in (VBox showvminfo $VM --machinereadable)) {
+    $lines = @(); $done = $false
+    for ($try = 1; -not $done; $try++) {
+        try { $lines = @(VBox showvminfo $VM --machinereadable); $done = $true }
+        catch {
+            if ($try -ge 3 -or "$_" -notmatch "VBOX_E_INVALID_OBJECT_STATE") { throw }
+            $msg = "vm (report only): showvminfo try $try of 3 failed with VBOX_E_INVALID_OBJECT_STATE; trying again in 3 s"
+            if (Get-Command Note -CommandType Function -ErrorAction SilentlyContinue) { Note $msg } else { Write-Host $msg }
+            Start-Sleep -Seconds 3
+        }
+    }
+    foreach ($line in $lines) {
         if ($line -match '^"?([^"=]+)"?="?(.*?)"?$') { $info[$Matches[1]] = $Matches[2] }
     }
     return $info

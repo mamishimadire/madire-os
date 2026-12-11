@@ -1870,6 +1870,30 @@ static bool fa_info_path(char *out, const char *slot)
     return true;
 }
 
+/* 1.5 stage 17 (note (20)): one action at a time. While an action runs or
+ * a question waits for its answer, nothing else starts: true, and the
+ * reason shown (the desktop's dialog for the desktop's, Files' status line
+ * for Files'), nothing else changed. A drop, the start of a desktop drag
+ * and every action ask here before they set the action's items. */
+#define FA_MSG_BUSY "Another action is still running. Try again when it ends."
+#define FA_MSG_ASKING "Files is waiting for an answer. Answer its question first."
+#define FA_MSG_YES_BUSY "Nothing was done: another action is still running. Try again when it ends."
+
+static bool fa_one_action_refused(bool desk)
+{
+    bool busy = fa_job != FA_JOB_NONE;
+    if (!busy && fa_ask == FA_ASK_NONE)
+        return false;
+    klogf("Files: refused: %s (one action at a time)\n", busy ? "an action is running" : "a question waits for its answer");
+    if (fa_env.logging)
+        kserialf("files: refused %s\n", busy ? "busy" : "asking");
+    if (desk)
+        fa_dlg_message(busy ? FA_MSG_BUSY : FA_MSG_ASKING);
+    else
+        fa_status(busy ? FA_MSG_BUSY : FA_MSG_ASKING, true);
+    return true;
+}
+
 static void fa_job_begin(enum fa_job j, bool all)
 {
     fa_job = j;
@@ -2650,6 +2674,18 @@ static void fa_ask_answer(bool yes)
         v->mode = UI_FILES_LIST;
         v->hover = v->pressed = UF_NONE;
     }
+    if (yes && k != FA_ASK_EXISTS && fa_job != FA_JOB_NONE) {
+        /* 1.5 stage 17 (note (20)): Yes while an action runs is refused
+         * (Restore's Keep both is that action's own question). */
+        klogf("Files: the question's %s refused: an action is running (one action at a time)\n", fa_m->ask_label);
+        if (fa_env.logging)
+            kserialf("files: refused yes busy\n");
+        if (desk)
+            fa_dlg_message(FA_MSG_YES_BUSY);
+        else
+            fa_status(FA_MSG_YES_BUSY, true);
+        return;
+    }
     klogf("Files: the question answered: %s\n", yes ? fa_m->ask_label : "Cancel");
     switch (k) {
     case FA_ASK_DELETE:
@@ -2801,6 +2837,8 @@ static void fa_paste(int32_t into)
 {
     if (files_clip_empty(&fa_m->clip) || fa_m->view.trash || !fa_writable)
         return;
+    if (fa_one_action_refused(false))       /* 1.5 stage 17 (note (20)) */
+        return;
     const char *dir = fa_m->path;
     if (into >= 0 && (uint32_t)into < fa_m->folder.n && fa_m->folder.e[into].kind == FILES_K_DIR) {
         if (!fa_join(fa_m->scratch2, fa_m->path, files_entry_name(&fa_m->folder, (uint32_t)into))) {
@@ -2823,6 +2861,8 @@ static void fa_delete(bool permanently, bool by_key)
 {
     uint32_t n = fa_nsel();
     if (n == 0 || !fa_writable)
+        return;
+    if (fa_one_action_refused(false))       /* 1.5 stage 17 (note (20)) */
         return;
     if (fa_refuse_protected(FILES_PROT_DELETE))     /* 1.5 stage 15d: the whole action refused */
         return;
@@ -2850,6 +2890,8 @@ static void fa_empty(bool by_key)
 {
     if (!fa_m->view.trash || !fa_writable || fa_m->folder.n == 0)
         return;
+    if (fa_one_action_refused(false))       /* 1.5 stage 17 (note (20)) */
+        return;
     fa_src_files();                     /* 1.5 stage 15b */
     fa_ask_open(FA_ASK_EMPTY, FILES_Q_EMPTY, 0, fa_m->folder.n, 0, by_key);
 }
@@ -2857,6 +2899,8 @@ static void fa_empty(bool by_key)
 static void fa_restore(bool all)
 {
     if (!fa_m->view.trash || !fa_writable || (!all && fa_nrestorable() == 0) || fa_m->folder.n == 0)
+        return;
+    if (fa_one_action_refused(false))       /* 1.5 stage 17 (note (20)) */
         return;
     fa_src_files();                     /* 1.5 stage 15b */
     fa_job_begin(FA_JOB_RESTORE, all);
@@ -4028,6 +4072,8 @@ static void fa_drop_go(void)
     bool desk = fa_drag_desk;           /* 1.5 stage 15b: the desktop's items */
     bool to_desk = fa_over_desk && !fa_drag_on;     /* dropped on the desktop itself */
     fa_drag_stop();
+    if (d != FILES_DROP_NO && fa_one_action_refused(desk || to_desk))    /* 1.5 stage 17 (note (20)) */
+        return;
     if (d == FILES_DROP_NO) {
         klogf("Files: drop refused (%s): nothing changed\n", files_ops_drop_why_word(why));
         if (fa_env.logging)
@@ -5447,7 +5493,9 @@ static void fa_desk_refresh(void)
 static void fa_desk_new(bool folder)
 {
     char name[32];
-    if (!fa_d || !fa_dwritable || fa_job != FA_JOB_NONE)
+    if (!fa_d || !fa_dwritable)
+        return;
+    if (fa_one_action_refused(true))        /* 1.5 stage 17 (note (20)) */
         return;
     if (!ui_name_default(folder, fa_desk_taken, 0, name, sizeof(name))) {
         fa_dlg_message("That name is already used here.");
@@ -5503,7 +5551,9 @@ static const char *fa_desk_protected(bool say, enum files_prot_act a)
 
 static void fa_desk_rename_start(void)
 {
-    if (!fa_d || fa_job != FA_JOB_NONE || fa_drenaming)
+    if (!fa_d || fa_drenaming)
+        return;
+    if (fa_one_action_refused(true))        /* 1.5 stage 17 (note (20)) */
         return;
     if (fa_di.cursor > 0 && fa_di.sel[fa_di.cursor] && fa_desk_protected(true, FILES_PROT_RENAME))
         return;                         /* 1.5 stage 15d */
@@ -5573,7 +5623,9 @@ static void fa_desk_rename_submit(void)
 static void fa_desk_clip(bool cut)
 {
     uint32_t n = desk_icons_nitems(&fa_di);
-    if (!fa_d || n == 0 || (cut && !fa_dwritable) || fa_job != FA_JOB_NONE)
+    if (!fa_d || n == 0 || (cut && !fa_dwritable))
+        return;
+    if (fa_one_action_refused(true))        /* 1.5 stage 17 (note (20)) */
         return;
     if (cut && fa_desk_protected(true, FILES_PROT_MOVE))     /* 1.5 stage 15d */
         return;
@@ -5600,7 +5652,9 @@ static void fa_desk_clip(bool cut)
 /* Paste into the Desktop folder, or into folder icon `into` (a menu's). */
 static void fa_desk_paste(int32_t into)
 {
-    if (!fa_d || files_clip_empty(&fa_m->clip) || !fa_dwritable || fa_job != FA_JOB_NONE)
+    if (!fa_d || files_clip_empty(&fa_m->clip) || !fa_dwritable)
+        return;
+    if (fa_one_action_refused(true))        /* 1.5 stage 17 (note (20)) */
         return;
     const char *dir = FA_DESKTOP;
     struct files_folder *f = fa_dfolder();
@@ -5627,7 +5681,9 @@ static void fa_desk_paste(int32_t into)
 static void fa_desk_delete(bool permanently, bool by_key)
 {
     uint32_t n = desk_icons_nitems(&fa_di);
-    if (!fa_d || n == 0 || !fa_dwritable || fa_job != FA_JOB_NONE)
+    if (!fa_d || n == 0 || !fa_dwritable)
+        return;
+    if (fa_one_action_refused(true))        /* 1.5 stage 17 (note (20)) */
         return;
     if (fa_desk_protected(true, FILES_PROT_DELETE))     /* 1.5 stage 15d: the whole action refused */
         return;
@@ -5658,7 +5714,9 @@ static void fa_desk_delete(bool permanently, bool by_key)
 /* The Trash icon's Empty Trash, after its question (as Files'). */
 static void fa_desk_empty(bool by_key)
 {
-    if (!fa_d || fa_trash_n == 0 || !fa_home_writable || fa_job != FA_JOB_NONE)
+    if (!fa_d || fa_trash_n == 0 || !fa_home_writable)
+        return;
+    if (fa_one_action_refused(true))        /* 1.5 stage 17 (note (20)) */
         return;
     fa_src_desk();
     fa_ask_desk = true;
@@ -5776,6 +5834,8 @@ static void fa_desk_menu(enum ui_menu_action a)
         default:
             break;
         }
+    } else {
+        (void)fa_one_action_refused(true);     /* 1.5 stage 17 (note (20)): never silently */
     }
     fa_dmenu_icon = -1;
     fa_dmenu_folder_on = false;
@@ -5953,6 +6013,8 @@ static void fa_desk_drag_start(int32_t x, int32_t y)
 {
     uint32_t n = desk_icons_nitems(&fa_di);
     if (!fa_d || !fa_m || n == 0)
+        return;
+    if (fa_one_action_refused(true))        /* 1.5 stage 17 (note (20)) */
         return;
     if (n > FILES_DRAG_MAX) {
         klogf("Files: drag refused: %u items selected (at most %u)\n", n, FILES_DRAG_MAX);
