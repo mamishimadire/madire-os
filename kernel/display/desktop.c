@@ -1582,8 +1582,8 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
      * takes the focus from the windows first, as a left press there does,
      * so the names typed after New File, New Folder or Rename reach the
      * desktop's field, never the Console or Files. */
-    if (right_down && over_desk && !desk_menus.left && !wm.left && !wm.switching)
-        ui_wm_unfocus(&wm);
+    if (right_down)
+        (void)ui_wm_desk_right(&wm, over_desk, desk_menus.left);    /* 1.5 stage 17: unit-tested */
     desk_menus.desk_greyed = files_app_desk_greyed();
     ui_menus_pointer(&desk_menus, x, y, left_down, left_up, right_down && !icon_right);   /* 1.3 stage 5 */
     if (right_down && !modal && !icon_right && desk_menus.menu_open && desk_menus.menu.kind == UI_MENU_DESKTOP)

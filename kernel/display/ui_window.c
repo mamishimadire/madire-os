@@ -1529,6 +1529,14 @@ void ui_wm_unfocus(struct ui_wm *m)
     set_focus(m, 0);                    /* 1.5 stage 17 (note (19)(a)) */
 }
 
+bool ui_wm_desk_right(struct ui_wm *m, bool over_desk, bool menus_left)
+{
+    if (!over_desk || menus_left || m->left || m->switching)
+        return false;
+    ui_wm_unfocus(m);                   /* 1.5 stage 17 (note (19)(a), note (20) (f)) */
+    return true;
+}
+
 void ui_wm_task_enter(struct ui_wm *m)
 {
     struct ui_task_slot sl[UI_TASK_SLOTS];

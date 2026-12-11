@@ -556,4 +556,10 @@ void ui_wm_task_unfocus(struct ui_wm *m);
  * icon calls it before the menu opens. */
 void ui_wm_unfocus(struct ui_wm *m);
 
+/* 1.5 stage 17 (note (20) (f)): desktop.c's rule for a right press on the
+ * desktop or an icon (over_desk: the press is on the desktop; menus_left:
+ * a menu holds the left button): unless the left button is held or Alt+Tab
+ * marks a window, no window keeps the focus (ui_wm_unfocus); true if so. */
+bool ui_wm_desk_right(struct ui_wm *m, bool over_desk, bool menus_left);
+
 #endif

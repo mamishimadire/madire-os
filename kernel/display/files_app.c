@@ -1894,6 +1894,24 @@ static bool fa_one_action_refused(bool desk)
     return true;
 }
 
+/* 1.5 stage 17 (note (20) (f)): Files' keys that start an action or change
+ * the items: F2, Delete (with or without Shift), Ctrl+X, Ctrl+C, Ctrl+V. */
+static bool fa_action_key(const struct key_event *e)
+{
+    if (e->flags & KEY_ALT)
+        return false;
+    if (!(e->flags & KEY_CTRL))
+        return e->keycode == KEY_F2 || e->keycode == KEY_DELETE;
+    if (e->keycode != KEY_CHAR || (e->flags & KEY_SHIFT))
+        return false;
+    char c = e->ascii;
+    if (c >= 1 && c <= 26)
+        c = (char)(c + 'a' - 1);        /* a control code, as conskeys.c reads it */
+    if (c >= 'A' && c <= 'Z')
+        c = (char)(c + 'a' - 'A');
+    return c == 'x' || c == 'c' || c == 'v';
+}
+
 static void fa_job_begin(enum fa_job j, bool all)
 {
     fa_job = j;
@@ -3399,6 +3417,17 @@ void files_app_closed(struct ui_window *w)
          * goes on. */
         if (!fa_jdesk && !fa_jdesk_dst && !fa_ask_desk)
             files_app_stop("the window was closed");
+        /* 1.5 stage 17 (note (20) (f), the fresh-eyes review): Files' own
+         * question with no action running is cancelled with its window,
+         * as Windows treats closing a dialog's window (left waiting, it
+         * refused every action until a restart). */
+        if (fa_m && fa_job == FA_JOB_NONE && fa_ask != FA_ASK_NONE && !fa_ask_desk) {
+            fa_ask = FA_ASK_NONE;
+            fa_m->view.mode = UI_FILES_LIST;
+            klogf("Files: question cancelled (the window was closed)\n");
+            if (fa_env.logging)
+                kserialf("files: question cancelled\n");
+        }
         if (fa_m && !fa_drag_desk)
             fa_gesture_cancel("the window was closed");     /* 1.5 stage 14b */
         fa_press = FA_PRESS_NONE;
@@ -4687,8 +4716,16 @@ static bool fa_files_key(const struct key_event *e)
             return true;
         v->mode = UI_FILES_LIST;
     }
-    if (fa_reading || fa_job != FA_JOB_NONE)    /* 1.5 stage 13: and while an action runs */
+    if (fa_reading || fa_job != FA_JOB_NONE) {  /* 1.5 stage 13: and while an action runs */
+        /* 1.5 stage 17 (note (20) (f)): an action's key (F2, Delete,
+         * Ctrl+X, Ctrl+C, Ctrl+V) while an action runs says why nothing
+         * happens, never silently. */
+        if (fa_job != FA_JOB_NONE && fa_action_key(e)) {
+            (void)fa_one_action_refused(false);
+            fa_changed();
+        }
         return e->keycode != KEY_ESC;
+    }
     if (v->thispc) {                    /* 1.5 stage 15c: the menus and Properties by the keyboard */
         bool menu_key = (e->keycode == KEY_MENU && !(e->flags & (KEY_CTRL | KEY_ALT))) ||
                         (e->keycode == KEY_F10 && (e->flags & KEY_SHIFT) && !(e->flags & (KEY_CTRL | KEY_ALT)));
@@ -5595,6 +5632,10 @@ static void fa_desk_rename_submit(void)
         fa_drenaming = false;
         return;
     }
+    /* 1.5 stage 17 (note (20) (f)): a field opened before an action or a
+     * question stays open; its rename waits until they end. */
+    if (fa_one_action_refused(true))
+        return;
     enum ui_name_check c = ui_name_check(name, fa_desk_taken, 0);
     if (c == UI_NAME_EMPTY)
         return;

@@ -621,5 +621,9 @@
 # refused while a copy runs, 1, and while Files asks, 1; the disk saved
 # and clean, 1; the boot's lines, 1). No unit suite added (new cases in
 # test_ui_fileswire). No check changed.
-1.5 607
+# Stage 17, note (20) (f) (the fresh-eyes review): 2 more, all part 6
+# (boot O: Files closed with its question waiting cancels it, 1; a right
+# press on the desktop with Files focused, 1). No unit suite added (new
+# cases in test_ui_fileswire). No check changed.
+1.5 609
 unit-suites 123

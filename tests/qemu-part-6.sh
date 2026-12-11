@@ -1556,6 +1556,16 @@ section "[1.5] One action at a time: Disk boot O (test=desktop, 1024x768x32; sta
 # Every step's wait is a trywait (the owner, 2026-12-11): a line not seen
 # in its time fails only its own check below, and the boot still runs
 # D2 and the Shut down, so the disk is saved and checked.
+# Note (20) (f) (the fresh-eyes review's finding): Files at Documents
+# asks to delete r.txt permanently; Files closed by its close button with
+# the question unanswered: the question is cancelled ("Files: question
+# cancelled (the window was closed)"), r.txt kept. Files opened again
+# (Super+E, focused); a right press on the desktop's space takes the
+# focus from Files and opens the desktop menu; New Folder, plan17 and
+# Enter rename it (the desktop works: nothing refused after the cancel,
+# the name typed into the desktop's field, not Files); Shift+Delete and
+# the dialog's Delete remove plan17 again, so the Desktop D1 and D2 read
+# is as before.
 # Every value below was worked out from the rules.
 D18_T0=$(date +%s)
 D18_O=$OUT/serial-desk17-o.log
@@ -1563,11 +1573,16 @@ D18_W=$OUT/desk17o
 D18_BUSY="Another action is still running. Try again when it ends."
 D18_ASKING="Files is waiting for an answer. Answer its question first."
 D18_ASKQ="Files: asks 'Delete 'q.txt' permanently?' (Delete, Cancel)"
+D18_ASKR="Files: asks 'Delete 'r.txt' permanently?' (Delete, Cancel)"
+D18_CAN="Files: question cancelled (the window was closed)"
+D18_NF="Files: desktop: folder 'New Folder' made in $D15_D"
+D18_RN="Files: desktop: 'New Folder' renamed to 'plan17'"
 rm -rf "${D18_W:?}" && mkdir -p "$D18_W/tree/user/Desktop/Box"
 for d in Documents Downloads Pictures Music Videos; do mkdir -p "$D18_W/tree/user/$d"; done
 printf 'a\n' > "$D18_W/tree/user/Desktop/a.txt"
 head -c 4000000 /dev/zero | tr '\0' 'b' > "$D18_W/tree/user/Desktop/big.bin"
 printf 'q\n' > "$D18_W/tree/user/q.txt"
+printf 'r\n' > "$D18_W/tree/user/Documents/r.txt"
 D18_OK=1
 disk_mkfs "$D18_W/fs.img" 24576 1024 256 256 "$D18_W/tree" > "$D18_W/mkfs.txt" 2>&1 &&
     disk_image mbr "$D18_W/fs.img" "$D18_W/disk.img" > /dev/null 2>&1 || D18_OK=0
@@ -1585,11 +1600,19 @@ if [ -n "${F14_DISO:-}" ] && [ "$D18_OK" -eq 1 ]; then
         "trywait:30:Files: refused: a question waits for its answer (one action at a time)" fsync release fsync "kseq:esc" fsync \
         "to:fbtn@Ask OK" click "trywait:30:Files: 'q.txt' deleted permanently" \
         "trywait:30:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:fplace@2 click "trywait:30:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync \
+        to:fitem@0 click "kseq:shift:down,delete,shift:up" "trywait:30:$D18_ASKR" fsync \
+        to:close@Files click "trywait:30:$D18_CAN" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "trywait:30:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:dspace rpress rrelease "to:row@New Folder" click "trywait:30:$D18_NF" "trywait:30:$(d15_read 5 empty)" fsync \
+        "type:plan17{ret}" "trywait:30:$D18_RN" "trywait:30:$(d15_read 5 empty)" fsync \
+        "kseq:shift:down,delete,shift:up" "trywait:30:Files: the desktop asks 'Delete 'plan17' permanently?' (Delete, Cancel)" fsync \
+        "to:dbtn@Delete" click "trywait:30:$(d15_read 4 empty)" fsync \
         to:m click "to:row@Power..." click "to:btn@Shut down" click "trywait:30:Power: shutting down (Disk mode)"
 else : > "$D18_O"; fi
 D18_OO=$DT_OUT
-grep -E "^(Files: (desktop: 1 items|refused|pasted|asks|the question|'q\.txt')|files: (refused|drag start|dialog text)|Power: )" "$D18_O" |
-    head -n 30 | sed 's/^/      /'
+grep -E "^(Files: (desktop: 1 items|refused|pasted|asks|the question|question|'q\.txt'|desktop: (folder|'New))|files: (refused|drag start|dialog text|question)|desktop: focus |Power: )" "$D18_O" |
+    head -n 40 | sed 's/^/      /'
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|TRYWAIT|qmp_desktop)" <<< "$D18_OO" | sed 's/^/      O: /'
 # d18_says <log> <line>: the desktop message's text (its lines joined by a
 # space) shown first after the line <line>.
@@ -1609,9 +1632,10 @@ d18_ls() {
 D18_DESK=$(d18_ls /user/Desktop)
 D18_BOX=$(d18_ls /user/Desktop/Box)
 D18_HOME=$(d18_ls /user)
+D18_DOCS=$(d18_ls /user/Documents)
 D18_FSCK=$(disk_fsck "$D18_P"); D18_FRC=$?
 D18_FX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$D18_FSCK")
-echo "      O on disk: Desktop [$D18_DESK] Box [$D18_BOX] home [$D18_HOME]; e2fsck -fn exit $D18_FRC${D18_FX:+: $D18_FX}"
+echo "      O on disk: Desktop [$D18_DESK] Box [$D18_BOX] home [$D18_HOME] Documents [$D18_DOCS]; e2fsck -fn exit $D18_FRC${D18_FX:+: $D18_FX}"
 D18_R1="Files: refused: an action is running (one action at a time)"
 D18_R2="Files: refused: a question waits for its answer (one action at a time)"
 D18_S1=$(d18_says "$D18_O" "files: refused busy")
@@ -1634,6 +1658,28 @@ if [ "$D18_OK" -eq 1 ] && f14_order "$D18_O" "Files: read /home/user: 7 entries 
     pass "[1.5] Desktop (note (20), D2): while Files asks to delete q.txt permanently, a drag of a.txt onto Box is refused at its start, with the message \"$D18_ASKING\"; the question's Delete then deletes q.txt only (a.txt, big.bin and big 2.bin kept, Box empty)"
 else
     fail "[1.5] Desktop: a drag while Files asks: [$D18_S2] Desktop [$D18_DESK] Box [$D18_BOX] home [$D18_HOME] $(grep -E "^(Files: (refused|asks|the question|'q\.txt'|dropped)|files: (refused|drag start))" "$D18_O" | head -n 6 | tr '\n' ' ')"
+fi
+# The cancel's line comes after the question and before the desktop's
+# New Folder, with no refusal after it (the lock-out before the fix).
+D18_AFTER=$(awk -v at="$D18_CAN" '$0 == at { on = 1; next } on' "$D18_O")
+if [ "$D18_OK" -eq 1 ] && f14_order "$D18_O" "$D18_ASKR" "$D18_CAN" "files: question cancelled" "$D18_NF" "$D18_RN" &&
+   ! grep -q "^Files: the question answered" <<< "$(awk -v a="$D18_ASKR" -v b="$D18_CAN" '$0 == a { on = 1 } $0 == b { exit } on' "$D18_O")" &&
+   ! grep -qE "^Files: refused: " <<< "$D18_AFTER" && [ "$D18_DOCS" = "r.txt 2 " ]; then
+    pass "[1.5] Desktop (note (20) (f)): Files closed while its question (delete r.txt permanently) waits cancels the question (\"$D18_CAN\"); r.txt kept; nothing refused afterwards: the desktop's New Folder works"
+else
+    fail "[1.5] Desktop: Files closed with its question waiting: Documents [$D18_DOCS] $(grep -E "^(Files: (asks 'Delete 'r|question|refused|desktop: folder|the question)|files: question)" "$D18_O" | tail -n 6 | tr '\n' ' ')"
+fi
+# Between the cancel and the new folder: Files focused (Super+E), then
+# the right press's "focus none", then the desktop menu opened by it.
+D18_SEG=$(awk -v a="$D18_CAN" -v b="$D18_NF" '$0 == a { on = 1; next } $0 == b { exit } on' "$D18_O")
+D18_FOC=$(grep -E '^desktop: focus ' <<< "$D18_SEG" | tr '\n' '|')
+if [ "$D18_OK" -eq 1 ] && [ "$D18_FOC" = "desktop: focus Files|desktop: focus none|" ] &&
+   f14_rorder - "^desktop: focus none$" "^desktop: menu desktop opened by the mouse at $D15_XY " <<< "$D18_SEG" &&
+   f14_order "$D18_O" "$D18_CAN" "$D18_NF" "$D18_RN" &&
+   [ "$D18_DESK" = "Box a.txt 2 big 2.bin 4000000 big.bin 4000000 " ]; then
+    pass "[1.5] Desktop (note (20) (f)): with Files focused, a right press on the desktop's space takes the focus from it (desktop: focus none) and opens the desktop menu; New Folder, plan17 and Enter rename the new folder (the name reaches the desktop's field, not Files); Shift+Delete then deletes plan17"
+else
+    fail "[1.5] Desktop: a right press with Files focused: [$D18_FOC] Desktop [$D18_DESK] $(grep -E "^(desktop: focus |desktop: menu desktop opened |Files: desktop: (folder|'New))" "$D18_O" | tail -n 6 | tr '\n' ' ')"
 fi
 if [ "$D18_OK" -eq 1 ] && grep -qE '^ext2: save before power-off: done in [0-9]+ ms .*; the volume marked clean$' "$D18_O" && [ "$D18_FRC" -eq 0 ] && [ -z "$D18_FX" ]; then
     pass "[1.5] Desktop: boot O's disk saved before power-off (the volume marked clean) and clean (e2fsck -fn exit 0)"

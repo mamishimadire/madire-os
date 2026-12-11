@@ -1547,6 +1547,233 @@ static void test_one_action(void)
     fw_clear();
 }
 
+/* 1.5 stage 17 (note (20) (f), the fresh-eyes review's finding): Files'
+ * own question ("Delete permanently?") waits and no action runs; the
+ * Files window closed unanswered cancels the question (as Windows treats
+ * closing a dialog's window): the item kept, and the desktop's New Folder
+ * then works (before the fix every action stayed refused, "Files is
+ * waiting for an answer", until a restart). */
+static void test_close_cancels(void)
+{
+    struct vnode *n = NULL;
+    fw_file("/home/user/q19.txt", "q\n");
+    files_app_open();
+    fw_settle();
+    fw_place(0);
+    int32_t qi = fw_index("q19.txt");
+    CHECK(qi >= 0);
+    if (qi < 0)
+        return;
+    struct rect qr = ui_list_item_rect(&fa_m->list, (uint32_t)qi);
+    fw_click(qr.x + 40, qr.y + qr.h / 2);
+    fw_key(KEY_DELETE, 0, KEY_SHIFT);
+    CHECK(fa_ask == FA_ASK_DELETE && !fa_ask_desk && fa_job == FA_JOB_NONE);
+    fw_files_win.open = false;                  /* as desktop.c: the window manager closed it */
+    files_app_closed(&fw_files_win);
+    CHECK_EQ(fa_ask, FA_ASK_NONE);              /* the question cancelled */
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/q19.txt", &n) == 0);  /* the item kept */
+    files_app_desk_focus();
+    fw_desk_settle();
+    if (files_app_dialog_open())
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+    fa_desk_menu(UI_MENU_F_NEW_FOLDER);         /* the desktop menu's New Folder */
+    CHECK(fa_dlg != FA_DLG_MESSAGE);            /* no refusal */
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/New Folder", &n) == 0);
+    fw_desk_settle();                           /* read again: its rename field opens */
+    CHECK(fa_drenaming && fw_desk_key(KEY_ESC, 0, 0) && !fa_drenaming);    /* its name kept */
+    fw_clear();
+}
+
+/* The desktop's dialog says msg; OK (Esc) closes it. */
+static void fw_refused(const char *msg)
+{
+    CHECK(fw_dlg_says(msg));
+    if (files_app_dialog_open())
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+}
+
+/* 1.5 stage 17 (note (20) (f), the fresh-eyes review's coverage): with
+ * Files focused, a right press on the empty desktop takes the focus
+ * (ui_wm_desk_right, desktop.c's rule; not while the left button is held
+ * or a menu holds it, nor off the desktop), and the name typed after the
+ * desktop menu's New Folder reaches the desktop's field. A desktop drag
+ * started BEFORE an action (Files' Ctrl+V, a copy of 20,480 bytes): the
+ * drop is refused at fa_drop_go with its message, nothing moved, the copy
+ * whole. During an action: the desktop's menu rows (New Folder, and Open
+ * among the other rows) and F2 show the exact message; Files' F2, Delete
+ * and Ctrl+X show it on the status line. A desktop rename field opened
+ * before an action: Enter refused (the field kept, the name unchanged),
+ * after the action Enter renames. While Files' question waits: the
+ * desktop's keys (F2, Delete, Shift+Delete, Ctrl+X, Ctrl+C, Ctrl+V) and
+ * menu rows (New Folder, New File, Rename, Cut, Copy, Paste, Move to
+ * Trash, Empty Trash) each refused with its message, nothing changed;
+ * Cancel then keeps the item. */
+static void test_one_action_more(void)
+{
+    static char bigtext[FW_BIG + 1];
+    struct vnode *n = NULL;
+    memset(bigtext, 'b', FW_BIG);
+    fw_file("/home/user/big20.bin", bigtext);
+    fw_file("/home/user/q21.txt", "q\n");
+    fw_dir("/home/user/Desktop/Box20");
+    fw_file("/home/user/Desktop/c20.txt", "c20\n");
+    fw_file("/home/user/Desktop/t20.txt", "t20\n");
+    files_app_open();
+    fw_settle();
+    fw_place(0);
+    int32_t bi = fw_index("big20.bin");
+    CHECK(bi >= 0);
+    if (bi < 0)
+        return;
+    struct rect br = ui_list_item_rect(&fa_m->list, (uint32_t)bi);
+    fw_click(br.x + 40, br.y + br.h / 2);
+    fw_key(KEY_CHAR, 'c', KEY_CTRL);            /* Files' clipboard: big20.bin */
+    CHECK_EQ(fa_m->clip.n, 1);
+    /* A right press on the empty desktop with Files focused. */
+    struct ui_window *under = 0;
+    CHECK(fw_wm.focus == &fw_files_win);
+    CHECK(ui_wm_hit(&fw_wm, 1010, 20, &under) == UI_HIT_DESKTOP);
+    fw_wm.left = true;
+    CHECK(!ui_wm_desk_right(&fw_wm, true, false) && fw_wm.focus == &fw_files_win);
+    fw_wm.left = false;
+    CHECK(!ui_wm_desk_right(&fw_wm, true, true) && fw_wm.focus == &fw_files_win);
+    CHECK(!ui_wm_desk_right(&fw_wm, false, false) && fw_wm.focus == &fw_files_win);
+    CHECK(ui_wm_desk_right(&fw_wm, true, false) && fw_wm.focus == 0);
+    files_app_desk_focus();
+    fw_desk_settle();
+    fa_desk_menu(UI_MENU_F_NEW_FOLDER);
+    fw_desk_settle();                           /* read again: its rename field opens */
+    CHECK(fa_drenaming);
+    CHECK(fw_desk_key(KEY_CHAR, 'F', 0) && fw_desk_key(KEY_CHAR, '2', 0) && fw_desk_key(KEY_CHAR, '0', 0));
+    CHECK(fw_desk_key(KEY_ENTER, 0, 0));
+    fw_desk_settle();
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/F20", &n) == 0);
+    /* t20.txt to the Trash (Empty Trash below needs a full Trash). */
+    int32_t it = fw_desk_icon("t20.txt");
+    CHECK(it > 0);
+    if (it <= 0)
+        return;
+    fw_desk_click(it);
+    CHECK(fw_desk_key(KEY_DELETE, 0, 0));
+    fw_desk_settle();
+    CHECK(fa_trash_n > 0);
+    /* A desktop drag of c20.txt starts, then Files' Ctrl+V starts a copy;
+     * the drop onto Box20 is refused at fa_drop_go. */
+    int32_t ic = fw_desk_icon("c20.txt"), ix = fw_desk_icon("Box20");
+    CHECK(ic > 0 && ix > 0);
+    if (ic <= 0 || ix <= 0)
+        return;
+    struct rect a = desk_icons_cell(&fa_di, (uint32_t)ic), b = desk_icons_cell(&fa_di, (uint32_t)ix);
+    int32_t ax = a.x + a.w / 2, ay = a.y + 20, bx = b.x + b.w / 2, by = b.y + 20;
+    fw_now += 100;
+    fw_desk_ptr(ax, ay, true, false, 0);
+    fw_desk_ptr(ax + 12, ay + 12, false, false, 0);
+    CHECK(fa_drag && fa_drag_desk && fa_job == FA_JOB_NONE);       /* the drag started first */
+    /* No input starts an action during a drag (the keys wait, the menus
+     * can't open): the action is started directly, as Files' Paste. */
+    fa_paste(-1);
+    CHECK(fa_job == FA_JOB_PASTE && !fa_jdesk);
+    fw_desk_ptr(bx, by, false, false, 0);
+    fw_desk_ptr(bx, by, false, true, 0);
+    CHECK(fa_job == FA_JOB_PASTE && !fa_jdrag);                    /* the running copy kept */
+    fw_refused(FW_BUSY);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/c20.txt", &n) == 0);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/Box20/c20.txt", &n) == -FS_ENOENT);
+    /* During the action: the desktop's rows and F2; Files' keys. */
+    fa_desk_menu(UI_MENU_F_NEW_FOLDER);
+    fw_refused(FW_BUSY);
+    fa_desk_menu(UI_MENU_F_OPEN);
+    fw_refused(FW_BUSY);
+    CHECK(fw_desk_key(KEY_F2, 0, 0));
+    fw_refused(FW_BUSY);
+    CHECK(!fa_drenaming);
+    fa_m->status[0] = '\0';
+    fw_key(KEY_F2, 0, 0);
+    CHECK(fa_m->view.status_error && strcmp(fa_m->status, FW_BUSY) == 0);
+    fa_m->status[0] = '\0';
+    fw_key(KEY_DELETE, 0, KEY_SHIFT);
+    CHECK(strcmp(fa_m->status, FW_BUSY) == 0 && fa_ask == FA_ASK_NONE);
+    fa_m->status[0] = '\0';
+    fw_key(KEY_CHAR, 'x', KEY_CTRL);
+    CHECK(strcmp(fa_m->status, FW_BUSY) == 0);
+    CHECK(fa_job == FA_JOB_PASTE);
+    fw_desk_settle();
+    CHECK_EQ(fw_size("/home/user/big20 2.bin"), FW_BIG);          /* the copy whole */
+    /* A desktop rename field opened before an action. */
+    ic = fw_desk_icon("c20.txt");
+    CHECK(ic > 0);
+    if (ic <= 0)
+        return;
+    fw_desk_click(ic);
+    CHECK(fw_desk_key(KEY_F2, 0, 0) && fa_drenaming);
+    const char *typed = "z20.txt";
+    for (const char *p = typed; *p; p++)
+        CHECK(fw_desk_key(KEY_CHAR, *p, 0));
+    fw_key(KEY_CHAR, 'v', KEY_CTRL);            /* Files: a second copy */
+    CHECK(fa_job == FA_JOB_PASTE);
+    CHECK(fw_desk_key(KEY_ENTER, 0, 0));
+    fw_refused(FW_BUSY);
+    CHECK(fa_drenaming);                        /* the field kept */
+    if (!fa_drenaming)
+        return;                                 /* (else Enter below would open the icon) */
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/c20.txt", &n) == 0);
+    fw_settle();                                /* the copy ends (the desktop reads after the field) */
+    CHECK(fw_desk_key(KEY_ENTER, 0, 0));
+    CHECK(!fa_drenaming);
+    fw_desk_settle();
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/z20.txt", &n) == 0);
+    /* While Files' question waits. */
+    fw_key(KEY_F5, 0, 0);
+    fw_settle();
+    int32_t qi = fw_index("q21.txt");
+    CHECK(qi >= 0);
+    if (qi < 0)
+        return;
+    struct rect qr = ui_list_item_rect(&fa_m->list, (uint32_t)qi);
+    fw_click(qr.x + 40, qr.y + qr.h / 2);
+    fw_key(KEY_DELETE, 0, KEY_SHIFT);
+    CHECK(fa_ask == FA_ASK_DELETE && !fa_ask_desk);
+    files_app_desk_focus();
+    fw_desk_settle();
+    int32_t iz = fw_desk_icon("z20.txt");
+    CHECK(iz > 0);
+    if (iz <= 0)
+        return;
+    fw_desk_click(iz);
+    uint32_t before = fa_di.n;
+    CHECK(fw_desk_key(KEY_F2, 0, 0));
+    fw_refused(FW_ASKING);
+    CHECK(!fa_drenaming);
+    CHECK(fw_desk_key(KEY_DELETE, 0, 0));
+    fw_refused(FW_ASKING);
+    CHECK(fw_desk_key(KEY_DELETE, 0, KEY_SHIFT));
+    fw_refused(FW_ASKING);
+    CHECK(fw_desk_key(KEY_CHAR, 'x', KEY_CTRL));
+    fw_refused(FW_ASKING);
+    CHECK(fw_desk_key(KEY_CHAR, 'c', KEY_CTRL));
+    fw_refused(FW_ASKING);
+    CHECK(fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+    fw_refused(FW_ASKING);
+    static const enum ui_menu_action rows[] = { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_RENAME,
+                                                UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_PASTE,
+                                                UI_MENU_F_TRASH, UI_MENU_F_EMPTY };
+    for (uint32_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+        fa_desk_menu(rows[k]);
+        fw_refused(FW_ASKING);
+    }
+    CHECK(!fa_drenaming && fa_job == FA_JOB_NONE);
+    CHECK(fa_ask == FA_ASK_DELETE && !fa_ask_desk);   /* the question still waits */
+    fw_desk_settle();
+    CHECK_EQ(fa_di.n, before);                  /* nothing made, moved or deleted */
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/z20.txt", &n) == 0);
+    CHECK(fa_trash_n > 0);                      /* the Trash not emptied */
+    fw_key(KEY_ENTER, 0, 0);                    /* Cancel (focused) */
+    CHECK_EQ(fa_ask, FA_ASK_NONE);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/q21.txt", &n) == 0);
+    fw_settle();
+    fw_clear();
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -1561,5 +1788,7 @@ int main(void)
     RUN(test_pins_wired);               /* 1.5 stage 15e */
     RUN(test_tpins_wired);              /* 1.5 stage 15f */
     RUN(test_one_action);               /* 1.5 stage 17 (note (20)): D1, D2 */
+    RUN(test_close_cancels);            /* 1.5 stage 17 (note (20) (f)) */
+    RUN(test_one_action_more);          /* 1.5 stage 17 (note (20) (f)) */
     return unit_report("test_ui_fileswire");
 }
