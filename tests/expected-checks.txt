@@ -617,5 +617,9 @@
 # test_files_ops). Changed, not added: part 6's G2 drag over a file in
 # the items' own folder and test_ui_fileswire's ("not a folder" ->
 # "here", note (19)(b)).
-1.5 603
+# Stage 17, D1 and D2 (note (20)): 4 more, all part 6 (boot O: a drag
+# refused while a copy runs, 1, and while Files asks, 1; the disk saved
+# and clean, 1; the boot's lines, 1). No unit suite added (new cases in
+# test_ui_fileswire). No check changed.
+1.5 607
 unit-suites 123

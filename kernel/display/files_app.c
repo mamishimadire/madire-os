@@ -657,6 +657,10 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
         }
         fd_vfs_release();
     } while (ext2_disk_retry(&r, &tries));
+    /* 1.5 stage 17 (note (20)), a log line only: a file's first chunk
+     * copied proves the copy runs (part 6's boot O waits on it). */
+    if (offset == 0 && r >= 0 && got > 0 && fa_env.logging)
+        kserialf("files: copy started %s\n", dst);
     return r < 0 ? r : got;
 }
 

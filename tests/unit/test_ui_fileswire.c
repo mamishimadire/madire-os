@@ -1386,6 +1386,167 @@ static void test_tpins_wired(void)
     fw_clear();
 }
 
+/* 1.5 stage 17 (note (20)): one action at a time. A pointer event as
+ * desktop.c hands it on over the desktop: Files' pointer (no window under
+ * it), then the desktop's icons. */
+static void fw_desk_ptr(int32_t x, int32_t y, bool down, bool up, uint8_t mods)
+{
+    ++fw_now;
+    files_app_desk_over(true);
+    files_app_pointer(0, x, y, down, up, mods, fw_now);
+    files_app_desk_pointer(x, y, down, up, mods, fw_now);
+}
+
+/* Icon from dragged onto icon to (press, a move past d(4), the move onto
+ * it, the release), mods held throughout. */
+static void fw_desk_drag(int32_t from, int32_t to, uint8_t mods)
+{
+    struct rect a = desk_icons_cell(&fa_di, (uint32_t)from), b = desk_icons_cell(&fa_di, (uint32_t)to);
+    int32_t ax = a.x + a.w / 2, ay = a.y + 20, bx = b.x + b.w / 2, by = b.y + 20;
+    fw_now += 100;
+    fw_desk_ptr(ax, ay, true, false, mods);
+    fw_desk_ptr(ax + 12, ay + 12, false, false, mods);
+    fw_desk_ptr(bx, by, false, false, mods);
+    fw_desk_ptr(bx, by, false, true, mods);
+}
+
+/* The desktop's dialog shows the message text (its lines joined by spaces). */
+static bool fw_dlg_says(const char *text)
+{
+    char all[3 * (FILES_OPS_LINE_MAX + 1) + 2];
+    ksnprintf(all, sizeof(all), "%s%s%s%s%s", fa_dlg_l1, fa_dlg_l2[0] ? " " : "", fa_dlg_l2,
+              fa_dlg_l3[0] ? " " : "", fa_dlg_l3);
+    return fa_dlg == FA_DLG_MESSAGE && strcmp(all, text) == 0;
+}
+
+/* The size of the file at path, or -1. */
+static int64_t fw_size(const char *path)
+{
+    static char big[32768];
+    return fw_cat(path, big, sizeof(big));
+}
+
+#define FW_BIG 20480                    /* 5 chunks: the copy takes several passes */
+#define FW_BUSY "Another action is still running. Try again when it ends."
+#define FW_ASKING "Files is waiting for an answer. Answer its question first."
+#define FW_YES_BUSY "Nothing was done: another action is still running. Try again when it ends."
+
+/* D1: a desktop drop while the desktop's paste (a copy of 20,480 bytes)
+ * runs is refused with its message; the copy goes on to the end and the
+ * dropped file stays. D2: while Files' question ("Delete permanently?")
+ * waits, a desktop drop is refused with its message and the question
+ * still waits; its Delete then deletes the item it named, nothing on the
+ * desktop. And Yes to Files' question while an action runs (an action
+ * started under the question, as the drop did before this fix) is refused
+ * with its message: the item kept, the action ends whole. */
+static void test_one_action(void)
+{
+    static char bigtext[FW_BIG + 1];
+    struct vnode *n = NULL;
+    memset(bigtext, 'b', FW_BIG);
+    if (fw_files_win.open) {
+        fw_files_win.open = false;      /* as desktop.c: the window manager closed it */
+        files_app_closed(&fw_files_win);
+    }
+    fw_dir("/home/user/Desktop/Box17");
+    fw_file("/home/user/Desktop/big17.bin", bigtext);
+    fw_file("/home/user/Desktop/c17.txt", "c17\n");
+    files_app_desk_focus();
+    fw_desk_settle();
+    fw_clear();
+    int32_t ib = fw_desk_icon("big17.bin"), ic = fw_desk_icon("c17.txt"), ix = fw_desk_icon("Box17");
+    CHECK(ib > 0 && ic > 0 && ix > 0);
+    if (ib <= 0 || ic <= 0 || ix <= 0)
+        return;
+    /* D1. */
+    fw_desk_click(ib);
+    CHECK(fw_desk_key(KEY_CHAR, 'c', KEY_CTRL));
+    CHECK(fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+    CHECK(fa_job == FA_JOB_PASTE && fa_jdesk_dst && !fa_jdrag);
+    files_app_poll(++fw_now);
+    files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_PASTE);              /* still copying */
+    fw_desk_drag(ic, ix, 0);
+    CHECK(fa_job == FA_JOB_PASTE && fa_jdesk_dst && !fa_jdrag);    /* the running copy kept */
+    CHECK(fw_dlg_says(FW_BUSY));
+    if (files_app_dialog_open())
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+    fw_desk_settle();
+    CHECK_EQ(fw_size("/home/user/Desktop/big17 2.bin"), FW_BIG);   /* the copy whole */
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/c17.txt", &n) == 0);
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/Box17/c17.txt", &n) == -FS_ENOENT);
+    /* D2: Files at Home asks "Delete q17.txt permanently?". */
+    fw_file("/home/user/q17.txt", "q\n");
+    files_app_open();
+    fw_settle();
+    fw_place(0);
+    int32_t qi = fw_index("q17.txt");
+    CHECK(qi >= 0);
+    if (qi < 0)
+        return;
+    struct rect qr = ui_list_item_rect(&fa_m->list, (uint32_t)qi);
+    fw_click(qr.x + 40, qr.y + qr.h / 2);
+    CHECK(fa_m->list.items[qi].selected && fa_nsel() == 1);
+    fw_key(KEY_DELETE, 0, KEY_SHIFT);
+    CHECK(fa_ask == FA_ASK_DELETE && !fa_ask_desk && fa_m->view.mode == UI_FILES_ASK);
+    files_app_desk_focus();
+    fw_desk_settle();
+    ib = fw_desk_icon("big17.bin");
+    ix = fw_desk_icon("Box17");
+    CHECK(ib > 0 && ix > 0);
+    if (ib <= 0 || ix <= 0)
+        return;
+    fw_desk_drag(ib, ix, KEY_CTRL);             /* a Ctrl drop: a copy into Box17 */
+    CHECK_EQ(fa_job, FA_JOB_NONE);              /* nothing started */
+    CHECK(fw_dlg_says(FW_ASKING));
+    CHECK(fa_ask == FA_ASK_DELETE && fa_m->view.mode == UI_FILES_ASK);     /* the question still waits */
+    if (files_app_dialog_open())
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+    fw_key(KEY_TAB, 0, 0);                      /* Files' Delete */
+    fw_key(KEY_ENTER, 0, 0);
+    fw_desk_settle();
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/q17.txt", &n) == -FS_ENOENT);       /* the item it named */
+    CHECK_EQ(fw_size("/home/user/Desktop/big17.bin"), FW_BIG);                            /* not the desktop's */
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/Box17/big17.bin", &n) == -FS_ENOENT);
+    /* Yes while an action runs: Files asks about q18.txt; an action of the
+     * desktop's starts under the question (the old drop path); Yes is refused. */
+    fw_file("/home/user/q18.txt", "q\n");
+    fw_key(KEY_F5, 0, 0);                       /* Home read again */
+    fw_settle();
+    qi = fw_index("q18.txt");
+    CHECK(qi >= 0);
+    if (qi < 0)
+        return;
+    qr = ui_list_item_rect(&fa_m->list, (uint32_t)qi);
+    fw_click(qr.x + 40, qr.y + qr.h / 2);
+    fw_key(KEY_DELETE, 0, KEY_SHIFT);
+    CHECK(fa_ask == FA_ASK_DELETE && !fa_ask_desk);
+    files_app_desk_focus();
+    fw_desk_settle();
+    ib = fw_desk_icon("big17.bin");
+    CHECK(ib > 0);
+    if (ib <= 0)
+        return;
+    files_app_desk_space();
+    desk_icons_click(&fa_di, ib, 0);
+    fa_copy(fa_m->jdir, sizeof(fa_m->jdir), "/home/user/Desktop/Box17");
+    fa_jmove = false;
+    fa_src_desk();
+    fa_job_begin(FA_JOB_PASTE, false);
+    files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_PASTE && fa_jdesk);
+    fw_key(KEY_TAB, 0, 0);
+    fw_key(KEY_ENTER, 0, 0);
+    CHECK(fa_job == FA_JOB_PASTE && fa_jdesk);  /* the action kept */
+    CHECK(fa_ask == FA_ASK_NONE && fa_m->view.mode == UI_FILES_LIST);
+    CHECK(fa_m->view.status_error && strcmp(fa_m->status, FW_YES_BUSY) == 0);
+    fw_desk_settle();
+    CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/q18.txt", &n) == 0);               /* kept */
+    CHECK_EQ(fw_size("/home/user/Desktop/big17.bin"), FW_BIG);
+    CHECK_EQ(fw_size("/home/user/Desktop/Box17/big17.bin"), FW_BIG);                      /* the copy whole */
+    fw_clear();
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -1399,5 +1560,6 @@ int main(void)
     RUN(test_desktop_wired);            /* 1.5 stage 15b */
     RUN(test_pins_wired);               /* 1.5 stage 15e */
     RUN(test_tpins_wired);              /* 1.5 stage 15f */
+    RUN(test_one_action);               /* 1.5 stage 17 (note (20)): D1, D2 */
     return unit_report("test_ui_fileswire");
 }

@@ -1531,6 +1531,116 @@ else
 fi
 echo "      [1.5] the desktop's focus and drops (part 6, stage 17): $(( $(date +%s) - D17_T0 )) s (report only)"
 
+section "[1.5] One action at a time: Disk boot O (test=desktop, 1024x768x32; stage 17, note (20))"
+# docs/plans/1.5.md, note (20) (D1, D2 of the S17 audit). One Disk boot
+# (F14_DISO: desktoplog, mouselog): the Desktop folder holds Box, a.txt
+# and big.bin (4,000,000 bytes, about ten seconds of copying, one 4 KiB
+# chunk a timer tick whatever the runner's speed), the home folder q.txt.
+# D1: big.bin copied and pasted on the desktop; once the copy's first
+# chunk is written (the line "files: copy started <path>", so the copy
+# is proven running, about 9.8 s still to go) a.txt dragged onto Box:
+# the drag is refused at its start with the desktop's message (an action
+# is running), the copy finishes
+# ("big 2.bin" whole), a.txt stays. D2: Files (Super+E) asks to delete
+# q.txt permanently (Shift+Delete), and while it waits a.txt dragged onto
+# Box: refused at its start with the message (a question waits); Esc
+# closes the message, the question's Delete deletes q.txt only. Shut down
+# (the save before power-off); the disk image read with debugfs and
+# checked with e2fsck -fn. The third rule (Yes refused while an action
+# runs) can't be reached from the screen once the first two hold (no
+# question can start while an action runs, no action while a question
+# waits): it is checked by the unit suite only (test_ui_fileswire's
+# test_one_action). Every value below was worked out from the rules.
+D18_T0=$(date +%s)
+D18_O=$OUT/serial-desk17-o.log
+D18_W=$OUT/desk17o
+D18_BUSY="Another action is still running. Try again when it ends."
+D18_ASKING="Files is waiting for an answer. Answer its question first."
+D18_ASKQ="Files: asks 'Delete 'q.txt' permanently?' (Delete, Cancel)"
+rm -rf "${D18_W:?}" && mkdir -p "$D18_W/tree/user/Desktop/Box"
+for d in Documents Downloads Pictures Music Videos; do mkdir -p "$D18_W/tree/user/$d"; done
+printf 'a\n' > "$D18_W/tree/user/Desktop/a.txt"
+head -c 4000000 /dev/zero | tr '\0' 'b' > "$D18_W/tree/user/Desktop/big.bin"
+printf 'q\n' > "$D18_W/tree/user/q.txt"
+D18_OK=1
+disk_mkfs "$D18_W/fs.img" 24576 1024 256 256 "$D18_W/tree" > "$D18_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$D18_W/fs.img" "$D18_W/disk.img" > /dev/null 2>&1 || D18_OK=0
+DT_OUT=""; DT_EXITED=no
+if [ -n "${F14_DISO:-}" ] && [ "$D18_OK" -eq 1 ]; then
+    DT_DISK="$D18_W/disk.img" desktop_boot_end "$D18_O" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:$(d15_read 3 empty)" fsync \
+        to:dicon@3 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: desktop: 1 items copied from $D15_D" \
+        "kseq:ctrl:down,v,ctrl:up" "wait:files: copy started $D15_D/big 2.bin" to:dicon@2 press to:dicon@1 fsync release \
+        "wait:Files: refused: an action is running (one action at a time)" fsync "kseq:esc" \
+        "wait:Files: pasted 1 items into $D15_D (copy)" "wait:$(d15_read 4 empty)" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 7 shown" \
+        to:fitem@6 click "kseq:shift:down,delete,shift:up" "wait:$D18_ASKQ" fsync \
+        to:dicon@2 press to:dicon@1 fsync release \
+        "wait:Files: refused: a question waits for its answer (one action at a time)" fsync "kseq:esc" fsync \
+        "to:fbtn@Ask OK" click "wait:Files: 'q.txt' deleted permanently" \
+        "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
+else : > "$D18_O"; fi
+D18_OO=$DT_OUT
+grep -E "^(Files: (desktop: 1 items|refused|pasted|asks|the question|'q\.txt')|files: (refused|drag start|dialog text)|Power: )" "$D18_O" |
+    head -n 30 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D18_OO" | sed 's/^/      O: /'
+# d18_says <log> <line>: the desktop message's text (its lines joined by a
+# space) shown first after the line <line>.
+d18_says() {
+    AT="$2" awk '$0 == ENVIRON["AT"] { on = 1; next }
+        on && /^files: dialog text / { t = substr($0, 20) }
+        on && /^files: dialog text2 / { if (substr($0, 21) != "") t = t " " substr($0, 21) }
+        on && /^files: dialog text3 / { t = t " " substr($0, 21) }
+        on && /^files: dialog buttons / { print t; exit }' "$1"
+}
+D18_P=$D18_W/part.img
+disk_image extract "$D18_W/disk.img" "$D18_P" > /dev/null 2>&1 || D18_OK=0
+d18_ls() {
+    disk_debugfs "$D18_P" "ls -p $1" |
+        awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 ($3 ~ /^10/ ? " " $7 : "") }' | LC_ALL=C sort | tr '\n' ' '
+}
+D18_DESK=$(d18_ls /user/Desktop)
+D18_BOX=$(d18_ls /user/Desktop/Box)
+D18_HOME=$(d18_ls /user)
+D18_FSCK=$(disk_fsck "$D18_P"); D18_FRC=$?
+D18_FX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$D18_FSCK")
+echo "      O on disk: Desktop [$D18_DESK] Box [$D18_BOX] home [$D18_HOME]; e2fsck -fn exit $D18_FRC${D18_FX:+: $D18_FX}"
+D18_R1="Files: refused: an action is running (one action at a time)"
+D18_R2="Files: refused: a question waits for its answer (one action at a time)"
+D18_S1=$(d18_says "$D18_O" "files: refused busy")
+D18_S2=$(d18_says "$D18_O" "files: refused asking")
+if [ "$D18_OK" -eq 1 ] && f14_order "$D18_O" "$(d15_read 3 empty)" "Files: desktop: 1 items copied from $D15_D" \
+       "files: copy started $D15_D/big 2.bin" "$D18_R1" \
+       "files: refused busy" "Files: pasted 1 items into $D15_D (copy)" "$(d15_read 4 empty)" &&
+   [ "$D18_S1" = "$D18_BUSY" ] && ! grep -qE "^files: drag start " "$D18_O" &&
+   [ "$D18_DESK" = "Box a.txt 2 big 2.bin 4000000 big.bin 4000000 " ] && [ -z "$D18_BOX" ]; then
+    pass "[1.5] Desktop (note (20), D1): while a paste on the desktop copies big.bin, a drag of a.txt onto Box is refused at its start, with the message \"$D18_BUSY\"; the copy finishes (big 2.bin, 4,000,000 bytes on the disk), a.txt stays on the desktop, Box empty"
+else
+    fail "[1.5] Desktop: a drag while a copy runs: [$D18_S1] Desktop [$D18_DESK] Box [$D18_BOX] $(grep -E "^(Files: (refused|pasted|dropped)|files: (refused|drag start))" "$D18_O" | head -n 6 | tr '\n' ' ')"
+fi
+if [ "$D18_OK" -eq 1 ] && f14_order "$D18_O" "Files: read /home/user: 7 entries in 1 holds of at most 16, 7 shown" "$D18_ASKQ" "$D18_R2" \
+       "files: refused asking" "Files: the question answered: Delete" "Files: 'q.txt' deleted permanently" \
+       "Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" &&
+   [ "$D18_S2" = "$D18_ASKING" ] && ! grep -qE "^files: drag start " "$D18_O" &&
+   [ "$D18_DESK" = "Box a.txt 2 big 2.bin 4000000 big.bin 4000000 " ] && [ -z "$D18_BOX" ] &&
+   [ "$D18_HOME" = "Desktop Documents Downloads Music Pictures Videos " ]; then
+    pass "[1.5] Desktop (note (20), D2): while Files asks to delete q.txt permanently, a drag of a.txt onto Box is refused at its start, with the message \"$D18_ASKING\"; the question's Delete then deletes q.txt only (a.txt, big.bin and big 2.bin kept, Box empty)"
+else
+    fail "[1.5] Desktop: a drag while Files asks: [$D18_S2] Desktop [$D18_DESK] Box [$D18_BOX] home [$D18_HOME] $(grep -E "^(Files: (refused|asks|the question|'q\.txt'|dropped)|files: (refused|drag start))" "$D18_O" | head -n 6 | tr '\n' ' ')"
+fi
+if [ "$D18_OK" -eq 1 ] && grep -qE '^ext2: save before power-off: done in [0-9]+ ms .*; the volume marked clean$' "$D18_O" && [ "$D18_FRC" -eq 0 ] && [ -z "$D18_FX" ]; then
+    pass "[1.5] Desktop: boot O's disk saved before power-off (the volume marked clean) and clean (e2fsck -fn exit 0)"
+else
+    fail "[1.5] Desktop: boot O's disk: $(grep -E '^(ext2: save before power-off|Power: )' "$D18_O" | tr '\n' ' ') e2fsck exit $D18_FRC: ${D18_FX:0:200}"
+fi
+if f14_health "$D18_O" "$D18_OO"; then
+    pass "[1.5] Desktop: boot O's window and menu lines equal the model's (EVENTS, MENUS), every packet exact, no panic"
+else
+    fail "[1.5] Desktop: boot O's lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D18_OO" | tr '\n' ' ')"
+fi
+echo "      [1.5] one action at a time (part 6, stage 17, boot O): $(( $(date +%s) - D18_T0 )) s (report only)"
+
 section "[1.5] Right-click everywhere and the This PC tree: Live boot M1, Disk boot M2 with a CD drive (test=desktop, 1024x768x32; stage 15c)"
 # docs/plans/1.5.md, note (17)(b). Two boots at 1024x768 (desktoplog,
 # mouselog), each screen against tests/desktop_ref.py (Files drawn from the
