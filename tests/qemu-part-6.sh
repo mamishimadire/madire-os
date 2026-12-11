@@ -1550,7 +1550,13 @@ section "[1.5] One action at a time: Disk boot O (test=desktop, 1024x768x32; sta
 # runs) can't be reached from the screen once the first two hold (no
 # question can start while an action runs, no action while a question
 # waits): it is checked by the unit suite only (test_ui_fileswire's
-# test_one_action). Every value below was worked out from the rules.
+# test_one_action). The refusal is logged at the drag's move (its start),
+# so each refusal is waited for before the fsync and the release (a wait
+# in window mode reads only after the last fsync; run 48777069803).
+# Every step's wait is a trywait (the owner, 2026-12-11): a line not seen
+# in its time fails only its own check below, and the boot still runs
+# D2 and the Shut down, so the disk is saved and checked.
+# Every value below was worked out from the rules.
 D18_T0=$(date +%s)
 D18_O=$OUT/serial-desk17-o.log
 D18_W=$OUT/desk17o
@@ -1568,23 +1574,23 @@ disk_mkfs "$D18_W/fs.img" 24576 1024 256 256 "$D18_W/tree" > "$D18_W/mkfs.txt" 2
 DT_OUT=""; DT_EXITED=no
 if [ -n "${F14_DISO:-}" ] && [ "$D18_OK" -eq 1 ]; then
     DT_DISK="$D18_W/disk.img" desktop_boot_end "$D18_O" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
-        "wait:$(d15_read 3 empty)" fsync \
-        to:dicon@3 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: desktop: 1 items copied from $D15_D" \
-        "kseq:ctrl:down,v,ctrl:up" "wait:files: copy started $D15_D/big 2.bin" to:dicon@2 press to:dicon@1 fsync release \
-        "wait:Files: refused: an action is running (one action at a time)" fsync "kseq:esc" \
-        "wait:Files: pasted 1 items into $D15_D (copy)" "wait:$(d15_read 4 empty)" fsync \
-        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 7 shown" \
-        to:fitem@6 click "kseq:shift:down,delete,shift:up" "wait:$D18_ASKQ" fsync \
-        to:dicon@2 press to:dicon@1 fsync release \
-        "wait:Files: refused: a question waits for its answer (one action at a time)" fsync "kseq:esc" fsync \
-        "to:fbtn@Ask OK" click "wait:Files: 'q.txt' deleted permanently" \
-        "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
-        to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
+        "trywait:30:$(d15_read 3 empty)" fsync \
+        to:dicon@3 click "kseq:ctrl:down,c,ctrl:up" "trywait:30:Files: desktop: 1 items copied from $D15_D" \
+        "kseq:ctrl:down,v,ctrl:up" "trywait:30:files: copy started $D15_D/big 2.bin" to:dicon@2 press to:dicon@1 \
+        "trywait:30:Files: refused: an action is running (one action at a time)" fsync release fsync "kseq:esc" \
+        "trywait:60:Files: pasted 1 items into $D15_D (copy)" "trywait:60:$(d15_read 4 empty)" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "trywait:30:Files: read /home/user: 7 entries in 1 holds of at most 16, 7 shown" \
+        to:fitem@6 click "kseq:shift:down,delete,shift:up" "trywait:30:$D18_ASKQ" fsync \
+        to:dicon@2 press to:dicon@1 \
+        "trywait:30:Files: refused: a question waits for its answer (one action at a time)" fsync release fsync "kseq:esc" fsync \
+        "to:fbtn@Ask OK" click "trywait:30:Files: 'q.txt' deleted permanently" \
+        "trywait:30:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
+        to:m click "to:row@Power..." click "to:btn@Shut down" click "trywait:30:Power: shutting down (Disk mode)"
 else : > "$D18_O"; fi
 D18_OO=$DT_OUT
 grep -E "^(Files: (desktop: 1 items|refused|pasted|asks|the question|'q\.txt')|files: (refused|drag start|dialog text)|Power: )" "$D18_O" |
     head -n 30 | sed 's/^/      /'
-grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D18_OO" | sed 's/^/      O: /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|TRYWAIT|qmp_desktop)" <<< "$D18_OO" | sed 's/^/      O: /'
 # d18_says <log> <line>: the desktop message's text (its lines joined by a
 # space) shown first after the line <line>.
 d18_says() {
