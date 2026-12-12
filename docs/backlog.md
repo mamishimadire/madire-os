@@ -185,11 +185,13 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | A full start menu: pinned apps, search, recent items | v1.6 | the owner, 2026-11-20 |
 | Updates; Madire Store | networking, installer | the owner, 2026-11-20 |
 | A browser path | networking, window interface | the owner, 2026-11-20 |
-| Sound; media apps: Picture Viewer, Music, Video (PipeWire and WirePlumber as library candidates, note (8)) | window interface; audio drivers | the owner, 2026-11-20; note (8) |
+| Sound; media apps: Music (the audio milestone), Video (the audio and video milestone) (PipeWire and WirePlumber as library candidates, note (8)); Picture Viewer moved to v1.6b (the apps order in [roadmap.md](roadmap.md)) | window interface; audio drivers | the owner, 2026-11-20; note (8); the owner, 2026-12-12 (the apps order) |
 | USB, Wi-Fi, Bluetooth | drivers | the owner, 2026-11-20 |
 | Drag and drop onto a USB drive follows note (14)/(19): another filesystem copies, write-protected refuses. | USB storage | the owner, 2026-12-10 (1.5 S17) |
 | Pins to items on removable drives: when the drive is absent, show the pin as not available instead of dropping it (M panel and taskbar pins); decide with USB. | USB storage | the owner, 2026-12-05 (1.5 S15e) |
-| The Madire Calculator (Standard, Scientific, Financial) | window interface | 1.3 checkpoint; plan section N |
+| The Madire Calculator (Standard, Scientific, Financial) | window interface; the musl C library (the owner's apps order) | 1.3 checkpoint; plan section N; the owner, 2026-12-12 |
+| Notepad (the first app, v1.6; its part decided with the v1.6 split) | v1.6's window interface | the owner, 2026-12-12 (the apps order) |
+| Picture Viewer (v1.6b; an image decoder such as stb_image only after a licence check and the owner's approval) | v1.6's window interface | the owner, 2026-12-12 (the apps order) |
 | Screenshot: copy a screenshot (to paste it into another app) | an image clipboard | the owner, 2026-12-12 (S18a) |
 | Enterprise directory and sign-in (v2.x): LDAP and Kerberos clients, Active Directory domain join, Settings -> Accounts -> Access work or school | networking, musl/POSIX, users and permissions, true UTC time, TLS | note (5) |
 | The Madire Linux environment (Debian or Kali userlands from the Console) | Linux compatibility layer, networking, users (root), installer, packet capture | note (10) |
