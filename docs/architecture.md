@@ -1082,7 +1082,39 @@ The design rules (window chrome, menus, the dialog, the taskbar, the contrast ta
 
 **The clock (decision 11).** The idle loop reads the CMOS clock once a second and redraws the clock's box when the minute changes; 24-hour `HH:MM`, no date, no time zone. Its string is logged only with `desktoplog` (the frame markers likewise on the default path).
 
-**Not in 1.3:** windows for user programs, minimise, maximise, resizing, taskbar window buttons, several consoles, desktop icons, Files, Settings, Shut Down, the Calculator (skipped), the scroll wheel, smooth fonts, a user-space compositor.
+**Not in 1.3:** windows for user programs, minimise, maximise, resizing, taskbar window buttons, several consoles, desktop icons, Files, Settings, Shut Down, the Calculator (skipped), the scroll wheel, smooth fonts, a user-space compositor. (Minimise, maximise, resizing, the taskbar's window buttons, desktop icons, Files, Shut down and the scroll wheel came in 1.5, below.)
+
+## The desktop in 1.5: windows, Files, the Trash and the desktop's folders [built: 1.5]
+
+The decisions are in [plans/1.5.md](plans/1.5.md) (C4 to C8 and notes (6) to (20)); the look is the [Design Guide](design/design-guide.md)'s. Everything runs on thread 0 with the desktop, as in 1.3; the pure parts are unit-tested on the host and drawn the same way by `tests/desktop_ref.py`.
+
+| Module | Pure? | Responsibility |
+|---|---|---|
+| `kernel/display/ui_window.c` (extended) | yes | Minimise, maximise and restore, resizing by the edges and corners (the grab band), snapping to the left and right halves and to the top (maximise), the taskbar's window buttons in most-recently-focused order, Alt+Tab's ring, middle click closes, `ui_wm_unfocus` and `ui_wm_desk_right` (a right press on the desktop takes the focus from the windows) |
+| `kernel/display/deskkeys_core.c` | yes | The window shortcuts and the Super key's rules (released alone opens the M panel; Alt+F4, Super+Up/Down/D/M/Shift+M/Pause/E) |
+| `kernel/display/ui_textfield.c` | yes | The text field (its own 255-byte buffer, the line editor's keys, a selection) and the name rules |
+| `kernel/display/ui_list.c` | yes | The list and grid views and the scroll bar |
+| `kernel/display/ui_cicon.c`, `cicons.c` | yes | Madire's own full-colour icons from data tables (filled shapes and 2 dp strokes on a 1/8 dp grid, a filled-polygon rasteriser with coverage), at 16 and 48 dp |
+| `kernel/display/pointer_core.c` (extended) | yes | The pointer set: resize (four), move, I-beam, hand, busy (8 frames from the timer), drag move, drag copy, not allowed; the arrow unchanged |
+| `kernel/files/files_core.c` | yes | The folder model (sorting, hidden files, at most 1000 items), the navigation history (64), the path bar's parts, the protected folders (`files_protected`), rule SL (links never followed) |
+| `kernel/files/trash_core.c` | yes | The FreeDesktop Trash: `.trashinfo` written and read with strict checks, names in `files/`, Restore's targets |
+| `kernel/files/files_ops.c` | yes | The actions' rules: Cut, Copy, Paste, Move to Trash, Delete permanently, Empty Trash, Restore, drops and their targets (" 2" on a clash, a folder never into itself, the menus' greyed rows) |
+| `kernel/files/pins_core.c` | yes | The M panel's and the taskbar's pins files: parsing and checks |
+| `kernel/display/ui_files.c`, `ui_viewer.c` | yes | The Files window's picture and hit testing (sidebar with the This PC tree, command bar, path bar, list and grid, status line, info panel, questions); the Text Viewer's lines |
+| `kernel/display/ui_deskicons.c`, `ui_deskdraw.c` | yes | The desktop's icons (from `/home/user/Desktop`, the Trash icon), their grid and selection, the desktop's dialog |
+| `kernel/display/ui_textclip.c` | yes | The text clipboard (4 KiB) and Copy as path's text rules |
+| `kernel/display/files_app.c` | no | Files and the desktop's file side: its memory (set aside when the desktop starts), the file calls through the VFS, **the one job engine** (one action and one question at a time, note (20)), chunked copies with the busy pointer, the drag list (up to 64 names), the Trash in Live and Disk mode, the pins files |
+| `kernel/display/ui_menu.c`, `ui_menus.c` (extended) | yes | Right-click menus everywhere (a working menu or none, note (17)(a)), the M panel (640 dp, pages of tiles, Power... at the bottom right), the taskbar's menus |
+
+**Input routing.** `desktop.c` gives a key to the open menu or dialog first, then the desktop's shortcuts (`deskkeys_core`), then the focused window (Files, the Text Viewer, the Console window); the desktop's own keys act only when no window has the focus. The wheel goes to the M panel's pages, Files' views or the Console window's scrollback (`console_wheel`, 3 lines a notch).
+
+**One action at a time (note (20)).** A drop, the start of a desktop drag, the desktop's actions and Files' Paste, Delete, Empty Trash and Restore are refused while an action runs or a question waits, with a message (never silently); closing Files cancels its own waiting question.
+
+**Not in 1.5:** windows for user programs, several Files windows, undo, a queue of actions, dragging out of the Trash, desktop shortcuts, Settings and Light mode (v1.6; [roadmap.md](roadmap.md#after-15-the-owners-order)).
+
+## Power [built: 1.5]
+
+`kernel/power/` (plan C3): the M panel's **Power...** dialog (Shut down, Restart, Cancel) and `poweroff` take one path (`power.c`): in Disk mode `/home` is saved first, then the ACPI tables are read only then (never at boot) through the physical-access window and checked by the pure `acpi_core.c` (RSDP, the RSDT or XSDT, the FADT, the DSDT's `_S5` package, with no AML interpreter); `acpi.c` writes SLP_TYP and SLP_EN to PM1a_CNT (and PM1b_CNT if present), after ACPI_ENABLE through SMI_CMD when SCI_EN is clear, using `outw`/`inw` (added to the protected `io.h`). When the tables are missing or odd, or the computer does not power off, the screen says `It is now safe to turn off the computer.` with the reason. Restart is 0.9.1's `reset.c`.
 
 ## Hardware Abstraction Layer [planned]
 
@@ -1181,10 +1213,10 @@ The design and its decisions are in [plans/1.4.md](plans/1.4.md); this is the su
 - **The write guard** (`guard*`): a disk is writable only if (a) its model is a virtual disk's, (b) its first sector holds the Madire test marker (CRC-checked) and (c) its ext2 superblock has the magic and the label `madire-test`. The decision is made once per disk; every write command passes it. Any other disk is read only, and Madire stays in Live mode.
 - **ext2** (`kernel/fs/ext2_*`), from its specification only: the read core (superblock, group descriptors, inodes, folders, block maps to triple indirect; the inode size from the superblock, 128 or 256), the write core (allocation, folders, renames, truncation, the pending frees; folders grow only between saves, `EXT2_EAGAIN`, at most 3 saves, then `ENOSPC`), the VFS adapter (a 1024-node table with eviction of the least recently used node nothing needs; `ENOMEM` when none can go) and the disk glue (the mount, the automatic save thread, the save before Restart). Feature policy: an unknown INCOMPAT feature refuses the disk; an unknown RO_COMPAT feature, an unknown COMPAT feature or the error state mounts read-only; a volume not cleanly unmounted is mounted read-write after recounting its free blocks and inodes.
 - **The mount table** (`mount_core`, 4 entries): the RAM filesystem keeps `/`; **ext2 is mounted at `/home`** in Disk mode. `rename` between filesystems answers `EXDEV` (the shell's `mv` says to copy, then remove).
-- **Disk mode** (a marked test disk, read-write): `/home/user` with Desktop, Documents, Downloads, Pictures, Music, Videos and Trash made at the first mount (never on a `test=` boot); the shell starts in `/home/user`; `sync` saves now, the automatic save runs every 5 s (off on `test=` boots), Restart saves first (a failed save restarts anyway and logs it). The About window's Mode row says `Disk (home is saved)` or `Disk (home read-only)`. Without a usable disk: **Live mode**, exactly as in 1.3.
-- **Locking:** a save holds the VFS lock across its disk commands and FLUSHes (the rule: after System ready at most 2 ticks without a report, 20 at most; the boot mounts exempt and reported). A per-disk I/O lock comes in 1.5.
+- **Disk mode** (a marked test disk, read-write): `/home/user` with Desktop, Documents, Downloads, Pictures, Music and Videos made at the first mount and, since 1.5 stage 15d, each missing one made again at every read-write mount (never on a `test=` boot); the Trash at `/home/user/.local/share/Trash` since 1.5 stage 13; the shell starts in `/home/user`; `sync` saves now, the automatic save runs every 5 s (off on `test=` boots), Restart saves first (a failed save restarts anyway and logs it), and so does Shut down (1.5). The About window's Mode row says `Disk (home is saved)` or `Disk (home read-only)`. Without a usable disk: **Live mode**, exactly as in 1.3.
+- **Locking:** since 1.5 stage 4 **the per-disk I/O lock** (`kernel/proc/disklock*`, plan C1): it is taken before the VFS lock, its holders keep preemption on, its waiters yield, and no write or FLUSH command is ever sent while the VFS lock is held (rules L1-L6 with always-on self-checks; 1.4's tick rules are gone). In 1.4 a save held the VFS lock across its disk commands and FLUSHes.
 - **Tests:** `test=diskread`, `diskro`, `diskwrite`, `disknodes`, `blkdebug` (injected disk errors), `diskcut=N` (a power cut after write N), `diskcheck`, `diskchurn`, `autosave`, `nohome`; every image Madire writes is checked by `e2fsck -fn` and `debugfs` on the test machines (never in the ISO).
-- **Limits:** see [PROGRESS.md](PROGRESS.md), *Known limitations*, 1.4 (no journal; file times in the RTC's local time on VirtualBox; about 139 KiB of the write core's tables in `.bss`).
+- **Limits:** see [PROGRESS.md](PROGRESS.md), *Known limitations*, 1.4 (no journal; file times in the RTC's local time on VirtualBox) and 1.5. Since 1.5 stage 5 the write core's tables (about 139 KiB) are in pages of slot 508 allocated at the mount (read only if they can't be had), no longer in `.bss`.
 
 ## System services [planned]
 

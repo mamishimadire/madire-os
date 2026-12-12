@@ -57,11 +57,11 @@ These projects are **references, not part of Madire OS**. They may be read to le
 | <a id="ref-webkit"></a>**WebKit** | https://github.com/WebKit/WebKit | Mixed: LGPL-2/LGPL-2.1 and a BSD-style Apple licence (`Source/WebCore/LICENSE-LGPL-2`, `LICENSE-LGPL-2.1`, `LICENSE-APPLE`; `Source/JavaScriptCore/COPYING.LIB`); GitHub names no single licence | Browser-engine architecture, as background | Madire Browser |
 | <a id="ref-netsurf"></a>**NetSurf** | https://www.netsurf-browser.org/ | GPL-2.0 (stated on the project's page) | A small browser with its own layout engine, as background for a text-mode or small browser | Madire Browser (text mode) |
 | <a id="ref-apple"></a>**Apple Open Source** | https://opensource.apple.com/ (XNU: https://github.com/apple-oss-distributions/xnu) | APSL 2.0 (`APPLE_LICENSE` of XNU); other projects per repository | How a desktop OS is structured: Darwin/XNU, WebKit | Graphics and desktop, as background |
-| <a id="ref-kde"></a>**KDE Plasma Desktop** | https://github.com/KDE/plasma-desktop | Per file (REUSE `LICENSES/`: mainly GPL and LGPL, some BSD, MIT, CC0) | Desktop shell, taskbar, launcher | Desktop |
-| **KDE Plasma Workspace** | https://github.com/KDE/plasma-workspace | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | Panels, notifications, system tray | Desktop |
-| **KWin** | https://github.com/KDE/kwin | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | A window manager and compositor | Graphics and desktop |
-| **Dolphin** | https://github.com/KDE/dolphin | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | A file manager | Desktop (file manager) |
-| **KDE System Settings** | https://github.com/KDE/systemsettings | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | How settings are grouped and searched | Settings |
+| <a id="ref-kde"></a>**KDE Plasma Desktop** | https://invent.kde.org/plasma/plasma-desktop (mirror https://github.com/KDE/plasma-desktop) | Per file (REUSE `LICENSES/`: mainly GPL and LGPL, some BSD, MIT, CC0) | Desktop shell, taskbar, launcher | Desktop |
+| **KDE Plasma Workspace** | https://invent.kde.org/plasma/plasma-workspace (mirror https://github.com/KDE/plasma-workspace) | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | Panels, notifications, system tray | Desktop |
+| **KWin** | https://invent.kde.org/plasma/kwin (mirror https://github.com/KDE/kwin) | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | A window manager and compositor | Graphics and desktop |
+| **Dolphin** | https://invent.kde.org/system/dolphin (mirror https://github.com/KDE/dolphin) | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | A file manager | Desktop (file manager) |
+| **KDE System Settings** | https://invent.kde.org/plasma/systemsettings (mirror https://github.com/KDE/systemsettings) | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | How settings are grouped and searched | Settings |
 | <a id="ref-gnome"></a>**GNOME Shell** | https://github.com/GNOME/gnome-shell | GPL-2.0 (GitHub) | A desktop shell, its overview and search | Desktop |
 | **Nautilus** | https://github.com/GNOME/nautilus | GPL-3.0 (GitHub; verified 2026-11-12) | A file manager (study only: its README and design; feature ideas for the Files app) | Desktop (file manager) |
 | <a id="ref-elementary"></a>**elementary** (Gala, Granite, AppCenter, HIG) | https://github.com/elementary | Gala GPL-3.0, Granite LGPL-3.0, AppCenter GPL-3.0 (GitHub); the HIG (https://github.com/elementary/hig) has **no licence file**, so it is read as guidance only | A consistent design language and human interface guidelines; an app centre | Graphics (design stage), Madire Store |
@@ -383,10 +383,10 @@ Madire OS plans no AI layer, assistant, wake word, AI centre or local model runn
 | Mako | https://github.com/emersion/mako | MIT (GitHub) | READ FULLY | Notification ideas (C) |
 | SwayNotificationCenter | https://github.com/ErikReider/SwayNotificationCenter | GPL-3.0 (GitHub) | STUDY ONLY | – |
 | Evolution Data Server | https://github.com/GNOME/evolution-data-server | LGPL-2.0 (file, `COPYING`) | STUDY ONLY | – |
-| Kalendar / Merkuro (KDE) | https://github.com/KDE/kalendar (last change 2023-07-12); the current https://github.com/KDE/merkuro | mixed under REUSE: GPL and LGPL, with BSD and CC0 parts (file, `LICENSES/`) | STUDY ONLY | – |
+| Kalendar / Merkuro (KDE) | https://invent.kde.org/pim/kalendar (mirror https://github.com/KDE/kalendar, last change 2023-07-12); the current https://invent.kde.org/pim/merkuro (mirror https://github.com/KDE/merkuro) | mixed under REUSE: GPL and LGPL, with BSD and CC0 parts (file, `LICENSES/`) | STUDY ONLY | – |
 | Thunderbird (comm-central) | https://github.com/mozilla/releases-comm-central | MPL-2.0 (file headers; no licence file at the root) | STUDY ONLY | – |
 | GNOME Clocks | https://github.com/GNOME/gnome-clocks | GPL-2.0 (GitHub) | STUDY ONLY | – |
-| KClock | https://github.com/KDE/kclock | GPL-2.0 (GitHub) | STUDY ONLY | – |
+| KClock | https://invent.kde.org/utilities/kclock (mirror https://github.com/KDE/kclock) | GPL-2.0 (GitHub) | STUDY ONLY | – |
 | Super Productivity | https://github.com/super-productivity/super-productivity (moved from johannesjo/super-productivity) | MIT (GitHub) | NOT APPLICABLE | Focus-timer ideas |
 | ActivityWatch | https://github.com/ActivityWatch/activitywatch | MPL-2.0 (GitHub) | STUDY ONLY | A privacy-first activity tracker's design |
 | Pomatez | https://github.com/zidoro/pomatez | MIT (GitHub) | NOT APPLICABLE | – |

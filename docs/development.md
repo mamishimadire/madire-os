@@ -334,6 +334,16 @@ From PowerShell, put the remote command in single quotes (or a script file): ins
 
 `scripts/build.ps1` still runs `make iso test` in the foreground. That's fine when nothing can cut it off, but its result is not the evidence for a stage or a milestone.
 
+### The WSL full pre-check (since 1.5 stage 18a; never evidence)
+
+Before every commit that changes code or tests ([AGENTS.md](../AGENTS.md) section 5), in WSL (Ubuntu) on the builder's laptop, never committing or pushing from WSL:
+
+1. A fresh copy of the commit's tracked files in a new folder under the WSL home folder (the files `git ls-files` lists; the laptop's clone is a partial clone, which `git clone` cannot copy).
+2. The user-space Limine, once: the pinned binary package of `scripts/install-deps.sh` fetched into a new folder under the home folder, its SHA-256 checked against the pinned value (**a mismatch stops; no other source is tried**), and only its host tool `limine` built from the package's `limine.c`. No sudo; nothing installed outside the home folder.
+3. In the copy: `make all`, `make unit` (every suite must pass), `make repro` ("identical"), `bash scripts/static-t2.sh <the copy>` (only `STATIC T2: PASS` passes) and `make iso LIMINE_DIR=<folder> LIMINE=<folder>/limine`, each with its time; the ISO's SHA-256 is reported (it is not compared with Actions', which is the only hash that counts).
+
+Before a docs-only commit, at least `make all` and `make unit`. Its QEMU timing, sizes and margin are never evidence; the sharded run on GitHub Actions follows every code or test commit.
+
 ### GitHub Actions (since 0.12: the official regression environment)
 
 Since 0.12 the official regression runs on GitHub-hosted runners (`.github/workflows/regression.yml` on `main`; owner's decision after stage 0, when the Codespace and Actions gave the same kernel and the same 1071 results on one commit). The Codespace (`scripts/remote-regress.ps1`, below) is the fallback: for environmental failures on Actions, or on the owner's request. From PowerShell, in the repository:
