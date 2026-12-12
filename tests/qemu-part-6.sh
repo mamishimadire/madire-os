@@ -1669,12 +1669,16 @@ if [ "$D18_OK" -eq 1 ] && f14_order "$D18_O" "$D18_ASKR" "$D18_CAN" "files: ques
 else
     fail "[1.5] Desktop: Files closed with its question waiting: Documents [$D18_DOCS] $(grep -E "^(Files: (asks 'Delete 'r|question|refused|desktop: folder|the question)|files: question)" "$D18_O" | tail -n 6 | tr '\n' ' ')"
 fi
-# Between the cancel and the new folder: Files focused (Super+E), then
-# the right press's "focus none", then the desktop menu opened by it.
+# Between the cancel and the new folder, three focus lines: Files closed
+# ("focus none"), Super+E ("focus Files"), the right press ("focus none",
+# the last before New Folder). The desktop menu's "opened" line comes
+# after "focus Files": desktop.c writes the window manager's lines at the
+# end of the event, so the right press's "focus none" follows it (run
+# 48831646513).
 D18_SEG=$(awk -v a="$D18_CAN" -v b="$D18_NF" '$0 == a { on = 1; next } $0 == b { exit } on' "$D18_O")
 D18_FOC=$(grep -E '^desktop: focus ' <<< "$D18_SEG" | tr '\n' '|')
-if [ "$D18_OK" -eq 1 ] && [ "$D18_FOC" = "desktop: focus Files|desktop: focus none|" ] &&
-   f14_rorder - "^desktop: focus none$" "^desktop: menu desktop opened by the mouse at $D15_XY " <<< "$D18_SEG" &&
+if [ "$D18_OK" -eq 1 ] && [ "$D18_FOC" = "desktop: focus none|desktop: focus Files|desktop: focus none|" ] &&
+   f14_rorder - "^desktop: focus Files$" "^desktop: menu desktop opened by the mouse at $D15_XY " <<< "$D18_SEG" &&
    f14_order "$D18_O" "$D18_CAN" "$D18_NF" "$D18_RN" &&
    [ "$D18_DESK" = "Box a.txt 2 big 2.bin 4000000 big.bin 4000000 " ]; then
     pass "[1.5] Desktop (note (20) (f)): with Files focused, a right press on the desktop's space takes the focus from it (desktop: focus none) and opens the desktop menu; New Folder, plan17 and Enter rename the new folder (the name reaches the desktop's field, not Files); Shift+Delete then deletes plan17"
