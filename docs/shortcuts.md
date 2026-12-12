@@ -1,0 +1,95 @@
+# The Madire Keyboard Shortcuts Standard
+
+**Version:** v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
+
+## 1. Rules
+
+- **Madire names only.** The Windows key is the **Super key**, shown as **"M"** (the M button and the M panel); no Microsoft product names.
+- **No AI, assistant or voice shortcuts** (Madire AI removed, the owner's decision of 2026-11-19; [roadmap.md](roadmap.md)).
+- **The desktop's keys come first:** Alt+Tab, Alt+F4 and the Super key and its shortcuts reach the desktop before a window, a text field or a menu sees them.
+- **Modifier keys alone never act:** Shift, Ctrl and Alt pressed on their own open nothing and change nothing.
+- **Menus show their keys:** a menu row with a key shows it right-aligned (for example `Ctrl+C`), and a tooltip names its button's key (`Back (Alt+Left)`); the key works with the menu closed too.
+- **Keeping this standard current:** whenever a milestone adds, changes or removes a shortcut, this file is updated in the same milestone (the row, its milestone, its version step), as [commands.md](commands.md) is for commands. The Console's own keys are in [commands.md](commands.md), *Console keys*.
+
+## 2. The desktop and its windows (1.5)
+
+| Keys | What they do | Since |
+|---|---|---|
+| Super (pressed and released alone) | opens or closes the M panel; only if no other key and no mouse button was pressed while it was held; holding it does not repeat | 1.3 (the M menu); the release rule 1.5 S9b |
+| Super+Up | maximises the focused window | 1.5 S9b |
+| Super+Down | restores a maximised or snapped window, else minimises it | 1.5 S9b |
+| Super+Left, Super+Right | fills the left or right half of the screen (on the other half: restored) | 1.5 S9b |
+| Super+D | shows the desktop (every window minimised); pressed again, brings them back as they were, unless a window changed in between | 1.5 S9b |
+| Super+M, Super+Shift+M | minimises every window; restores what Super+M minimised | 1.5 S9b |
+| Super+E | opens Files | 1.5 S12 |
+| Super+T | gives the taskbar the keyboard focus: Left and Right move it along the buttons, Enter clicks, the Menu key or Shift+F10 opens the button's menu, Esc and Tab leave | 1.5 S15f |
+| Super+Pause | opens About | 1.5 S9b |
+| Alt+F4 | closes the focused window (the Console window hides); nothing with no window focused, while Alt+Tab is switching, or with a menu or the dialog open | 1.5 S9b |
+| Alt+Tab, Shift+Alt+Tab | switches windows: the taskbar is the switcher (a ring moves over the window buttons in the order they were last focused, minimised ones included); releasing Alt chooses; Esc (Alt still held) cancels | 1.5 S8 |
+| Alt+Space | opens the focused window's menu (Restore or Maximise, Minimise, Close) below its title bar's left end | 1.5 S15c |
+| Esc | closes the focused About window | 1.3 |
+
+With a menu open, a Super shortcut closes the menu first; with the dialog open, the Super key and its shortcuts do nothing.
+
+## 3. Menus, the M panel and dialogs (1.5)
+
+| Keys | What they do | Since |
+|---|---|---|
+| The Menu key, Shift+F10 | opens the menu of what has the keyboard focus, at the focused item (as a right press there) | 1.5 S13 (Files), S15c (everywhere) |
+| Up, Down, Enter, Esc (in a menu) | move the selection, choose the row, close the menu | 1.3 |
+| Arrows, Page Up, Page Down, Enter (in the M panel) | move through the tiles, change the page, open the tile | 1.5 S15e |
+| Esc, Super (in the M panel) | close it | 1.5 S15e |
+| Tab, Enter, Esc (in a dialog or Files' question panel) | move the focus between the buttons, press the focused button, cancel | 1.3 (the dialog); 1.5 S13 (the question panel) |
+
+## 4. Files and the desktop's icons (1.5)
+
+| Keys | What they do | Since |
+|---|---|---|
+| Up, Down, Home, End, Page Up, Page Down (and Left, Right in the grid) | Files: move the focus and select the focused item; with Shift, select the range | 1.5 S12 |
+| The arrows, Home, End | the desktop's icons: move the focus and the selection (with nothing focused, the first press focuses the first icon) | 1.5 S15b |
+| Enter | opens the selected item (on the desktop: with an icon selected) | 1.5 S12, S15b |
+| Ctrl+A | selects every item | 1.5 S13 |
+| Ctrl+X, Ctrl+C, Ctrl+V | cut, copy, paste | 1.5 S13 |
+| Ctrl+Shift+C | Copy as path (the selected items' paths to the text clipboard; not in the Trash) | 1.5 S15d |
+| F2 | renames the selected item (the rename field opens with the whole name selected) | 1.5 S13 |
+| Delete | moves the selected items to the Trash (in the Trash: Delete permanently, after asking) | 1.5 S13 |
+| Shift+Delete | deletes permanently, after asking | 1.5 S13 |
+| Alt+Enter | Properties (the info panel) | 1.5 S13 |
+| F5 | Refresh | 1.5 S15b |
+| Alt+Left, Alt+Right, Alt+Up | Back, Forward, Up (Files) | 1.5 S12 |
+| Backspace | Up (Files) | 1.5 S12 |
+| Esc | in Files: cancels the rename, else closes the info panel, else closes the window; cancels a drag or a box selection (the selection put back); answers Cancel in the question panel | 1.5 S12, S13 |
+
+On the empty desktop with nothing selected, any other key opens the Console window (1.5; v1.6 changes this, section 7).
+
+## 5. Text fields, the Text Viewer and the Console window (1.5)
+
+| Keys | What they do | Since |
+|---|---|---|
+| Left, Right, Home, End, Backspace, Delete (a text field) | move the cursor and edit; Enter accepts, Esc cancels, Tab moves the focus out | 1.5 S10 |
+| Shift+Left, Shift+Right, Shift+Home, Shift+End (a text field) | select text | 1.5 S15d |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A (a text field) | cut, copy, paste and select all, with the text clipboard | 1.5 S15d |
+| Ctrl+C, Ctrl+A (the Text Viewer) | copy the selection, select all | 1.5 S15d |
+| Ctrl+Shift+C, Ctrl+Shift+V (the Console window) | copy the selected text, paste the text clipboard at the prompt | 1.5 S15d |
+| The Console's own keys | Tab completion, history, scrollback, Ctrl+C, Ctrl+L, line editing: [commands.md](commands.md), *Console keys* | 0.5 to 1.3 |
+
+## 6. Boot
+
+| Keys | What they do | Since |
+|---|---|---|
+| Any key, during the boot menu's 2 s | shows Limine's menu (the Diagnostics entries) | 1.1 |
+| Esc, during the splash | the full-screen console instead of the desktop | 1.2 |
+
+## 7. Later (planned; each with its milestone)
+
+| Keys | What they will do | Milestone |
+|---|---|---|
+| Ctrl+Z | undoes a move, a rename or a delete (1.5's audit, item 6) | v1.6 |
+| A letter on the desktop | selects the next icon starting with it (today it opens the Console window; 1.5's audit, item 5) | v1.6 |
+| Enter with nothing selected on the desktop | does nothing (today it opens the Console window; 1.5's audit, item 14) | v1.6 |
+| Tab in the Console | also completes file and folder names | v1.6 |
+| Print Screen | Screenshot: the whole screen, one window or an area | v1.6b |
+| Typing on the desktop | opens the M panel with a search box; the Console gets a shortcut of its own (its keys to be chosen) | with the full start menu (after v1.6) |
+| Ctrl+D on an empty Console line | leaves the shell, as `exit` | when the shell runs as a process |
+
+**The owner's own list of shortcuts** (given in 1.5's stage 9, note (6)) is not in the repository; its other shortcuts are added here, each with its milestone, when the owner gives the list again. No AI, assistant or voice shortcut is ever added.
