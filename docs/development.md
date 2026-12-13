@@ -344,6 +344,8 @@ Before every commit that changes code or tests ([AGENTS.md](../AGENTS.md) sectio
 
 Before a docs-only commit, at least `make all` and `make unit`. Its QEMU timing, sizes and margin are never evidence; the sharded run on GitHub Actions follows every code or test commit.
 
+**Copying exactly the commit (since stage 18a):** stage the commit's files, then copy `git archive $(git write-tree)` into the new folder, so the copy holds the staged commit and nothing else (no unstaged change of a later commit). **Times (the owner, 2026-12-13):** keep the laptop plugged in with sleep set to Never while a WSL pre-check runs; a step that takes more than twice its usual time (for example `make unit`, usually about 900 to 1,000 s) is run again, not trusted (stage 18a's first docs pre-check: `make unit` took 45,955 s while the laptop slept; the rerun on the final tree took 1,000 s).
+
 ### GitHub Actions (since 0.12: the official regression environment)
 
 Since 0.12 the official regression runs on GitHub-hosted runners (`.github/workflows/regression.yml` on `main`; owner's decision after stage 0, when the Codespace and Actions gave the same kernel and the same 1071 results on one commit). The Codespace (`scripts/remote-regress.ps1`, below) is the fallback: for environmental failures on Actions, or on the owner's request. From PowerShell, in the repository:
