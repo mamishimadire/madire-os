@@ -50,7 +50,14 @@ differences, each named in the output:
              waits: calibrated: ..." and "Filesystem: clock: ..." (the RTC's
              time), and since 1.5 stage 3 "boot-phase: ..." (the TSC count
              and the ticks at each boot phase), equal once every number is
-             masked.
+             masked;
+  uptime     since 1.5 stage 18a, the kernel loop's serial heartbeat
+             "uptime: N s" (every 5 s, serial only): how many a boot logs
+             before QEMU stops depends on the host's timing (run
+             48626055356's text twin logged "uptime: 5 s" when QEMU's stop
+             took 6.6 s), so these lines are left out of both logs before
+             the comparison and counted only (reported). Only lines that
+             are exactly "uptime: " and a number and " s" are left out.
 
 Every other line must be identical, in the same order.
 
@@ -58,7 +65,7 @@ Every other line must be identical, in the same order.
 
 Prints the counts per kind, every allowed difference (both lines), every
 other difference, and a last line
-    TWIN_RESULT lines=<n> identical=<n> fb-only=<n> frames=<t>/<f> display=<n> kernel-half=<n> figures=<n> timing=<n> other=<n> MATCH|MISMATCH
+    TWIN_RESULT lines=<n> identical=<n> fb-only=<n> frames=<t>/<f> display=<n> kernel-half=<n> figures=<n> timing=<n> uptime=<t>/<f> other=<n> MATCH|MISMATCH
 MATCH only with other=0 and the slot's cost read. Exit status 0 always:
 it reports, the caller's check decides.
 """
@@ -73,6 +80,7 @@ DISPLAY = re.compile(r"^Display: (framebuffer |VGA text )")
 FIGURES = re.compile(r"^(Paging|Kernel heap self-test: no page leak|Scheduler self-test: everything returned|"
                      r"User-mode self-test: |Filesystem: budget|Filesystem self-test: data)")
 TIMING = re.compile(r"^(Diagnostic waits: calibrated: |Filesystem: clock: |boot-phase: )")
+UPTIME = re.compile(r"^uptime: \d+ s$")
 SLOT = re.compile(r"^Display: slot 506: .* back buffer at 0x[0-9a-f]+ \((\d+) pages of free RAM, pitch \d+\), (\d+) page tables$")
 FREE = re.compile(r"free pages (\d+)|of (\d+) free pages")
 TABLES = re.compile(r"(\d+) page tables|kernel page tables (\d+)|kernel page tables \d+ -> (\d+)|expected (\d+) tables")
@@ -107,6 +115,10 @@ def main():
         print(__doc__)
         return 0
     text, fb = lines(sys.argv[1]), lines(sys.argv[2])
+    t_uptime = [l for l in text if UPTIME.match(l)]
+    f_uptime = [l for l in fb if UPTIME.match(l)]
+    text = [l for l in text if not UPTIME.match(l)]
+    fb = [l for l in fb if not UPTIME.match(l)]
     cost = tables = None
     for l in fb:
         m = SLOT.match(l)
@@ -124,6 +136,8 @@ def main():
     print("  frames: %d free-frame items in the text boot, %d in the framebuffer boot" % (len(t_frames), len(f_frames)))
     print("  slot 506's cost: %s pages (back buffer and page tables), %s page tables" % (
         "?" if cost is None else cost, "?" if tables is None else tables))
+    print("  uptime: %d heartbeat lines in the text boot, %d in the framebuffer boot (left out)" % (
+        len(t_uptime), len(f_uptime)))
     for i in range(max(len(t), len(f))):
         a = t[i] if i < len(t) else None
         b = f[i] if i < len(f) else None
@@ -151,9 +165,10 @@ def main():
             break
     ok = n["other"] == 0 and cost is not None and bool(fb)
     print("TWIN_RESULT lines=%d identical=%d fb-only=%d frames=%d/%d display=%d kernel-half=%d figures=%d "
-          "timing=%d other=%d %s" % (len(f), n["identical"], len(fb_only), len(t_frames), len(f_frames),
-                                     n["display"], n["kernel_half"], n["figures"], n["timing"], n["other"],
-                                     "MATCH" if ok else "MISMATCH"))
+          "timing=%d uptime=%d/%d other=%d %s" % (len(f), n["identical"], len(fb_only), len(t_frames), len(f_frames),
+                                                  n["display"], n["kernel_half"], n["figures"], n["timing"],
+                                                  len(t_uptime), len(f_uptime), n["other"],
+                                                  "MATCH" if ok else "MISMATCH"))
     return 0
 
 

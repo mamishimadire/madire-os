@@ -1568,10 +1568,22 @@ static void test_close_cancels(void)
     fw_click(qr.x + 40, qr.y + qr.h / 2);
     fw_key(KEY_DELETE, 0, KEY_SHIFT);
     CHECK(fa_ask == FA_ASK_DELETE && !fa_ask_desk && fa_job == FA_JOB_NONE);
+    CHECK(fa_m->view.mode == UI_FILES_ASK);     /* the question panel shows */
     fw_files_win.open = false;                  /* as desktop.c: the window manager closed it */
     files_app_closed(&fw_files_win);
     CHECK_EQ(fa_ask, FA_ASK_NONE);              /* the question cancelled */
+    /* 1.5 stage 18a (the second review's LOW 3): the view is put back to
+     * the list by the close itself (files_app_open would set it again, so
+     * this is read before the window opens) ... */
+    CHECK(fa_m->view.mode == UI_FILES_LIST);
     CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/q19.txt", &n) == 0);  /* the item kept */
+    /* ... and Files opened again shows its list with the item, no question */
+    files_app_open();
+    fw_settle();
+    CHECK(fw_files_win.open && fa_m->view.mode == UI_FILES_LIST && fa_ask == FA_ASK_NONE);
+    CHECK(fw_index("q19.txt") >= 0);
+    fw_files_win.open = false;
+    files_app_closed(&fw_files_win);
     files_app_desk_focus();
     fw_desk_settle();
     if (files_app_dialog_open())
