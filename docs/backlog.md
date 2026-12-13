@@ -94,6 +94,7 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | Item | Prerequisites | Origin |
 |---|---|---|
 | Undo | - | the owner, S12 (S18a list) |
+| Undo of copies (Copy and Paste, Ctrl+drag, a drop that copies): the copy moved to the Trash, as Windows does; not undoable in 1.6a | 1.6a's undo | the owner, 2026-12-13 (decision 4 on the 1.6a plan) |
 | Compress to ZIP | a ZIP writer (Madire's own, or an approved permissive library) | the owner, 2026-11-20 (note (13)) |
 | Pin to sidebar / Unpin from sidebar (right-click on the sidebar's places), v1.6 | saved settings | note (13); the owner, 2026-12-10 (1.5 S17) |
 | Copy path (Copy as path) | a text clipboard | note (13) |
