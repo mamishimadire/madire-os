@@ -4,7 +4,7 @@ Madire OS is an operating system written from scratch: its own kernel and archit
 
 **Current version:** 1.5 (Milestone 1.5 "The Files app and the desktop folders"; tag `v1.5`)
 
-**Download:** the ISO of each release is on the [Releases](https://github.com/mamishimadire/madire-os/releases) page. **Run it in a virtual machine** (VirtualBox or QEMU, with BIOS firmware), not on your everyday computer: Madire OS is in early development, and each release is tested in virtual machines only.
+**Download:** [madire-os-x86_64.iso](https://github.com/mamishimadire/madire-os/releases/latest/download/madire-os-x86_64.iso), the latest release's ISO, with its SHA-256 in [SHA256SUMS.txt](https://github.com/mamishimadire/madire-os/releases/latest/download/SHA256SUMS.txt) (every release since v1.5 has these two file names; all releases are on the [Releases](https://github.com/mamishimadire/madire-os/releases) page). **Run it in a virtual machine** (VirtualBox or QEMU, with BIOS firmware), not on your everyday computer: Madire OS is in early development, and each release is tested in virtual machines only.
 
 **Sponsor:** if you like the project, you can support it through [GitHub Sponsors](https://github.com/sponsors/mamishimadire).
 
