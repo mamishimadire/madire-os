@@ -112,7 +112,7 @@ make iso        # bootable ISO (also runs scripts/check-bootscreen.sh)
 make unit       # host unit tests
 make repro      # reproducible-build check
 make test       # unit tests + repro + QEMU tests (run detached, see section 5)
-make test-shard SHARD=<part>   # one part of the QEMU tests (static, 1-7, final)
+make test-shard SHARD=<part>   # one part of the QEMU tests (static, 1-8, final)
 make iso LIMINE_DIR=<folder> LIMINE=<folder>/limine   # the WSL full pre-check's ISO with the user-space Limine (section 5)
 bash scripts/static-t2.sh <source folder>             # part static's T2 (passes only with STATIC T2: PASS)
 git clone --depth 1 -b wip/<version> https://github.com/mamishimadire/madire-os.git trial-tools   # the owner, in the Kali VM: fetch the trial script
