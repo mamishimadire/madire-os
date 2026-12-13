@@ -68,3 +68,61 @@ void ui_console_paint(const struct ui_canvas *c, struct rect r, uint32_t s, cons
                             g->cursor && g->cursor_row == row && g->cursor_col == col);
         }
 }
+
+/* 1.5 stage 15d: the selected cells [a, b) in reversed colours (see
+ * ui_console.h). */
+void ui_console_paint_sel(const struct ui_canvas *c, struct rect r, uint32_t s, const struct font *f,
+                          const struct ui_console_grid *g, uint32_t a, uint32_t b)
+{
+    struct rect k = ui_rect_intersect(c->clip, ui_console_client(r, s, f));
+    if (ui_rect_empty(k) || a >= b)
+        return;
+    if (b > UI_CONSOLE_COLS * UI_CONSOLE_ROWS)
+        b = UI_CONSOLE_COLS * UI_CONSOLE_ROWS;
+    for (uint32_t i = a; i < b; i++) {
+        uint16_t e = g->cells[i];
+        uint8_t attr = (uint8_t)(e >> 8);
+        ui_console_cell(c, r, s, f, i / UI_CONSOLE_COLS, i % UI_CONSOLE_COLS, (uint8_t)(e & 0xFF),
+                        fbcon_rgb6(g->palette[attr >> 4]), fbcon_rgb6(g->palette[attr & 0x0F]), false);
+    }
+}
+
+uint32_t ui_console_boundary(struct rect r, uint32_t s, const struct font *f, int32_t x, int32_t y)
+{
+    struct rect cl = ui_console_client(r, s, f);
+    int64_t row = f->height ? ((int64_t)y - cl.y) / (int64_t)f->height : 0;
+    int64_t col = f->width ? ((int64_t)x - cl.x + (int64_t)f->width / 2) / (int64_t)f->width : 0;
+    if (y < cl.y)
+        row = 0;
+    if (row < 0)
+        row = 0;
+    if (row >= UI_CONSOLE_ROWS)
+        return UI_CONSOLE_COLS * UI_CONSOLE_ROWS;
+    if (col < 0)
+        col = 0;
+    if (col > UI_CONSOLE_COLS)
+        col = UI_CONSOLE_COLS;
+    return (uint32_t)row * UI_CONSOLE_COLS + (uint32_t)col;
+}
+
+uint32_t ui_console_text(const struct ui_console_grid *g, uint32_t a, uint32_t b, char *out, uint32_t max)
+{
+    uint32_t k = 0, line = 0;
+    if (b > UI_CONSOLE_COLS * UI_CONSOLE_ROWS)
+        b = UI_CONSOLE_COLS * UI_CONSOLE_ROWS;
+    for (uint32_t i = a; i < b && k < max; i++) {
+        if (i > a && i % UI_CONSOLE_COLS == 0) {
+            while (k > line && out[k - 1] == ' ')
+                k--;                        /* a row's trailing spaces left out */
+            out[k++] = '\n';
+            line = k;
+            if (k >= max)
+                break;
+        }
+        uint8_t ch = (uint8_t)(g->cells[i] & 0xFF);
+        out[k++] = ch == 0 ? ' ' : ch >= 0x20 && ch <= 0x7E ? (char)ch : '?';
+    }
+    while (k > line && out[k - 1] == ' ')
+        k--;
+    return k;
+}

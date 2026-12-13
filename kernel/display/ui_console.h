@@ -59,4 +59,27 @@ void ui_console_cell(const struct ui_canvas *c, struct rect r, uint32_t s, const
 void ui_console_paint(const struct ui_canvas *c, struct rect r, uint32_t s, const struct font *f,
                       const struct ui_console_grid *g);
 
+/*
+ * 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): the Console window's
+ * selection: the cells between two boundaries a < b (a boundary is row x
+ * 80 + column, 0 .. 2000, between cells in reading order), drawn in
+ * reversed colours (each cell's foreground and background swapped, no
+ * cursor), above the grid painted as always; the window keeps 1.2's VGA
+ * palette (no new token).
+ */
+
+/* Draws cells [a, b) of grid g reversed, inside the canvas's clip. */
+void ui_console_paint_sel(const struct ui_canvas *c, struct rect r, uint32_t s, const struct font *f,
+                          const struct ui_console_grid *g, uint32_t a, uint32_t b);
+
+/* The boundary nearest (x, y) in the window at r: the row under y (above
+ * the grid: row 0; below it: 2000, the end), the column boundary nearest
+ * x (0 .. 80). */
+uint32_t ui_console_boundary(struct rect r, uint32_t s, const struct font *f, int32_t x, int32_t y);
+
+/* Cells [a, b) as text into out (at most max bytes): a line feed between
+ * rows, each row's trailing spaces left out, a NUL cell as a space, every
+ * byte outside printable ASCII as '?'; its length. */
+uint32_t ui_console_text(const struct ui_console_grid *g, uint32_t a, uint32_t b, char *out, uint32_t max);
+
 #endif

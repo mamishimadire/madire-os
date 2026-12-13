@@ -57,11 +57,11 @@ These projects are **references, not part of Madire OS**. They may be read to le
 | <a id="ref-webkit"></a>**WebKit** | https://github.com/WebKit/WebKit | Mixed: LGPL-2/LGPL-2.1 and a BSD-style Apple licence (`Source/WebCore/LICENSE-LGPL-2`, `LICENSE-LGPL-2.1`, `LICENSE-APPLE`; `Source/JavaScriptCore/COPYING.LIB`); GitHub names no single licence | Browser-engine architecture, as background | Madire Browser |
 | <a id="ref-netsurf"></a>**NetSurf** | https://www.netsurf-browser.org/ | GPL-2.0 (stated on the project's page) | A small browser with its own layout engine, as background for a text-mode or small browser | Madire Browser (text mode) |
 | <a id="ref-apple"></a>**Apple Open Source** | https://opensource.apple.com/ (XNU: https://github.com/apple-oss-distributions/xnu) | APSL 2.0 (`APPLE_LICENSE` of XNU); other projects per repository | How a desktop OS is structured: Darwin/XNU, WebKit | Graphics and desktop, as background |
-| <a id="ref-kde"></a>**KDE Plasma Desktop** | https://github.com/KDE/plasma-desktop | Per file (REUSE `LICENSES/`: mainly GPL and LGPL, some BSD, MIT, CC0) | Desktop shell, taskbar, launcher | Desktop |
-| **KDE Plasma Workspace** | https://github.com/KDE/plasma-workspace | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | Panels, notifications, system tray | Desktop |
-| **KWin** | https://github.com/KDE/kwin | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | A window manager and compositor | Graphics and desktop |
-| **Dolphin** | https://github.com/KDE/dolphin | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | A file manager | Desktop (file manager) |
-| **KDE System Settings** | https://github.com/KDE/systemsettings | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | How settings are grouped and searched | Settings |
+| <a id="ref-kde"></a>**KDE Plasma Desktop** | https://invent.kde.org/plasma/plasma-desktop (mirror https://github.com/KDE/plasma-desktop) | Per file (REUSE `LICENSES/`: mainly GPL and LGPL, some BSD, MIT, CC0) | Desktop shell, taskbar, launcher | Desktop |
+| **KDE Plasma Workspace** | https://invent.kde.org/plasma/plasma-workspace (mirror https://github.com/KDE/plasma-workspace) | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | Panels, notifications, system tray | Desktop |
+| **KWin** | https://invent.kde.org/plasma/kwin (mirror https://github.com/KDE/kwin) | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | A window manager and compositor | Graphics and desktop |
+| **Dolphin** | https://invent.kde.org/system/dolphin (mirror https://github.com/KDE/dolphin) | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | A file manager | Desktop (file manager) |
+| **KDE System Settings** | https://invent.kde.org/plasma/systemsettings (mirror https://github.com/KDE/systemsettings) | Per file (REUSE `LICENSES/`, mainly GPL and LGPL) | How settings are grouped and searched | Settings |
 | <a id="ref-gnome"></a>**GNOME Shell** | https://github.com/GNOME/gnome-shell | GPL-2.0 (GitHub) | A desktop shell, its overview and search | Desktop |
 | **Nautilus** | https://github.com/GNOME/nautilus | GPL-3.0 (GitHub; verified 2026-11-12) | A file manager (study only: its README and design; feature ideas for the Files app) | Desktop (file manager) |
 | <a id="ref-elementary"></a>**elementary** (Gala, Granite, AppCenter, HIG) | https://github.com/elementary | Gala GPL-3.0, Granite LGPL-3.0, AppCenter GPL-3.0 (GitHub); the HIG (https://github.com/elementary/hig) has **no licence file**, so it is read as guidance only | A consistent design language and human interface guidelines; an app centre | Graphics (design stage), Madire Store |
@@ -231,27 +231,21 @@ The owner supplied this list on 12 November 2026 with the source's licence claim
 | Everything and its SDK (voidtools) | https://www.voidtools.com/support/everything/sdk/; the listed https://github.com/voidtools/Everything was **404 on 2026-11-12** | the program closed source; https://github.com/voidtools/everything_sdk3 MIT (file) | It talks to a closed program |
 | Sysinternals Autoruns | https://learn.microsoft.com/sysinternals/downloads/autoruns | Sysinternals licence | Proprietary |
 | Florence (on-screen keyboard) | https://florence.sourceforge.net/ (refused an automated check with 403); the listed https://github.com/florence-osk/florence was **404 on 2026-11-12** | **not verified** | Avoided until its licence is confirmed |
+| Open WebUI (added in 1.5 S18a, note (8)) | https://github.com/open-webui/open-webui | the "Open WebUI License" (`LICENSE`, read 2026-12-12): BSD-3-style terms plus a branding clause (the "Open WebUI" name, logo and visual branding may not be removed or altered); GitHub names no licence | A custom branding licence; also an AI interface (not planned, note (7)) |
 
-### AI and voice (Madire AI, Mamishi v1)
+### <a id="ref-speech"></a>Speech (accessibility)
+
+Speech is kept only for accessibility: a screen reader and dictation (the owner, 2026-12-12). **The engine is to be chosen later; offline on the device only; owner approval and licence check required.** The three below are candidates only, as they were checked on 2026-11-12.
 
 | Item | Link | Licence (2026-11-12) | Class | How we may use it |
 |---|---|---|---|---|
-| Open Voice OS | https://github.com/OpenVoiceOS (organisation); https://github.com/OpenVoiceOS/ovos-core | ovos-core Apache-2.0 (GitHub); per repository | READ FULLY | Assistant architecture: wake word, speech to text, intents, skills, text to speech |
-| Mycroft AI | https://github.com/MycroftAI (organisation); https://github.com/MycroftAI/mycroft-core | Apache-2.0 (GitHub); **archived** | READ FULLY | Design and history; unmaintained |
-| Rhasspy | https://github.com/rhasspy (organisation); https://github.com/rhasspy/rhasspy3 | MIT (GitHub); **archived** | READ FULLY | An offline voice pipeline's design |
-| Piper TTS | https://github.com/rhasspy/piper (**archived**; "Development has moved") → https://github.com/OHF-Voice/piper1-gpl | the old repository MIT (GitHub); the current one **GPL-3.0** (GitHub) | STUDY ONLY | Its design only; not a library choice |
-| Open Interpreter | https://github.com/openinterpreter/openinterpreter (moved from OpenInterpreter/open-interpreter) | Apache-2.0 (GitHub) | NOT APPLICABLE | Ideas: tools that ask before they act |
-| OpenHands | https://github.com/OpenHands/OpenHands (moved from All-Hands-AI/OpenHands) | MIT (file) | NOT APPLICABLE | – |
-| CrewAI | https://github.com/crewAIInc/crewAI | MIT (GitHub) | NOT APPLICABLE | – |
-| AutoGen | https://github.com/microsoft/autogen | code MIT (`LICENSE-CODE`), documents CC-BY-4.0 (README) | NOT APPLICABLE | – |
-| Ollama | https://github.com/ollama/ollama | MIT (GitHub) | NOT APPLICABLE | Ideas for running a local model |
-| LangChain | https://github.com/langchain-ai/langchain | MIT (GitHub) | NOT APPLICABLE | – |
-| Vosk | https://github.com/alphacep/vosk-api | Apache-2.0 (GitHub); its models have their own licences | LIBRARY CANDIDATE | Offline speech to text, later; each model checked separately |
-| Whisper | https://github.com/openai/whisper | MIT (GitHub) | READ FULLY | The model's design |
-| openWakeWord | https://github.com/dscripka/openWakeWord | code Apache-2.0; **its pre-trained models CC BY-NC-SA 4.0** (README) | LIBRARY CANDIDATE (the code only) | The bundled models are **not usable** (non-commercial); a "Hey Mamishi" model would be trained by Madire |
-| Faster-Whisper | https://github.com/SYSTRAN/faster-whisper | MIT (GitHub) | NOT APPLICABLE | – |
-| Phi-3 Mini (model) | https://huggingface.co/microsoft/Phi-3-mini-4k-instruct; cookbook https://github.com/microsoft/PhiCookBook (moved from microsoft/Phi-3CookBook) | the model MIT (model card); the cookbook MIT (GitHub) | LIBRARY CANDIDATE (a model) | With the owner's approval, under the model rule ([roadmap.md](roadmap.md), *Madire AI*) |
-| Qwen (models) | https://github.com/QwenLM/Qwen3; https://huggingface.co/Qwen/Qwen3-4B; the older https://github.com/QwenLM/Qwen | Qwen3's open-weight models Apache-2.0 (README, model card); the older Qwen-7B/14B/72B under the **Tongyi Qianwen licence** (README) | LIBRARY CANDIDATE (Qwen3 only, each model checked) | The older Qwen models are avoided |
+| Vosk | https://github.com/alphacep/vosk-api | Apache-2.0 (GitHub); its models have their own licences | LIBRARY CANDIDATE (candidate only) | Offline speech to text (dictation); each model checked separately |
+| Whisper | https://github.com/openai/whisper | MIT (GitHub) | READ FULLY (candidate only) | Offline speech to text: the model's design |
+| Piper TTS | https://github.com/rhasspy/piper (**archived**; "Development has moved") → https://github.com/OHF-Voice/piper1-gpl | the old repository MIT (GitHub); the current one **GPL-3.0** (GitHub) | STUDY ONLY (candidate only) | Offline text to speech for a screen reader: its design only; the GPL-3.0 code is never in Madire's own code |
+
+### Not planned (Madire AI removed, the owner's decision, 2026-11-19)
+
+Madire OS plans no AI layer, assistant, wake word, AI centre or local model runner ([plans/1.5.md](plans/1.5.md), note (7); [roadmap.md](roadmap.md), *Madire AI removed*). These entries of the owner's list (checked on 2026-11-12) are kept here only as a record; none is studied or used: Open Voice OS (https://github.com/OpenVoiceOS, ovos-core Apache-2.0), Mycroft AI (https://github.com/MycroftAI, Apache-2.0, archived), Rhasspy (https://github.com/rhasspy, MIT, archived), openWakeWord (https://github.com/dscripka/openWakeWord, code Apache-2.0, its pre-trained models CC BY-NC-SA 4.0), the agent frameworks Open Interpreter (https://github.com/openinterpreter/openinterpreter, Apache-2.0), OpenHands (https://github.com/OpenHands/OpenHands, MIT), CrewAI (https://github.com/crewAIInc/crewAI, MIT) and AutoGen (https://github.com/microsoft/autogen, code MIT), Ollama (https://github.com/ollama/ollama, MIT), LangChain (https://github.com/langchain-ai/langchain, MIT), Faster-Whisper (https://github.com/SYSTRAN/faster-whisper, MIT; a Whisper runtime), and the models Phi-3 Mini (https://huggingface.co/microsoft/Phi-3-mini-4k-instruct, MIT) and Qwen (https://github.com/QwenLM/Qwen3, Apache-2.0; the older Qwen under the Tongyi Qianwen licence).
 
 ### UI, settings, themes and shell (Windows)
 
@@ -295,7 +289,7 @@ The owner supplied this list on 12 November 2026 with the source's licence claim
 | GPUOpen libraries and SDKs | https://github.com/GPUOpen-LibrariesAndSDKs (organisation, 85 repositories) | per repository, not checked one by one | NOT APPLICABLE (now) | Each repository checked when one is used |
 | PresentMon | https://github.com/GameTechDev/PresentMon | MIT (GitHub) | NOT APPLICABLE | – |
 | System Informer | https://github.com/winsiderss/systeminformer | MIT (GitHub) | READ FULLY | Task manager and system-information ideas (Windows-specific) |
-| psutil | https://github.com/giampaolo/psutil | BSD-3-Clause (GitHub) | READ FULLY | Which system figures a `system` command and Mamishi's System tool show |
+| psutil | https://github.com/giampaolo/psutil | BSD-3-Clause (GitHub) | READ FULLY | Which system figures a `system` command shows |
 
 ### Networking
 
@@ -389,10 +383,10 @@ The owner supplied this list on 12 November 2026 with the source's licence claim
 | Mako | https://github.com/emersion/mako | MIT (GitHub) | READ FULLY | Notification ideas (C) |
 | SwayNotificationCenter | https://github.com/ErikReider/SwayNotificationCenter | GPL-3.0 (GitHub) | STUDY ONLY | – |
 | Evolution Data Server | https://github.com/GNOME/evolution-data-server | LGPL-2.0 (file, `COPYING`) | STUDY ONLY | – |
-| Kalendar / Merkuro (KDE) | https://github.com/KDE/kalendar (last change 2023-07-12); the current https://github.com/KDE/merkuro | mixed under REUSE: GPL and LGPL, with BSD and CC0 parts (file, `LICENSES/`) | STUDY ONLY | – |
+| Kalendar / Merkuro (KDE) | https://invent.kde.org/pim/kalendar (mirror https://github.com/KDE/kalendar, last change 2023-07-12); the current https://invent.kde.org/pim/merkuro (mirror https://github.com/KDE/merkuro) | mixed under REUSE: GPL and LGPL, with BSD and CC0 parts (file, `LICENSES/`) | STUDY ONLY | – |
 | Thunderbird (comm-central) | https://github.com/mozilla/releases-comm-central | MPL-2.0 (file headers; no licence file at the root) | STUDY ONLY | – |
 | GNOME Clocks | https://github.com/GNOME/gnome-clocks | GPL-2.0 (GitHub) | STUDY ONLY | – |
-| KClock | https://github.com/KDE/kclock | GPL-2.0 (GitHub) | STUDY ONLY | – |
+| KClock | https://invent.kde.org/utilities/kclock (mirror https://github.com/KDE/kclock) | GPL-2.0 (GitHub) | STUDY ONLY | – |
 | Super Productivity | https://github.com/super-productivity/super-productivity (moved from johannesjo/super-productivity) | MIT (GitHub) | NOT APPLICABLE | Focus-timer ideas |
 | ActivityWatch | https://github.com/ActivityWatch/activitywatch | MPL-2.0 (GitHub) | STUDY ONLY | A privacy-first activity tracker's design |
 | Pomatez | https://github.com/zidoro/pomatez | MIT (GitHub) | NOT APPLICABLE | – |
@@ -408,3 +402,78 @@ The owner supplied this list on 12 November 2026 with the source's licence claim
 | Fluent UI System Icons | [listed above](#ref-fluent) | MIT (GitHub) | INSPIRATION ONLY | Madire designs its own icons |
 
 The source list's other claims (copying another project's Settings architecture, keeping code closed) do not apply: Madire's code is written from scratch and is open under Apache 2.0 (AGENTS.md section 11).
+
+## <a id="ref-15"></a>Added in 1.5 stage 0 (the Files app, the Trash, Shut down, the ISO dates)
+
+**Verified on 2026-11-13** by the builder, each as stated in its row: GitHub's API (`gh api repos/<owner>/<repo>` for the licence field, `gh api repos/<owner>/<repo>/license` for the licence file's name and first lines), or the page itself opened by an automated fetch, or, where a site refused the automated check, a web search and a second source, said so. Every entry follows the rules at the top: nothing is copied or closely reproduced.
+
+| Reference | Link | Licence (2026-11-13) and how it was verified | Rule | What 1.5 uses |
+|---|---|---|---|---|
+| <a id="ref-files"></a>**Files** (files-community) | https://github.com/files-community/Files | MIT: GitHub's licence field `MIT`; the licence file is `LICENSE-MIT` ("MIT License", "Copyright (c) 2018 - present Files Community"); not archived, last commit 2026-11-11 (GitHub API). Already in the owner's list above (1.4 stage 15a) | READ FULLY (feature ideas only) | The sidebar of home folders, the Trash's restore actions, the status line; **not its Windows 11 look** |
+| **FreeDesktop Trash specification** ([entry above](#ref-trash-spec)) | https://specifications.freedesktop.org/trash/latest/ | Version 1.0, 2014-01-02 (opened 2026-11-13): "The license: Use and distribute as you wish. … Implementation under any license at all is explicitly allowed." | specification, facts only | `$XDG_DATA_HOME/Trash` with `files/` and `info/`; the `[Trash Info]` file with `Path` (percent-encoded per RFC 2396 section 2) and `DeletionDate` (local time); the info file created first with `O_EXCL`; `directorysizes` optional ("should") |
+| <a id="ref-xdg-basedir"></a>**XDG Base Directory specification** | https://specifications.freedesktop.org/basedir/latest/ | Version 0.8, 8 May 2021 (opened 2026-11-13); the page states **no licence**; its only notice is the site footer "© 2026 Freedesktop.org" | specification, facts only (no text quoted) | `$XDG_DATA_HOME` defaults to `$HOME/.local/share`, so the home Trash is `/home/user/.local/share/Trash` |
+| <a id="ref-acpi"></a>**ACPI specification** (UEFI Forum) | https://uefi.org/specifications; the HTML edition https://uefi.org/specs/ACPI/6.6/ | **uefi.org refused the automated check (HTTP 403) on 2026-11-13**, for the specifications page and the 6.5 and 6.6 HTML pages, so the builder could not read its terms; a web search the same day confirmed that version 6.6 is published (HTML chapters indexed at the address above; Ubuntu's FWTS 25.11.00 release notes support "all new features and changes in ACPI 6.6"). **Background, found by web search on 2026-11-13** (the pages not opened directly): the UEFI Forum's FAQ (https://archive.uefi.org/faq) says the specification itself costs nothing to use and that IP needed to implement it is offered on reasonable and non-discriminatory terms; the ACPI 6.5 HTML edition's acknowledgements (https://uefi.org/specs/ACPI/6.5) allow unmodified copies only for implementing the specification and grant no IP licence (the owner's finding; the builder's search did not show this text); an older notice (https://archive.uefi.org/node/164) says a licence to implement comes with the free UEFI Adopter Membership Agreement. **The governing statement: the owner opened https://uefi.org/specifications by hand on 2026-11-13** (its section "Access to the UEFI Specifications"); what it says, in our own words: the UEFI Forum's specifications may be downloaded and read only; downloading them grants no licence to implement them; a licence to implement is available through the free UEFI Adopter Membership Agreement, returned to UEFI Administration. The same page lists ACPI as maintained by the UEFI Forum's ACPI Specification Working Group. **Madire's ACPI power-off code (plan 1.5, S6) waits until the owner confirms the signed Adopter Membership Agreement** (plan risk 65) | specification, facts only (no text, tables or figures reproduced) | The RSDP, RSDT/XSDT, FADT (PM1a/PM1b_CNT_BLK, SMI_CMD, ACPI_ENABLE, SCI_EN) and DSDT layouts, checksums, the `\_S5` sleep object and SLP_TYP/SLP_EN (plan C3) |
+| <a id="ref-xorriso"></a>**`xorriso` manual page** (GNU xorriso, libisoburn) | https://www.gnu.org/software/xorriso/man_1_xorriso.html | The program is GPL: Debian's copyright file for libisoburn (https://metadata.ftp-master.debian.org/changelogs/main/libi/libisoburn/stable_copyright, opened 2026-11-13) gives `Files: *` "GPL-2+"; the separately distributed GNU xorriso is GPL version 3 or later (its README, found by a web search; `www.gnu.org/software/xorriso/` refused the connection on 2026-11-13). The manual page was opened on 2026-11-13 | STUDY ONLY (the manual page and documented options only; the tool runs on the test machines and in the build, as before; its source is never read) | "SOURCE_DATE_EPOCH … sets … -volume_date "all_file_dates" to "set_to_mtime""; `-volume_date all_file_dates` with `set_to_mtime` gives each file's atime and ctime its mtime (plan C9) |
+
+**Considered and not applicable:** **React and npm file-manager libraries** (web user-interface components in JavaScript; Madire's desktop is its own C toolkit in the kernel, with no browser engine or JavaScript runtime) and **elFinder** (https://github.com/Studio-42/elFinder: a web file manager in JavaScript and PHP; BSD-3-Clause by its `LICENSE.md`, "elFinder is issued under a 3-clauses BSD license", GitHub's field `NOASSERTION`; verified 2026-11-13 through the GitHub API). Neither is read for 1.5 or used.
+
+## <a id="ref-18a"></a>Added in 1.5 stage 18a (plan notes (5), (8) and (9))
+
+**Checked on 2026-12-12.** GitHub's licence field was read for every repository on GitHub; where it names none (or "NOASSERTION"), the licence file itself was read. Official homes were opened where they allowed an automated check; **gitlab.freedesktop.org (a bot challenge), git.kernel.org (HTTP 403), gitlab.gnome.org (HTTP 406), code.videolan.org (a bot challenge) and git.openldap.org (HTTP 402) refused it**, so those entries name the project's own read-only GitHub mirror where one exists, or say "not verified". Nothing below is in Madire's own code; the classes are those of [the owner's list](#ref-owner-list).
+
+### <a id="ref-enterprise"></a>Enterprise directory (note (5); the roadmap's *Enterprise directory and sign-in*, v2.x)
+
+| Item | Link | Licence (2026-12-12) | Class | How we may use it |
+|---|---|---|---|---|
+| MIT Kerberos | https://web.mit.edu/kerberos/ (sources: https://kerberos.org/dist/; https://github.com/krb5/krb5 is "mirror of MIT krb5 repository") | MIT-style: the mirror's `NOTICE` ("Copyright (C) 1985-2026 by the Massachusetts Institute of Technology ... Redistribution and use in source and binary forms ... are permitted provided that ..."); the site: permissions "very similar" to BSD's and the X Window System's; GitHub names none | LIBRARY CANDIDATE (only with the owner's approval; `NOTICE`'s per-file terms read in full first) | A Kerberos client |
+| OpenLDAP | https://www.openldap.org/ (official git https://git.openldap.org/openldap/openldap refused the check; https://github.com/openldap/openldap is "Mirror of OpenLDAP repository") | The OpenLDAP Public License, version 2.8 (the licence page and the mirror's `LICENSE`): BSD-style, but **not one of the licences named in AGENTS.md section 11** | STUDY ONLY until the owner approves its licence (the owner, 2026-12-12) | An LDAP client |
+| Samba | https://www.samba.org/ (git: https://git.samba.org/; https://github.com/samba-team/samba is a mirror) | GPL-3.0 (GitHub; samba.org's GPL page) | STUDY ONLY, or a separate app on the Linux compatibility layer | SMB and joining an Active Directory domain |
+| SSSD | https://github.com/SSSD/sssd | GPL-3.0 (GitHub) | STUDY ONLY, or a separate app | Identity and sign-in caching |
+| FreeIPA | https://www.freeipa.org/ (development on Codeberg, https://codeberg.org/freeipa/freeipa, as its Contribute page says; https://github.com/freeipa/freeipa is a mirror) | GPL-3.0 (the GitHub mirror) | STUDY ONLY | A directory, Kerberos and certificates server |
+| cifs-utils | https://wiki.samba.org/index.php/LinuxCIFS_utils (git: https://git.samba.org/?p=cifs-utils.git) | GPL-3.0 (the GitHub mirror https://github.com/piastry/cifs-utils, "Mirror of git://git.samba.org/cifs-utils.git"; the official pages state none) | STUDY ONLY, or a separate app | Mounting SMB shares |
+| realmd | https://gitlab.freedesktop.org/realmd/realmd | **Unverified** (the official home refused the check; no GitHub mirror found); stated as LGPL in the owner's request | STUDY ONLY | Joining a domain |
+| adcli | https://gitlab.freedesktop.org/realmd/adcli | **Unverified** (as realmd); stated as LGPL in the owner's request | STUDY ONLY | Active Directory enrolment |
+| libsmb2 | https://github.com/sahlberg/libsmb2 | The library LGPL-2.1-or-later (`COPYING`: "The smb2 client library itself ... is licenced under GNU Lesser General Public License ... version 2.1 ... or ... any later version"); its DCE/RPC part under its own terms; GitHub: NOASSERTION | STUDY ONLY, or a separate app | An SMB2/3 client |
+| Keycloak | https://github.com/keycloak/keycloak | Apache-2.0 (GitHub) | STUDY ONLY (the owner's class; a Java server) | Sign-in and identity server design |
+| FleetDM | https://github.com/fleetdm/fleet (linked from https://fleetdm.com/) | Mixed (`LICENSE`): MIT outside the named folders; `ee/` under its own licence; `docs/` CC BY-SA 4.0; GitHub: NOASSERTION | STUDY ONLY | Device management |
+| BIND 9 | https://gitlab.isc.org/isc-projects/bind9 (the GitHub copy is an archived mirror) | MPL-2.0 (the official repository; https://www.isc.org/bind/) | STUDY ONLY | A DNS server |
+| PowerDNS | https://github.com/PowerDNS/pdns | GPL-2.0 (GitHub) | STUDY ONLY | A DNS server |
+| EJBCA Community | https://www.ejbca.org/ (repository https://github.com/Keyfactor/ejbca-ce) | LGPL-2.1-or-later (https://www.ejbca.org/license/: "EJBCA Community is released under LGPL V2.1 (or later)"; GitHub LGPL-2.1) | STUDY ONLY | Certificates (PKI) |
+
+### <a id="ref-desktop-system"></a>Desktop and system (note (8))
+
+| Item | Link | Licence (2026-12-12) | Class | How we may use it |
+|---|---|---|---|---|
+| KRunner (KDE) | https://invent.kde.org/frameworks/krunner (mirror https://github.com/KDE/krunner) | Per file (REUSE; the mirror's `LICENSES/`: mainly LGPL-2.0-or-later, LGPL-2.1, LGPL-3.0, also BSD-2-Clause and CC0-1.0); GitHub names none | FEATURE IDEAS (the published behaviour; the source study only) | Run: a search box that opens apps, files and commands |
+| KScreen (KDE) | https://invent.kde.org/plasma/kscreen (mirror https://github.com/KDE/kscreen) | Per file (the mirror's `LICENSES/`: GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-only, LGPL-2.0-or-later, CC0-1.0) | FEATURE IDEAS | Display settings: arrangement, resolution, scale |
+| KDE Screen Locker | https://invent.kde.org/plasma/kscreenlocker | GPL-2.0-or-later (the official page; GitHub GPL-2.0) | FEATURE IDEAS | Lock (v2.0) |
+| Qt | https://code.qt.io/cgit/qt/qtbase.git/ | LGPL-3.0 as "the primary open-source license" (https://www.qt.io/licensing/open-source-lgpl-obligations), also GPL and commercial (the mirror's `LICENSES/`) | STUDY ONLY | A toolkit's design |
+| Double Commander | https://github.com/doublecmd/doublecmd | GPL-2.0 (GitHub) | STUDY ONLY | A two-panel file manager |
+| NotepadNext | https://github.com/dail8859/NotepadNext | GPL-3.0 (GitHub) | STUDY ONLY | A text editor (Notepad, v1.6) |
+| Flameshot | https://github.com/flameshot-org/flameshot | GPL-3.0 (GitHub) | STUDY ONLY | Screenshots (Screenshot, v1.6b) |
+| CopyQ | https://github.com/hluk/CopyQ | GPL-3.0 (GitHub) | STUDY ONLY | A clipboard manager |
+| Orca | https://gitlab.gnome.org/GNOME/orca (refused the check; mirror https://github.com/GNOME/orca, "Read-only mirror") | LGPL-2.1 (the mirror, GitHub) | STUDY ONLY | A screen reader ([speech](#ref-speech)) |
+| NetworkManager | https://gitlab.freedesktop.org/NetworkManager/NetworkManager (refused the check; mirror https://github.com/NetworkManager/NetworkManager) | GPL-2.0 (the mirror, GitHub) | STUDY ONLY | Network settings |
+| BlueZ | https://git.kernel.org/pub/scm/bluetooth/bluez.git (refused the check; https://github.com/bluez/bluez, "Main BlueZ tree") | GPL-2.0 (GitHub) | STUDY ONLY | Bluetooth |
+| iwd | https://git.kernel.org/pub/scm/network/wireless/iwd.git | **Unverified** (refused the check; no official mirror found) | STUDY ONLY | Wi-Fi |
+| ConnMan | https://git.kernel.org/pub/scm/network/connman/connman.git | **Unverified** (refused the check; no official mirror found) | STUDY ONLY | A connection manager |
+| VLC | https://code.videolan.org/videolan/vlc (refused the check; mirror https://github.com/videolan/vlc) | GPL-2.0 (the mirror, GitHub) | STUDY ONLY, or a separate app | A media player (Music, Video) |
+| OpenSCAP | https://github.com/OpenSCAP/openscap | LGPL-2.1 (GitHub) | STUDY ONLY | Security compliance checks |
+| ClamAV | https://github.com/Cisco-Talos/clamav | GPL-2.0 (GitHub) | STUDY ONLY | A virus scanner |
+| firewalld | https://github.com/firewalld/firewalld | GPL-2.0 (GitHub) | STUDY ONLY | A firewall's zones |
+| SELinux | https://github.com/SELinuxProject/selinux | Per tool and library (`LICENSE`: each "carry their own licensing information"); GitHub: NOASSERTION | STUDY ONLY | Mandatory access control |
+| Alacritty | https://github.com/alacritty/alacritty | Apache-2.0 (GitHub) | READ FULLY (ideas) | A terminal (the Console, later) |
+| PipeWire | https://gitlab.freedesktop.org/pipewire/pipewire (refused the check; mirror https://github.com/PipeWire/pipewire) | MIT (the mirror's `COPYING`); its ALSA plugin is LGPL, the exception named in note (8) (not re-read) | LIBRARY CANDIDATE (the audio milestone; only with the owner's approval) | Audio and video streams |
+| WirePlumber | https://gitlab.freedesktop.org/pipewire/wireplumber (refused the check; mirror https://github.com/PipeWire/wireplumber) | MIT (the mirror, GitHub) | LIBRARY CANDIDATE (the audio milestone; only with the owner's approval) | PipeWire's session manager |
+| stb_image_write (in stb) | https://github.com/nothings/stb (`stb_image_write.h`, v1.19) | MIT or public domain (the Unlicense), the user's choice (the file's "ALTERNATIVE A - MIT License" / "ALTERNATIVE B"); Madire would take the MIT alternative; GitHub: NOASSERTION | LIBRARY CANDIDATE, **approved in principle by the owner (2026-12-12) as the v1.6b candidate**; the final approval comes at v1.6b's plan, after the licence check (kept in `third_party/` with its licence file, listed in `THIRD_PARTY_NOTICES`) | The PNG writer for Screenshot (v1.6b) |
+| stb_image (in stb) | https://github.com/nothings/stb (`stb_image.h`, v2.34) | As stb_image_write | LIBRARY CANDIDATE (only with the owner's approval) | The image decoder for Picture Viewer (v1.6b) |
+
+### <a id="ref-android"></a>Android apps (note (9); the roadmap's long-term item)
+
+| Item | Link | Licence (2026-12-12) | Class | How we may use it |
+|---|---|---|---|---|
+| ApkStart | https://github.com/RoutineMiku/apkstart | MIT (GitHub) | READ FULLY (feature ideas only) | Double-click APK install, a desktop icon and its own window per app, shared-folder sync, a launch watchdog |
+| Waydroid | https://github.com/waydroid/waydroid | GPL-3.0 (GitHub); also offered under a commercial licence (`LicenseRef-Waydroid-Commercial` in its vendor repository) | STUDY ONLY, or a separate app on the Linux compatibility layer | The container route |
+| Waydroid's documentation | https://github.com/waydroid/docs (the request's `waydroid-docs` does not exist; 404 on 2026-12-12) | None named (GitHub names none; it has a `licensing` page) | STUDY ONLY (until a licence is confirmed) | How the container route is set up |
+| android_vendor_waydroid | https://github.com/waydroid/android_vendor_waydroid | `LICENSES/`: GPL-3.0, a commercial licence and a GPL exception; GitHub names none | Separate component only | Waydroid's Android vendor layer |
+| android_frameworks_base (Waydroid) | https://github.com/waydroid/android_frameworks_base: **404 on 2026-12-12** (the organisation has `android_frameworks_waydroid`, with no licence file at its top) | Not verified | Separate component only | – |

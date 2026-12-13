@@ -21,7 +21,15 @@
  *             1 GiB, so each has its own page directory. 1.3 stage 3: a
  *             third area at VM_DESKTOP_BASE, the desktop's (the
  *             background cache, frames of free RAM), mapped when the
- *             desktop starts (kernel/display/desktop.h), never unmapped
+ *             desktop starts (kernel/display/desktop.h), never unmapped;
+ *             1.5 stage 12: a fourth area at VM_FILES_BASE, the Files
+ *             window's memory (frames of free RAM, zeroed when mapped)
+ *             while it is open, and the Text Viewer's at VM_VIEWER_BASE
+ *             while it is open; every page unmapped (its TLB entry
+ *             invalidated) before its frame is given back at the close
+ *             (kernel/display/files_app.c); since 1.5 stage 15b Files'
+ *             area and the desktop icons' (VM_DESKF_BASE) are mapped
+ *             once when the desktop starts and never unmapped
  *   slot 507  (0.9) kernel thread stacks: VM_KSTACK_BASE, one 32 KiB slot
  *             per thread (16 KiB unmapped guard, then the 16 KiB stack);
  *             kernel/proc/sched_core.h
@@ -33,7 +41,10 @@
  *             block cache's pages from VM_BLK_CACHE_BASE (frames of free
  *             RAM, write-back), and (1.4 stage 10, a read-write mount only)
  *             the store of unsaved changes from VM_SV_BASE and one write
- *             command's pages at VM_SV_RUN_BASE; each area in its own 1 GiB (its own page
+ *             command's pages at VM_SV_RUN_BASE; 1.5 stage 5, while a
+ *             volume is mounted: the ext2 read core's buffers at
+ *             VM_EXT2_CORE_BASE and (read-write) the write core's tables
+ *             at VM_EXT2_WT_BASE; each area in its own 1 GiB (its own page
  *             directory), mapped after the freeze (slot 508's PDPT exists
  *             from paging_init(), so no PML4 entry is added)
  *   slot 509  VM_HEAP_BASE: kernel heap, grows up to VM_HEAP_MAX
@@ -56,6 +67,25 @@
 #define VM_BACKBUF_BASE       0xFFFFFD0040000000ull /* VM_FB_BASE + 1 GiB */
 #define VM_DESKTOP_BASE       0xFFFFFD0080000000ull /* VM_FB_BASE + 2 GiB (1.3) */
 #define VM_DISPLAY_AREA       0x0000000040000000ull /* each area's size */
+/* 1.5 stage 12 (docs/plans/1.5.md, C5, the S12 approvals): one Files
+ * window and one Text Viewer at once, each its own pages, both in one page
+ * table (the first 2 MiB of the area), each with unmapped pages after it.
+ * 1.5 stage 13 (Q3): the Files window's area grows to 256 pages (the
+ * clipboard, the Trash's columns and buffers), up to VM_VIEWER_BASE; it
+ * uses fewer, so unmapped pages still follow it. */
+#define VM_FILES_BASE         0xFFFFFD00C0000000ull /* VM_FB_BASE + 3 GiB */
+#define VM_FILES_PAGES        256u                  /* 1 MiB at most (1.5 stage 13: was 160) */
+#define VM_VIEWER_BASE        0xFFFFFD00C0100000ull /* VM_FILES_BASE + 1 MiB */
+#define VM_VIEWER_PAGES       32u                   /* 128 KiB at most */
+/* 1.5 stage 15b (docs/plans/1.5.md, note (16), the owner's decision D1 on
+ * the S15b report): Files' area is mapped and zeroed once when the desktop
+ * starts and kept until the power-off (the Files window only shows it: one
+ * clipboard and one job engine for Files and the desktop); the desktop's
+ * icons (the Desktop folder's items, their names and the rename field) in
+ * their own area here, mapped and zeroed with it, in the same page table,
+ * with unmapped pages before it (after the Text Viewer's) and after it. */
+#define VM_DESKF_BASE         0xFFFFFD00C0140000ull /* VM_FILES_BASE + 1.25 MiB */
+#define VM_DESKF_PAGES        32u                   /* 128 KiB at most */
 
 #define VM_KSTACK_INDEX       507u
 #define VM_KSTACK_BASE        0xFFFFFD8000000000ull
@@ -76,6 +106,16 @@
 #define VM_SV_PAGES           512u                   /* 2 MiB at most */
 #define VM_SV_RUN_BASE        0xFFFFFE0080600000ull  /* VM_SV_BASE + 2 MiB */
 #define VM_SV_RUN_PAGES       4u                     /* 16 KiB: BLK_SV_RUN_MAX chunks */
+/* 1.5 stage 5 (docs/plans/1.5.md, C2), only while a disk's volume is
+ * mounted (kernel/fs/ext2_disk.c): the read core's buffers (struct
+ * ext2_bufs), mapped first, then the write core's tables (struct
+ * ext2_wbufs and the store's entries), only for a read-write mount; frames
+ * of free RAM, write-back, zeroed when mapped. Both in the page table of
+ * VM_SV_RUN_BASE's 2 MiB, each area with unmapped pages after it. */
+#define VM_EXT2_CORE_BASE     0xFFFFFE0080640000ull  /* VM_SV_RUN_BASE + 256 KiB */
+#define VM_EXT2_CORE_PAGES    8u                     /* 32 KiB at most (7 used) */
+#define VM_EXT2_WT_BASE       0xFFFFFE0080680000ull  /* VM_SV_RUN_BASE + 512 KiB */
+#define VM_EXT2_WT_PAGES      32u                    /* 128 KiB at most (28 used) */
 
 #define VM_HEAP_BASE          0xFFFFFE8000000000ull
 #define VM_HEAP_INITIAL       (64u * 1024)

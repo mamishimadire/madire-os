@@ -5,7 +5,8 @@
 # session at the end was added in stage 1. 1.0 stage 2 adds the [1.0]
 # storage diagnostics (test=fslimits, test=fsfill at 32M and 64M) last;
 # stage 3 the VFS lock's test=klock after them. 1.3 stage 8: the
-# splash-to-desktop handover at 1024x768x32 at the end.
+# splash-to-desktop handover at 1024x768x32 at the end. 1.5 stage 12: the
+# SMEP and SMAP enforced boots (0.10) moved unchanged to part 5 (A3).
 
 fixture_normal_boot     # 0.12: tests/qemu-lib.sh (the normal boot is read below)
 
@@ -38,10 +39,11 @@ S+="echo end-of-091-test{ret}"
 boot_text "$LOG" 120 "System ready." "$S" 0.03 $'\nend-of-091-test\n' -kernel "$KERNEL" -append "keylog"
 
 # 1.0 stage 10 (D2): by section, so history (shell) and the five system
-# commands come before ps (programs); was "after ps".
+# commands come before ps (programs); was "after ps". 1.5 stage 6: poweroff
+# after reboot fills the system line, so display goes to the next one.
 expect_in_order "$LOG" "[0.9.1] help lists the six new commands in their sections, in order" \
     "^madire> help$" "^  help  clear  echo  history  " \
-    "^  version  uptime  mem  cpu  uname  hostname  date  dmesg  reboot  display$" "^  ps  run  kill$"
+    "^  version  uptime  mem  cpu  uname  hostname  date  dmesg  reboot  poweroff$" "^  display$" "^  ps  run  kill$"
 expect_lines "$LOG" "[0.9.1] help mem: purpose and usage" \
     "^madire> help mem$" "^mem: Show memory information$" "^Usage: mem$"
 expect_lines "$LOG" "[0.9.1] help nosuch: unknown command" \
@@ -341,63 +343,6 @@ else
 fi
 expect "$LOG" "^clac test: PASS$"                     "[0.10] SMAP CPU: clac test PASS"
 
-section "[0.10] SMEP and SMAP enforced: the kernel touches a user page (test=smep, test=smap)"
-UVA=0x0000000000400000
-LOG=$OUT/serial-smep.log
-boot "$LOG" 8 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=smep"
-expect "$LOG" "^SMEP test: user page $UVA \(present, user, executable: ret\); CR4.SMEP=1: the kernel calls it, this must fault$" \
-                                                      "[0.10] smep: present, executable user page built and entered first"
-expect "$LOG" "KERNEL PANIC"                          "[0.10] smep: crash screen shown"
-expect "$LOG" "CPU exception 14: Page Fault \(#PF\)"  "[0.10] smep: exception 14"
-expect "$LOG" "Error code: 0x00000011"                "[0.10] smep: error code 0x11 (present, instruction fetch, kernel mode)"
-expect_in_order "$LOG" "[0.10] smep: decoded and named as a SMEP violation at the user page" \
-    "^ Page fault: protection violation, read, kernel mode$" "^ Details: instruction fetch$" \
-    "^ Cause: SMEP violation \(the kernel executed a user page\)$" "^ Address: $UVA$"
-expect "$LOG" "RIP=$UVA  CS=0x0008"                   "[0.10] smep: RIP is the user page, CS the kernel's (ring 0)"
-expect "$LOG" "CR2=$UVA"                              "[0.10] smep: CR2 is the fetched user address"
-reject "$LOG" "NX violation"                          "[0.10] smep: not misnamed as an NX violation"
-reject "$LOG" "System ready|without a fault"          "[0.10] smep: halted, the fetch was refused"
-w=$(max_width "$LOG" "KERNEL PANIC" "System halted")
-if grep -q "KERNEL PANIC" "$LOG" && [ "$w" -le 79 ]; then
-    pass "[0.10] smep: crash screen lines at most 79 characters (longest $w)"
-else
-    fail "[0.10] smep: crash screen line of $w characters (limit 79), or no crash screen"
-fi
-UVA=0x0000000000500000
-LOG=$OUT/serial-smapread.log
-boot "$LOG" 8 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=smap"
-expect "$LOG" "^SMAP test: user page $UVA \(present, user, writable, holds 0x5a5a5a5a5a5a5a5a\); RFLAGS.AC=0, CR4.SMAP=1: the kernel reads it, this must fault$" \
-                                                      "[0.10] smap: present user data page built and entered first"
-expect "$LOG" "KERNEL PANIC"                          "[0.10] smap: crash screen shown"
-expect "$LOG" "CPU exception 14: Page Fault \(#PF\)"  "[0.10] smap: exception 14"
-expect "$LOG" "Error code: 0x00000001"                "[0.10] smap: error code 0x01 (present, read, kernel mode)"
-expect_in_order "$LOG" "[0.10] smap: decoded and named as a SMAP violation at the user page" \
-    "^ Page fault: protection violation, read, kernel mode$" \
-    "^ Cause: SMAP violation \(the kernel read a user page, AC=0\)$" "^ Address: $UVA$"
-expect "$LOG" "CR2=$UVA"                              "[0.10] smap: CR2 is the user address read"
-RF=$(grep -m1 -oE 'CS=0x0008  RFLAGS=0x[0-9a-f]{16}' "$LOG" | grep -oE '0x[0-9a-f]{16}$')
-if [ -n "${RF:-}" ] && [ $(( RF & 0x40000 )) -eq 0 ]; then
-    pass "[0.10] smap: faulted in ring 0 with RFLAGS.AC clear ($RF)"
-else
-    fail "[0.10] smap: ring-0 RFLAGS with AC clear not found (${RF:-missing})"
-fi
-reject "$LOG" "System ready|without a fault"          "[0.10] smap: halted, the read was refused"
-w=$(max_width "$LOG" "KERNEL PANIC" "System halted")
-if grep -q "KERNEL PANIC" "$LOG" && [ "$w" -le 79 ]; then
-    pass "[0.10] smap: crash screen lines at most 79 characters (longest $w)"
-else
-    fail "[0.10] smap: crash screen line of $w characters (limit 79), or no crash screen"
-fi
-for t in smep smap; do
-    T=$(tr 'a-z' 'A-Z' <<< "$t")
-    LOG=$OUT/serial-$t-default.log
-    boot "$LOG" 15 -m 32M -kernel "$KERNEL" -append "test=$t"
-    expect "$LOG" "^$T test: NOT APPLICABLE \(not supported by this CPU\)$" \
-                                                      "[0.10] $t on the default CPU: NOT APPLICABLE"
-    expect "$LOG" "System ready\."                    "[0.10] $t on the default CPU: boots normally"
-    reject "$LOG" "PANIC|$T test: user page"          "[0.10] $t on the default CPU: no access tried, no panic"
-done
-
 section "[0.10] RSP0 follows every thread switch (test=rsp0)"
 thread_diag rsp0 15
 RL=$(grep -m1 -E '^RSP0 test: [0-9]+ checks' "$LOG")
@@ -500,35 +445,8 @@ expect "$LOG" "^SMEP: enabled"                        "[0.10] userspin with SMEP
 expect "$LOG" "^User-mode test: PASS$"                "[0.10] userspin with SMEP and SMAP on: PASS"
 reject "$LOG" "PANIC"                                 "[0.10] userspin with SMEP and SMAP on: no panic"
 
-section "[0.10] The first process teardown: kill at the next return to ring 3 (test=userkill)"
-thread_diag userkill 60
-grep -E "^User kill test: " "$LOG" | grep -vE ': (PASS|FAIL)$|started and killed\.\.\.$' | sed 's/^/      /'
-expect "$LOG" "^User kill test: 20 rounds of two spin processes: 60 started \(PIDs 4-63, one more each time, none reused\), 40 had returned to ring 3 before the kill; ended at a return to ring 3: 40 results 'killed' \(code 0\), 0 wrong: OK$" \
-                                                      "[0.10] userkill: 40 processes killed after running in ring 3, each ended at a return to ring 3; PIDs 4-63 (after the boot self-test's 1-3) never reused"
-expect "$LOG" "^User kill test: the second process kept running in ring 3 after the first one ended: 20 of 20 rounds: OK$" \
-                                                      "[0.10] userkill: killing one process leaves the other running in ring 3"
-expect "$LOG" "^User kill test: 20 processes killed right after they were started \([0-9]+ before entering ring 3\): 20 results 'killed', 0 wrong: OK$" \
-                                                      "[0.10] userkill: 20 processes killed right after the start (before ring 3) end cleanly"
-TD=$(grep -m1 -E '^User kill test: [0-9]+ address spaces torn down' "$LOG")
-F0=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\1/p' <<< "$TD")
-F1=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\2/p' <<< "$TD")
-if grep -qE '^User kill test: 60 address spaces torn down by their own threads: 540 user frames and 360 lower-half tables freed, 0 wrong; .*processes left 0: OK$' <<< "$TD" &&
-   [ -n "$F0" ] && [ "$F0" = "$F1" ]; then
-    pass "[0.10] userkill: 60 address spaces torn down by their own threads (540 frames, 360 tables); free pages exactly restored ($F0 -> $F1)"
-else
-    fail "[0.10] userkill: teardown or free pages wrong (${TD:-no line})"
-fi
-expect "$LOG" "^User kill test: longest turn [0-6] ticks \(slice 5, at most 6\): OK$" \
-                                                      "[0.10] userkill: longest turn at most 6 ticks"
-LT=$(grep -m1 -E "^User kill test: longest turn [0-9]+ ticks" "$LOG" | sed -nE 's/.*longest turn ([0-9]+) ticks.*/\1/p')
-owner_check "userkill" "User kill test" "$LT"
-expect "$LOG" "^User kill test: PASS$"                "[0.10] userkill: PASS"
-reject "$LOG" "PANIC"                                 "[0.10] userkill: no panic"
-expect "$LOG" "System ready\."                        "[0.10] userkill: System ready afterwards"
-LOG=$OUT/serial-userkill-smap.log
-boot "$LOG" 60 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=userkill"
-expect "$LOG" "^User kill test: PASS$"                "[0.10] userkill with SMEP and SMAP on: PASS"
-reject "$LOG" "PANIC"                                 "[0.10] userkill with SMEP and SMAP on: no panic"
+# 1.5 stage 15a: the [0.10] process teardown (test=userkill) moved unchanged
+# to part 7.
 
 section "[0.10] Fault containment, part 1: programs that make a mistake end alone (test=userfault)"
 # Booted with the console session afterwards: version, then an end marker.
@@ -721,7 +639,7 @@ expect_lines "$LOG" "[0.12] help: one screen, the commands by section, then the 
     "^  help  clear  echo  history  prompt  alias  unalias  set  unset  export  env$" \
     "^  sleep  presskey  time$" \
     "^system: Information about the system$" \
-    "^  version  uptime  mem  cpu  uname  hostname  date  dmesg  reboot  display$" \
+    "^  version  uptime  mem  cpu  uname  hostname  date  dmesg  reboot  poweroff$" "^  display$" \
     "^programs: Programs and processes$" "^  ps  run  kill$" \
     "^files: Files and folders$" "^  pwd  cd  ls  mkdir  rmdir  touch  stat  cat  rm  cp  mv  df  du  sync  disk$" \
     "^Purposes and usage: help <command>; one section: help <section>\.$" \
@@ -733,7 +651,7 @@ expect_lines "$LOG" "[0.12] help shell: the shell's commands" \
 expect_lines "$LOG" "[0.12] help system: the system's commands" \
     "^madire> help system$" "^system: Information about the system$" "^  version  " "^  uptime   " \
     "^  mem      " "^  cpu      " "^  uname    " "^  hostname " "^  date     " "^  dmesg    " "^  reboot   " \
-    "^  display  " "$NEXT"
+    "^  poweroff " "^  display  " "$NEXT"
 expect_lines "$LOG" "[0.12] help programs: programs and processes" \
     "^madire> help programs$" "^programs: Programs and processes$" "^  ps       " "^  run      " \
     "^  kill     " "$NEXT"
@@ -743,7 +661,7 @@ expect_lines "$LOG" "[0.12] help programs: programs and processes" \
 # cp, mv, df and du in "files", 39 in all; 1.0 stage 10: help lists
 # several names per line, so every word of its indented lines is read;
 # 1.2 stage 10b: display in "system", 40 in all; 1.4 stage 12: sync and
-# disk in "files", 42 in all).
+# disk in "files", 42 in all; 1.5 stage 6: poweroff in "system", 43 in all).
 if awk '
         /^madire> / { cur = $0; next }
         cur == "madire> help" && /^  [a-z]/ { for (i = 1; i <= NF; i++) all[$i] = 1; next }
@@ -753,9 +671,9 @@ if awk '
             for (c in in_sec) if (!(c in all)) bad = 1
             split("shell system programs files", s, " ")
             for (i = 1; i <= 4; i++) if (s[i] in all) bad = 1
-            exit !(na == 42 && !bad)
+            exit !(na == 43 && !bad)
         }' "$LOG"; then
-    pass "[0.12] help sections: each of the 42 commands in exactly one section, no section named like a command"
+    pass "[0.12] help sections: each of the 43 commands in exactly one section, no section named like a command"
 else
     fail "[0.12] help sections: a command missing from the sections, in two, or a section named like a command"
 fi
@@ -798,12 +716,12 @@ HELP_SEC_NAMES=$(printf '%s\n' "$HELP_OUT" | awk '
 if [ -n "$HELP_OUT" ] && printf '%s\n' "$HELP_OUT" | awk -v want="$ALL_SEC" '
         /^  [a-z]/ { for (i = 1; i <= NF; i++) { seen[$i]++; total++ } }
         END {
-            n = split(want, w, " "); if (n != 42 || total != 42) exit 1
+            n = split(want, w, " "); if (n != 43 || total != 43) exit 1
             for (i = 1; i <= n; i++) if (seen[w[i]] != 1) exit 1
         }'; then
-    pass "[1.0] help: each of the 42 commands listed exactly once"
+    pass "[1.0] help: each of the 43 commands listed exactly once"
 else
-    fail "[1.0] help: a command missing, listed twice, or not 42 in all"
+    fail "[1.0] help: a command missing, listed twice, or not 43 in all"
 fi
 if [ -n "$HELP_OUT" ] && [ "$HELP_SEC_NAMES" = "$SEC_NAMES" ]; then
     pass "[1.0] help: each section's names in the order help <section> lists them"
@@ -818,7 +736,8 @@ else
 fi
 # The 39 purpose rows, word for word as help listed them before stage 10,
 # now in the four sections; 1.2 stage 10b: and display's, the 40th; 1.4
-# stage 12: sync's and disk's, the 41st and 42nd.
+# stage 12: sync's and disk's, the 41st and 42nd; 1.5 stage 6: poweroff's,
+# the 43rd.
 rows_after() {   # rows_after <typed line> <regex...>: the lines right after it
     local typed=$1
     shift
@@ -844,7 +763,8 @@ if rows_after "help shell" "^shell: The shell's own commands$" \
         "^  mem      Show memory information$" "^  cpu      Show processor information$" \
         "^  uname    Show the system name: uname \[-a\]$" "^  hostname Show the computer's name$" \
         "^  date     Show the date and time \(RTC\)$" "^  dmesg    Show kernel messages: dmesg \[lines\]$" \
-        "^  reboot   Restart the computer \(asks first\)$" "^  display  Show the screen's mode and scale$" "$NEXT" &&
+        "^  reboot   Restart the computer \(asks first\)$" "^  poweroff Power off the computer \(asks first\)$" \
+        "^  display  Show the screen's mode and scale$" "$NEXT" &&
    rows_after "help programs" "^programs: Programs and processes$" \
         "^  ps       Show threads and processes$" "^  run      Run a program: run \[-b\] <name> \[args\]$" \
         "^  kill     End a process: kill <pid> \(asks first\)$" "$NEXT" &&
@@ -857,7 +777,7 @@ if rows_after "help shell" "^shell: The shell's own commands$" \
         "^  mv       Move or rename: mv \[-y\] <from> <to>$" "^  df       Show the filesystem's nodes and pages in use$" \
         "^  du       Show the pages under a folder: du \[path\]$" "^  sync     Save changed files to the disk$" \
         "^  disk     Show disks and how they are used$" "$NEXT"; then
-    pass "[1.0] help <section>: the 42 rows with their purposes: the 39 word for word as help listed them before stage 10, display's (1.2), sync's and disk's (1.4)"
+    pass "[1.0] help <section>: the 43 rows with their purposes: the 39 word for word as help listed them before stage 10, display's (1.2), sync's and disk's (1.4), poweroff's (1.5)"
 else
     fail "[1.0] help <section>: a row differs from the purposes help listed before stage 10"
 fi
@@ -1361,7 +1281,7 @@ else
     fail "[1.3] test=desktop desktoppanic: no frame or pointer before the panic, or the desktop drew after it (see $LOG)"
 fi
 
-section "[1.3] The menus at 1024x768x32: the M button and menu, the right-click menu, the Restart dialog, the Windows key, no mouse (stage 5)"
+section "[1.3] The menus at 1024x768x32: the M button and menu, the right-click menu, the Restart dialog, the Super key, no mouse (stage 5)"
 # desktop_menu_case (tests/qemu-lib.sh): 18 checks, three boots (the mouse,
 # ending with Restart; the decision 20 key session; test=mousefail=4).
 desktop_menu_case 1024 1024x768x32 100 "menus at 1024x768x32"

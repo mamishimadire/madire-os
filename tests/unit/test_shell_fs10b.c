@@ -11,6 +11,7 @@
 #include <string.h>
 #include "kernel/fs/fs_errno.h"
 #include "kernel/shell/shell.h"
+#include "kernel/files/files_core.c"      /* 1.5 stage 15d: the protected folders' own rule */
 #include "tests/unit/unit.h"
 
 static char out[32768];
@@ -72,7 +73,7 @@ static int fake_cat_open(void *c, const char *p) { (void)c; (void)p; return cat_
 
 static const struct shell_files files = {
     fake_cwd_path, fake_removed, fake_path, fake_stat, fake_path, fake_path, fake_path,
-    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, NULL,
 };
 
 /* ---- the fake storage ---- */
@@ -730,9 +731,191 @@ static void test_line_widths(void)
     CHECK(longest > 60 && longest <= 79);
 }
 
+/* ---- 1.5 stage 15d: the protected folders (the owner's bug report) ---- */
+
+/* The backend's answer (console.c's fs_is_protected): docs and e2 are
+ * protected folders here. */
+static bool fake_is_protected(void *c, const char *p)
+{
+    (void)c;
+    return strcmp(p, "docs") == 0 || strcmp(p, "e2") == 0;
+}
+
+static const struct shell_files pfiles = {
+    fake_cwd_path, fake_removed, fake_path, fake_stat, fake_path, fake_path, fake_path,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, fake_is_protected,
+};
+
+static void test_protected(void)
+{
+    reset();
+    ctx.files = &pfiles;
+    CHECK_EQ(run("rmdir docs"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: 'docs' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rmdir e1"), SHELL_OK);                 /* another folder: as before */
+    CHECK(out[0] == '\0');
+    CHECK_EQ(run("rm docs"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rm: 'docs' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rm e1"), SHELL_BAD_ARGS);              /* another folder: rm's own words */
+    CHECK(strcmp(out, "rm: 'e1': is a folder (rmdir removes folders).\n") == 0);
+    CHECK_EQ(run("mv docs x"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "mv: 'docs' is a system folder and can't be moved.\n") == 0 && calls[0] == '\0');
+    CHECK_EQ(run("mv e1 e2"), SHELL_BAD_ARGS);           /* a folder in its place: refused */
+    CHECK(strcmp(out, "mv: 'e2' is a system folder and can't be replaced.\n") == 0 && calls[0] == '\0');
+    CHECK_EQ(run("mv a.txt e2"), SHELL_OK);              /* a file onto it: the rename's own answer */
+    CHECK(strcmp(calls, "rename(a.txt,e2) ") == 0);
+    CHECK_EQ(run("mv e1 e3"), SHELL_OK);
+    CHECK(strcmp(calls, "rename(e1,e3) ") == 0);
+    /* Without the backend's answer (a null is_protected): as before. */
+    ctx.files = &files;
+    CHECK_EQ(run("rmdir docs"), SHELL_OK);
+    CHECK_EQ(run("mv docs x"), SHELL_OK);
+    CHECK(strcmp(calls, "rename(docs,x) ") == 0);
+}
+
+/* After run 47466547939 (the owner's approval): the backend answering
+ * with files_core.c's own rule (absolute paths; console.c compares the
+ * folders' nodes): /tmp and /home refused, what is inside /tmp usable. */
+static bool rule_is_protected(void *c, const char *p)
+{
+    (void)c;
+    return files_protected(p, (uint32_t)strlen(p), 0, 0);
+}
+
+static const struct shell_files rfiles = {
+    fake_cwd_path, fake_removed, fake_path, fake_stat, fake_path, fake_path, fake_path,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, rule_is_protected,
+};
+
+static void test_protected_tmp_home(void)
+{
+    reset();
+    ctx.files = &rfiles;
+    CHECK_EQ(run("rmdir /tmp"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '/tmp' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("mv /tmp /x"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "mv: '/tmp' is a system folder and can't be moved.\n") == 0 && calls[0] == '\0');
+    CHECK_EQ(run("rmdir /home"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '/home' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("mv /home /h"), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "mv: '/home' is a system folder and can't be moved.\n") == 0 && calls[0] == '\0');
+    CHECK_EQ(run("mkdir /tmp/new"), SHELL_OK);          /* inside /tmp: made, renamed and removed as before */
+    CHECK(out[0] == '\0');
+    CHECK_EQ(run("touch /tmp/f.txt"), SHELL_OK);
+    CHECK_EQ(run("mv /tmp/f.txt /tmp/g.txt"), SHELL_OK);
+    CHECK(strcmp(calls, "rename(/tmp/f.txt,/tmp/g.txt) ") == 0);
+    CHECK_EQ(run("rmdir /tmp/new"), SHELL_OK);
+    CHECK(out[0] == '\0');
+    CHECK_EQ(run("rmdir /tmpx"), SHELL_OK);             /* a look-alike: not protected */
+    ctx.files = &files;
+}
+
+/* After run 47546695642 (the owner's decision): a path ending in "." or
+ * ".." gets the filesystem's own refusal first, even where it names a
+ * protected folder (the shell in /home: "rmdir ."). The backend calls
+ * every folder protected and refuses dot endings as vfs_core.c does. */
+static bool all_protected(void *c, const char *p)
+{
+    (void)c;
+    (void)p;
+    return true;
+}
+
+static int dot_rmdir(void *c, const char *p)
+{
+    (void)c;
+    size_t n = strlen(p);
+    while (n > 0 && p[n - 1] == '/')
+        n--;
+    if (n >= 2 && p[n - 1] == '.' && p[n - 2] == '.' && (n == 2 || p[n - 3] == '/'))
+        return -FS_ENOTEMPTY;
+    if (n >= 1 && p[n - 1] == '.' && (n == 1 || p[n - 2] == '/'))
+        return -FS_EINVAL;
+    return 0;
+}
+
+static const struct shell_files dfiles = {
+    fake_cwd_path, fake_removed, fake_path, fake_stat, fake_path, dot_rmdir, fake_path,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, all_protected,
+};
+
+static void test_protected_dot_endings(void)
+{
+    reset();
+    ctx.files = &dfiles;
+    CHECK_EQ(run("rmdir /home"), SHELL_BAD_ARGS);       /* the rule still answers a plain path */
+    CHECK(strcmp(out, "rmdir: '/home' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rmdir ."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '.': the path ends in '.'.\n") == 0);
+    CHECK_EQ(run("rmdir /home/."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '/home/.': the path ends in '.'.\n") == 0);
+    CHECK_EQ(run("rmdir ./"), SHELL_BAD_ARGS);           /* trailing slashes ignored */
+    CHECK(strcmp(out, "rmdir: './': the path ends in '.'.\n") == 0);
+    CHECK_EQ(run("rmdir .."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '..': the folder is not empty.\n") == 0);
+    CHECK_EQ(run("rmdir .x"), SHELL_BAD_ARGS);           /* a name starting with '.': the rule answers */
+    CHECK(strcmp(out, "rmdir: '.x' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rmdir a.."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: 'a..' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("mv . x"), SHELL_OK);                   /* the rename's own answer, not the rule's */
+    CHECK(strcmp(calls, "rename(.,x) ") == 0);
+    ctx.files = &files;
+}
+
+/* The owner's question before run 2 of e3a1d6e: rm with "." or "..". rm
+ * never removes a folder (it says so; there is no rm -r), and "." and ".."
+ * name folders, so the skipped rule can never let rm delete /, /home or
+ * /tmp (vfs_core.c's vfs_unlink also refuses a "." or ".." last part with
+ * EISDIR). The backend: every path a folder, every folder protected. */
+static int dir_stat(void *c, const char *p, struct shell_finfo *o)
+{
+    (void)c;
+    (void)p;
+    memset(o, 0, sizeof(*o));
+    o->type = SHELL_FT_DIR;
+    o->ino = 2;
+    return 0;
+}
+
+static const struct shell_files dsfiles = {
+    fake_cwd_path, fake_removed, fake_path, dir_stat, fake_path, dot_rmdir, fake_path,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, all_protected,
+};
+
+static void test_protected_rm_dots(void)
+{
+    static const char *const dots[] = { ".", "..", "/home/..", "/tmp/.", "./" };
+    static char cmd[32], want[96];
+    reset();
+    ctx.files = &dsfiles;
+    for (unsigned i = 0; i < sizeof(dots) / sizeof(dots[0]); i++) {
+        snprintf(cmd, sizeof(cmd), "rm %s", dots[i]);
+        snprintf(want, sizeof(want), "rm: '%s': is a folder (rmdir removes folders).\n", dots[i]);
+        CHECK_EQ(run(cmd), SHELL_BAD_ARGS);
+        CHECK(strcmp(out, want) == 0 && calls[0] == '\0');     /* nothing unlinked */
+        snprintf(cmd, sizeof(cmd), "rm -y %s", dots[i]);
+        CHECK_EQ(run(cmd), SHELL_BAD_ARGS);
+        CHECK(strcmp(out, want) == 0 && calls[0] == '\0');
+        snprintf(cmd, sizeof(cmd), "rm -r %s", dots[i]);       /* no rm -r: its usage */
+        CHECK_EQ(run(cmd), SHELL_BAD_ARGS);
+        CHECK(strcmp(out, "Usage: rm [-y] <path>\n") == 0 && calls[0] == '\0');
+    }
+    CHECK_EQ(run("rm /home"), SHELL_BAD_ARGS);           /* a plain path: the rule answers */
+    CHECK(strcmp(out, "rm: '/home' is a system folder and can't be deleted.\n") == 0);
+    CHECK_EQ(run("rmdir /home/.."), SHELL_BAD_ARGS);     /* rmdir: the filesystem's refusal */
+    CHECK(strcmp(out, "rmdir: '/home/..': the folder is not empty.\n") == 0);
+    CHECK_EQ(run("rmdir /tmp/."), SHELL_BAD_ARGS);
+    CHECK(strcmp(out, "rmdir: '/tmp/.': the path ends in '.'.\n") == 0);
+    ctx.files = &files;
+}
+
 int main(void)
 {
     printf("shell_fs10b unit tests\n");
+    RUN(test_protected);            /* 1.5 stage 15d */
+    RUN(test_protected_tmp_home);   /* 1.5 stage 15d: /tmp and /home */
+    RUN(test_protected_dot_endings);    /* after run 47546695642 */
+    RUN(test_protected_rm_dots);        /* the owner's question: rm with "." or ".." */
     RUN(test_without_storage_nothing_changes);
     RUN(test_help_and_suggestions);
     RUN(test_redirect_write_and_append);

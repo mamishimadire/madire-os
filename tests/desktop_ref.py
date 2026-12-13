@@ -37,11 +37,13 @@ rounded shape; a fixed grid, DUMP_GRID; the last scene is console_about,
 drawn by the C side through the exposure path); desktop_windows also
 draws Console windows (a window with a "grid": the cells, the palette and
 the cursor, as shadow_grid reads them from a saved vga_shadow).
-1.3 stage 5: the menus, the M button and the Restart dialog
+1.3 stage 5: the menus, the M button and the Restart dialog (1.5 stage 6:
+the power dialog; the M menu's row Power...)
 (kernel/display/ui_menu.h, ui_dialog.h, desktop_core.h's M button
 states): the scenes mbutton_hover, mbutton_pressed, menu_mouse, menu_key,
 menu_hover, menu_desktop, dialog, dialog_key, dialog_tab,
-dialog_pressed_cancel and dialog_pressed_restart (tests/desktopdump.c
+dialog_pressed_cancel, dialog_pressed_restart and (1.5 stage 6)
+dialog_pressed_shutdown (tests/desktopdump.c
 describes them; menu_tiles and dialog_tiles are menu_key and dialog_tab
 painted by the C side in tiles); Menus, the rules of ui_menus.h written
 again (what the pointer and the keys do to the menus and the dialog, and
@@ -78,6 +80,47 @@ MW = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(MW)
 K = MW.K                                    # Fixed(8): 24.8
 
+# 1.5 stage 16a: the wallpaper (make-wallpaper.py's wallpaper(), about 9 s
+# a size, once in every Python process that draws a desktop or a splash) is
+# kept on disk when MADIRE_REF_CACHE names a folder (tests/qemu-tests.sh
+# sets it in the build folder), so each test job computes each size once.
+# The file's name is the SHA-256 of everything that decides the pixels:
+# make-wallpaper.py's bytes (its code and fixed point), the width and
+# height, and the colours (read from the Design Guide), so a change to any
+# of them can never reuse an old file. The file holds the pixels and their
+# own SHA-256; a file of the wrong length or whose bytes do not match it
+# (damaged) is computed again. It is written under a temporary name and
+# renamed into place, so a partly written file is never read.
+_REF_CACHE = os.environ.get("MADIRE_REF_CACHE")
+if _REF_CACHE:
+    import hashlib
+    with open(_spec.origin, "rb") as _f:
+        _MW_SOURCE = hashlib.sha256(_f.read()).hexdigest()
+    _wallpaper_computed = MW.wallpaper
+
+    def _wallpaper_kept(width, height, tok=None):
+        tok = tok or MW.read_tokens()
+        key = hashlib.sha256(("wallpaper 2 %s %d %d %r" % (_MW_SOURCE, width, height,
+                                                           sorted(tok.items()))).encode()).hexdigest()
+        path = os.path.join(_REF_CACHE, "wallpaper-%s.rgb" % key)
+        n = width * height * 3
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            if len(data) == n + 32 and hashlib.sha256(data[:n]).digest() == data[n:]:
+                return bytearray(data[:n])
+        except OSError:
+            pass
+        out = _wallpaper_computed(width, height, tok)
+        os.makedirs(_REF_CACHE, exist_ok=True)
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        with open(tmp, "wb") as f:
+            f.write(bytes(out) + hashlib.sha256(bytes(out)).digest())
+        os.replace(tmp, path)
+        return out
+
+    MW.wallpaper = _wallpaper_kept
+
 FONTDIR = os.path.join(ROOT, "third_party", "terminus")
 FONT_PX = {4: 16, 5: 20, 6: 24, 8: 32}      # the font height per scale step (Design Guide, section 3)
 SCALES = (4, 5, 6, 8)
@@ -92,6 +135,7 @@ TOKEN_TWINS = {
     },
     "kernel/display/pointer_core.h": {
         "POINTER_EDGE": "bg.deep", "POINTER_FILL": "text", "POINTER_SPINE": "accent",
+        "POINTER_DANGER": "danger",     # 1.5 stage 14b: the not-allowed pointer's circle and slash
     },
 }
 
@@ -342,9 +386,61 @@ ICONS = {   # in dp on the 24 dp grid; the M is the logo's strokes (below)
     "backspace": [[(8, 5), (21, 5), (21, 19), (8, 19), (2, 12), (8, 5)], [(12, 9.5), (17, 14.5)],
                   [(17, 9.5), (12, 14.5)]],
     "chevron": [[(9, 5), (16, 12), (9, 19)]],
+    # 1.5 stage 8: the title-bar buttons' icons and the power icon.
+    "minimise": [[(6, 12), (18, 12)]],
+    "maximise": [box(6, 6, 18, 18)],
+    "unmaximise": [box(5, 9, 15, 19), [(9, 9), (9, 5), (19, 5), (19, 15), (15, 15)]],
+    "power": [arc(12, 13, 8, 30, 330, 15), [(12, 3), (12, 12)]],
+    # 1.5 stage 12: the Files toolbar's Back, Forward and Up.
+    "back": [[(5, 12), (19, 12)], [(11, 6), (5, 12), (11, 18)]],
+    "forward": [[(5, 12), (19, 12)], [(13, 6), (19, 12), (13, 18)]],
+    "up": [[(12, 5), (12, 19)], [(6, 11), (12, 5), (18, 11)]],
 }
+# 1.5 stage 12 (the owner's mockup decisions): the Files window's own stroke
+# icons, a second table (icons.c's icon_points2 ...) outside the 1.3 icon
+# scene's list (ICON_ORDER): its buttons, the checkbox's tick and the
+# sidebar's places (the path bar's home icon is the place's).
+ICONS.update({
+    "new_folder": [[(3, 6), (9, 6), (11, 8), (21, 8), (21, 19), (3, 19), (3, 6)], [(12, 11), (12, 17)],
+                   [(9, 14), (15, 14)]],
+    "new_file": [[(6, 3), (14, 3), (19, 8), (19, 21), (6, 21), (6, 3)], [(14, 3), (14, 8), (19, 8)],
+                 [(12.5, 11), (12.5, 17)], [(9.5, 14), (15.5, 14)]],
+    "open": [[(3, 19), (3, 6), (9, 6), (11, 8), (19, 8), (19, 11)], [(3, 19), (6, 11), (21, 11), (18, 19), (3, 19)]],
+    "rename": [[(5, 19), (5, 15), (16, 4), (20, 8), (9, 19), (5, 19)], [(13, 7), (17, 11)]],
+    "list": [[(9, 7), (20, 7)], [(9, 12), (20, 12)], [(9, 17), (20, 17)], [(5, 7)], [(5, 12)], [(5, 17)]],
+    "grid": [box(4, 4, 10, 10), box(14, 4, 20, 10), box(4, 14, 10, 20), box(14, 14, 20, 20)],
+    "check": [[(6, 12), (10, 16), (18, 8)]],
+    "place_home": [[(4, 11), (12, 4), (20, 11)], [(6, 9), (6, 20), (18, 20), (18, 9)],
+                   [(10, 20), (10, 14), (14, 14), (14, 20)]],
+    "place_desktop": [box(3, 4, 21, 16), [(12, 16), (12, 20)], [(8, 20), (16, 20)]],
+    "place_documents": [[(6, 3), (14, 3), (19, 8), (19, 21), (6, 21), (6, 3)], [(14, 3), (14, 8), (19, 8)],
+                        [(9, 13), (16, 13)], [(9, 17), (16, 17)]],
+    "place_downloads": [[(12, 4), (12, 15)], [(7, 10), (12, 15), (17, 10)], [(5, 20), (19, 20)]],
+    "place_pictures": [box(3, 5, 21, 19), [(6, 16), (10, 11), (14, 15), (16, 13), (18, 16)], [(16, 9)]],
+    "place_music": [[(10, 17), (10, 5), (19, 3), (19, 15)], arc(7.5, 17, 2.5, 0, 360, 45), arc(16.5, 15, 2.5, 0, 360, 45)],
+    "place_videos": [[(8, 5), (19, 12), (8, 19), (8, 5)]],
+    "place_trash": [[(4, 7), (20, 7)], [(9, 7), (9, 4), (15, 4), (15, 7)], [(6, 7), (7, 20), (17, 20), (18, 7)],
+                    [(10, 10), (10, 17)], [(14, 10), (14, 17)]],
+    "place_thispc": [box(5, 5, 19, 15), [(3, 19), (21, 19)], [(5, 15), (3, 19)], [(19, 15), (21, 19)]],
+    # 1.5 stage 13: Cut, Copy, Paste and Restore (icons.c's second table).
+    "cut": [arc(7, 17, 3, 0, 360, 45), arc(17, 17, 3, 0, 360, 45), [(9, 15), (17, 5)], [(15, 15), (7, 5)]],
+    "copy": [[(9, 7), (9, 3), (19, 3), (19, 15), (15, 15)], box(5, 7, 15, 21)],
+    "paste": [[(9, 5), (6, 5), (6, 21), (18, 21), (18, 5), (15, 5)], box(9, 3, 15, 7), [(9, 12), (15, 12)],
+              [(9, 16), (15, 16)]],
+    "restore": [[(9, 5), (5, 9), (9, 13)], [(5, 9)] + arc(15, 14, 5, 0, 180, 15) + [(8, 19)]],
+    # 1.5 stage 15c: the This PC tree's unfolded chevron.
+    "chevron_down": [[(5, 9), (12, 16), (19, 9)]],
+    # 1.5 stage 15f (the owner's decision, 2026-12-07): the Pin rows' push pin and the pin crossed out.
+    "pin": [[(6, 3), (18, 3)], [(8, 3), (8, 10), (4, 15), (20, 15), (16, 10), (16, 3)], [(12, 15), (12, 21)]],
+    "unpin": [[(6, 3), (18, 3)], [(8, 3), (8, 10), (4, 15), (20, 15), (16, 10), (16, 3)], [(12, 15), (12, 21)],
+              [(3, 3), (21, 21)]],
+})
+S12_ICON_ORDER = ["new_folder", "new_file", "open", "rename", "list", "grid", "check", "place_home", "place_desktop",
+                  "place_documents", "place_downloads", "place_pictures", "place_music", "place_videos",
+                  "place_trash", "place_thispc", "cut", "copy", "paste", "restore", "chevron_down",
+                  "pin", "unpin"]
 ICON_ORDER = ["M", "console", "about", "restart", "calculator", "close", "plus", "minus", "times", "divide",
-              "backspace", "chevron"]
+              "backspace", "chevron", "minimise", "maximise", "unmaximise", "power", "back", "forward", "up"]
 
 
 def unit(v):
@@ -352,7 +448,10 @@ def unit(v):
 
 
 def icon(scr, name, x, y, p, c):
-    """Icon `name` in the p x p box at (x, y) (ui_icon.h's rules)."""
+    """Icon `name` in the p x p box at (x, y) (ui_icon.h's rules; 1.5 stage
+    12: a colour icon's own colours, c unused)."""
+    if name in CICONS:
+        return cicon(scr, name, x, y, p)
     ox, oy, caps = x << 8, y << 8, []
     if name == "M":
         m = K.fx(22 * p, 24 * 210)
@@ -373,6 +472,332 @@ def icon(scr, name, x, y, p, c):
     for (qx, qy), a in sorted(cov.items()):
         if x <= qx < x + p and y <= qy < y + p:
             scr.blend(qx, qy, c, a)
+
+
+# ---- Colour icons (1.5 stage 12; docs/plans/1.5.md, note (12)(a); the
+# Design Guide, section 5; kernel/display/ui_cicon.h) ----
+#
+# Each icon has two designs, on a 16 dp and a 48 dp grid, given here in dp
+# (stored in 1/8 dp units: unit()). A shape is ("rrect", colour, (x0, y0,
+# x1, y1, radius), trace), ("poly", colour, [points], trace) or ("stroke",
+# colour, [points], trace): a filled rounded rectangle, a filled polygon
+# (even-odd) or a 2 dp polyline of capsules (as the stroke icons). trace:
+# None, "bg" (the pair it makes with the background is checked) or a token
+# (the pair with that token's shape under it).
+
+def _folder(sz):
+    if sz == 16:
+        return [("rrect", "accent.hover", (1.5, 4, 14.5, 13.5, 1), "bg"),
+                ("poly", "accent.hover", [(9, 4.5), (10.25, 2.5), (14, 2.5), (14.5, 3), (14.5, 4.5)], "bg"),
+                ("rrect", "accent", (1.5, 5.5, 14.5, 13.5, 1), "bg"),
+                ("rrect", "accent.light", (2.5, 5.5, 13.5, 6.5, 0), None)]
+    return [("rrect", "accent.hover", (4, 12, 44, 40, 2), "bg"),
+            ("poly", "accent.hover", [(28, 13), (31, 8), (42, 8), (44, 10), (44, 13)], "bg"),
+            ("rrect", "accent", (4, 15, 44, 40, 2), "bg"),
+            ("rrect", "accent.light", (6, 15, 42, 16, 0), None)]
+
+
+def _emblem(name, sz):
+    e, t = "text.on.accent", "accent"
+    if sz == 16:
+        return {
+            "home": [("poly", e, [(8, 7), (10.75, 9.5), (10, 9.5), (10, 12), (6, 12), (6, 9.5), (5.25, 9.5)], t)],
+            "desktop": [("rrect", e, (5.25, 7.5, 10.75, 10.75, 0), t), ("rrect", e, (6.75, 11, 9.25, 12, 0), t)],
+            "documents": [("poly", e, [(6, 7), (9, 7), (10.25, 8.25), (10.25, 12.25), (6, 12.25)], t)],
+            "downloads": [("poly", e, [(7.25, 7), (8.75, 7), (8.75, 9.5), (10.5, 9.5), (8, 12), (5.5, 9.5),
+                                       (7.25, 9.5)], t)],
+            "pictures": [("poly", e, [(5.25, 12.25), (7.5, 9), (9, 10.5), (9.75, 9.75), (10.75, 12.25)], t),
+                         ("rrect", e, (9, 6.75, 10.5, 8.25, 0.75), t)],
+            "music": [("rrect", e, (8.5, 7, 9.5, 11.5, 0), t), ("rrect", e, (6, 10, 9.5, 12.5, 1.25), t),
+                      ("poly", e, [(9.5, 7), (11, 7.75), (11, 9), (9.5, 8.25)], t)],
+            "videos": [("poly", e, [(6.5, 7.25), (10.75, 9.75), (6.5, 12.25)], t)],
+        }[name]
+    return {
+        "home": [("stroke", e, [(17, 28), (24, 21), (31, 28)], t), ("stroke", e, [(20, 26), (20, 34), (28, 34), (28, 26)], t)],
+        "desktop": [("stroke", e, [(17, 22), (31, 22), (31, 31), (17, 31), (17, 22)], t),
+                    ("stroke", e, [(24, 31), (24, 34)], t), ("stroke", e, [(20, 34), (28, 34)], t)],
+        "documents": [("stroke", e, [(19, 21), (26, 21), (29, 24), (29, 35), (19, 35), (19, 21)], t),
+                      ("stroke", e, [(21.5, 27), (26.5, 27)], t), ("stroke", e, [(21.5, 31), (26.5, 31)], t)],
+        "downloads": [("stroke", e, [(24, 21), (24, 30)], t), ("stroke", e, [(19.5, 25.5), (24, 30), (28.5, 25.5)], t),
+                      ("stroke", e, [(18, 34), (30, 34)], t)],
+        "pictures": [("stroke", e, [(17, 22), (31, 22), (31, 34), (17, 34), (17, 22)], t),
+                     ("stroke", e, [(20, 31), (24, 26.5), (28, 31)], t), ("stroke", e, [(27.5, 25.5)], t)],
+        "music": [("stroke", e, [(27, 21), (27, 32)], t), ("stroke", e, [(27, 21), (31, 23)], t),
+                  ("stroke", e, [(27, 32), (26.4, 33.4), (25, 34), (23.6, 33.4), (23, 32), (23.6, 30.6), (25, 30),
+                                 (26.4, 30.6), (27, 32)], t)],
+        "videos": [("stroke", e, [(21, 22), (30, 28), (21, 34), (21, 22)], t)],
+    }[name]
+
+
+def _file(sz, lines):
+    if sz == 16:
+        out = [("poly", "text", [(3, 1.5), (10, 1.5), (13, 4.5), (13, 14.5), (3, 14.5)], "bg"),
+               ("poly", "text.muted", [(10, 1.5), (13, 4.5), (10, 4.5)], None)]
+        if lines:
+            out += [("rrect", "accent", (5, 7, 11, 8, 0), "text"), ("rrect", "accent", (5, 9.5, 11, 10.5, 0), "text"),
+                    ("rrect", "accent", (5, 12, 9, 13, 0), "text")]
+        return out
+    out = [("poly", "text", [(10, 4), (30, 4), (38, 12), (38, 44), (10, 44)], "bg"),
+           ("poly", "text.muted", [(30, 4), (38, 12), (30, 12)], None)]
+    if lines:
+        out += [("rrect", "accent", (15, 20, 33, 22, 0), "text"), ("rrect", "accent", (15, 26, 33, 28, 0), "text"),
+                ("rrect", "accent", (15, 32, 27, 34, 0), "text")]
+    return out
+
+
+def _badge(sz):
+    if sz == 16:
+        return [("rrect", "surface", (0, 9, 7, 16, 3.5), None),
+                ("poly", "text", [(2.25, 10.75), (5.25, 10.75), (5.25, 13.75)], "surface"),
+                ("poly", "text", [(1.5, 13.75), (3.75, 11.5), (4.5, 12.25), (2.25, 14.5)], "surface")]
+    return [("rrect", "surface", (2, 30, 18, 46, 8), None),
+            ("stroke", "text", [(6.5, 41.5), (13, 35)], "surface"),
+            ("stroke", "text", [(9, 35), (13, 35), (13, 39)], "surface")]
+
+
+def _trash(sz, full):
+    if sz == 16:
+        out = [("poly", "text.muted", [(4, 5.5), (12, 5.5), (11.25, 14.5), (4.75, 14.5)], "bg"),
+               ("rrect", "bg.deep", (5.75, 7, 6.5, 13, 0), None), ("rrect", "bg.deep", (7.625, 7, 8.375, 13, 0), None),
+               ("rrect", "bg.deep", (9.5, 7, 10.25, 13, 0), None),
+               ("rrect", "text", (3, 3.5, 13, 5, 0.5), "bg")]
+        if full:
+            out += [("poly", "accent.light", [(3.5, 3.5), (6.5, 1), (8, 2.5), (6, 3.5)], "bg"),
+                    ("poly", "warning", [(8, 3.5), (11, 1.25), (12.5, 2.75), (11.5, 3.5)], "bg")]
+        else:
+            out += [("rrect", "text", (6.5, 2, 9.5, 3.5, 0), "bg")]
+        return out
+    out = [("poly", "text.muted", [(12, 15), (36, 15), (33.5, 44), (14.5, 44)], "bg"),
+           ("rrect", "bg.deep", (18, 20, 20, 39, 0), None), ("rrect", "bg.deep", (23, 20, 25, 39, 0), None),
+           ("rrect", "bg.deep", (28, 20, 30, 39, 0), None),
+           ("rrect", "text", (9, 10, 39, 14, 1), "bg")]
+    if full:
+        out += [("poly", "accent.light", [(12, 10), (20, 3.5), (23.5, 7.5), (17.5, 10)], "bg"),
+                ("poly", "warning", [(22, 10), (31, 4), (35, 8.5), (32, 10)], "bg")]
+    else:
+        out += [("rrect", "text", (19, 6.5, 29, 10, 0), "bg")]
+    return out
+
+
+def _storage(name, sz):
+    """1.5 stage 14b (note (12)(a)): This PC, the disk, the memory and the CD
+    drive, Madire's own designs (dp; the same rules as the icons above)."""
+    if name == "thispc":            # a monitor on a stand
+        if sz == 16:
+            return [("rrect", "text", (1.5, 2.5, 14.5, 11.5, 1), "bg"),
+                    ("rrect", "accent", (3, 4, 13, 10, 0), "text"),
+                    ("poly", "text.muted", [(6.5, 11.5), (9.5, 11.5), (10, 13), (6, 13)], "bg"),
+                    ("rrect", "text", (4, 13, 12, 14.5, 0.5), "bg")]
+        return [("rrect", "text", (5, 8, 43, 34, 2), "bg"),
+                ("rrect", "accent", (8, 11, 40, 31, 1), "text"),
+                ("poly", "text.muted", [(20, 34), (28, 34), (30, 40), (18, 40)], "bg"),
+                ("rrect", "text", (13, 40, 35, 43.5, 1.5), "bg")]
+    if name == "disk":              # a drive with a slot and a light
+        if sz == 16:
+            return [("rrect", "text", (1, 4.5, 15, 11.5, 1), "bg"),
+                    ("rrect", "bg.deep", (3, 7, 9, 8.5, 0), "text"),
+                    ("rrect", "accent", (11, 6.5, 13.5, 9, 1.25), "text")]
+        return [("rrect", "text", (5, 15, 43, 35, 3), "bg"),
+                ("rrect", "bg.deep", (10, 23.5, 28, 26.5, 1), "text"),
+                ("rrect", "accent", (33, 22.5, 38, 27.5, 2.5), "text")]
+    if name == "memory":            # a module with chips and contacts
+        if sz == 16:
+            return [("rrect", "accent", (1, 4, 15, 10.5, 0.5), "bg"),
+                    ("rrect", "bg.deep", (3, 5.5, 6, 9, 0), "accent"),
+                    ("rrect", "bg.deep", (6.5, 5.5, 9.5, 9, 0), "accent"),
+                    ("rrect", "bg.deep", (10, 5.5, 13, 9, 0), "accent"),
+                    ("rrect", "warning", (2, 10.5, 14, 12.5, 0), "bg")]
+        out = [("rrect", "accent", (4, 14, 44, 30, 1.5), "bg")]
+        out += [("rrect", "bg.deep", (x, 17, x + 8, 25, 0), "accent") for x in (8, 20, 32)]
+        out += [("rrect", "warning", (x, 30, x + 2.5, 34, 0), "bg") for x in (7, 12, 17, 22, 27, 32, 37)]
+        return out
+    if sz == 16:                    # cd: a disc with its hole and a highlight
+        return [("rrect", "text.muted", (1.5, 1.5, 14.5, 14.5, 6.5), "bg"),
+                ("rrect", "bg.deep", (6, 6, 10, 10, 2), "text.muted"),
+                ("poly", "text", [(3.5, 8), (4.5, 5), (7, 3.25), (7.375, 4.25), (5.5, 5.75), (4.75, 8)], None)]
+    return [("rrect", "text.muted", (6, 6, 42, 42, 18), "bg"),
+            ("rrect", "bg.deep", (18.5, 18.5, 29.5, 29.5, 5.5), "text.muted"),
+            ("poly", "text", [(12, 24), (14, 16), (20, 11), (21, 13), (16, 17), (14.5, 24)], None)]
+
+
+CICON_ORDER = ["folder", "home", "desktop", "documents", "downloads", "pictures", "music", "videos", "file",
+               "textfile", "link", "badge", "trash", "trash_full",
+               "thispc", "disk", "memory", "cd"]           # 1.5 stage 14b
+S12_CICON_ORDER = CICON_ORDER[:14]  # the fileicons scene's colour icons (stages 12 and 13)
+
+
+def _cicon(name, sz):
+    if name in ("thispc", "disk", "memory", "cd"):
+        return _storage(name, sz)
+    if name == "folder":
+        return _folder(sz)
+    if name in ("home", "desktop", "documents", "downloads", "pictures", "music", "videos"):
+        return _folder(sz) + _emblem(name, sz)
+    if name == "file":
+        return _file(sz, False)
+    if name == "textfile":
+        return _file(sz, True)
+    if name == "link":
+        return _file(sz, False) + _badge(sz)
+    if name == "badge":
+        return _badge(sz)
+    return _trash(sz, name == "trash_full")
+
+
+CICONS = {n: {16: _cicon(n, 16), 48: _cicon(n, 48)} for n in CICON_ORDER}
+CICON_GRID = {16: 128, 48: 384}
+CICON_SMALL_MAX = 40        # a box of at most 40 pixels uses the 16 dp design
+_CICON_TOK = None
+
+
+def _ceil_div(a, b):
+    return -((-a) // b)
+
+
+def cicon_shape_cov(kind, pts, r, G, P, bx, by, w, h):
+    """{(x, y): coverage 0-256} of one filled shape ("rrect": two corner
+    points and radius r; "poly": its points, even-odd) in the P x P box at
+    (bx, by) on a grid of G units, for the pixels [bx, bx + w) x [by, by +
+    h). 4 x 4 samples per pixel: sample (i, j) of pixel (px, py) at X = (8
+    (px - bx) + 2 i + 1) G, Y = (8 (py - by) + 2 j + 1) G, a point u of the
+    shape at u 8 P; 16 per sample inside (integers only). Row by row with
+    each edge's last sample column (the same as cicon_shape_cov_direct)."""
+    S = 8 * P
+    sc = [(a * S, b * S) for a, b in pts]
+    out = {}
+    ys = [y for _, y in sc]
+    xs = [x for x, _ in sc]
+    # sample rows k (global, from the box's top): Y_k = (2 k + 1) G
+    k0 = max(0, (min(ys) // G - 1) // 2)
+    k1 = min(4 * h - 1, (max(ys) // G + 1) // 2 + 1)
+    rows = {}
+    for k in range(k0, k1 + 1):
+        Y = (2 * k + 1) * G
+        iv = []             # sample columns inside, as (first, last) global indexes
+        if kind == "rrect":
+            X0, Y0, X1, Y1 = sc[0][0], sc[0][1], sc[1][0], sc[1][1]
+            R = r * S
+            if not (Y0 <= Y < Y1):
+                continue
+            # columns with X0 <= X < X1: (2c + 1) G >= X0 and (2c + 1) G < X1
+            c0 = max(0, _ceil_div(_ceil_div(X0, G) - 1, 2))
+            c1 = (_ceil_div(X1, G) - 2) // 2
+            for c in range(c0, min(c1, 4 * w - 1) + 1):
+                X = (2 * c + 1) * G
+                if R > 0:
+                    cx = X0 + R if X < X0 + R else X1 - R if X >= X1 - R else None
+                    cy = Y0 + R if Y < Y0 + R else Y1 - R if Y >= Y1 - R else None
+                    if cx is not None and cy is not None and (X - cx) ** 2 + (Y - cy) ** 2 > R * R:
+                        continue
+                iv.append(c)
+        else:
+            ths = []
+            n = len(sc)
+            for j in range(n):
+                (ax, ay), (bx_, by_) = sc[j], sc[(j + 1) % n]
+                if (ay > Y) == (by_ > Y):
+                    continue
+                D, T = by_ - ay, (Y - ay) * (bx_ - ax)
+                if D < 0:
+                    D, T = -D, -T
+                # the edge toggles sample columns c with (X_c - ax) D < T
+                N = T + ax * D
+                q = _ceil_div(N, G * D)
+                ths.append((q - 2) // 2)        # columns 0 .. this
+            for c in range(0, 4 * w):
+                if sum(1 for t in ths if c <= t) % 2:
+                    iv.append(c)
+        if iv:
+            rows[k] = iv
+    for k, cols in rows.items():
+        py = by + k // 4
+        for c in cols:
+            key = (bx + c // 4, py)
+            out[key] = out.get(key, 0) + 16
+    return out
+
+
+def cicon_shape_cov_direct(kind, pts, r, G, P, bx, by, w, h):
+    """The same by the definition, sample by sample (tests/desktop_ref.py's
+    self-check of cicon_shape_cov)."""
+    S = 8 * P
+    sc = [(a * S, b * S) for a, b in pts]
+    out = {}
+    for py in range(h):
+        for px_ in range(w):
+            n = 0
+            for j in range(4):
+                Y = (8 * py + 2 * j + 1) * G
+                for i in range(4):
+                    X = (8 * px_ + 2 * i + 1) * G
+                    if kind == "rrect":
+                        X0, Y0, X1, Y1 = sc[0][0], sc[0][1], sc[1][0], sc[1][1]
+                        R = r * S
+                        ok = X0 <= X < X1 and Y0 <= Y < Y1
+                        if ok and R > 0:
+                            cx = X0 + R if X < X0 + R else X1 - R if X >= X1 - R else None
+                            cy = Y0 + R if Y < Y0 + R else Y1 - R if Y >= Y1 - R else None
+                            if cx is not None and cy is not None and (X - cx) ** 2 + (Y - cy) ** 2 > R * R:
+                                ok = False
+                    else:
+                        ok = False
+                        m = len(sc)
+                        for e in range(m):
+                            (ax, ay), (bx_, by_) = sc[e], sc[(e + 1) % m]
+                            if (ay > Y) != (by_ > Y):
+                                lhs, t = (X - ax) * (by_ - ay), (Y - ay) * (bx_ - ax)
+                                if (lhs < t) if by_ > ay else (lhs > t):
+                                    ok = not ok
+                    n += ok
+            if n:
+                out[(bx + px_, by + py)] = 16 * n
+    return out
+
+
+_CICON_COV = {}
+
+
+def cicon_cov(name, p):
+    """Icon `name` at p pixels: each shape's colour and its coverage in its
+    box, [(qx, qy, a)] from the box's corner (ui_cicon.h's rules; the same
+    for every box, which starts on a whole pixel: computed once, 1.5 stage
+    15b, for the desktop icons' nine draws each)."""
+    key = (name, p)
+    if key not in _CICON_COV:
+        sz = 16 if p <= CICON_SMALL_MAX else 48
+        G = CICON_GRID[sz]
+        shapes = []
+        for kind, colour, data, _ in CICONS[name][sz]:
+            if kind == "stroke":
+                rr = K.fx(8 * p, G)
+                pts = [(K.fx(unit(a) * p, G), K.fx(unit(b) * p, G)) for a, b in data]
+                segs = [(pts[0], pts[0])] if len(pts) == 1 else list(zip(pts, pts[1:]))
+                cov = {}
+                for a, b in segs:
+                    MW.capsule(K, cov, a[0], a[1], b[0], b[1], rr, 4096, 4096)
+            elif kind == "rrect":
+                x0, y0, x1, y1, rad = data
+                cov = cicon_shape_cov("rrect", [(unit(x0), unit(y0)), (unit(x1), unit(y1))], unit(rad), G, p, 0, 0, p,
+                                      p)
+            else:
+                cov = cicon_shape_cov("poly", [(unit(a), unit(b)) for a, b in data], 0, G, p, 0, 0, p, p)
+            shapes.append((colour, [(qx, qy, a) for (qx, qy), a in sorted(cov.items()) if 0 <= qx < p and 0 <= qy < p]))
+        _CICON_COV[key] = shapes
+    return _CICON_COV[key]
+
+
+def cicon(scr, name, x, y, p, mono=None):
+    """Colour icon `name` in the p x p box at (x, y) (ui_cicon.h's rules);
+    1.5 stage 15b: with mono, every shape in that one colour
+    (ui_cicon_draw_mono)."""
+    global _CICON_TOK
+    if _CICON_TOK is None:
+        _CICON_TOK = colours()
+    tok = _CICON_TOK
+    for colour, cov in cicon_cov(name, p):
+        c = tok[colour] if mono is None else mono
+        for qx, qy, a in cov:
+            scr.blend(x + qx, y + qy, c, a)
 
 
 # ---- Rectangles and the damage list (ui_rect.h) ----
@@ -694,18 +1119,34 @@ def scene_taskbar(scr, tok, s):
 _backgrounds = {}
 
 
-def desktop(w, h, clock):
+def desktop(w, h, clock, desk=None):
     """The whole desktop as tests/qmp_desktop.py expects it on the screen:
-    the background, the taskbar with the clock `clock` (bytes, "HH:MM")."""
+    the background, the taskbar with the clock `clock` (bytes, "HH:MM").
+    1.5 stage 15b: and the desktop's icons between them (desk_view's; by
+    default the Trash alone, empty, nothing selected: the icons every
+    desktop shows before its Desktop folder holds anything)."""
     tok = colours()
     if (w, h) not in _backgrounds:
         scr = Screen(w, h, tok["bg.deep"])
         scene_background(scr, tok, scale_of(w, h))
         _backgrounds[(w, h)] = bytes(scr.pix)
+    if desk is None:
+        desk = desk_view(w, h)
+    key = (w, h, desk_key(desk))
+    if key not in _desk_cache:
+        if len(_desk_cache) >= 32:
+            _desk_cache.clear()
+        scr = Screen(w, h, tok["bg.deep"])
+        scr.pix = bytearray(_backgrounds[(w, h)])
+        desk_draw(scr, tok, desk)
+        _desk_cache[key] = bytes(scr.pix)
     scr = Screen(w, h, tok["bg.deep"])
-    scr.pix = bytearray(_backgrounds[(w, h)])
+    scr.pix = bytearray(_desk_cache[key])
     taskbar(scr, tok, clock)
     return bytes(scr.pix)
+
+
+_desk_cache = {}
 
 
 # ---- The splash-to-desktop handover (1.3 stage 8) ----
@@ -730,7 +1171,11 @@ def handover_boxes(w, h):
     word = (wx0, wy0, ((pen + width + rt + 255) >> 8) + 2 - wx0,
             ((lay["title_y"] + K.mul(K.fx(14), ts) + rt + 255) >> 8) + 2 - wy0)
     ready = (lay["ready_x"], lay["text_y"], len(MW.READY_TEXT) * lay["cw"], lay["ch"])
-    return {"m": m_box, "allowed": {"wordmark": word, "ready line": ready, "taskbar": L["bar"]}}
+    # 1.5 stage 15b (D5, CHANGED): the Trash icon (the desktop's icon 0,
+    # its cell) comes with the desktop's first frame; the M's box is
+    # unchanged and must still not differ.
+    trash = desk_cell(desk_layout(w, h, scale_of(w, h), 0), 0)
+    return {"m": m_box, "allowed": {"wordmark": word, "ready line": ready, "taskbar": L["bar"], "Trash icon": trash}}
 
 
 def handover_check(w, h, before, after):
@@ -840,29 +1285,154 @@ def about_client(scr, tok, s, r, values):
     text(scr, f, r[0] + (r[2] - len(ABOUT_FOOTER) * f[1]) // 2, r[1] + px(337, s), ABOUT_FOOTER, tok["text.muted"])
 
 
-def window(scr, tok, s, r, title, icon_name, active, close, client):
+def part_rect(r, s, buttons, part):
+    """1.5 stage 8 (ui_window_part_rect): the title-bar button `part`
+    (close, maximise, minimise) from the right: close, then maximise if
+    the window has it, then minimise; None if it has no such button."""
+    tb = px(32, s)
+    if part == "close":
+        k = 0
+    elif part == "maximise" and "max" in buttons:
+        k = 1
+    elif part == "minimise" and "min" in buttons:
+        k = 2 if "max" in buttons else 1
+    else:
+        return None
+    return (r[0] + r[2] - (k + 1) * tb, r[1], tb, tb)
+
+
+def window(scr, tok, s, r, title, icon_name, active, close, client, extra=None):
     """A window at r (ui_window.h): the frame, the client, the title bar,
-    the close button in state `close` (normal, hover, pressed)."""
+    the close button in state `close` (normal, hover, pressed). 1.5 stage
+    8: `extra` (or None: close only) a dict buttons (a set of "min",
+    "max"), min and max (their states), maximised, size (w, h: the client
+    painted in its own size, centred across the window, when maximised)."""
+    extra = extra or {"buttons": set(), "min": "normal", "max": "normal", "maximised": False, "size": None}
+    buttons = extra["buttons"]
     R, tb = px(6, s), px(32, s)
     fill_round(scr, r, R, 15, tok["surface.window"])
     frame_round(scr, r, R, px(1, s), 15, tok["border.window" if active else "border.inactive"])
-    client(scr, r)
+    # 1.5 stage 9: a resizable window's client too (its own size, centred
+    # across; the same as r while the window has its own size).
+    # 1.5 stage 12: a window that grows (Files, the Text Viewer): at its rectangle.
+    if not extra.get("grows") and (extra["maximised"] or (extra.get("resizable") and
+                                                         tuple(r[2:4]) != tuple(extra["size"]))):
+        w, h = extra["size"]
+        client(scr, (r[0] + (r[2] - w) // 2, r[1], w, h))
+    else:
+        client(scr, r)
     ip = px(16, s)
     icon(scr, icon_name, r[0] + px(8, s), r[1] + (tb - ip) // 2, ip, tok["text"])
     cr = (r[0] + r[2] - tb, r[1], tb, tb)
+    left = r[0] + r[2] - (1 + len(buttons)) * tb
     tx = r[0] + px(32, s)
     keep = scr.clip
-    scr.clip = meet(keep, (tx, r[1], cr[0] - px(8, s) - tx, tb))
+    scr.clip = meet(keep, (tx, r[1], left - px(8, s) - tx, tb))
     if scr.clip is not None:
         text(scr, font(s, True), tx, r[1] + (tb - FONT_PX[s]) // 2, title, tok["text" if active else "text.muted"])
     scr.clip = keep
     style = ([NONE, tok["danger"], tok["danger.pressed"]], [tok["text"]] * 3, False, 6, TR)
     button(scr, tok, cr, style, close, False, s, ic="close", icon_dp=16)
+    tstyle = ([NONE, tok["surface.hover"], tok["accent.pressed"]], [tok["text"]] * 3, False, 0, 0)
+    if "max" in buttons:
+        button(scr, tok, part_rect(r, s, buttons, "maximise"), tstyle, extra["max"], False, s,
+               ic="unmaximise" if extra["maximised"] else "maximise", icon_dp=16)
+    if "min" in buttons:
+        button(scr, tok, part_rect(r, s, buttons, "minimise"), tstyle, extra["min"], False, s,
+               ic="minimise", icon_dp=16)
 
 
-def about_window(scr, tok, s, r, active, close, values):
+def task_slots(wm):
+    """1.5 stage 15f (note (17)(e); ui_wm_task_slots): the taskbar's
+    buttons in order, (pin, window): the pins first (pin -1: none), each
+    with the first open window (in the taskbar's order) whose pin_key is
+    the pin's key, then the windows no pin names."""
+    used, out = [], []
+    for i, pin in enumerate(wm.pins):
+        w = next((win for win in wm.order if not any(win is u for u in used)
+                  and win.get("pin_key") is not None and win.get("pin_key") == pin["key"]), None)
+        if w is not None:
+            used.append(w)
+        out.append((i, w))
+    out += [(-1, win) for win in wm.order if not any(win is u for u in used)]
+    return out
+
+
+def task_rect(wm, k):
+    """1.5 stage 15f (CHANGED from 1.5 stage 8's shared width): every
+    button 40 dp wide, 4 dp apart; one past task_x1, or no such button:
+    (0, 0, 0, 0), neither drawn nor hit."""
+    if k >= len(task_slots(wm)):
+        return (0, 0, 0, 0)
+    top, bw, gap = wm.bar + px(1, wm.s), px(40, wm.s), px(4, wm.s)
+    x = wm.task_x0 + k * (bw + gap)
+    if x + bw > wm.task_x1:
+        return (0, 0, 0, 0)
+    return (x, top, bw, wm.h - top)
+
+
+def tip_fit(title, s):
+    """1.5 stage 15f (win_tip_fit): the tooltip's text: title (at most 127
+    bytes) if it fits 320 dp, else its longest beginning that fits with
+    "..." after it."""
+    cw, most = font(s, False)[1], px(320, s)
+    shown = title[:127]
+    if len(shown) == len(title) and len(shown) * cw <= most:
+        return shown
+    n = len(shown)
+    while n > 0:
+        n -= 1
+        if n + 4 > 128:
+            continue
+        shown = title[:n] + b"..."
+        if len(shown) * cw <= most:
+            break
+    return shown
+
+
+def task_tip(scr, tok, s, r, shown):
+    """1.5 stage 15f (ui_wm_draw_tip): the taskbar's tooltip: a surface
+    box, radius 4, a 1 dp border.panel edge, its text (already cut) 8 dp in,
+    centred down."""
+    f = font(s, False)
+    fill_round(scr, r, px(4, s), 15, tok["surface"])
+    frame_round(scr, r, px(4, s), px(1, s), 15, tok["border.panel"])
+    text(scr, f, r[0] + px(8, s), r[1] + (r[3] - f[2]) // 2, shown, tok["text"])
+
+
+def task_buttons(scr, tok, s, task):
+    """The taskbar's buttons (ui_wm_draw_taskbar; 1.5 stage 15f, CHANGED:
+    icon-only, the title in the tooltip): task is a list of dicts r, icon,
+    title, state, window (a window uses the button), focused, target,
+    kfocus. The surface.active plate when focused, pressed or hovered; a
+    window's 2 dp accent line under the icon, 16 dp wide (24 dp focused
+    or pressed); the icon 24 dp, centred (a stroke icon in accent); the
+    Alt+Tab ring or the keyboard focus ring 2 dp inside, radius 4."""
+    for b in task:
+        r = b["r"]
+        if r[2] <= 0 or r[3] <= 0:
+            continue
+        keep = scr.clip
+        scr.clip = meet(keep, r)
+        if scr.clip is not None:
+            pressed = b["state"] == "pressed"
+            long_line = b.get("window", True) and (b["focused"] or pressed)
+            if b["focused"] or pressed or b["state"] == "hover":
+                fill(scr, r, tok["surface.active"])
+            if b.get("window", True):
+                h, lw = px(2, s), px(24 if long_line else 16, s)
+                fill(scr, (r[0] + (r[2] - lw) // 2, r[1] + r[3] - h, lw, h), tok["accent"])
+            ip = px(24, s)
+            icon(scr, b["icon"], r[0] + (r[2] - ip) // 2, r[1] + (r[3] - ip) // 2, ip, tok["accent"])
+            if b["target"] or b.get("kfocus"):
+                g = px(2, s)
+                frame_round(scr, inflate(r, -g), px(4, s), g, 15, tok["accent"])
+        scr.clip = keep
+
+
+def about_window(scr, tok, s, r, active, close, values, extra=None):
     window(scr, tok, s, r, ABOUT_TITLE, "about", active, close,
-           lambda scr_, r_: about_client(scr_, tok, s, r_, values))
+           lambda scr_, r_: about_client(scr_, tok, s, r_, values), extra)
 
 
 # ---- The Console window (1.3 stage 4b; kernel/display/ui_console.h) ----
@@ -906,7 +1476,9 @@ def console_client(scr, s, r, grid):
     draws it, its top-left at (r.x + edge, r.y + title bar); a pixel only
     inside the window's inner rounded shape (r shrunk by the edge, radius
     6 dp - edge) and the clip."""
-    cells, pal, (cur_on, cur_row, cur_col) = grid
+    cells, pal, (cur_on, cur_row, cur_col) = grid[:3]
+    # 1.5 stage 15d: the selection's cells [a, b) reversed, no cursor (ui_console_paint_sel)
+    sel = grid[3] if len(grid) > 3 and grid[3] and grid[3][0] < grid[3][1] else None
     glyphs, cw, ch = font(s, False)
     e = px(1, s)
     inner = inflate(r, -e)
@@ -923,6 +1495,8 @@ def console_client(scr, s, r, grid):
         code = fbcon_ref.code_point(ent & 0xFF)
         fgi, bgi = (ent >> 8) & 0x0F, ent >> 12
         cursor = cur_on and row == cur_row and col == cur_col
+        if sel and sel[0] <= i < sel[1]:
+            fgi, bgi, cursor = bgi, fgi, False
         x0 = gx0 + col * cw
         for y in range(ch):
             py = gy0 + row * ch + y
@@ -943,23 +1517,55 @@ def console_client(scr, s, r, grid):
             scr.pix[o:o + (b - a) * 3] = rows[key][(a - x0) * 3:(b - x0) * 3]
 
 
-def console_window(scr, tok, s, r, active, close, grid):
+def console_window(scr, tok, s, r, active, close, grid, extra=None):
     window(scr, tok, s, r, CONSOLE_TITLE, "console", active, close,
-           lambda scr_, r_: console_client(scr_, s, r_, grid))
+           lambda scr_, r_: console_client(scr_, s, r_, grid), extra)
+
+
+WINDOW_BUTTONS = {"About": {"min", "max"}, "Console": {"min"}}     # 1.5 stage 8 (desktop.c)
+WINDOW_RESIZABLE = {"About"}     # 1.5 stage 9 (desktop.c): its own size the smallest
+EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM = 1, 2, 4, 8           # ui_window.h's UI_EDGE_*
+SNAP_LEFT, SNAP_RIGHT = 1, 2                                        # 1.5 stage 9b: UI_SNAP_*
+SHORTCUT_NAMES = {"up": "Super+Up", "down": "Super+Down", "left": "Super+Left", "right": "Super+Right",
+                  "show_desktop": "Super+D", "minimise_all": "Super+M", "restore_all": "Super+Shift+M",
+                  "about": "Super+Pause", "close": "Alt+F4"}
+WINDOW_LOOK = {"About": ("about", ABOUT_TITLE), "Console": ("console", CONSOLE_TITLE),
+               "Files": ("folder", b"Files")}       # 1.5 stage 12 (the Text Viewer's: its file's name)
 
 
 class WM:
     """The window manager's rules (ui_window.h), written here again: where
     windows open, the clamp, hit testing, focus and z-order, the drag, the
-    close button, Esc. Each change is kept as the kernel's desktoplog line
-    would say it (desktop: ...), in the kernel's order."""
+    close button, Esc; 1.5 stage 8: the minimise and maximise buttons,
+    minimised and maximised windows, the double click on a title bar, the
+    taskbar's window buttons (the order they opened, their states), the
+    middle button on them, Alt+Tab over the most-recently-focused order;
+    1.5 stage 9: the grab band of a resizable window (8 dp inside each
+    edge, after the title-bar buttons) and the resize (resize_rect).
+    Each change is kept as the kernel's desktoplog line would say it
+    (desktop: ...), in the kernel's order."""
 
     def __init__(self, w, h, s):
         self.w, self.h, self.s = w, h, s
         self.bar = h - px(40, s)
-        self.z, self.focus = [], None           # windows: dicts name, w, h, r, esc, close
+        self.z, self.focus = [], None           # windows: dicts name, w, h, r, esc, close, ...
+        self.order, self.mru = [], []           # 1.5 stage 8: the taskbar's order; most recently focused first
         self.x, self.y = w // 2, h // 2
+        self.resize, self.resize_edges = None, 0    # 1.5 stage 9: the window being resized, its moving edges
+        # 1.5 stage 9b: a drag dragged away; the changes counted for Super+D;
+        # its kept set ({"set", "focus", "changes"} or None) and Super+M's.
+        self.dragged_away, self.changes, self.shown, self.minall = False, 0, None, []
         self.left, self.drag, self.pressed = False, None, None
+        self.pressed_part, self.task_pressed, self.click_w = "close", None, None
+        self.switching, self.switch_i, self.target = False, 0, None
+        L = layout(w, h)
+        self.task_x0, self.task_x1 = px(40, s) + px(4, s), L["clock"][0] - px(16, s)
+        self.pins, self.kfocus = [], -1     # 1.5 stage 15f: the taskbar's pins (key, title, icon, state)
+        self.pin_pressed, self.pin_open = -1, -1    # 1.5 stage 15f: a pin's button pressed, clicked
+        self.tip = None                     # 1.5 stage 15f: the tooltip shown ((x, y, w, h), text) or None
+        # 1.5 stage 15f: a window opened or closed: the pins set again (desktop.c's files_app_taskbar_layout
+        # after the window lines: each pin's button normal, then its state again).
+        self.relayout_due = False
         self.events = []
 
     def clamp(self, r):
@@ -971,7 +1577,7 @@ class WM:
     def place(self, w, h):
         step = px(24, self.s)
         x, y = int((self.w - w) / 2), max(int((self.bar - h) / 2), 0)
-        for _ in range(4):
+        for _ in range(6):                      # 1.5 stage 8: UI_WINDOWS_MAX 4 -> 6
             if not any(o["r"][0] == x and o["r"][1] == y for o in self.z):
                 break
             x, y = x + step, y + step
@@ -983,15 +1589,71 @@ class WM:
 
     @staticmethod
     def inside(r, x, y):
-        return r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
+        return r is not None and r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
 
     def hit(self, x, y):
         for win in reversed(self.z):
-            if self.inside(win["r"], x, y):
-                if self.inside(self.close_rect(win["r"]), x, y):
-                    return "close", win
-                return ("title" if y < win["r"][1] + px(32, self.s) else "body"), win
-        return ("taskbar" if y >= self.bar else "desktop"), None
+            if win["minimised"] or not self.inside(win["r"], x, y):
+                continue
+            if self.inside(self.close_rect(win["r"]), x, y):
+                return "close", win
+            if self.inside(part_rect(win["r"], self.s, win["buttons"], "maximise"), x, y):
+                return "maximise", win
+            if self.inside(part_rect(win["r"], self.s, win["buttons"], "minimise"), x, y):
+                return "minimise", win
+            if self.edges(win, x, y):                   # 1.5 stage 9: after the buttons
+                return "resize", win
+            return ("title" if y < win["r"][1] + px(32, self.s) else "body"), win
+        if y >= self.bar:
+            for k, (pin, win) in enumerate(task_slots(self)):     # 1.5 stage 15f: the pins first
+                if self.inside(task_rect(self, k), x, y):
+                    return ("taskbutton", win) if win is not None else ("taskpin", pin)
+            return "taskbar", None
+        return "desktop", None
+
+    def edges(self, win, x, y):
+        """1.5 stage 9 (ui_window_edges): the edges whose band (8 dp inside
+        the rectangle) holds (x, y); 0 when not resizable, maximised or
+        minimised, or outside."""
+        r = win["r"]
+        if (not win.get("resizable") or win["maximised"] or win["minimised"] or win.get("snapped")
+                or not self.inside(r, x, y)):           # 1.5 stage 9b: no band while snapped
+            return 0
+        b, e = px(8, self.s), 0
+        if x < r[0] + b:
+            e |= EDGE_LEFT
+        elif x >= r[0] + r[2] - b:
+            e |= EDGE_RIGHT
+        if y < r[1] + b:
+            e |= EDGE_TOP
+        elif y >= r[1] + r[3] - b:
+            e |= EDGE_BOTTOM
+        return e
+
+    def resize_rect(self, win, g, edges, dx, dy):
+        """1.5 stage 9 (ui_wm_resize_rect): the moving edges 1:1, the size
+        between the minimum and the area above the taskbar (each never past
+        the start), no edge further off the screen than it started, 48 dp
+        on the screen."""
+        keep = px(48, self.s)
+        minw, minh = min(max(win["min_size"][0], 1), g[2]), min(max(win["min_size"][1], 1), g[3])
+        maxw, maxh = max(self.w, g[2]), max(self.bar, g[3])
+        clamp = lambda v, lo, hi: min(max(v, lo), hi)  # noqa: E731
+        left, top, right, bottom = g[0], g[1], g[0] + g[2], g[1] + g[3]
+        if edges & EDGE_LEFT:
+            left = clamp(g[0] + dx, max(right - maxw, min(0, g[0])), min(right - minw, max(self.w - keep, g[0])))
+        elif edges & EDGE_RIGHT:
+            right = clamp(right + dx, max(left + minw, min(keep, right)), min(left + maxw, max(self.w, right)))
+        if edges & EDGE_TOP:
+            top = clamp(g[1] + dy, max(bottom - maxh, min(0, g[1])), bottom - minh)
+        elif edges & EDGE_BOTTOM:
+            bottom = clamp(bottom + dy, top + minh, min(top + maxh, max(self.bar, bottom)))
+        return (left, top, right - left, bottom - top)
+
+    def resize_end(self):
+        win, self.resize = self.resize, None
+        if win and tuple(win["r"]) != tuple(self.grab[2]):
+            self.ev("resize %s to (%d, %d) %dx%d" % ((win["name"],) + tuple(win["r"])))
 
     def ev(self, line):
         self.events.append("desktop: " + line)
@@ -1000,6 +1662,9 @@ class WM:
         if self.focus is win:
             return
         self.focus = win
+        if win:
+            self.mru.remove(win)
+            self.mru.insert(0, win)
         self.ev("focus %s" % win["name"] if win else "focus none")
 
     def raise_(self, win):
@@ -1008,74 +1673,523 @@ class WM:
             self.z.append(win)
             self.ev("raise %s" % win["name"])
 
-    def state(self, win):
-        if self.drag:
+    def part_state(self, win, part):
+        if self.drag or self.resize or win["minimised"]:     # 1.5 stage 9: a resize as a drag
             return "normal"
-        part, at = self.hit(self.x, self.y)
-        over = part == "close" and at is win
+        over = self.hit(self.x, self.y) == (part, win)
         if self.pressed:
-            return "pressed" if self.pressed is win and over else "normal"
+            return "pressed" if self.pressed is win and self.pressed_part == part and over else "normal"
         return "hover" if over and not self.left else "normal"
+
+    def state(self, win):
+        return self.part_state(win, "close")
+
+    def task_state(self, win):
+        if self.drag or self.resize:                    # 1.5 stage 9: a resize as a drag
+            return "normal"
+        over = self.hit(self.x, self.y) == ("taskbutton", win)
+        if self.task_pressed:
+            return "pressed" if self.task_pressed is win and over else "normal"
+        return "hover" if over and not self.left and not self.pressed and self.pin_pressed < 0 else "normal"
+
+    def task_at(self, x, y):
+        """1.5 stage 15f (ui_wm_task_at): the taskbar button at (x, y), or -1."""
+        if y < self.bar:
+            return -1
+        for k in range(len(task_slots(self))):
+            if self.inside(task_rect(self, k), x, y):
+                return k
+        return -1
+
+    def pin_states(self):
+        """1.5 stage 15f (win_pin_states): the pins' buttons with no window,
+        as a window button's state; a line when one with no window changes."""
+        at = -1 if self.drag or self.resize else self.task_at(self.x, self.y)
+        for k, (p, win) in enumerate(task_slots(self)):
+            if p < 0:
+                continue
+            over = at == k
+            if win is not None:
+                st = "normal"
+            elif self.pin_pressed >= 0:
+                st = "pressed" if self.pin_pressed == p and over else "normal"
+            elif over and not self.left and not self.pressed and not self.task_pressed:
+                st = "hover"
+            else:
+                st = "normal"
+            if st != self.pins[p].get("state", "normal"):
+                self.pins[p]["state"] = st
+                if win is None:
+                    self.ev("taskbar pin %s: %s" % (self.pins[p]["title"].decode("latin-1"), st))
+
+    def set_pins(self, pins):
+        """1.5 stage 15f (ui_wm_set_pins): the taskbar's pins (dicts key,
+        title, icon), each button normal again; the keyboard's focus kept
+        on a button that is still there."""
+        self.tip = None
+        self.pins = [{"key": p["key"], "title": p["title"], "icon": p["icon"], "state": "normal"} for p in pins[:9]]
+        self.pin_pressed = self.pin_open = -1
+        n = len(task_slots(self))
+        if self.kfocus >= n:
+            self.kfocus = n - 1 if n else -1
+        self.states()
+
+    def slot_title(self, k):
+        """win_slot_title: button k's window's title, else its pin's (bytes)."""
+        sl = task_slots(self)
+        if k < 0 or k >= len(sl):
+            return None
+        p, win = sl[k]
+        return win["look"][1] if win is not None else self.pins[p]["title"]
+
+    def tip_show(self, k):
+        """win_tip_show: button k's tooltip: its title cut with "..." to
+        320 dp, 8 dp padding, 28 dp tall, centred over the button, 8 dp
+        from the screen's edges and above the taskbar."""
+        title, b = self.slot_title(k), task_rect(self, k)
+        if title is None or b[2] <= 0:
+            return
+        cw, shown = font(self.s, False)[1], tip_fit(title, self.s)
+        pad, h = px(8, self.s), px(28, self.s)
+        w = len(shown) * cw + 2 * pad
+        x = b[0] + b[2] // 2 - w // 2
+        x = max(min(x, self.w - px(8, self.s) - w), px(8, self.s))
+        self.tip = ((x, self.bar - px(8, self.s) - h, w, h), shown)
+
+    def task_focus(self):
+        """ui_wm_task_focus (Super+T): the first button, its tooltip."""
+        if not task_slots(self):
+            return False
+        self.kfocus = -1
+        self.task_move(1)
+        return True
+
+    def task_move(self, d):
+        n = len(task_slots(self))
+        if n == 0:
+            self.task_unfocus()
+            return
+        self.kfocus = 0 if self.kfocus < 0 else (self.kfocus + (n - 1 if d < 0 else 1)) % n
+        self.ev("taskbar focus %d '%s'" % (self.kfocus, self.slot_title(self.kfocus).decode("latin-1")))
+        self.tip_show(self.kfocus)
+
+    def task_unfocus(self):
+        if self.kfocus < 0:
+            return
+        self.kfocus = -1
+        self.tip = None
+        self.ev("taskbar focus left")
+
+    def task_enter(self):
+        """ui_wm_task_enter: Enter on the focused button, as its click."""
+        sl, k = task_slots(self), self.kfocus
+        self.task_unfocus()
+        if 0 <= k < len(sl):
+            p, win = sl[k]
+            if win is None:
+                self.pin_open = p
+                self.ev("taskbar pin %s clicked" % self.pins[p]["title"].decode("latin-1"))
+            elif not win["minimised"] and self.focus is win:
+                self.minimise(win)
+            else:
+                self.activate(win)
+        self.states()
+
+    def take_pin_open(self):
+        p, self.pin_open = self.pin_open, -1
+        return p
 
     def states(self):
         for win in self.z:
-            st = self.state(win)
-            if st != win["close"]:
-                win["close"] = st
-                self.ev("close button of %s: %s" % (win["name"], st))
+            for key, part, line in (("close", "close", "close button of %s: %s"),
+                                    ("max", "maximise", "maximise button of %s: %s"),
+                                    ("min", "minimise", "minimise button of %s: %s")):
+                st = self.part_state(win, part)
+                if st != win[key]:
+                    win[key] = st
+                    self.ev(line % (win["name"], st))
+            st = self.task_state(win)
+            if st != win["task"]:
+                win["task"] = st
+                self.ev("taskbar button %s: %s" % (win["name"], st))
+        self.pin_states()                               # 1.5 stage 15f
+        if self.relayout_due:
+            self.relayout_due = False
+            self.set_pins(self.pins)
 
-    def open(self, name, w, h, esc):
-        win = {"name": name, "w": w, "h": h, "esc": esc, "close": "normal"}
+    def open(self, name, w, h, esc, buttons=None, look=None):
+        win = {"name": name, "w": w, "h": h, "esc": esc, "close": "normal", "min": "normal", "max": "normal",
+               "task": "normal", "buttons": set(buttons or ()), "minimised": False, "maximised": False,
+               "normal": None, "look": look or WINDOW_LOOK.get(name),
+               "resizable": name in WINDOW_RESIZABLE, "min_size": (w, h),   # 1.5 stage 9
+               "snapped": 0,                                                # 1.5 stage 9b
+               # 1.5 stage 15f: the key of the pin its button sits on (an app's name; the Text Viewer's
+               # file, set by the caller; files_app.c, desktop.c)
+               "pin_key": name if name in ("Files", "Console", "About") else None}
         win["r"] = self.place(w, h)
+        self.changes += 1
         self.z.append(win)
+        self.order.append(win)
+        self.mru.append(win)
         self.ev("open %s at (%d, %d) %dx%d" % ((name,) + win["r"]))
         self.set_focus(win)
+        self.relayout_due = True                        # 1.5 stage 15f
         self.states()
         return win
 
+    def top_shown(self):
+        return next((x for x in reversed(self.z) if not x["minimised"]), None)
+
     def close(self, win, why):
         self.z.remove(win)
+        self.order.remove(win)
+        self.mru.remove(win)
+        self.changes += 1                               # 1.5 stage 9b
         if self.pressed is win:
             self.pressed = None
         if self.drag is win:
             self.drag = None
+        if self.resize is win:                          # 1.5 stage 9
+            self.resize = None
+        if self.task_pressed is win:
+            self.task_pressed = None
+        if self.click_w is win:
+            self.click_w = None
+        if self.switching and self.target is win:
+            self.switching, self.target = False, None
         self.ev("close %s (%s)" % (win["name"], why))
+        self.relayout_due = True                        # 1.5 stage 15f
         if self.focus is win:
             self.focus = None
-            if self.z:
-                self.set_focus(self.z[-1])
+            top = self.top_shown()
+            if top:
+                self.set_focus(top)
             else:
                 self.ev("focus none")
 
-    def pointer(self, x, y, down=False, up=False):
+    def minimise(self, win):
+        if win["minimised"]:
+            return
+        win["minimised"] = True
+        self.changes += 1                               # 1.5 stage 9b
+        if self.drag is win:
+            self.drag = None
+        if self.resize is win:                          # 1.5 stage 9
+            self.resize = None
+        if self.pressed is win:
+            self.pressed = None
+        if self.click_w is win:
+            self.click_w = None
+        self.ev("minimise %s" % win["name"])
+        if self.focus is win:
+            self.focus = None
+            top = self.top_shown()
+            if top:
+                self.set_focus(top)
+            else:
+                self.ev("focus none")
+
+    def activate(self, win):
+        """ui_wm_activate: restored (if minimised), raised, focused."""
+        if win["minimised"]:
+            win["minimised"] = False
+            self.changes += 1                           # 1.5 stage 9b
+            self.ev("restore %s" % win["name"])
+        self.raise_(win)
+        self.set_focus(win)
+        self.states()
+
+    def toggle_max(self, win):
+        if win["minimised"] or "max" not in win["buttons"]:
+            return
+        if win["maximised"]:
+            win["maximised"], win["r"] = False, win["normal"]
+        else:
+            if not win.get("snapped"):                  # 1.5 stage 9b: a snapped window keeps its kept rectangle
+                win["normal"] = win["r"]
+            win["snapped"], win["maximised"], win["r"] = 0, True, (0, 0, self.w, self.bar)
+        self.changes += 1
+        self.ev("%s %s to (%d, %d) %dx%d" % (("maximise" if win["maximised"] else "unmaximise", win["name"])
+                                              + tuple(win["r"])))
+
+    # ---- 1.5 stage 9b: snapping and the window shortcuts (ui_window.h) ----
+
+    def half_rect(self, side):
+        half = self.w // 2
+        return (0, 0, half, self.bar) if side == SNAP_LEFT else (half, 0, self.w - half, self.bar)
+
+    def half_fits(self, win, side):
+        h = self.half_rect(side)
+        return bool(win.get("resizable")) and h[2] >= win["min_size"][0] and h[3] >= win["min_size"][1]
+
+    def place_win(self, win, r, side):
+        win["r"], win["snapped"] = tuple(r), side
+        self.changes += 1
+
+    def snap_line(self, win):
+        self.ev("snap %s to the %s half (%d, %d) %dx%d" % (
+            (win["name"], "left" if win["snapped"] == SNAP_LEFT else "right") + tuple(win["r"])))
+
+    def snap(self, win, side):
+        """ui_wm_snap: True if it changed."""
+        if win not in self.z or win["minimised"]:
+            return False
+        if side == 0 or (win["snapped"] and win["snapped"] != side):
+            if not win["snapped"]:
+                return False
+            self.place_win(win, win["normal"], 0)
+            self.ev("unsnap %s to (%d, %d) %dx%d" % ((win["name"],) + tuple(win["r"])))
+            return True
+        if win["snapped"] == side or not self.half_fits(win, side):
+            return False
+        if not win["maximised"]:
+            win["normal"] = win["r"]
+        win["maximised"] = False
+        self.place_win(win, self.half_rect(side), side)
+        self.snap_line(win)
+        return True
+
+    def snap_release(self, win, x, y):
+        """win_snap_release: a moved drag ended at (x, y)."""
+        z = px(4, self.s)
+        if y >= self.bar:
+            return False
+        if y < z:
+            if "max" not in win["buttons"]:
+                return False
+            win["normal"], win["maximised"] = self.grab[2], True
+            self.place_win(win, (0, 0, self.w, self.bar), 0)
+            self.ev("maximise %s to (%d, %d) %dx%d" % ((win["name"],) + tuple(win["r"])))
+            return True
+        side = SNAP_LEFT if x < z else SNAP_RIGHT if x >= self.w - z else 0
+        if not side or not self.half_fits(win, side):
+            return False
+        win["normal"] = self.grab[2]
+        self.place_win(win, self.half_rect(side), side)
+        self.snap_line(win)
+        return True
+
+    def drag_away(self, win, x, y):
+        """win_drag_away: restored at its kept size under the pointer."""
+        r, n = win["r"], win["normal"]
+        gx, gy, _ = self.grab
+        ox, oy = gx - r[0], gy - r[1]
+        nx = x - (ox * n[2] // r[2] if r[2] > 0 else 0)
+        to = self.clamp((nx, y - oy, n[2], n[3]))
+        was_max = win["maximised"]
+        win["maximised"] = False
+        self.place_win(win, to, 0)
+        self.ev("%s %s to (%d, %d) %dx%d" % (("unmaximise" if was_max else "unsnap", win["name"]) + tuple(to)))
+        self.grab, self.dragged_away = (x, y, tuple(to)), True
+
+    def minimise_shown(self):
+        out = [w for w in self.z if not w["minimised"] and "min" in w["buttons"]]
+        for w in out:
+            self.minimise(w)
+        return out
+
+    def restore_set(self, wins):
+        done = 0
+        for w in wins:
+            if w in self.z and w["minimised"]:
+                self.activate(w)
+                done += 1
+        return done
+
+    def shortcut(self, sc):
+        """ui_wm_shortcut (sc: up, down, left, right, show_desktop,
+        minimise_all, restore_all, about, close): its line first, then the
+        windows' lines; returns the windows it changed."""
+        f = self.focus
+        at = len(self.events)
+        self.events.append(None)
+        n, restored = 0, False
+        if sc == "up":
+            if f and "max" in f["buttons"] and not f["maximised"]:
+                self.toggle_max(f)
+                n = 1
+        elif sc == "down":
+            if f and f["maximised"]:
+                self.toggle_max(f)
+                n = 1
+            elif f and f["snapped"]:
+                n = 1 if self.snap(f, 0) else 0
+            elif f and "min" in f["buttons"]:
+                self.minimise(f)
+                n = 1
+        elif sc in ("left", "right"):
+            if f:
+                n = 1 if self.snap(f, SNAP_LEFT if sc == "left" else SNAP_RIGHT) else 0
+        elif sc == "show_desktop":
+            if self.shown and self.shown["changes"] == self.changes:
+                n, kept = self.restore_set(self.shown["set"]), self.shown["focus"]
+                if kept is not None and kept in self.z and not kept["minimised"]:
+                    self.activate(kept)
+                elif kept is None:
+                    self.set_focus(None)
+                self.shown, restored = None, True
+            else:
+                kept = f
+                wins = self.minimise_shown()
+                n = len(wins)
+                self.shown = {"set": wins, "focus": kept, "changes": self.changes} if wins else None
+        elif sc == "minimise_all":
+            self.minall = self.minimise_shown()
+            n = len(self.minall)
+        elif sc == "restore_all":
+            n = self.restore_set(self.minall)
+            self.minall = []
+        elif sc == "close":
+            if f:
+                self.close(f, "Alt+F4")
+                n = 1
+        name, wins = SHORTCUT_NAMES[sc], "window" if n == 1 else "windows"
+        if sc == "show_desktop":
+            line = "shortcut %s: %d %s %s" % (name, n, wins, "restored" if restored else "minimised")
+        elif sc == "minimise_all":
+            line = "shortcut %s: %d %s minimised" % (name, n, wins)
+        elif sc == "restore_all":
+            line = "shortcut %s: %d %s restored" % (name, n, wins)
+        elif sc == "about" or n:
+            line = "shortcut %s" % name
+        else:
+            line = "shortcut %s: nothing to do" % name
+        self.events[at] = "desktop: " + line
+        self.states()
+        return n
+
+    def pointer(self, x, y, down=False, up=False, double=False):
+        """One packet; `double`: a press the test sends right after a
+        click on the same title bar (the kernel's double click, within
+        UI_WM_DCLICK_TICKS: tests/qmp_desktop.py keeps other clicks apart)."""
         self.x, self.y = x, y
-        if self.drag:
+        if self.drag and (self.drag["maximised"] or self.drag["snapped"]):     # 1.5 stage 9b: dragged away
+            z, (gx, gy, _) = px(4, self.s), self.grab
+            if abs(x - gx) > z or abs(y - gy) > z:
+                self.drag_away(self.drag, x, y)
+        if self.drag and not self.drag["maximised"] and not self.drag["snapped"]:
             win, (gx, gy, gr) = self.drag, self.grab
             win["r"] = self.clamp((gr[0] + x - gx, gr[1] + y - gy, gr[2], gr[3]))
+        if self.resize:                                 # 1.5 stage 9
+            gx, gy, gr = self.grab
+            self.resize["r"] = self.resize_rect(self.resize, gr, self.resize_edges, x - gx, y - gy)
         if down and not self.left:
             self.left = True
             part, win = self.hit(x, y)
-            if part == "desktop":
+            dclick = double and self.click_w is win and part == "title"
+            self.click_w = None
+            self.tip = None
+            self.task_unfocus()                         # 1.5 stage 15f: ui_wm_tip_press
+            if part == "taskbutton":
+                self.task_pressed = win
+            elif part == "taskpin":                     # 1.5 stage 15f: a pin's button; opened on the release
+                self.pin_pressed = win
+            elif part == "desktop":
                 self.set_focus(None)
             elif part != "taskbar":
                 self.raise_(win)
                 self.set_focus(win)
-                if part == "close":
-                    self.pressed = win
+                if part in ("close", "minimise", "maximise"):
+                    self.pressed, self.pressed_part = win, part
+                elif part == "resize":                  # 1.5 stage 9: the grab band
+                    self.resize, self.resize_edges = win, self.edges(win, x, y)
+                    self.grab = (x, y, win["r"])
+                elif part == "title" and dclick and "max" in win["buttons"]:
+                    self.toggle_max(win)
                 elif part == "title":
                     self.drag, self.grab = win, (x, y, win["r"])
+                    self.dragged_away = False           # 1.5 stage 9b
         if up and self.left:
             self.left = False
+            self.resize_end()                           # 1.5 stage 9
             if self.drag:
                 win, self.drag = self.drag, None
-                if win["r"][:2] != self.grab[2][:2]:
-                    self.ev("drag %s to (%d, %d) %dx%d" % ((win["name"],) + win["r"]))
+                # 1.5 stage 9b: a drag that moved may end in a snap zone (no drag line then).
+                if tuple(win["r"][:2]) != tuple(self.grab[2][:2]) or self.dragged_away:
+                    if not self.snap_release(win, x, y):
+                        self.ev("drag %s to (%d, %d) %dx%d" % ((win["name"],) + tuple(win["r"])))
+                else:
+                    self.click_w = win
             if self.pressed:
-                win, self.pressed = self.pressed, None
-                part, at = self.hit(x, y)
-                if part == "close" and at is win:
-                    self.close(win, "the close button")
+                win, part, self.pressed = self.pressed, self.pressed_part, None
+                if self.hit(x, y) == (part, win):
+                    if part == "close":
+                        self.close(win, "the close button")
+                    elif part == "minimise":
+                        self.minimise(win)
+                    else:
+                        self.toggle_max(win)
+            if self.task_pressed:
+                win, self.task_pressed = self.task_pressed, None
+                if self.hit(x, y) == ("taskbutton", win):
+                    if win["minimised"] or self.focus is not win:
+                        self.activate(win)
+                    else:
+                        self.minimise(win)
+            if self.pin_pressed >= 0:                   # 1.5 stage 15f: a pin's button clicked
+                p, self.pin_pressed = self.pin_pressed, -1
+                sl, k = task_slots(self), self.task_at(x, y)
+                if 0 <= k < len(sl) and sl[k][0] == p and sl[k][1] is None and p < len(self.pins):
+                    self.pin_open = p
+                    self.ev("taskbar pin %s clicked" % self.pins[p]["title"].decode("latin-1"))
         self.states()
+
+    def middle(self, x, y):
+        """1.5 stage 8 (ui_wm_middle): the middle button pressed."""
+        self.x, self.y = x, y
+        part, win = self.hit(x, y)
+        if part == "taskbutton":
+            self.close(win, "middle click")
+        self.states()
+
+    def tip_press(self):
+        """1.5 stage 15f (ui_wm_tip_press): a right or middle press
+        (desktop.c, after the menus): the tooltip hidden, the keyboard's
+        focus left."""
+        self.tip = None
+        self.task_unfocus()
+
+    def switch_step(self, back):
+        n = len(self.mru)
+        if n == 0:
+            return False
+        if not self.switching:
+            self.switching, self.switch_i = True, (n - 1 if back else (1 if n > 1 else 0))
+        else:
+            self.switch_i = (self.switch_i + (n - 1 if back else 1)) % n
+        self.target = self.mru[self.switch_i]
+        self.ev("switch: %s marked (Alt+Tab)" % self.target["name"])
+        return True
+
+    def switch_commit(self):
+        if not self.switching:
+            return
+        win, self.switching, self.target = self.target, False, None
+        self.ev("switch: %s chosen (Alt released)" % win["name"])
+        self.activate(win)
+
+    def switch_cancel(self):
+        if not self.switching:
+            return
+        self.switching, self.target = False, None
+        self.ev("switch: cancelled (Esc)")
+
+    def task_view(self):
+        """The taskbar buttons as task_buttons() draws them."""
+        out = []
+        for k, (pin, win) in enumerate(task_slots(self)):        # 1.5 stage 15f: the pins first
+            if win is not None:
+                ic, title = win["look"]
+                state = win["task"]
+            if pin >= 0:
+                ic, title = self.pins[pin]["icon"], self.pins[pin]["title"]
+                if win is None:
+                    state = self.pins[pin].get("state", "normal")
+            out.append({"r": task_rect(self, k), "icon": ic, "title": title, "state": state,
+                        "window": win is not None, "focused": win is not None and self.focus is win,
+                        "target": self.switching and win is not None and self.target is win,
+                        "kfocus": self.kfocus == k})
+        return out
 
     def cancel(self):
         """1.3 stage 5 (ui_wm_cancel): a held left button let go, nothing
@@ -1083,11 +2197,15 @@ class WM:
         if not self.left:
             return
         self.left = False
+        self.resize_end()                               # 1.5 stage 9
         if self.drag:
             win, self.drag = self.drag, None
             if win["r"][:2] != self.grab[2][:2]:
                 self.ev("drag %s to (%d, %d) %dx%d" % ((win["name"],) + win["r"]))
         self.pressed = None
+        self.task_pressed = None
+        self.pin_pressed = -1                           # 1.5 stage 15f
+        self.click_w = None
         self.states()
 
     def esc(self):
@@ -1109,11 +2227,9 @@ class WM:
                 return "taken"
             con = next((w for w in self.z if w["name"] == "Console"), None)
             if con is None:
-                self.open("Console", console_size[0], console_size[1], False)
+                self.open("Console", console_size[0], console_size[1], False, WINDOW_BUTTONS["Console"])
             else:
-                self.raise_(con)
-                self.set_focus(con)
-                self.states()
+                self.activate(con)
             return "opened"
         if self.focus["name"] == "Console":
             return "console"
@@ -1121,6 +2237,22 @@ class WM:
             self.esc()
         return "taken"
 
+
+def wm_shown(wm, values, grid=None):
+    """1.5 stage 8: the windows to draw (desktop_windows' list), bottom to
+    top, minimised ones left out: a dict r, active, close, values, extra
+    (window()'s), and grid for the Console window."""
+    shown = []
+    for z in wm.z:
+        if z["minimised"]:
+            continue
+        one = {"name": z["name"], "r": z["r"], "active": z is wm.focus, "close": z["close"], "values": values,
+               "extra": {"buttons": z["buttons"], "min": z["min"], "max": z["max"], "maximised": z["maximised"],
+                         "size": (z["w"], z["h"]), "resizable": z.get("resizable", False)}}
+        if z["name"] == "Console":
+            one["grid"] = grid() if callable(grid) else grid
+        shown.append(one)
+    return shown
 
 def scene_windows(scr, tok, s, close="normal"):
     """tests/desktopdump.c's window scenes: two About windows on bg.deep,
@@ -1137,28 +2269,44 @@ def scene_windows(scr, tok, s, close="normal"):
         close, a["r"][0], a["r"][1], b["r"][0], b["r"][1], w, h, values[1].decode("latin-1"))
 
 
-def desktop_windows(w, h, clock, windows, shell=None):
+def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=None):
     """The desktop (desktop()) with windows on it, bottom to top: each a
     dict r, active, close, values (the About window, the only one in 4a);
     1.3 stage 4b: a dict with a "grid" (shadow_grid's) is a Console window.
     1.3 stage 5: shell (Menus.view()): the M button's state, then an open
-    menu and the dialog above everything."""
+    menu and the dialog above everything. 1.5 stage 15b: desk, the
+    desktop's icons (desk_view's; None: the default); desk_dialog, the
+    desktop's dialog (desk_dialog_new's), above everything else."""
     tok = colours()
     s = scale_of(w, h)
     scr = Screen(w, h, tok["bg.deep"])
-    scr.pix = bytearray(desktop(w, h, clock))
+    scr.pix = bytearray(desktop(w, h, clock, desk))
     for win in windows:
+        if win.get("files") is not None:                            # 1.5 stage 12
+            files_window(scr, tok, s, win["r"], win["active"], win["close"], win["files"], win.get("extra"))
+            continue
+        if win.get("viewer") is not None:
+            viewer_window(scr, tok, s, win["r"], win["active"], win["close"], win["viewer"]["title"],
+                          win["viewer"], win.get("extra"))
+            continue
         if win.get("grid") is not None:
-            console_window(scr, tok, s, win["r"], win["active"], win["close"], win["grid"])
+            console_window(scr, tok, s, win["r"], win["active"], win["close"], win["grid"], win.get("extra"))
         else:
-            about_window(scr, tok, s, win["r"], win["active"], win["close"], win["values"])
+            about_window(scr, tok, s, win["r"], win["active"], win["close"], win["values"], win.get("extra"))
     if shell is not None:
         if shell["m"] != "normal":
             taskbar(scr, tok, clock, shell["m"])
+        task_buttons(scr, tok, s, shell.get("task", []))          # 1.5 stage 8
+        if shell.get("tip") is not None:                # 1.5 stage 15f: under the menus
+            task_tip(scr, tok, s, *shell["tip"])
+        if shell.get("panel") is not None:              # 1.5 stage 15e: the panel under a tile's menu
+            menu_draw(scr, tok, shell["panel"])
         if shell["menu"] is not None:
             menu_draw(scr, tok, shell["menu"])
         if shell["dialog"] is not None:
             dialog_draw(scr, tok, s, shell["dialog"])
+    if desk_dialog is not None:
+        desk_dialog_draw(scr, tok, s, desk_dialog)
     return bytes(scr.pix)
 
 
@@ -1171,6 +2319,9 @@ def scene_console(scr, tok, s, kind):
     cw, chh = console_size(s)
     c = wm.open("Console", cw, chh, False)
     grid = dump_grid()
+    if kind == "sel":                   # 1.5 stage 15d: console_sel, cells 85 .. 1289 reversed
+        grid = tuple(grid) + ((85, 1290),)
+        kind = "active"
     if kind != "about":
         console_window(scr, tok, s, c["r"], kind == "active", "normal", grid)
         return "%s; the window at (%d, %d), %dx%d" % (kind, c["r"][0], c["r"][1], cw, chh)
@@ -1183,36 +2334,1791 @@ def scene_console(scr, tok, s, kind):
         c["r"][0], c["r"][1], cw, chh, a["r"][0], a["r"][1])
 
 
+# ---- 1.5 stage 8: the title-bar buttons and the taskbar's window buttons ----
+
+def scene_chrome(scr, tok, s, variant):
+    """tests/desktopdump.c's chrome scenes: chrome (the Console window,
+    minimise only, then an About window over it, minimise and maximise,
+    every button normal), chrome_hover (About's minimise on hover, its
+    maximise pressed, the Console window's minimise on hover), chrome_max
+    (an About window alone, maximised)."""
+    wm = WM(scr.w, scr.h, s)
+    c = None
+    if variant != "max":
+        cw, chh = console_size(s)
+        c = wm.open("Console", cw, chh, False, WINDOW_BUTTONS["Console"])
+    aw, ah = about_size(s)
+    a = wm.open("About", aw, ah, True, WINDOW_BUTTONS["About"])
+    if variant == "hover":
+        a["min"], a["max"], c["min"] = "hover", "pressed", "hover"
+    elif variant == "max":
+        wm.toggle_max(a)
+    values = about_values(s, b"1.3", DUMP_LOADER, DUMP_DISPLAY, b"127 MB")
+    for win in wm_shown(wm, values, dump_grid()):
+        if win.get("grid") is not None:
+            console_window(scr, tok, s, win["r"], win["active"], "normal", win["grid"], win["extra"])
+        else:
+            about_window(scr, tok, s, win["r"], win["active"], "normal", values, win["extra"])
+    return "%s; the About window at (%d, %d) %dx%d" % ((variant,) + a["r"])
+
+
+TASK_SCENE = [(ABOUT_TITLE, "about"), (b"Console", "console"), (b"A title much longer than its button", "calculator"),
+              (b"Power", "power"), (b"Restart", "restart"), (b"Close", "close")]
+
+
+def scene_taskbuttons(scr, tok, s):
+    """tests/desktopdump.c's taskbuttons scene: the taskbar with six window
+    buttons: focused, hover, pressed (a long title clipped), minimised,
+    the Alt+Tab ring, normal."""
+    taskbar(scr, tok, FIXED_CLOCK)
+    wm = WM(scr.w, scr.h, s)
+    wins = [wm.open(t.decode(), 100, 100, False, None, (ic, t)) for t, ic in TASK_SCENE]
+    wm.activate(wins[0])
+    wins[1]["task"], wins[2]["task"] = "hover", "pressed"
+    wm.minimise(wins[3])
+    wm.switching, wm.target = True, wins[4]
+    task_buttons(scr, tok, s, wm.task_view())
+    r = task_rect(wm, 0)
+    return "six buttons %dx%d from (%d, %d)" % (r[2], r[3], r[0], r[1])
+
+
+# 1.5 stage 15f (note (17)(e)): tests/desktopdump.c's scene_taskpins: the
+# taskbar's pins (key, title, icon) and its windows (name, title, icon).
+TASK_PINS = [("Files", b"Files", "folder"), ("/home/user/Documents", b"Documents", "documents"),
+             ("/home/user/Desktop/notes.txt", b"notes.txt", "textfile"), ("Console", b"Console", "console")]
+TASK_PIN_WINDOWS = [("Files", b"Files", "folder"), ("Console", b"Console", "console"), ("About", ABOUT_TITLE, "about"),
+                    ("Long", b"A title much longer than its button, cut in the tooltip", "calculator")]
+TASK_PIN_SCENES = ("taskpins", "tasktip", "taskfocus")
+
+
+def scene_taskpins(scr, tok, s, name):
+    """tests/desktopdump.c's scene_taskpins: four pins, Files on its pin
+    (focused), Console on its pin (minimised), About and a long title
+    after them; taskpins: the Documents pin on hover, notes.txt's pressed;
+    tasktip: the pointer resting on the long title's button, its tooltip;
+    taskfocus: Super+T and Right twice (the ring and the tooltip on
+    notes.txt's pin)."""
+    taskbar(scr, tok, FIXED_CLOCK)
+    wm = WM(scr.w, scr.h, s)
+    wm.set_pins([{"key": k, "title": t, "icon": ic} for k, t, ic in TASK_PINS])
+    wins = [wm.open(n, 100, 100, False, None, (ic, t)) for n, t, ic in TASK_PIN_WINDOWS]
+    wm.minimise(wins[1])
+    wm.activate(wins[0])
+    if name == "taskpins":
+        wm.pins[1]["state"], wm.pins[2]["state"] = "hover", "pressed"
+    elif name == "tasktip":
+        b = task_rect(wm, 5)
+        wm.pointer(b[0] + b[2] // 2, b[1] + b[3] // 2)
+        wm.tip_show(5)
+    else:
+        wm.task_focus()
+        wm.task_move(1)
+        wm.task_move(1)
+    task_buttons(scr, tok, s, wm.task_view())
+    if wm.tip is not None:
+        task_tip(scr, tok, s, *wm.tip)
+    r = task_rect(wm, 0)
+    out = "six buttons %dx%d from (%d, %d)" % (r[2], r[3], r[0], r[1])
+    if wm.tip is not None:
+        out += ", the tooltip %r at (%d, %d) %dx%d" % ((wm.tip[1],) + wm.tip[0])
+    return out
+
+
+# ---- 1.5 stage 10: the text field, the list and grid views, the scroll
+# bar (kernel/display/ui_textfield.h, ui_list.h; the Design Guide,
+# section 13) ----
+
+FIELD_MAX = 255
+LIST_TEXT_MAX = FIELD_MAX + 1
+
+
+def shown_name(b):
+    """ui_name_shown: each byte outside printable ASCII as '?'."""
+    return bytes(c if 0x20 <= c <= 0x7E else 0x3F for c in b[:LIST_TEXT_MAX - 1])
+
+
+class Field:
+    def __init__(self, text):
+        self.buf = bytes(text[:FIELD_MAX])
+        self.pos, self.first = len(self.buf), 0
+        self.sel = False                # 1.5 stage 13: the whole text selected
+        self.anchor = None              # 1.5 stage 15d: the selection's other end (None: the whole text)
+
+
+def field_selection(t):
+    """ui_textfield_selection (1.5 stage 15d): the selected bytes [a, b), or None."""
+    if not getattr(t, "sel", False):
+        return None
+    an = getattr(t, "anchor", None)
+    an = 0 if an is None else min(an, len(t.buf))
+    if an == t.pos:
+        return None
+    return (min(an, t.pos), max(an, t.pos))
+
+
+def field_cols(r, s, f):
+    room = r[2] - 2 * px(8, s)
+    return room // f[1] if room > 0 else 0
+
+
+def field_fit(t, cols):
+    k = max(cols, 1)
+    if t.pos < t.first:
+        t.first = t.pos
+    elif t.pos - t.first > k - 1:
+        t.first = t.pos - (k - 1)
+    if t.first > 0 and len(t.buf) - t.first < k - 1:
+        t.first = max(0, len(t.buf) - (k - 1))
+
+
+def field_draw(scr, tok, t, r, s, focused):
+    f = font(s, False)
+    R = px(4, s)
+    fill_round(scr, r, R, 15, tok["surface"])
+    frame_round(scr, r, R, px(2, s) if focused else px(1, s), 15, tok["accent"] if focused else tok["text.muted"])
+    cols = field_cols(r, s, f)
+    tx, ty = r[0] + px(8, s), r[1] + (r[3] - f[2]) // 2
+    shown = shown_name(t.buf[t.first:t.first + max(cols, 0)])
+    sel = field_selection(t)
+    n = len(shown)
+    s0 = max(sel[0] - t.first, 0) if sel else 0
+    s1 = min(sel[1] - t.first, n) if sel else 0
+    if sel and n and s0 == 0 and s1 == n:
+        # 1.5 stage 13 (15d: every byte shown selected): the selected bytes on accent, in text.on.accent; no cursor.
+        keep = scr.clip
+        scr.clip = meet(keep, inflate(r, -px(2, s)))
+        if scr.clip is not None:
+            fill(scr, (tx, ty, len(shown) * f[1], f[2]), tok["accent"])
+        scr.clip = keep
+        text(scr, f, tx, ty, shown, tok["text.on.accent"])
+        return
+    text(scr, f, tx, ty, shown, tok["text"])
+    if sel and s1 > s0:
+        # 1.5 stage 15d: a part selected: its bytes shown on the accent box, in text.on.accent.
+        keep = scr.clip
+        scr.clip = meet(keep, inflate(r, -px(2, s)))
+        if scr.clip is not None:
+            fill(scr, (tx + s0 * f[1], ty, (s1 - s0) * f[1], f[2]), tok["accent"])
+            text(scr, f, tx + s0 * f[1], ty, shown[s0:s1], tok["text.on.accent"])
+        scr.clip = keep
+        return
+    if sel and n:
+        return                          # a selection not shown: no cursor
+    if focused:
+        keep = scr.clip
+        scr.clip = meet(keep, inflate(r, -px(2, s)))
+        if scr.clip is not None:
+            fill(scr, (tx + (t.pos - t.first) * f[1], ty, px(2, s), f[2]), tok["text"])
+        scr.clip = keep
+
+
+def scrollbar_thumb(sb, lines, page, top, s):
+    pad = px(4, s)
+    L = sb[3] - 2 * pad
+    if page == 0 or lines <= page or L <= 0:
+        return None
+    maxtop = lines - page
+    T = min(max(L * page // lines, px(24, s)), L)
+    off = (L - T) * min(top, maxtop) // maxtop
+    w = px(8, s)
+    return (sb[0] + (sb[2] - w) // 2, sb[1] + pad + off, w, T)
+
+
+def scrollbar_draw(scr, tok, sb, lines, page, top, state, s):
+    th = scrollbar_thumb(sb, lines, page, top, s)
+    if th:
+        fill_round(scr, th, px(4, s), 15, tok["text.muted"] if state == "normal" else tok["text"])
+
+
+class ListView:
+    """struct ui_list: items are [name, size, type, modified, icon, selected]."""
+
+    def __init__(self, view, items, titles, r, s):
+        self.view, self.items, self.titles, self.r, self.s = view, items, titles, r, s
+        self.top = self.cursor = self.anchor = 0
+        self.ring, self.sb = False, "normal"
+        self.wide = False               # 1.5 stage 13: three columns (the Trash view)
+        self.drop = -1                  # 1.5 stage 14b: the drop target item
+
+    def body(self):
+        s, r = self.s, self.r
+        hd = px(28, s) if self.view == "list" else 0
+        return (r[0], r[1] + hd, max(r[2] - px(24, s), 0), max(r[3] - hd, 0))
+
+    def sb_rect(self):
+        b, w = self.body(), px(24, self.s)
+        return (self.r[0] + self.r[2] - w, b[1], w, b[3])
+
+    def columns(self):
+        return 1 if self.view == "list" else max(1, self.body()[2] // px(96, self.s))
+
+    def lines(self):
+        c = self.columns()
+        return (len(self.items) + c - 1) // c
+
+    def page(self):
+        step, h = px(28 if self.view == "list" else 88, self.s), self.body()[3]
+        return h // step if step > 0 and h > 0 else 0
+
+    def item_rect(self, i):
+        s, b, cols = self.s, self.body(), self.columns()
+        line = i // cols - self.top
+        if self.view == "list":
+            rh = px(28, s)
+            return (b[0], b[1] + line * rh, b[2], rh)
+        cw, ch = px(96, s), px(88, s)
+        return (b[0] + (i % cols) * cw, b[1] + line * ch, cw, ch)
+
+
+def list_text(scr, f, x, y, room, t, c, right):
+    if t is None:
+        return
+    cut = fit(f, shown_name(t), max(room, 0), LIST_TEXT_MAX)
+    text(scr, f, x - len(cut) * f[1] if right else x, y, cut, c)
+
+
+def list_marks(scr, tok, lv, i, r):
+    s = lv.s
+    g, in4, grid = px(2, s), px(4, s), lv.view == "grid"
+    shape = inflate(r, -g) if grid else r
+    if lv.items[i][5]:
+        if grid:
+            fill_round(scr, shape, in4, 15, tok["surface.active"])
+            bar = (shape[0] + in4, shape[1] + shape[3] - in4, shape[2] - 2 * in4, g)
+        else:
+            fill(scr, r, tok["surface.active"])
+            bar = (r[0], r[1] + in4, g, r[3] - 2 * in4)
+        fill(scr, bar, tok["accent"])
+    if lv.ring and i == lv.cursor:
+        ring = shape if grid else (r[0] + g, r[1], r[2] - 2 * g, r[3])
+        frame_round(scr, ring, in4, g, 15, tok["accent"])
+    if lv.drop == i:                    # 1.5 stage 14b: the drop target
+        if grid:
+            fill_round(scr, shape, in4, 15, tok["surface.hover"])
+        else:
+            fill(scr, shape, tok["surface.hover"])
+        frame_round(scr, shape, in4, px(1, s), 15, tok["accent"])
+
+
+def list_content_y(lv, y):
+    """1.5 stage 14b: ui_list_content_y."""
+    return y - lv.body()[1] + lv.top * px(28 if lv.view == "list" else 88, lv.s)
+
+
+def list_band(lv, ax, ay, bx, by, base=None, add=False):
+    """1.5 stage 14b: ui_list_band: each item selected if its row or cell
+    (content pixels) overlaps the band (x clamped to the body), or with add
+    if base[i]."""
+    s, b, grid = lv.s, lv.body(), lv.view == "grid"
+    cols, step, cw = lv.columns(), px(88 if grid else 28, s), px(96, s)
+    x0, x1 = max(min(ax, bx), b[0]), min(max(ax, bx) + 1, b[0] + b[2])
+    y0, y1 = min(ay, by), max(ay, by) + 1
+    for i, it in enumerate(lv.items):
+        line = i // cols
+        iy0, iy1 = line * step, line * step + step
+        ix0 = b[0] + (i % cols) * cw if grid else b[0]
+        ix1 = ix0 + cw if grid else b[0] + b[2]
+        hit = x0 < x1 and ix0 < x1 and x0 < ix1 and iy0 < y1 and y0 < iy1
+        it[5] = hit or bool(add and base and base[i])
+
+
+def list_band_rect(lv, ax, ay, bx, by):
+    """1.5 stage 14b: ui_list_band_rect (the band on the screen)."""
+    base = lv.body()[1] - lv.top * px(28 if lv.view == "list" else 88, lv.s)
+    x0, x1 = min(ax, bx), max(ax, bx) + 1
+    y0, y1 = min(ay, by) + base, max(ay, by) + 1 + base
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def list_draw(scr, tok, lv):
+    s, r, b = lv.s, lv.r, lv.body()
+    f = font(s, False)
+    fw, fh = f[1], f[2]
+    fill(scr, r, tok["surface.window"])
+    keep = scr.clip
+    body = meet(keep, b)
+    n = len(lv.items)
+    if lv.view == "list":
+        hd, rh, d8 = px(28, s), px(28, s), px(8, s)
+        xm = b[0] + b[2] - px(144, s)
+        xt = xm - px(112, s)
+        xs = xt - px(80, s)
+        hy = r[1] + (hd - fh) // 2
+        x3, room3 = (xs, px(192, s) - px(16, s)) if lv.wide else (xt, px(112, s) - px(16, s))   # 1.5 stage 13
+        if lv.titles:
+            t = lv.titles
+            text(scr, f, r[0] + px(36, s), hy, t[0], tok["text.muted"])
+            if not lv.wide:
+                text(scr, f, xs + px(80, s) - d8 - len(t[1]) * fw, hy, t[1], tok["text.muted"])
+            text(scr, f, x3 + d8, hy, t[2], tok["text.muted"])
+            text(scr, f, xm + d8, hy, t[3], tok["text.muted"])
+        fill(scr, (r[0], r[1] + hd - px(1, s), b[2], px(1, s)), tok["border"])
+        if body is not None:
+            scr.clip = body
+            for i in range(lv.top, n):
+                row = lv.item_rect(i)
+                if row[1] >= b[1] + b[3]:
+                    break
+                name, size, typ, mod, ic, _ = lv.items[i]
+                ty, ip = row[1] + (rh - fh) // 2, px(16, s)
+                # 1.5 stage 14b: text.muted on surface.hover is below rule T (3.87:1): the drop target in text
+                mc = tok["text" if lv.drop == i else "text.muted"]
+                list_marks(scr, tok, lv, i, row)
+                if ic is not None:
+                    icon(scr, ic, r[0] + px(12, s), row[1] + (rh - ip) // 2, ip, tok["text"])
+                list_text(scr, f, r[0] + px(36, s), ty, xs - r[0] - px(44, s), name, tok["text"], False)
+                if not lv.wide:
+                    list_text(scr, f, xs + px(80, s) - d8, ty, px(80, s) - px(16, s), size, mc, True)
+                list_text(scr, f, x3 + d8, ty, room3, typ, mc, False)
+                list_text(scr, f, xm + d8, ty, px(144, s) - px(16, s), mod, mc, False)
+            scr.clip = keep
+    elif body is not None:
+        scr.clip = body
+        cols, cw, ip = lv.columns(), px(96, s), px(48, s)
+        for i in range(lv.top * cols, n):
+            cell = lv.item_rect(i)
+            if cell[1] >= b[1] + b[3]:
+                break
+            name, ic = lv.items[i][0], lv.items[i][4]
+            list_marks(scr, tok, lv, i, cell)
+            if ic is not None:
+                icon(scr, ic, cell[0] + (cw - ip) // 2, cell[1] + px(8, s), ip, tok["text"])
+            if name is not None:
+                cut = fit(f, shown_name(name), px(96, s) - 4 * px(2, s), LIST_TEXT_MAX)
+                text(scr, f, cell[0] + (cw - len(cut) * fw) // 2, cell[1] + px(64, s), cut, tok["text"])
+        scr.clip = keep
+    scrollbar_draw(scr, tok, lv.sb_rect(), lv.lines(), lv.page(), lv.top, lv.sb, s)
+
+
+# The scenes' items (tests/desktopdump.c builds the same).
+LIST_TITLES = (b"Name", b"Size", b"Type", b"Modified")
+LIST_LONG = b"A very long file name that cannot fit in the name column at all.txt"
+LIST_ODD = b"caf\xe9 \x01menu.txt"
+LIST_ICONS = ("console", "about", "calculator", "restart")
+FIELD_LONG = b"A long name that does not fit its field at all, so it scrolls.txt"
+
+
+def scene_items(n, selected):
+    out = []
+    for i in range(n):
+        name = LIST_LONG if i == 4 else LIST_ODD if i == 5 else b"Folder %d" % (i + 1) if i < 4 else \
+            b"file-%02d.txt" % i
+        size = None if i < 4 else b"123456789 KiB" if i == 7 else b"%d KiB" % (3 * i + 1)
+        typ = b"Folder" if i < 4 else b"Text file"
+        mod = b"2026-11-%02d 14:%02d" % (i + 1, 3 * i)
+        out.append([name, size, typ, mod, None if i == 2 else LIST_ICONS[i % 4], i in selected])
+    return out
+
+
+def scene_textfield(scr, tok, s):
+    """tests/desktopdump.c's textfield scene: eight fields on a
+    surface.window panel (unfocused and focused, empty, the cursor in the
+    middle, a long name scrolled to its end and shown from its start,
+    bytes outside printable ASCII, a narrow field)."""
+    W, H = scr.w, scr.h
+    d = lambda n: px(n, s)  # noqa: E731
+    fill(scr, (d(16), d(16), W - 2 * d(16), H - 2 * d(16)), tok["surface.window"])
+    fl = Flow(W, d(32), d(16))
+    fl.y = d(32)
+    cases = [(b"New Folder", None, 240, False), (b"New Folder", None, 240, True), (b"", None, 240, True),
+             (b"report-2026.txt", 6, 240, True), (FIELD_LONG, None, 240, True), (FIELD_LONG, 0, 240, True),
+             (b"caf\xe9 \x01name.txt", None, 240, False), (b"abcdef", 1, 40, True)]
+    f = font(s, False)
+    for t_, pos, w_dp, focused in cases:
+        r = fl.place(d(w_dp), d(32))
+        t = Field(t_)
+        if pos is not None:
+            t.pos = pos
+        field_fit(t, field_cols(r, s, f))
+        field_draw(scr, tok, t, r, s, focused)
+    return "8 fields, bottom %d" % fl.bottom()
+
+
+def scene_textfield_sel(scr, tok, s):
+    """1.5 stage 15d: tests/desktopdump.c's textfield_sel scene: eight
+    fields with a part selected (anchor, cursor; None: the end)."""
+    W, H = scr.w, scr.h
+    d = lambda n: px(n, s)  # noqa: E731
+    fill(scr, (d(16), d(16), W - 2 * d(16), H - 2 * d(16)), tok["surface.window"])
+    fl = Flow(W, d(32), d(16))
+    fl.y = d(32)
+    cases = [(b"New Folder", 0, 3, 240, True), (b"New Folder", 4, None, 240, True),
+             (b"report-2026.txt", 7, 11, 240, True), (b"report-2026.txt", 11, 7, 240, False),
+             (FIELD_LONG, 10, None, 240, True), (FIELD_LONG, 40, 0, 240, True), (b"abcdef", 0, None, 240, True),
+             (b"abcdef", 2, 4, 40, True)]
+    f = font(s, False)
+    for t_, anchor, pos, w_dp, focused in cases:
+        r = fl.place(d(w_dp), d(32))
+        t = Field(t_)
+        t.anchor = len(t.buf) if anchor is None else anchor
+        t.pos = len(t.buf) if pos is None else pos
+        t.sel = t.anchor != t.pos
+        field_fit(t, field_cols(r, s, f))
+        field_draw(scr, tok, t, r, s, focused)
+    return "8 fields, bottom %d" % fl.bottom()
+
+
+VIEWER_SCENE_TEXT = (b"Madire OS notes\n\nThe text clipboard holds 4 KiB.\tA tab before this.\n"
+                     b"A long line that runs on past the right edge of the Text Viewer's text area so that it wraps "
+                     b"onto the next line as the viewer's rules say.\nshort\n")
+
+
+def scene_viewer_sel(scr, tok, s):
+    """1.5 stage 15d: tests/desktopdump.c's viewer_sel scene: the Text
+    Viewer at (40, 24) dp, 640 x 480 dp, active, bytes 30 to 170 selected."""
+    r = (px(40, s), px(24, s), px(640, s), px(480, s))
+    vw = {"buf": VIEWER_SCENE_TEXT, "cut": False, "top": 0, "sb": "normal", "sel": (30, 170)}
+    viewer_window(scr, tok, s, r, True, "normal", b"notes.txt", vw)
+    return "the window at (%d, %d) %dx%d, bytes 30-170 selected" % r
+
+
+def scene_list(scr, tok, s):
+    """tests/desktopdump.c's list scene: a list of 20 items scrolled to the
+    fourth, items 4 and 5 selected, the ring on item 6, the thumb; below
+    it, a list of 3 (no thumb), the first selected with the ring."""
+    d = lambda n: px(n, s)  # noqa: E731
+    a = ListView("list", scene_items(20, (4, 5)), LIST_TITLES, (d(16), d(16), d(600), d(266)), s)
+    a.top, a.cursor, a.anchor, a.ring = 3, 6, 4, True
+    list_draw(scr, tok, a)
+    b = ListView("list", scene_items(3, (0,)), LIST_TITLES, (d(16), d(16) + d(266) + d(16), d(600), d(140)), s)
+    b.ring = True
+    list_draw(scr, tok, b)
+    return "page %d of %d lines; page %d of %d" % (a.page(), a.lines(), b.page(), b.lines())
+
+
+def scene_grid(scr, tok, s):
+    """tests/desktopdump.c's grid scene: 14 items, 1 and 2 selected, the
+    ring on 7; below, the same scrolled one line, 8 selected with the
+    ring, the thumb on hover."""
+    d = lambda n: px(n, s)  # noqa: E731
+    a = ListView("grid", scene_items(14, (1, 2)), None, (d(16), d(16), d(504), d(216)), s)
+    a.cursor, a.ring = 7, True
+    list_draw(scr, tok, a)
+    b = ListView("grid", scene_items(14, (8,)), None, (d(16), d(16) + d(216) + d(16), d(504), d(216)), s)
+    b.top, b.cursor, b.anchor, b.ring, b.sb = 1, 8, 8, True, "hover"
+    list_draw(scr, tok, b)
+    return "%d columns, page %d of %d lines" % (a.columns(), a.page(), a.lines())
+
+
+SCROLL_CASES = [(100, 10, 0, "normal"), (100, 10, 45, "hover"), (100, 10, 90, "drag"), (1000, 10, 500, "normal"),
+                (20, 10, 10, "normal"), (11, 10, 1, "hover"), (10, 10, 0, "normal"), (3, 10, 0, "normal")]
+
+
+def scene_scrollbar(scr, tok, s):
+    """tests/desktopdump.c's scrollbar scene: eight scroll bars (24 dp x
+    160 dp on surface.window): the top, the middle (hover), the end
+    (dragged), the least thumb, half, one line more (hover), all fitting
+    (no thumb) twice."""
+    d = lambda n: px(n, s)  # noqa: E731
+    fl = Flow(scr.w, d(16), d(16))
+    for lines, page, top, state in SCROLL_CASES:
+        r = fl.place(d(24), d(160))
+        fill(scr, r, tok["surface.window"])
+        scrollbar_draw(scr, tok, r, lines, page, top, state, s)
+    return "8 scroll bars, bottom %d" % fl.bottom()
+
+
+
+# ---- The Files window and the Text Viewer (1.5 stage 12; kernel/display/
+# ui_files.h, ui_viewer.h; the owner's mockup decisions) ----
+
+FILES_PLACES = [b"Home", b"Desktop", b"Documents", b"Downloads", b"Pictures", b"Music", b"Videos", b"Trash",
+                b"This PC"]
+FILES_PLACE_ICONS = ["place_home", "place_desktop", "place_documents", "place_downloads", "place_pictures",
+                     "place_music", "place_videos", "place_trash", "place_thispc"]
+# The parts (ui_files.h's enum ui_files_part), the buttons first.
+# 1.5 stage 13: the buttons from UF_CUT on (after UF_CLOSE).
+UF_NONE, UF_BACK, UF_FORWARD, UF_UP, UF_LIST, UF_GRID, UF_NEWFOLDER, UF_NEWFILE, UF_OPEN, UF_RENAME, UF_HIDDEN, \
+    UF_CLOSE, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH, UF_RESTORE, UF_RESTORE_ALL, UF_EMPTY, UF_TDELETE, UF_ASK_CANCEL, \
+    UF_ASK_OK = range(22)
+UF_BUTTONS = 22
+FILES_BUTTONS = [b"", b"Back", b"Forward", b"Up", b"List", b"Grid", b"New Folder", b"New File", b"Open", b"Rename",
+                 b"Show hidden files", b"Close", b"Cut", b"Copy", b"Paste", b"Move to Trash", b"Restore",
+                 b"Restore all", b"Empty Trash", b"Delete permanently", b"Cancel", b"Ask OK"]
+FILES_BUTTON_ICONS = [None, "back", "forward", "up", "list", "grid", "new_folder", "new_file", "open", "rename",
+                      None, None, "cut", "copy", "paste", "place_trash", "restore", "restore", "place_trash",
+                      "place_trash", None, None]
+FILES_PART_NAMES = {b.decode(): i for i, b in enumerate(FILES_BUTTONS) if b}
+FILES_PANEL_LABELS = [b"Name", b"Size", b"Type", b"Modified"]
+FILES_TIPS = {UF_BACK: b"Back (Alt+Left)", UF_FORWARD: b"Forward (Alt+Right)", UF_UP: b"Up (Alt+Up)",
+              UF_OPEN: b"Open (Enter)", UF_RENAME: b"Rename (F2)", UF_CUT: b"Cut (Ctrl+X)", UF_COPY: b"Copy (Ctrl+C)",
+              UF_PASTE: b"Paste (Ctrl+V)", UF_TRASH: b"Move to Trash (Delete)",
+              UF_TDELETE: b"Delete permanently (Delete)"}
+TRASH_TITLES = [b"Name", b"", b"Original location", b"Deleted"]     # 1.5 stage 13 (Q4)
+
+
+def files_square(p):
+    """ui_files_square (1.5 stage 13)."""
+    return UF_BACK <= p <= UF_UP or p in (UF_OPEN, UF_RENAME, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH, UF_TDELETE)
+
+
+def files_shown(v, part):
+    """1.5 stage 13: the buttons view v shows and hits. 1.5 stage 14b: the
+    This PC view's row holds only Open."""
+    if part == UF_OPEN:
+        return not v.get("trash")
+    if part == UF_HIDDEN:
+        return not v.get("thispc")
+    if part in (UF_NEWFOLDER, UF_NEWFILE, UF_RENAME, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH):
+        return not v.get("trash") and not v.get("thispc")
+    if part in (UF_RESTORE, UF_RESTORE_ALL, UF_EMPTY, UF_TDELETE):
+        return bool(v.get("trash"))
+    if part in (UF_CLOSE, UF_ASK_CANCEL, UF_ASK_OK):
+        return False
+    return UF_NONE < part < UF_BUTTONS
+FILES_LIVE = b"Live mode: files are kept in memory only and are lost at restart."
+FILES_RO = b"/home is read-only: changes can't be saved."
+FILES_NOMEM = b"Not enough memory to open Files."
+FILES_NOAPP = b"No app can open this file yet."
+FILES_TEXT_MAX = 320
+FILES_W, FILES_H = 720, 552         # dp (1.5 stage 15c: 480 -> 552, the This PC tree's rows fit)
+VIEWER_W, VIEWER_H = 640, 480
+VIEWER_MAX = 65536
+VIEWER_CUT = b"Only the first 64 KiB are shown."
+
+
+def files_button_w(f, part, s):
+    return px(36, s) + len(FILES_BUTTONS[part]) * f[1] + px(12, s)
+
+
+def files_layout(r, s, bar):
+    """ui_files_layout: a dict of rectangles and buttons (a list by part)."""
+    f = font(s, False)
+    d = lambda n: px(n, s)  # noqa: E731
+    E = d(1)
+    x0, x1 = r[0] + E, r[0] + r[2] - E
+    iw, y = x1 - x0, r[1] + d(32)
+    L = {"x0": x0, "iw": iw, "button": [(0, 0, 0, 0)] * UF_BUTTONS}
+    b = L["button"]
+    L["bar"] = (x0, y, iw if bar else 0, d(28) if bar else 0)
+    y += L["bar"][3]
+    L["toolbar"] = (x0, y, iw, d(40))
+    for i in range(3):
+        b[UF_BACK + i] = (x0 + d(8) + i * (d(32) + d(4)), y + d(4), d(32), d(32))
+    gw, lw = files_button_w(f, UF_GRID, s), files_button_w(f, UF_LIST, s)
+    b[UF_GRID] = (x1 - d(8) - gw, y + d(4), gw, d(32))
+    b[UF_LIST] = (b[UF_GRID][0] - d(4) - lw, y + d(4), lw, d(32))
+    p0, p1 = b[UF_UP][0] + d(32) + d(8), b[UF_LIST][0] - d(8)
+    L["path"] = (p0, y + d(4), max(p1 - p0, 0), d(32))
+    y += d(40)
+    L["cmd"] = (x0, y, iw, d(40))
+    L["pc_open"] = (x0 + d(8), y + d(4), d(32), d(32))      # 1.5 stage 14b: This PC's Open
+    bx = x0 + d(8)
+    for i in (UF_NEWFOLDER, UF_NEWFILE):
+        w = files_button_w(f, i, s)
+        b[i] = (bx, y + d(4), w, d(32))
+        bx += w + d(4)
+    bx += d(8)                          # 1.5 stage 13: six squares d(12) after New File
+    for i in (UF_OPEN, UF_RENAME, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH):
+        b[i] = (bx, y + d(4), d(32), d(32))
+        bx += d(32) + d(4)
+    bx = x0 + d(8)                      # the Trash view's row
+    for i in (UF_RESTORE, UF_RESTORE_ALL, UF_EMPTY):
+        w = files_button_w(f, i, s)
+        b[i] = (bx, y + d(4), w, d(32))
+        bx += w + d(4)
+    b[UF_TDELETE] = (bx + d(8), y + d(4), d(32), d(32))
+    hw = files_button_w(f, UF_HIDDEN, s)
+    b[UF_HIDDEN] = (x1 - d(8) - hw, y + d(4), hw, d(32))
+    y += d(40)
+    L["status"] = (x0, r[1] + r[3] - E - d(28), iw, d(28))
+    by, bb = y + E, L["status"][1] - E
+    bh = max(bb - by, 0)
+    L["body"] = (x0, by, iw, bh)
+    sw = d(168)
+    L["side"] = (x0, by, min(sw, iw), bh)
+    cx = x0 + sw + E
+    L["content"] = (cx, by, max(x1 - cx, 0), bh)
+    c = L["content"]
+    my = c[1] + d(24) + 4 * d(28) + d(8)
+    b[UF_CLOSE] = (c[0] + d(96), my + d(28) + d(8), len(FILES_BUTTONS[UF_CLOSE]) * f[1] + 2 * d(12), d(32))
+    L["panel_close"] = b[UF_CLOSE]
+    cy = c[1] + d(24) + 6 * d(28) + d(8)     # 1.5 stage 15c: a card's panel: six rows and the bar's row
+    L["panel_close_card"] = (c[0] + d(96), cy + d(28) + d(8), len(FILES_BUTTONS[UF_CLOSE]) * f[1] + 2 * d(12), d(32))
+    ay, ax = c[1] + d(88), c[0] + d(24)     # 1.5 stage 13: the question panel's buttons
+    b[UF_ASK_CANCEL] = (ax, ay, d(96), d(32))
+    b[UF_ASK_OK] = (ax + d(96) + d(8), ay, d(128), d(32))
+    return L
+
+
+def files_brect(L, v, part):
+    """1.5 stage 14b: where a button is in view v (Open at the row's start
+    in the This PC view)."""
+    return L["pc_open"] if v.get("thispc") and part == UF_OPEN else L["button"][part]
+
+
+def files_card_rect(L, s, k):
+    """1.5 stage 14b: ui_files_card_rect."""
+    c = L["content"]
+    w = c[2] - px(32, s)
+    return (c[0] + px(16, s), c[1] + px(16, s) + k * (px(64, s) + px(8, s)), min(max(w, 0), px(480, s)), px(64, s))
+
+
+def files_badge_text(t, s):
+    """1.5 stage 14b: the badge's text as drawn (cut to d(160))."""
+    f = font(s, False)
+    return fit(f, shown_name_n(t, 256), px(160, s), 256)
+
+
+def files_badge_rect(x, y, s, t):
+    """1.5 stage 14b: ui_files_badge_rect."""
+    f = font(s, False)
+    return (x + px(16, s), y + px(20, s), px(40, s) + len(files_badge_text(t, s)) * f[1], px(28, s))
+
+
+def files_badge_draw(scr, tok, r, s, ic, t):
+    """1.5 stage 14b: ui_files_badge_draw."""
+    f = font(s, False)
+    d4, ip = px(4, s), px(16, s)
+    fill_round(scr, r, d4, 15, tok["surface"])
+    frame_round(scr, r, d4, px(1, s), 15, tok["border.panel"])
+    if ic:
+        icon(scr, ic, r[0] + px(8, s), r[1] + (r[3] - ip) // 2, ip, tok["text"])
+    text(scr, f, r[0] + px(32, s), r[1] + (r[3] - f[2]) // 2, files_badge_text(t, s), tok["text"])
+
+
+FILES_CARD_PANEL_LABELS = [b"Name", b"Type", b"Mounted at", b"Used", b"Free", b"Total"]   # 1.5 stage 15c
+
+
+def files_card_bar(scr, tok, bar, s, cd):
+    """1.5 stage 15c (ui_files.c's files_card_bar): a card's bar, its track
+    and its used part (the cards' and a card's panel's)."""
+    import files_ref
+    fill_round(scr, bar, px(4, s), 15, tok["border"])
+    used = files_ref.bar_fill(cd["used"], cd["total"], bar[2])
+    if used > 0:
+        fill_round(scr, (bar[0], bar[1], used, bar[3]), px(4, s), 15, tok["text.muted" if cd["ro"] else "accent"])
+
+
+def files_cards(scr, tok, L, s, v):
+    """1.5 stage 14b: the This PC view's cards (ui_files.c's files_cards)."""
+    import files_ref
+    f = font(s, False)
+    fh, d8, x68, bw = f[2], px(8, s), px(68, s), px(200, s)
+    fill(scr, L["content"], tok["surface.window"])
+    for k, cd in enumerate(v.get("cards", [])[:3]):
+        r = files_card_rect(L, s, k)
+        sel, hover = v.get("card_sel") == k, v.get("card_sel") != k and v.get("card_hover") == k
+        fill_round(scr, r, px(6, s), 15, tok["surface.active" if sel else "surface.hover" if hover else "surface"])
+        frame_round(scr, r, px(6, s), px(1, s), 15, tok["accent" if sel else "border"])
+        icon(scr, cd["icon"], r[0] + d8, r[1] + d8, px(48, s), tok["text"])
+        room = r[2] - px(76, s)
+        if not cd["bar"]:
+            files_text(scr, f, r[0] + x68, r[1] + (r[3] - fh) // 2, room, cd["name"], tok["text"])
+            continue
+        files_text(scr, f, r[0] + x68, r[1] + d8, room, cd["name"], tok["text"])
+        files_card_bar(scr, tok, (r[0] + x68, r[1] + px(30, s), bw, d8), s, cd)
+        files_text(scr, f, r[0] + x68, r[1] + px(44, s), room, files_ref.usage_text(cd["used"], cd["total"]).encode(),
+                   tok["text" if hover else "text.muted"])
+
+
+def files_path_cells(L, s):
+    room = L["path"][2] - px(32, s) - px(8, s)
+    return room // font(s, False)[1] if room > 0 else 0
+
+
+def files_place_rect(L, s, k):
+    sd = L["side"]
+    return (sd[0], sd[1] + px(8, s) + k * px(32, s) + (px(9, s) if k >= 7 else 0), sd[2], px(32, s))
+
+
+def files_tree_rect(L, s, j):
+    """1.5 stage 15c (ui_files_tree_rect): the This PC tree's row j, 24 dp high."""
+    pc = files_place_rect(L, s, 8)
+    return (pc[0], pc[1] + pc[3] + j * px(24, s), pc[2], px(24, s))
+
+
+def files_field_rect(lv, i):
+    s = lv.s
+    it = lv.item_rect(i)
+    if lv.view == "grid":
+        return (it[0] + px(2, s), it[1] + px(58, s), it[2] - px(4, s), px(26, s))
+    b = lv.body()
+    xs = b[0] + b[2] - px(144, s) - px(112, s) - px(80, s)
+    return (it[0] + px(32, s), it[1], max(xs - lv.r[0] - px(36, s), 0), it[3])
+
+
+def files_hit(L, v, s, x, y):
+    """ui_files_hit: (part, index); part a button number or "path", "place",
+    "content", "panel", "bar", "status", or None."""
+    def inside(r):
+        return r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
+    if v["mode"] == "nomem":
+        return None, -1
+    for i in range(UF_BACK, UF_BUTTONS):
+        if files_shown(v, i) and inside(files_brect(L, v, i)):
+            return i, -1
+    if inside(L["path"]):
+        tx, fw = L["path"][0] + px(32, s), font(s, False)[1]
+        pb = v.get("pb")
+        if pb and x >= tx:
+            cell = (x - tx) // fw
+            for k, (t, cx, _) in enumerate(pb[3]):
+                if cx <= cell < cx + len(t):
+                    return "path", k
+        return None, -1
+    if inside(L["side"]):
+        pc = files_place_rect(L, s, 8)          # 1.5 stage 15c: This PC's chevron, then the tree's rows
+        if inside((pc[0] + pc[2] - px(36, s), pc[1], px(36, s), pc[3])):
+            return "tree", 8
+        for k in range(9):
+            if inside(files_place_rect(L, s, k)):
+                return "place", k
+        for j in range(min(len(v.get("tree") or []), 3) if v.get("tree_open") else 0):
+            if inside(files_tree_rect(L, s, j)):
+                return "place", 9 + j
+        return None, -1
+    if inside(L["content"]):
+        if v["mode"] == "panel":
+            close = L["panel_close_card"] if v.get("panel_card") else L["panel_close"]
+            return (UF_CLOSE, -1) if inside(close) else ("panel", -1)
+        if v["mode"] == "ask":
+            for i in (UF_ASK_CANCEL, UF_ASK_OK):
+                if inside(L["button"][i]):
+                    return i, -1
+            return "panel", -1
+        if v.get("thispc"):                 # 1.5 stage 14b: This PC's cards
+            for k in range(min(len(v.get("cards", [])), 3)):
+                if inside(files_card_rect(L, s, k)):
+                    return "content", k
+        return "content", -1
+    if inside(L["bar"]):
+        return "bar", -1
+    if inside(L["status"]):
+        return "status", -1
+    return None, -1
+
+
+def files_button(scr, tok, v, b, part, s, f):
+    d = lambda n: px(n, s)  # noqa: E731
+    on, chosen, check = v["enabled"][part], v["chosen"][part], part == UF_HIDDEN
+    if part in (UF_LIST, UF_GRID) and v.get("list") is not None:     # the mark follows the view drawn
+        chosen = (v["list"].view == "grid") == (part == UF_GRID)
+    pressed = on and v["pressed"] == part
+    hover = on and not pressed and v["hover"] == part
+    R, E = d(4), d(1)
+    if pressed:
+        fill_round(scr, b, R, 15, tok["accent.pressed"])
+    elif hover:
+        fill_round(scr, b, R, 15, tok["surface.hover"])
+    elif chosen and not check:
+        fill_round(scr, b, R, 15, tok["surface.active"])
+    elif not check:
+        fill_round(scr, b, R, 15, tok["surface"])
+    if not check:
+        frame_round(scr, b, R, E, 15, tok["accent" if chosen and not pressed and not hover else "border"])
+    fg = tok["text" if on else "text.muted"]
+    ip = d(16)
+    iy, ty = b[1] + (b[3] - ip) // 2, b[1] + (b[3] - f[2]) // 2
+    if files_square(part):
+        icon(scr, FILES_BUTTON_ICONS[part], b[0] + (b[2] - ip) // 2, iy, ip, fg)
+        return
+    label = FILES_BUTTONS[part]
+    if part == UF_CLOSE:
+        text(scr, f, b[0] + (b[2] - len(label) * f[1]) // 2, ty, label, fg)
+        return
+    ix = b[0] + d(12)
+    if check:
+        box = (ix, iy, ip, ip)
+        if chosen:
+            fill_round(scr, box, d(3), 15, tok["accent"])
+            icon(scr, "check", box[0], box[1], ip, tok["text.on.accent"])
+        else:
+            frame_round(scr, box, d(3), d(2), 15, tok["text.muted"])
+    else:
+        icon(scr, FILES_BUTTON_ICONS[part], ix, iy, ip, fg)
+    text(scr, f, b[0] + d(36), ty, label, fg)
+
+
+def files_text(scr, f, x, y, room, t, c):
+    if t is None:
+        return
+    text(scr, f, x, y, fit(f, shown_name_n(t, FILES_TEXT_MAX), max(room, 0), FILES_TEXT_MAX), c)
+
+
+def shown_name_n(b, size):
+    """ui_name_shown into a buffer of size bytes."""
+    return bytes(c if 0x20 <= c <= 0x7E else 0x3F for c in b[:size - 1])
+
+
+def files_draw(scr, tok, r, s, v):
+    """ui_files_draw: the client of the Files window at r from view v (a
+    dict: mode list/panel/nomem, bar none/live/ro, enabled and chosen (12
+    each), hover, pressed, tip (button numbers or 0), place, pb
+    (files_ref.pathbar's), list (a ListView), renaming, field (a Field),
+    panel_icon, panel_values, status, status_error)."""
+    f = font(s, False)
+    d = lambda n: px(n, s)  # noqa: E731
+    E, fh = d(1), f[2]
+    inner = (r[0] + E, r[1] + d(32), r[2] - 2 * E, r[3] - d(32) - E)
+    keep = scr.clip
+    scr.clip = meet(keep, inner)
+    if scr.clip is None:
+        scr.clip = keep
+        return
+    cv = scr.clip
+    if v["mode"] == "nomem":
+        text(scr, f, inner[0] + d(24), inner[1] + d(24), FILES_NOMEM, tok["text"])
+        scr.clip = keep
+        return
+    L = files_layout(r, s, v["bar"] != "none")
+    if L["bar"][2] > 0:
+        scr.clip = meet(cv, L["bar"])
+        if scr.clip is not None:
+            fill(scr, L["bar"], tok["surface"])
+            text(scr, f, L["bar"][0] + d(12), L["bar"][1] + (L["bar"][3] - fh) // 2,
+                 FILES_LIVE if v["bar"] == "live" else FILES_RO, tok["text"])
+            fill(scr, (L["bar"][0], L["bar"][1] + L["bar"][3] - E, L["bar"][2], E), tok["border"])
+        scr.clip = cv
+    for i in range(UF_BACK, UF_UP + 1):
+        files_button(scr, tok, v, L["button"][i], i, s, f)
+    p = L["path"]
+    if p[2] > 0 and p[3] > 0:
+        fill_round(scr, p, d(4), 15, tok["surface"])
+        scr.clip = meet(cv, p)
+        if scr.clip is not None:
+            ip = d(16)
+            icon(scr, "thispc" if v.get("thispc") else "place_trash" if v.get("trash") else "place_home",
+                 p[0] + d(8), p[1] + (p[3] - ip) // 2, ip,
+                 tok["accent"])            # 1.5 stage 13: the Trash view's icon; 14b: This PC's
+            pb = v.get("pb")
+            if pb:
+                tx, ty, fw = p[0] + d(32), p[1] + (p[3] - fh) // 2, f[1]
+                if pb[1]:
+                    text(scr, f, tx, ty, b"...", tok["text.muted"])
+                for k, (t, cx, _) in enumerate(pb[3]):
+                    if k > 0 or (pb[1] and cx >= 6):
+                        text(scr, f, tx + (cx - 3) * fw, ty, b" > ", tok["text.muted"])
+                    text(scr, f, tx + cx * fw, ty, shown_name_n(t[:255], 256), tok["text"])
+        scr.clip = cv
+    for i in range(UF_LIST, UF_BUTTONS):        # 1.5 stage 13: the view's command row
+        if files_shown(v, i):
+            files_button(scr, tok, v, files_brect(L, v, i), i, s, f)
+    fill(scr, (L["x0"], L["cmd"][1] + L["cmd"][3], L["iw"], E), tok["border"])
+    fill(scr, (L["side"][0] + L["side"][2], L["body"][1], E, L["body"][3]), tok["border"])
+    fill(scr, (L["x0"], L["status"][1] - E, L["iw"], E), tok["border"])
+    sd = L["side"]
+    if sd[2] > 0 and sd[3] > 0:
+        fill(scr, sd, tok["surface"])
+        scr.clip = meet(cv, sd)
+        if scr.clip is not None:
+            ip = d(16)
+            fill(scr, (sd[0] + d(12), sd[1] + d(8) + 7 * d(32) + d(4), sd[2] - 2 * d(12), d(1)), tok["border"])
+            for k in range(9):
+                it = files_place_rect(L, s, k)
+                if it[1] >= sd[1] + sd[3]:
+                    break
+                if v["place"] == k:
+                    fill(scr, it, tok["surface.active"])
+                    fill(scr, (it[0], it[1] + d(4), d(2), it[3] - 2 * d(4)), tok["accent"])
+                if v.get("drop_on") and v.get("drop_place") == k:     # 1.5 stage 14b: the drop target
+                    fill_round(scr, it, d(4), 15, tok["surface.hover"])
+                    frame_round(scr, it, d(4), d(1), 15, tok["accent"])
+                # 1.5 stage 14b: every place is a place now (Trash since stage 13)
+                icon(scr, FILES_PLACE_ICONS[k], it[0] + d(12), it[1] + (it[3] - ip) // 2, ip, tok["accent"])
+                text(scr, f, it[0] + d(36), it[1] + (it[3] - fh) // 2, FILES_PLACES[k], tok["text"])
+                if k == 8:                      # 1.5 stage 15c: This PC's chevron
+                    icon(scr, "chevron_down" if v.get("tree_open") else "chevron", it[0] + it[2] - d(28),
+                         it[1] + (it[3] - ip) // 2, ip, tok["text.muted"])
+            for j, (ic, name) in enumerate((v.get("tree") or [])[:3] if v.get("tree_open") else []):
+                it = files_tree_rect(L, s, j)       # 1.5 stage 15c: the tree's rows (24 dp)
+                if it[1] >= sd[1] + sd[3]:
+                    break
+                icon(scr, ic, it[0] + d(28), it[1] + (it[3] - ip) // 2, ip, tok["text"])
+                files_text(scr, f, it[0] + d(52), it[1] + (it[3] - fh) // 2, it[2] - d(52) - d(8), name, tok["text"])
+        scr.clip = cv
+    c = L["content"]
+    if v["mode"] == "panel":
+        scr.clip = meet(cv, c)
+        if scr.clip is not None:
+            if v.get("panel_icon"):
+                icon(scr, v["panel_icon"], c[0] + d(24), c[1] + d(24), d(48), tok["text"])
+            lx, vx = c[0] + d(96), c[0] + d(192)
+            room = c[0] + c[2] - d(16) - vx
+            cd = v.get("panel_card")
+            for k in range(6 if cd else 0):     # 1.5 stage 15c: a This PC card's panel
+                ty = c[1] + d(24) + k * d(28) + (d(28) - fh) // 2
+                text(scr, f, lx, ty, FILES_CARD_PANEL_LABELS[k], tok["text.muted"])
+                files_text(scr, f, vx, ty, room, v["panel_card_values"][k], tok["text"])
+            if cd and cd["bar"]:
+                files_card_bar(scr, tok, (lx, c[1] + d(24) + 6 * d(28) + d(8) + d(10), d(200), d(8)), s, cd)
+            if cd:
+                files_button(scr, tok, v, L["panel_close_card"], UF_CLOSE, s, f)
+            for k in range(0 if cd else 4):
+                ty = c[1] + d(24) + k * d(28) + (d(28) - fh) // 2
+                text(scr, f, lx, ty, FILES_PANEL_LABELS[k], tok["text.muted"])
+                files_text(scr, f, vx, ty, room, v["panel_values"][k], tok["text"])
+            my = c[1] + d(24) + 4 * d(28) + d(8)
+            if not cd and not v.get("panel_has_app"):
+                text(scr, f, lx, my + (d(28) - fh) // 2, FILES_NOAPP, tok["text"])
+            if not cd:
+                files_button(scr, tok, v, L["panel_close"], UF_CLOSE, s, f)
+        scr.clip = cv
+    elif v["mode"] == "ask":                    # 1.5 stage 13: the question panel
+        scr.clip = meet(cv, c)
+        if scr.clip is not None:
+            room = c[2] - d(48)
+            files_text(scr, f, c[0] + d(24), c[1] + d(24), room, v.get("ask_line1"), tok["text"])
+            files_text(scr, f, c[0] + d(24), c[1] + d(44), room, v.get("ask_line2"), tok["text"])
+            states = v.get("ask_state", ["normal", "normal"])
+            for k, part in enumerate((UF_ASK_CANCEL, UF_ASK_OK)):
+                button(scr, tok, L["button"][part], ASK_STYLES(tok)[k], states[k],
+                       bool(v.get("ask_ring")) and v.get("ask_focus") == k, s,
+                       lab=b"Cancel" if k == 0 else (v.get("ask_label") or b""))
+        scr.clip = cv
+    elif v.get("thispc"):                       # 1.5 stage 14b
+        scr.clip = meet(cv, c)
+        if scr.clip is not None:
+            files_cards(scr, tok, L, s, v)
+        scr.clip = cv
+    elif v.get("list") is not None:
+        scr.clip = meet(cv, c)
+        if scr.clip is not None:
+            lv = v["list"]
+            lc = scr.clip
+            list_draw(scr, tok, lv)
+            scr.clip = lc
+            if v.get("renaming") and lv.cursor < len(lv.items):
+                scr.clip = meet(lc, lv.body())
+                if scr.clip is not None:
+                    field_draw(scr, tok, v["field"], files_field_rect(lv, lv.cursor), s, True)
+            scr.clip = lc
+            if v.get("band"):                   # 1.5 stage 14b: box selection's band
+                scr.clip = meet(lc, lv.body())
+                if scr.clip is not None:
+                    frame_round(scr, v["band"], 0, E, 15, tok["accent"])
+        scr.clip = cv
+    st = L["status"]
+    scr.clip = meet(cv, st)
+    if scr.clip is not None:
+        files_text(scr, f, st[0] + d(12), st[1] + (st[3] - fh) // 2, st[2] - d(24), v.get("status"),
+                   tok["danger" if v.get("status_error") else "text.muted"])
+    scr.clip = cv
+    tip = v.get("tip", 0)
+    if files_square(tip) and files_shown(v, tip):
+        b = files_brect(L, v, tip)
+        name = FILES_TIPS[tip]
+        box = (b[0], b[1] + b[3] + d(4), len(name) * f[1] + 2 * d(8), d(24))
+        fill_round(scr, box, d(4), 15, tok["surface"])
+        frame_round(scr, box, d(4), E, 15, tok["border.panel"])
+        text(scr, f, box[0] + d(8), box[1] + (box[3] - fh) // 2, name, tok["text"])
+    scr.clip = keep
+
+
+def ASK_STYLES(t):
+    """1.5 stage 13: the question panel's buttons: ui_style_cancel and
+    ui_style_restart (the power dialog's)."""
+    return [([t["surface.active"], t["surface.hover"], t["accent.pressed"]], [t["text"]] * 3, False, 4, 15),
+            ([t["accent"], t["accent.hover"], t["accent.pressed"]], [t["text.on.accent"], t["text.on.accent"], t["text"]],
+             True, 4, 15)]
+
+
+def files_window(scr, tok, s, r, active, close, v, extra=None):
+    extra = dict(extra or {"buttons": {"min", "max"}, "min": "normal", "max": "normal", "maximised": False,
+                           "size": (r[2], r[3])})
+    extra["grows"] = True
+    if v["mode"] == "nomem":
+        extra["buttons"] = set()
+    window(scr, tok, s, r, b"Files", "folder", active, close, lambda scr_, r_: files_draw(scr_, tok, r_, s, v),
+           extra)
+
+
+# The Text Viewer (ui_viewer.h).
+
+def viewer_shown(b):
+    return b if 0x20 <= b <= 0x7E else 0x3F
+
+
+def viewer_next(buf, off, cols):
+    """(the bytes drawn, the next line's offset)."""
+    cols = max(cols, 1)
+    col = drawn = 0
+    i = off
+    while i < len(buf):
+        b = buf[i]
+        if b == 0x0A:
+            i += 1
+            break
+        w = 8 - col % 8 if b == 0x09 else 1
+        if col + w > cols:
+            if col > 0:
+                break
+            w = cols
+        col += w
+        drawn += 1
+        i += 1
+        if col >= cols:
+            if i < len(buf) and buf[i] == 0x0A:
+                i += 1
+            break
+    return drawn, i
+
+
+def viewer_lines(buf, cols):
+    n = off = 0
+    while off < len(buf):
+        off = viewer_next(buf, off, cols)[1]
+        n += 1
+    return n
+
+
+def viewer_line_start(buf, cols, n):
+    off = 0
+    for _ in range(n):
+        if off >= len(buf):
+            break
+        off = viewer_next(buf, off, cols)[1]
+    return off
+
+
+def viewer_body(cut, r, s):
+    E = px(1, s)
+    y = r[1] + px(32, s) + (px(28, s) if cut else 0)
+    b = r[1] + r[3] - E
+    return (r[0] + E, y, r[2] - 2 * E, max(b - y, 0))
+
+
+def viewer_area(cut, r, s):
+    b = viewer_body(cut, r, s)
+    return (b[0], b[1], max(b[2] - px(24, s), 0), b[3])
+
+
+def viewer_sb(cut, r, s):
+    b, a = viewer_body(cut, r, s), viewer_area(cut, r, s)
+    return (a[0] + a[2], b[1], b[2] - a[2], b[3])
+
+
+def viewer_cols(cut, r, s):
+    room = viewer_area(cut, r, s)[2] - 2 * px(8, s)
+    return max(room // font(s, False)[1] if room > 0 else 0, 1)
+
+
+def viewer_page(cut, r, s):
+    room = viewer_area(cut, r, s)[3] - 2 * px(8, s)
+    return room // font(s, False)[2] if room > 0 else 0
+
+
+def viewer_draw(scr, tok, r, s, buf, cut, top, sb, sel=None):
+    f = font(s, False)
+    d = lambda n: px(n, s)  # noqa: E731
+    E, fh, fw = d(1), f[2], f[1]
+    inner = (r[0] + E, r[1] + d(32), r[2] - 2 * E, r[3] - d(32) - E)
+    keep = scr.clip
+    cv = meet(keep, inner)
+    if cv is None:
+        return
+    if cut:
+        bar = (inner[0], inner[1], inner[2], d(28))
+        scr.clip = meet(cv, bar)
+        if scr.clip is not None:
+            fill(scr, bar, tok["surface"])
+            text(scr, f, bar[0] + d(12), bar[1] + (bar[3] - fh) // 2, VIEWER_CUT, tok["text"])
+            fill(scr, (bar[0], bar[1] + bar[3] - E, bar[2], E), tok["border"])
+    a = viewer_area(cut, r, s)
+    cols, page = viewer_cols(cut, r, s), viewer_page(cut, r, s)
+    lines = viewer_lines(buf, cols)
+    scr.clip = meet(cv, a)
+    if scr.clip is not None:
+        off, k = viewer_line_start(buf, cols, top), 0
+        while off < len(buf):
+            ty = a[1] + d(8) + k * fh
+            if ty >= a[1] + a[3]:
+                break
+            n, nxt = viewer_next(buf, off, cols)
+            col = 0
+            for i in range(n):
+                b = buf[off + i]
+                w = 8 - col % 8 if b == 0x09 else 1
+                # 1.5 stage 15d: a selected byte's columns on accent, its character in text.on.accent
+                on = sel is not None and sel[0] <= off + i < sel[1]
+                if on:
+                    fill(scr, (a[0] + d(8) + col * fw, ty, w * fw, fh), tok["accent"])
+                if b == 0x09:
+                    col += w
+                    continue
+                ch = viewer_shown(b)
+                if ch != 0x20:
+                    text(scr, f, a[0] + d(8) + col * fw, ty, bytes([ch]), tok["text.on.accent" if on else "text"])
+                col += 1
+            off, k = nxt, k + 1
+    scr.clip = cv
+    scrollbar_draw(scr, tok, viewer_sb(cut, r, s), lines, page, top, sb, s)
+    scr.clip = keep
+
+
+def viewer_window(scr, tok, s, r, active, close, title, vw, extra=None):
+    extra = dict(extra or {"buttons": {"min", "max"}, "min": "normal", "max": "normal", "maximised": False,
+                           "size": (r[2], r[3])})
+    extra["grows"] = True
+    window(scr, tok, s, r, title, "textfile", active, close,
+           lambda scr_, r_: viewer_draw(scr_, tok, r_, s, vw["buf"], vw["cut"], vw["top"], vw["sb"], vw.get("sel")),
+           extra)
+
+
+# The scenes (tests/desktopdump.c builds the same).
+
+FILEICON_PAIRS = [("text", "surface"), ("text.muted", "surface"), ("accent", "surface"), ("accent", "surface.active"),
+                  ("text.on.accent", "accent"), ("text", "surface.hover"), ("text", "accent.pressed"),
+                  ("text", "surface.active")]
+
+
+def scene_fileicons(scr, tok, s):
+    """tests/desktopdump.c's fileicons scene: every colour icon at 16 and
+    48 dp (the screen's scale) on surface.window, surface and
+    surface.active; the Files window's stroke icons at 16 and 48 dp in
+    the colour pairs FILEICON_PAIRS."""
+    fl = Flow(scr.w, 8, 4)
+    k = 0
+    for bg in ("surface.window", "surface", "surface.active"):
+        for size in (16, 48):
+            p = px(size, s)
+            for name in S12_CICON_ORDER:    # 1.5 stage 14b: the scene's icons stay stage 12's
+                cell = fl.place(p + 4, p + 4)
+                fill(scr, cell, tok[bg])
+                icon(scr, name, cell[0] + 2, cell[1] + 2, p, tok["text"])
+                k += 1
+            fl.brk()
+    j = 0
+    for size in (16, 48):
+        p = px(size, s)
+        for name in S12_ICON_ORDER:
+            fg, bg = FILEICON_PAIRS[j % len(FILEICON_PAIRS)]
+            cell = fl.place(p + 4, p + 4)
+            fill(scr, cell, tok[bg])
+            icon(scr, name, cell[0] + 2, cell[1] + 2, p, tok[fg])
+            j += 1
+        fl.brk()
+    return "%d colour icons, %d stroke icons, bottom %d" % (k, j, fl.bottom())
+
+
+SCENE_FILES_ITEMS = [   # name, kind, size text, type, modified, icon (tests/desktopdump.c's)
+    (b"Projects", "D", None, b"Folder", b"2026-11-20 09:15", "folder"),
+    (b"Work", "D", None, b"Folder", b"2026-11-19 17:02", "folder"),
+    (b".hidden-notes", "F", b"0 B", b"File", b"2026-11-18 08:00", "file"),
+    (b"Notes.txt", "F", b"1.2 KiB", b"Text file", b"2026-11-20 10:41", "textfile"),
+    (b"Plan.md", "F", b"3.4 KiB", b"Text file", b"2026-11-20 11:05", "textfile"),
+    (b"Project Link", "L", b"24 B", b"Link", b"2026-11-17 12:30", "link"),
+    (b"data.bin", "F", b"12.0 MiB", b"File", b"2026-11-16 22:59", "file"),
+]
+
+
+def scene_files_view(r, s):
+    """The view of the files scene at window r."""
+    L = files_layout(r, s, True)
+    items = [[n, sz, t, m, ic, i in (3, 4)] for i, (n, _, sz, t, m, ic) in enumerate(SCENE_FILES_ITEMS)]
+    lv = ListView("list", items, LIST_TITLES, L["content"], s)
+    lv.cursor = 4
+    field = Field(b"Plan-2026.md")
+    field_fit(field, field_cols(files_field_rect(lv, 4), s, font(s, False)))
+    enabled = [True] * UF_BUTTONS
+    enabled[UF_FORWARD] = False
+    chosen = [False] * UF_BUTTONS
+    chosen[UF_LIST] = chosen[UF_HIDDEN] = True
+    import files_ref
+    pb = files_ref.pathbar(files_ref.V_FOLDER, b"/home/user/Documents", files_path_cells(L, s))
+    return {"mode": "list", "bar": "live", "enabled": enabled, "chosen": chosen, "hover": UF_NEWFILE,
+            "pressed": UF_OPEN, "tip": UF_BACK, "place": 2, "pb": pb, "list": lv, "renaming": True,
+            "field": field, "status": b"7 items, 300.0 MiB free", "status_error": False}
+
+
+def scene_files_grid(scr, tok, s):
+    """tests/desktopdump.c's files_grid scene (the owner's review, S12):
+    the files scene's window in the grid view, item 3 selected with the
+    ring, no rename field, no hover, press or tooltip; List and Grid
+    marked by the view drawn (a stale List flag set on purpose must not
+    show)."""
+    r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
+    v = scene_files_view(r, s)
+    lv = v["list"]
+    lv.view, lv.cursor, lv.ring = "grid", 3, True
+    for i, it in enumerate(lv.items):
+        it[5] = i == 3
+    v["chosen"] = [False] * UF_BUTTONS
+    v["chosen"][UF_LIST] = v["chosen"][UF_HIDDEN] = True     # List stale on purpose; .hidden-notes listed
+    v.update({"hover": 0, "pressed": 0, "tip": 0, "renaming": False})
+    files_window(scr, tok, s, r, True, "normal", v)
+    return "the window %dx%d, %d columns" % (r[2], r[3], lv.columns())
+
+
+def scene_files(scr, tok, s):
+    """tests/desktopdump.c's files scene: the Files window at (16, 4) dp
+    (1.5 stage 15c: (16, 16) before; 4 + 552 fits above 800x600's taskbar),
+    FILES_W x FILES_H dp, active: the Live bar, the path Home > Documents, Forward
+    greyed, List chosen, Show hidden files on, New File on hover, Open
+    pressed, the tooltip of Back, Documents the current place, seven items
+    (folders, a hidden file, text files, a link, a file), two selected, the
+    rename field on the fifth."""
+    r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
+    v = scene_files_view(r, s)
+    files_window(scr, tok, s, r, True, "normal", v)
+    return "the window %dx%d, %d path cells" % (r[2], r[3], files_path_cells(files_layout(r, s, True), s))
+
+
+# 1.5 stage 13: the Trash view, the question over it, the selected rename
+# field and the two Files menus (tests/desktopdump.c's DUMP_* variants).
+FILES_S13_SCENES = ("files_trash", "files_ask", "files_rename_sel", "files_menu_item", "files_menu_space")
+
+# 1.5 stage 14b (notes (12), (14), (15)): This PC (Live; Disk with the CD
+# drive, a card selected; read-only, a card hovered and Open's tooltip),
+# box selection in the list and the grid, a drag (the drop target row and
+# the badge). tests/desktopdump.c's scene_files_s14 draws the same.
+FILES_S14_SCENES = ("files_thispc", "files_thispc_cd", "files_thispc_ro", "files_band", "files_band_grid",
+                    "files_drag")
+FILES_S15C_SCENES = ("files_tree", "files_cardpanel")     # 1.5 stage 15c
+
+# 1.5 stage 15c (note (17)): the right-click menus' scenes on the taskbar
+# (tests/desktopdump.c's scene_rmenus): kind, the point it opens at (from
+# the screen's right edge and the taskbar's top, in dp; None: centred
+# across), the row selected, the ring, the greyed rows.
+RMENU_SCENES = {
+    "rmenu_win": ("Window", (400, 300), 0, True, 0),
+    "rmenu_winmax": ("Window maximised", (400, 300), 1, False, 0),
+    "rmenu_taskmin": ("Taskbar button minimised", (300, 10), 2, False, 0),
+    "rmenu_taskbar": ("taskbar", (200, 10), 0, False, 4),
+    "rmenu_pccard": ("This PC card", (500, 400), 2, False, 0),        # 1.5 stage 15d: Properties is row 2
+    "rmenu_loc": ("location", (600, 200), 0, False, 0),
+    # 1.5 stage 15d (note (17)(c)): the path bar's, a text field's (by the keyboard, Paste greyed), the
+    # Console window's, the Text Viewer's (Copy greyed).
+    "rmenu_pathbar": ("path bar part", (600, 300), 1, False, 0),
+    "rmenu_field": ("text field", (500, 300), 1, True, 4),
+    "rmenu_console": ("Console window", (400, 200), 1, False, 0),
+    "rmenu_viewer": ("Text Viewer", (300, 200), 1, False, 1),
+    # 1.5 stage 15f (note (17)(e)): a window's taskbar button menu, a pin's button with no window.
+    "rmenu_taskbtn": ("Taskbar button", (300, 10), 3, False, 0),
+    "rmenu_taskpin": ("Taskbar pin", (300, 10), 1, False, 0),
+}
+
+
+def scene_rmenus(scr, tok, s, name):
+    """tests/desktopdump.c's stage 15c menu scenes: the taskbar (09:41), a
+    menu of RMENU_SCENES at its point (placed as the Files menus)."""
+    W, H = scr.w, scr.h
+    bar = H - px(40, s)
+    kind, (dx, dy), sel, ring, greyed = RMENU_SCENES[name]
+    menu = menu_new(kind, s, menu_place_at(s, W, bar, W - px(dx, s), bar - px(dy, s), kind), greyed)
+    menu["sel"], menu["ring"] = sel, ring
+    taskbar(scr, tok, FIXED_CLOCK, "normal")
+    menu_draw(scr, tok, menu)
+    return "the %s menu at (%d, %d) %dx%d, row %d selected%s" % ((kind,) + menu["r"] + (sel, ", the ring on" if ring else ""))
+
+
+S14_CARDS = {
+    "files_thispc": ([(b"Memory (Live): /, /tmp", "memory", True, False, 4194304, 67108864),
+                      (b"No disk in use", "disk", False, False, 0, 0)], -1, 0),
+    "files_thispc_cd": ([(b"Memory: /, /tmp", "memory", True, False, 1048576, 67108864),
+                         (b"Disk 0 'madire-test': /home", "disk", True, False, 2621440, 66060288),
+                         (b"CD drive: not used", "cd", False, False, 0, 0)], 1, -1),
+    "files_thispc_ro": ([(b"Memory: /, /tmp", "memory", True, False, 0, 67108864),
+                         (b"Disk 1 'madire-test': /home (read-only)", "disk", True, True, 66060288, 66060288)], 1, 0),
+}
+
+
+def scene_files_s14(scr, tok, s, name):
+    """tests/desktopdump.c's S14 scenes (FILES_S14_SCENES)."""
+    import files_ref
+    r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
+    v = scene_files_view(r, s)
+    L = files_layout(r, s, True)
+    lv = v["list"]
+    v.update({"hover": 0, "pressed": 0, "tip": 0, "renaming": False})
+    for it in lv.items:
+        it[5] = False
+    extra = "the window %dx%d" % (r[2], r[3])
+    if name.startswith("files_thispc") or name in FILES_S15C_SCENES:
+        # 1.5 stage 15c: files_tree and files_cardpanel on files_thispc_cd's This PC (Disk mode).
+        key = "files_thispc_cd" if name in FILES_S15C_SCENES else name
+        cards, sel, hover = S14_CARDS[key]
+        bar = {"files_thispc": "live", "files_thispc_cd": "none", "files_thispc_ro": "ro"}[key]
+        L = files_layout(r, s, bar != "none")
+        v["enabled"] = [True] * UF_BUTTONS
+        for p in (UF_FORWARD, UF_UP, UF_LIST, UF_GRID):
+            v["enabled"][p] = False
+        v["enabled"][UF_OPEN] = sel >= 0 and cards[sel][2]      # a card that opens: the ones with a bar here
+        v.update({"bar": bar, "thispc": True, "place": 8, "status": b"", "card_sel": sel, "card_hover": hover,
+                  "cards": [{"name": n, "icon": ic, "bar": b, "ro": ro, "used": u, "total": t}
+                            for n, ic, b, ro, u, t in cards],
+                  "list": ListView("list", [], LIST_TITLES, L["content"], s),
+                  "tip": UF_OPEN if name == "files_thispc_ro" else 0,
+                  "pb": files_ref.pathbar(files_ref.V_THISPC, b"/", files_path_cells(L, s))})
+        extra += ", %d cards" % len(cards)
+        if name == "files_tree":            # 1.5 stage 15c: the tree unfolded (every card, note (17)(b))
+            v.update({"tree_open": True,
+                      "tree": [("memory", b"Memory"), ("disk", b"madire-test"), ("cd", b"CD drive")]})
+            extra += ", the tree unfolded (3 rows)"
+        elif name == "files_cardpanel":     # 1.5 stage 15c: the disk card's Properties
+            cd = v["cards"][1]
+            v.update({"mode": "panel", "panel_card": cd, "panel_icon": "disk",
+                      "panel_card_values": [cd["name"], b"ext2", b"/home", files_ref.size_text(cd["used"]).encode(),
+                                            files_ref.size_text(cd["total"] - cd["used"]).encode(),
+                                            files_ref.size_text(cd["total"]).encode()]})
+            extra += ", the disk card's panel"
+    elif name in ("files_band", "files_band_grid"):
+        c = L["content"]
+        if name == "files_band":
+            ax, ay, bx, by = c[0] + px(200, s), px(10, s), c[0] + px(400, s), px(80, s)
+        else:
+            lv.view = "grid"
+            ax, ay, bx, by = c[0] + px(110, s), px(20, s), c[0] + px(290, s), px(120, s)
+        list_band(lv, ax, ay, bx, by)
+        v["band"] = list_band_rect(lv, ax, ay, bx, by)
+        extra += ", %d selected" % sum(1 for it in lv.items if it[5])
+    else:                               # files_drag: Notes.txt and Plan.md dragged onto Work
+        lv.items[3][5] = lv.items[4][5] = True
+        lv.drop = 1
+    files_window(scr, tok, s, r, True, "normal", v)
+    if name == "files_drag":
+        b = lv.body()
+        x, y = L["content"][0] + px(300, s), b[1] + px(28, s) + px(14, s)
+        br = files_badge_rect(x, y, s, b"2 items")
+        files_badge_draw(scr, tok, br, s, "textfile", b"2 items")
+        extra += ", the badge at (%d, %d) %dx%d" % br
+    return extra
+
+
+def scene_storageicons(scr, tok, s):
+    """tests/desktopdump.c's storageicons scene (1.5 stage 14b): This PC,
+    the disk, the memory and the CD drive at 16 and 48 dp on surface.window,
+    surface and surface.active."""
+    fl = Flow(scr.w, 8, 4)
+    k = 0
+    for bg in ("surface.window", "surface", "surface.active"):
+        for size in (16, 48):
+            p = px(size, s)
+            for name in ("thispc", "disk", "memory", "cd"):
+                cell = fl.place(p + 4, p + 4)
+                fill(scr, cell, tok[bg])
+                icon(scr, name, cell[0] + 2, cell[1] + 2, p, tok["text"])
+                k += 1
+            fl.brk()
+    return "%d colour icons, bottom %d" % (k, fl.bottom())
+SCENE_TRASH_ROWS = [    # name, Original location, Deleted, icon (tests/desktopdump.c's trows)
+    (b"Old Projects", b"Home > Documents", b"2026-11-20 09:15", "folder"),
+    (b"notes.txt", b"Home", b"2026-11-20 10:41", "textfile"),
+    (b"Project Link", b"... > Projects > 2026", b"2026-11-19 17:02", "link"),
+    (b"lost.bin", b"(unknown original location)", b"(unknown date)", "file"),
+]
+
+
+def scene_files_s13(scr, tok, s, name):
+    """tests/desktopdump.c's files_trash, files_ask, files_rename_sel,
+    files_menu_item and files_menu_space scenes: the files scene's window
+    changed as each says (the menus drawn above it at (300, 200) dp)."""
+    import files_ref
+    r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
+    v = scene_files_view(r, s)
+    L = files_layout(r, s, True)
+    if name in ("files_trash", "files_ask"):
+        rows = [[n, None, loc, date, ic, i == 1] for i, (n, loc, date, ic) in enumerate(SCENE_TRASH_ROWS)]
+        lv = ListView("list", rows, TRASH_TITLES, L["content"], s)
+        lv.wide, lv.cursor = True, 1
+        v.update({"list": lv, "trash": True, "place": 7, "renaming": False, "pressed": 0, "tip": 0,
+                  "hover": UF_RESTORE_ALL if name == "files_trash" else 0, "status": b"4 items, 300.0 MiB free",
+                  "pb": files_ref.pathbar(files_ref.V_TRASH, b"", files_path_cells(L, s))})
+        if name == "files_ask":
+            v.update({"mode": "ask", "ask_line1": b"Empty the Trash?",
+                      "ask_line2": b"4 items will be deleted permanently.", "ask_label": b"Empty Trash",
+                      "ask_focus": 0, "ask_ring": True, "ask_state": ["normal", "hover"]})
+    else:
+        field = Field(b"Plan.md")
+        field.sel = True
+        field_fit(field, field_cols(files_field_rect(v["list"], 4), s, font(s, False)))
+        sel = name == "files_rename_sel"
+        v.update({"field": field, "renaming": sel, "hover": UF_PASTE if sel else 0, "pressed": 0,
+                  "tip": UF_PASTE if sel else 0})
+        v["chosen"][UF_HIDDEN] = name == "files_menu_space"
+    files_window(scr, tok, s, r, True, "normal", v)
+    if name in ("files_menu_item", "files_menu_space"):
+        kind = "Files item" if name == "files_menu_item" else "Files space"
+        m = menu_new(kind, s, menu_place_at(s, scr.w, scr.h - px(40, s), px(300, s), px(200, s), kind),
+                     greyed=1 << 4 if kind == "Files item" else 0,       # 1.5 stage 15d: Paste is row 4
+                     ticked=1 << 3 if kind == "Files space" else 0)
+        if kind == "Files item":
+            m["sel"] = 1
+        else:
+            m["sel"], m["ring"] = 0, True
+        menu_draw(scr, tok, m)
+    return "the window %dx%d, %d path cells" % (r[2], r[3], files_path_cells(L, s))
+
+
 # ---- The menus, the M button and the Restart dialog (1.3 stage 5) ----
 
 # kernel/display/ui_menu.h: size in dp, a header, the rows' tops and the
 # dividers in dp, each row's label, icon and action.
 MENU_DEFS = {
-    "M": {"w": 288, "h": 182, "header": True, "rows": [61, 97, 142], "dividers": [56, 137],
-          "labels": [b"About", b"Console", b"Restart"], "icons": ["about", "console", "restart"],
-          "actions": ["about", "console", "restart"]},
-    "desktop": {"w": 224, "h": 80, "header": False, "rows": [4, 40], "dividers": [],
-                "labels": [b"Open Console", b"About Madire OS"], "icons": ["console", "about"],
-                "actions": ["console", "about"]},
+    # 1.5 stage 15b (D9): the M menu's Files row (Files' open-folder stroke icon). 1.5 stage 15e (note
+    # (17)(d)): the M panel (its geometry: panel_*; the apps Files, Console, About, then the pins, then
+    # Power...); 640 x 720 dp before it is fitted above the taskbar (the owner's decision, 2026-12-07).
+    "M": {"w": 640, "h": 720, "header": True, "rows": [], "dividers": [],
+          "labels": [b"Files", b"Console", b"About", b"Power..."], "icons": ["open", "console", "about", "power"],
+          "actions": ["files", "console", "about", "power"]},
+    # 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features.
+    "desktop": {"w": 264, "h": 242, "header": False, "rows": [4, 40, 85, 121, 166, 202], "dividers": [80, 161],
+                "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Open Console", b"About Madire OS"],
+                "icons": ["new_folder", "new_file", "paste", None, "console", "about"],
+                "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "console", "about"],
+                "hints": [None, None, b"Ctrl+V", b"F5", None, None]},
+    # 1.5 stage 13 (note (13)): the Files menus (ui_menu.h), with key hints.
+    # 1.5 stage 15d (note (17)(c)): Copy as path, row 3.
+    # 1.5 stage 15e (note (17)(d)): Pin to M panel, row 8 (its alternative in MENU_ALTS).
+    # 1.5 stage 15f (note (17)(e)): Pin to taskbar, row 9 (its alternative in MENU_ALTS).
+    "Files item": {"w": 264, "h": 404, "header": False,
+                   "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328, 364], "dividers": [44, 197, 278, 323],
+                   "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
+                              b"Properties", b"Pin to M panel", b"Pin to taskbar"],
+                   "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", "pin", "pin"],
+                   "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
+                               "f_properties", "pin", "tpin"],
+                   "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
+                             b"Alt+Enter", None, None]},
+    # 1.5 stage 15b: Refresh (F5) before Show hidden files.
+    "Files space": {"w": 264, "h": 206, "header": False, "rows": [4, 40, 85, 121, 166], "dividers": [80, 161],
+                    "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Show hidden files"],
+                    "icons": ["new_folder", "new_file", "paste", None, None],
+                    "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "f_hidden"],
+                    "hints": [None, None, b"Ctrl+V", b"F5", None]},
+    "Trash item": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94], "dividers": [44, 89],
+                   "labels": [b"Restore", b"Delete permanently", b"Properties"],
+                   "icons": ["restore", "place_trash", "about"],
+                   "actions": ["f_restore", "f_delete", "f_properties"], "hints": [None, b"Delete", b"Alt+Enter"]},
+    "Trash space": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                    "labels": [b"Restore all", b"Empty Trash", b"Show hidden files"],
+                    "icons": ["restore", "place_trash", None],
+                    "actions": ["f_restore_all", "f_empty", "f_hidden"], "hints": [None, None, None]},
+    # 1.5 stage 15b: a desktop icon's menu (the Files item menu's rows) and the Trash icon's.
+    "Desktop item": {"w": 264, "h": 404, "header": False,
+                     "rows": [4, 49, 85, 121, 157, 202, 238, 283, 328, 364], "dividers": [44, 197, 278, 323],
+                     "labels": [b"Open", b"Cut", b"Copy", b"Copy as path", b"Paste", b"Rename", b"Move to Trash",
+                                b"Properties", b"Pin to M panel", b"Pin to taskbar"],
+                     "icons": ["open", "cut", "copy", None, "paste", "rename", "place_trash", "about", "pin", "pin"],
+                     "actions": ["f_open", "f_cut", "f_copy", "f_copy_path", "f_paste", "f_rename", "f_trash",
+                                 "f_properties", "pin", "tpin"],
+                     "hints": [b"Enter", b"Ctrl+X", b"Ctrl+C", b"Ctrl+Shift+C", b"Ctrl+V", b"F2", b"Delete",
+                               b"Alt+Enter", None, None]},
+    # 1.5 stage 15c (note (17)): the window menus, the taskbar's, This PC's, the locations'.
+    "Window": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+               "labels": [b"Minimise", b"Maximise", b"Close"], "icons": ["minimise", "maximise", "close"],
+               "actions": ["w_minimise", "w_maximise", "w_close"], "hints": [b"Super+Down", b"Super+Up", b"Alt+F4"]},
+    "Window maximised": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                         "labels": [b"Restore", b"Minimise", b"Close"], "icons": ["unmaximise", "minimise", "close"],
+                         "actions": ["w_restore", "w_minimise", "w_close"], "hints": [b"Super+Down", None, b"Alt+F4"]},
+    "Window min only": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                        "labels": [b"Minimise", b"Close"], "icons": ["minimise", "close"],
+                        "actions": ["w_minimise", "w_close"], "hints": [b"Super+Down", b"Alt+F4"]},
+    "Window close only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Close"],
+                          "icons": ["close"], "actions": ["w_close"], "hints": [b"Alt+F4"]},
+    # 1.5 stage 15f (note (17)(e)): every taskbar button menu ends with Pin to taskbar after a divider.
+    "Taskbar button minimised": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
+                                 "labels": [b"Restore", b"Maximise", b"Close", b"Pin to taskbar"],
+                                 "icons": ["restore", "maximise", "close", "pin"],
+                                 "actions": ["w_unminimise", "w_maximise", "w_close", "tpin"],
+                                 "hints": [None, None, None, None]},
+    "Taskbar button minimised no maximise": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94],
+                                             "dividers": [44, 89], "labels": [b"Restore", b"Close", b"Pin to taskbar"],
+                                             "icons": ["restore", "close", "pin"],
+                                             "actions": ["w_unminimise", "w_close", "tpin"], "hints": [None, None, None]},
+    "taskbar": {"w": 304, "h": 116, "header": False, "rows": [4, 40, 76], "dividers": [],
+                "labels": [b"Show the desktop", b"Minimise all", b"Restore all"],
+                "icons": ["place_desktop", "minimise", "restore"],
+                "actions": ["t_show_desktop", "t_min_all", "t_restore_all"],
+                "hints": [b"Super+D", b"Super+M", b"Super+Shift+M"]},
+    # 1.5 stage 15d: Copy as path (the card's mount point) on the card and on a sidebar place.
+    "This PC card": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                     "labels": [b"Open", b"Copy as path", b"Properties"], "icons": ["open", None, "about"],
+                     "actions": ["f_open", "f_copy_path", "f_properties"], "hints": [b"Enter", None, b"Alt+Enter"]},
+    "This PC space": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Refresh"],
+                      "icons": [None], "actions": ["f_refresh"], "hints": [b"F5"]},
+    "location": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                 "labels": [b"Open", b"Copy as path", b"Properties"], "icons": ["open", None, "about"],
+                 "actions": ["f_open", "f_copy_path", "f_properties"], "hints": [None, None, None]},
+    "location open only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Open"],
+                           "icons": ["open"], "actions": ["f_open"], "hints": [None]},
+    "location properties only": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [],
+                                 "labels": [b"Properties"], "icons": ["about"], "actions": ["f_properties"],
+                                 "hints": [None]},
+    "Trash place": {"w": 264, "h": 80, "header": False, "rows": [4, 40], "dividers": [],
+                    "labels": [b"Open", b"Empty Trash"], "icons": ["open", "place_trash"],
+                    "actions": ["f_open", "f_empty"], "hints": [None, None]},
+    "Trash icon": {"w": 264, "h": 80, "header": False, "rows": [4, 40], "dividers": [],
+                   "labels": [b"Open", b"Empty Trash"], "icons": ["open", "place_trash"],
+                   "actions": ["f_open", "f_empty"], "hints": [b"Enter", None]},
+    # 1.5 stage 15d (note (17)(c)): the path bar's menus (Copy address: the part pressed), a text
+    # field's, the Console window's, the Text Viewer's, the About window's.
+    "path bar part": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                      "labels": [b"Open", b"Copy address", b"Properties"], "icons": ["open", None, "about"],
+                      "actions": ["f_open", "f_copy_path", "f_properties"], "hints": [None, None, None]},
+    "path bar folder shown": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                              "labels": [b"Copy address", b"Properties"], "icons": [None, "about"],
+                              "actions": ["f_copy_path", "f_properties"], "hints": [None, None]},
+    "text field": {"w": 264, "h": 197, "header": False, "rows": [4, 40, 76, 112, 157], "dividers": [152],
+                   "labels": [b"Cut", b"Copy", b"Paste", b"Delete", b"Select all"],
+                   "icons": ["cut", "copy", "paste", None, None],
+                   "actions": ["e_cut", "e_copy", "e_paste", "e_delete", "e_select_all"],
+                   "hints": [b"Ctrl+X", b"Ctrl+C", b"Ctrl+V", b"Delete", b"Ctrl+A"]},
+    "Console window": {"w": 264, "h": 125, "header": False, "rows": [4, 40, 85], "dividers": [80],
+                       "labels": [b"Copy", b"Paste", b"Select all"], "icons": ["copy", "paste", None],
+                       "actions": ["e_copy", "e_paste", "e_select_all"],
+                       "hints": [b"Ctrl+Shift+C", b"Ctrl+Shift+V", None]},
+    "Text Viewer": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                    "labels": [b"Copy", b"Select all"], "icons": ["copy", None],
+                    "actions": ["e_copy", "e_select_all"], "hints": [b"Ctrl+C", b"Ctrl+A"]},
+    "About window": {"w": 264, "h": 44, "header": False, "rows": [4], "dividers": [], "labels": [b"Copy"],
+                     "icons": ["copy"], "actions": ["e_copy"], "hints": [None]},
+    # 1.5 stage 15e (note (17)(d)): an M panel app tile's menu, a pinned tile's.
+    # 1.5 stage 15f (note (17)(e)): both gain Pin to taskbar.
+    "M app tile": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                   "labels": [b"Open", b"Pin to taskbar"], "icons": ["open", "pin"], "actions": ["f_open", "tpin"],
+                   "hints": [b"Enter", None]},
+    "M pinned tile": {"w": 264, "h": 161, "header": False, "rows": [4, 40, 85, 121], "dividers": [80],
+                      "labels": [b"Open", b"Copy as path", b"Unpin from M panel", b"Pin to taskbar"],
+                      "icons": ["open", None, "unpin", "pin"], "actions": ["f_open", "f_copy_path", "unpin", "tpin"],
+                      "hints": [b"Enter", None, None, None]},
+    # 1.5 stage 15f (note (17)(e)): a shown window's taskbar button menus, a pin's button with no window.
+    "Taskbar button": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
+                       "labels": [b"Minimise", b"Maximise", b"Close", b"Pin to taskbar"],
+                       "icons": ["minimise", "maximise", "close", "pin"],
+                       "actions": ["w_minimise", "w_maximise", "w_close", "tpin"],
+                       "hints": [b"Super+Down", b"Super+Up", b"Alt+F4", None]},
+    "Taskbar button maximised": {"w": 264, "h": 170, "header": False, "rows": [4, 40, 85, 130], "dividers": [80, 125],
+                                 "labels": [b"Restore", b"Minimise", b"Close", b"Pin to taskbar"],
+                                 "icons": ["unmaximise", "minimise", "close", "pin"],
+                                 "actions": ["w_restore", "w_minimise", "w_close", "tpin"],
+                                 "hints": [b"Super+Down", None, b"Alt+F4", None]},
+    "Taskbar button min only": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94], "dividers": [44, 89],
+                                "labels": [b"Minimise", b"Close", b"Pin to taskbar"],
+                                "icons": ["minimise", "close", "pin"], "actions": ["w_minimise", "w_close", "tpin"],
+                                "hints": [b"Super+Down", b"Alt+F4", None]},
+    "Taskbar button close only": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                                  "labels": [b"Close", b"Pin to taskbar"], "icons": ["close", "pin"],
+                                  "actions": ["w_close", "tpin"], "hints": [b"Alt+F4", None]},
+    "Taskbar pin": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
+                    "labels": [b"Open", b"Unpin from taskbar"], "icons": ["open", "unpin"],
+                    "actions": ["f_open", "tunpin"], "hints": [b"Enter", None]},
 }
+
+# 1.5 stage 15e: the rows with an alternative, shown while the menu's alt bit is set (ui_menu.c's menu_alts).
+MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin", "unpin"),
+             ("Desktop item", 8): (b"Unpin from M panel", "unpin", "unpin"),
+             # 1.5 stage 15f: Pin to taskbar's alternative (what it is on is pinned).
+             **{(k, r): (b"Unpin from taskbar", "tunpin", "unpin")
+                for k, r in (("Files item", 9), ("Desktop item", 9), ("M app tile", 1), ("M pinned tile", 3),
+                             ("Taskbar button minimised", 3), ("Taskbar button minimised no maximise", 2),
+                             ("Taskbar button", 3), ("Taskbar button maximised", 3), ("Taskbar button min only", 2),
+                             ("Taskbar button close only", 1))}}
+
+# ---- 1.5 stage 15e (note (17)(d)): the M panel (ui_menu.h; the owner's decision, 2026-12-07: Windows 11's size) ----
+MENU_APPS, MENU_TILES_MAX, MENU_COLS = 3, 35, 6
+PANEL_W, PANEL_H, PANEL_GRID_X, PANEL_GRID_Y, PANEL_TILE_W, PANEL_TILE_H = 640, 720, 24, 104, 96, 88
+PANEL_HEAD_Y, PANEL_FOOT, PANEL_DOTS, PANEL_ICON, PANEL_POWER_W = 64, 96, 40, 48, 144
+PANEL_HEADING = b"Pinned"
+PANEL_PLACES = (b"Desktop", b"Documents", b"Downloads", b"Pictures", b"Music", b"Videos")
+PANEL_PLACE_ICONS = ("desktop", "documents", "downloads", "pictures", "music", "videos")
+
+
+def panel_size(s, bar):
+    """ui_menu_panel_size: 640 x 720 dp, or as tall as fits above the
+    taskbar with 8 dp above and below."""
+    return px(PANEL_W, s), min(px(PANEL_H, s), bar - 2 * px(8, s))
+
+
+def menu_place_panel(s, bar, tiles=None):
+    w, h = panel_size(s, bar)
+    return (px(8, s), max(bar - px(8, s) - h, 0), w, h)
+
+
+def panel_area(m):
+    """ui_menu_panel_area: the tile area."""
+    s, r = m["s"], m["r"]
+    y0, y1 = r[1] + px(PANEL_GRID_Y, s), r[1] + r[3] - px(PANEL_FOOT, s)
+    return (r[0], y0, r[2], max(y1 - y0, 0))
+
+
+def panel_fit(m):
+    """The rows a page holds (at least 1)."""
+    h, n = panel_area(m)[3], 0
+    while px(PANEL_TILE_H * (n + 1), m["s"]) <= h:
+        n += 1
+    return max(n, 1)
+
+
+def panel_per_page(m):
+    return panel_fit(m) * MENU_COLS
+
+
+def panel_pages(m):
+    per = panel_per_page(m)
+    return max((m["tiles"] + per - 1) // per, 1)
+
+
+def panel_page_of(m, row):
+    return row // panel_per_page(m) if 0 <= row < m["tiles"] else -1
+
+
+def panel_turn(m, page):
+    """ui_menu_panel_turn: True if the page changed."""
+    page = min(max(page, 0), panel_pages(m) - 1)
+    if page == m["page"]:
+        return False
+    m["page"] = page
+    return True
+
+
+def panel_dot_cell(m, i):
+    s, r = m["s"], m["r"]
+    dx = (PANEL_W - 16 * panel_pages(m)) // 2 + 16 * i
+    x0, x1 = r[0] + px(dx, s), r[0] + px(dx + 16, s)
+    return (x0, r[1] + r[3] - px(PANEL_FOOT, s), x1 - x0, px(PANEL_DOTS, s))
+
+
+def panel_dot_at(m, x, y):
+    n = panel_pages(m)
+    for i in range(n if n > 1 else 0):
+        if WM.inside(panel_dot_cell(m, i), x, y):
+            return i
+    return -1
+
+
+def panel_tile_rect(m, k):
+    """Tile k on the page shown (empty if it is on another)."""
+    s, r = m["s"], m["r"]
+    if panel_page_of(m, k) != m["page"]:
+        return (0, 0, 0, 0)
+    j = k - m["page"] * panel_per_page(m)
+    cx, cy = PANEL_GRID_X + PANEL_TILE_W * (j % MENU_COLS), PANEL_TILE_H * (j // MENU_COLS)
+    x0, x1 = r[0] + px(cx, s), r[0] + px(cx + PANEL_TILE_W, s)
+    top = panel_area(m)[1]
+    y0, y1 = top + px(cy, s), top + px(cy + PANEL_TILE_H, s)
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def panel_rect(m, k):
+    """Tile k (k < tiles: its part in the tile area, empty if none) or
+    Power... (k == tiles) of panel m."""
+    s, r, n = m["s"], m["r"], m["tiles"]
+    if k < 0 or k > n:
+        return (0, 0, 0, 0)
+    if k == n:
+        x0, x1 = r[0] + px(PANEL_W - 8 - PANEL_POWER_W, s), r[0] + px(PANEL_W - 8, s)
+        y0, y1 = r[1] + r[3] - px(44, s), r[1] + r[3] - px(8, s)
+        return (x0, y0, x1 - x0, y1 - y0)
+    return panel_tile_rect(m, k)
+
+
+def pin_tile(kind, path):
+    """A pin's tile (files_app.c's fa_pin_icon): its name and icon from the
+    kernel's "files: pin" line (kind D, F, L, E or N; the path as bytes)."""
+    import files_ref
+    parent, _, name = path.rpartition(b"/")
+    if kind == "D":
+        if parent == b"/home/user" and name in PANEL_PLACES:
+            return name, PANEL_PLACE_ICONS[PANEL_PLACES.index(name)]
+        return name, "folder"
+    if kind == "L":
+        return name, "link"
+    if kind == "F" and files_ref.type_text(files_ref.K_FILE, name) == "Text file":
+        return name, "textfile"
+    return name, "file"
+
+
+def grid_move(m, dx, dy):
+    """ui_menu_grid_move."""
+    n, i = m["tiles"], m["sel"]
+    if i < 0 or i > n:
+        return 0
+    if dx:
+        return (i + 1) % (n + 1) if dx > 0 else (i + n) % (n + 1)
+    if dy > 0:
+        return 0 if i == n else i + MENU_COLS if i + MENU_COLS < n else n
+    if dy < 0:
+        return n - 1 if i == n else i - MENU_COLS if i - MENU_COLS >= 0 else n
+    return i
 
 
 def menu_place_m(s, bar):
-    d = MENU_DEFS["M"]
-    return (px(8, s), max(bar - px(8, s) - px(d["h"], s), 0), px(d["w"], s), px(d["h"], s))
+    return menu_place_panel(s, bar, MENU_APPS)          # 1.5 stage 15e: the M panel with its apps alone
 
 
-def menu_place_at(s, width, bar, x, y):
-    d = MENU_DEFS["desktop"]
+def menu_place_at(s, width, bar, x, y, kind="desktop"):
+    d = MENU_DEFS[kind]                 # 1.5 stage 13: ui_menu_place_kind for the Files menus
     w, h = px(d["w"], s), px(d["h"], s)
     return (max(min(x, width - w), 0), max(min(y, bar - h), 0), w, h)
 
 
-def menu_new(kind, s, r):
-    return {"kind": kind, "s": s, "r": r, "sel": -1, "ring": False}
+def menu_new(kind, s, r, greyed=0, ticked=0, alt=0, pins=None):
+    """1.5 stage 15e: alt (the rows showing their alternative); the M
+    panel's pins [(name, icon)], its tiles the apps and the pins."""
+    pins = list(pins or [])
+    return {"kind": kind, "s": s, "r": r, "sel": -1, "ring": False, "greyed": greyed, "ticked": ticked, "alt": alt,
+            "pins": pins, "tiles": MENU_APPS + len(pins), "page": 0}
+
+
+def menu_count(m):
+    """ui_menu_count: the M panel's tiles and Power..., another menu's rows."""
+    return m["tiles"] + 1 if m["kind"] == "M" else len(MENU_DEFS[m["kind"]]["rows"])
+
+
+def menu_label(m, row):
+    """Row `row`'s label as shown (desktop.c's desk_row_label; ui_menu_label_alt)."""
+    d, k = MENU_DEFS[m["kind"]], m["kind"]
+    if k == "M":
+        if 0 <= row < MENU_APPS:
+            return d["labels"][row]
+        if row == m["tiles"]:
+            return d["labels"][MENU_APPS]
+        i = row - MENU_APPS
+        return m["pins"][i][0] if 0 <= i < len(m["pins"]) else b"?"
+    a = MENU_ALTS.get((k, row))
+    if a and (m.get("alt", 0) >> row) & 1:
+        return a[0]
+    return d["labels"][row] if 0 <= row < len(d["labels"]) else b""
+
+
+def menu_action(m, row):
+    """ui_menu_row_action."""
+    d, k = MENU_DEFS[m["kind"]], m["kind"]
+    if k == "M":
+        if 0 <= row < MENU_APPS:
+            return d["actions"][row]
+        if row == m["tiles"]:
+            return "power"
+        return "m_tile" if MENU_APPS <= row < m["tiles"] else None
+    a = MENU_ALTS.get((k, row))
+    if a and (m.get("alt", 0) >> row) & 1:
+        return a[1]
+    return d["actions"][row] if 0 <= row < len(d["actions"]) else None
+
+
+def menu_labels(m):
+    """Every row's label as shown, in order (tests/qmp_desktop.py's to:row@)."""
+    return [menu_label(m, i) for i in range(menu_count(m))]
+
+
+def files_menu_line(m, by_key):
+    """1.5 stage 13: a Files menu's "opened" line (desktop.c's), without
+    "desktop: ": the greyed and ticked rows as one 0/1 per row; by the
+    keyboard, the row selected."""
+    d = MENU_DEFS[m["kind"]]
+    n = len(d["rows"])
+    flags = lambda v: "".join("1" if (v >> k) & 1 else "0" for k in range(n))  # noqa: E731
+    tail = ""
+    if by_key:
+        tail = ", %s selected" % menu_label(m, m["sel"]).decode() if m["sel"] >= 0 else ", no row selected"
+    alt = " alt " + flags(m["alt"]) if m.get("alt") else ""        # 1.5 stage 15e: only when a row shows Unpin
+    return "menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s%s" % (
+        (m["kind"], WHY["keyboard" if by_key else "mouse"]) + tuple(m["r"]) + (flags(m["greyed"]), flags(m["ticked"]),
+                                                                              alt, tail))
+
+
+def menu_live(m, row):
+    """ui_menu_row_live: the row exists and is not greyed (1.5 stage 13;
+    1.5 stage 15e: the M panel's rows are never greyed)."""
+    if not 0 <= row < menu_count(m):
+        return False
+    return m["kind"] == "M" or (row < 16 and not (m.get("greyed", 0) >> row) & 1)
 
 
 def menu_row_rect(m, row):
+    if m["kind"] == "M":
+        return panel_rect(m, row)                       # 1.5 stage 15e: a tile, or Power...
     d, s, r = MENU_DEFS[m["kind"]], m["s"], m["r"]
     if not 0 <= row < len(d["rows"]):
         return (0, 0, 0, 0)
@@ -1222,17 +4128,21 @@ def menu_row_rect(m, row):
 
 
 def menu_row_at(m, x, y):
-    for i in range(len(MENU_DEFS[m["kind"]]["rows"])):
+    for i in range(menu_count(m)):
         if WM.inside(menu_row_rect(m, i), x, y):
             return i
     return -1
 
 
 def menu_next(m, d):
-    n = len(MENU_DEFS[m["kind"]]["rows"])
-    if not 0 <= m["sel"] < n:
-        return 0 if d > 0 else n - 1
-    return (m["sel"] + (1 if d > 0 else n - 1)) % n
+    """ui_menu_next (1.5 stage 13: greyed rows skipped; -1 if all are)."""
+    n = menu_count(m)
+    at = m["sel"] if 0 <= m["sel"] < n else (n - 1 if d > 0 else 0)
+    for _ in range(n):
+        at = (at + (1 if d > 0 else n - 1)) % n
+        if menu_live(m, at):
+            return at
+    return -1
 
 
 def wordmark(scr, tok, pen, top, ts, r_heavy, r_light):
@@ -1249,8 +4159,87 @@ def wordmark(scr, tok, pen, top, ts, r_heavy, r_light):
         pen += K.mul(a + track, ts)
 
 
+def panel_selected(scr, tok, m, t, power):
+    """1.5 stage 15e: the selected tile's or Power...'s marks."""
+    s = m["s"]
+    g = px(2, s)
+    if power:
+        fill_round(scr, t, px(4, s), 15, tok["surface.active"])
+        ins = px(4, s)
+        fill(scr, (t[0], t[1] + ins, g, t[3] - 2 * ins), tok["accent"])
+        if m["ring"]:
+            frame_round(scr, (t[0] + g, t[1], t[2] - 2 * g, t[3]), px(4, s), g, 15, tok["accent"])
+        return
+    fill_round(scr, inflate(t, -g), px(6, s), 15, tok["surface.active"])
+    bx0, bx1, by0, by1 = t[0] + px(28, s), t[0] + px(68, s), t[1] + px(82, s), t[1] + px(84, s)
+    fill(scr, (bx0, by0, bx1 - bx0, by1 - by0), tok["accent"])
+    if m["ring"]:
+        frame_round(scr, t, px(8, s), g, 15, tok["accent"])
+
+
+def panel_label(scr, tok, f, t, y, most, label):
+    """1.5 stage 15e: a tile's label centred across, cut to fit `most`
+    pixels with "..." (ui_menu.c's panel_label)."""
+    show = label
+    if len(label) * f[1] > most:
+        k = min(len(label), 36)
+        while True:
+            show = label[:k] + b"..."
+            if k == 0 or len(show) * f[1] <= most:
+                break
+            k -= 1
+    w = len(show) * f[1]
+    text(scr, f, t[0] + (t[2] - w) // 2, y, show, tok["text"])
+
+
+def panel_draw(scr, tok, m):
+    """1.5 stage 15e: the M panel (ui_menu_draw_tiles)."""
+    d, s, r = MENU_DEFS["M"], m["s"], m["r"]
+    R, e = px(6, s), px(1, s)
+    fill_round(scr, r, R, 15, tok["surface"])
+    P, hy, hh = px(24, s), r[1] + px(4, s), px(52, s) - px(4, s)
+    icon(scr, "M", r[0] + px(16, s), hy + (hh - P) // 2, P, tok["accent"])
+    wordmark(scr, tok, (r[0] + px(52, s)) << 8, (hy + (hh - px(10, s)) // 2) << 8, K.fx(10 * s, 56),
+             K.fx(500 * s, 2576), K.fx(250 * s, 2576))
+    x0, x1 = r[0] + px(16, s), r[0] + px(PANEL_W - 16, s)
+    fill(scr, (x0, r[1] + px(56, s), x1 - x0, px(57, s) - px(56, s)), tok["border"])
+    fill(scr, (x0, r[1] + r[3] - px(52, s), x1 - x0, px(1, s)), tok["border"])
+    f, fb = font(s, False), font(s, True)
+    ip = px(PANEL_ICON, s)
+    hy, hh = r[1] + px(PANEL_HEAD_Y, s), px(PANEL_HEAD_Y + 40, s) - px(PANEL_HEAD_Y, s)
+    text(scr, fb, r[0] + px(PANEL_GRID_X, s), hy + (hh - fb[2]) // 2, PANEL_HEADING, tok["text"])
+    for k in range(m["tiles"]):
+        tr = panel_tile_rect(m, k)
+        if tr[2] <= 0 or tr[3] <= 0:
+            continue
+        if k == m["sel"]:
+            panel_selected(scr, tok, m, tr, False)
+        if k < MENU_APPS:
+            lab, ic = d["labels"][k], d["icons"][k]
+        else:
+            lab, ic = m["pins"][k - MENU_APPS] if k - MENU_APPS < len(m["pins"]) else (b"", None)
+        if ic:
+            icon(scr, ic, tr[0] + px(24, s), tr[1] + px(8, s), ip, tok["accent"])
+        panel_label(scr, tok, f, tr, tr[1] + px(62, s), px(88, s), lab)
+    pages = panel_pages(m)
+    for i in range(pages if pages > 1 else 0):          # the page dots
+        cell = panel_dot_cell(m, i)
+        d0, d1, e0, e1 = px(4, s), px(12, s), px(16, s), px(24, s)
+        fill_round(scr, (cell[0] + d0, cell[1] + e0, d1 - d0, e1 - e0), px(4, s), 15,
+                   tok["accent"] if i == m["page"] else tok["text.muted"])
+    pw = panel_rect(m, m["tiles"])
+    if m["sel"] == m["tiles"]:
+        panel_selected(scr, tok, m, pw, True)
+    sp, ty = px(16, s), pw[1] + (pw[3] - f[2]) // 2
+    icon(scr, "power", pw[0] + px(16, s), pw[1] + (pw[3] - sp) // 2, sp, tok["text"])
+    text(scr, f, pw[0] + px(44, s), ty, d["labels"][MENU_APPS], tok["text"])
+    frame_round(scr, r, R, e, 15, tok["border.panel"])
+
+
 def menu_draw(scr, tok, m):
     """A menu (ui_menu.h's rules)."""
+    if m["kind"] == "M":
+        return panel_draw(scr, tok, m)                  # 1.5 stage 15e: the M panel
     d, s, r = MENU_DEFS[m["kind"]], m["s"], m["r"]
     R, e = px(6, s), px(1, s)
     fill_round(scr, r, R, 15, tok["surface"])
@@ -1277,25 +4266,43 @@ def menu_draw(scr, tok, m):
             if m["ring"]:
                 frame_round(scr, (row[0] + g, row[1], row[2] - 2 * g, row[3]), px(4, s), g, 15, tok["accent"])
         ip = px(16, s)
-        icon(scr, d["icons"][i], r[0] + px(16, s), row[1] + (row[3] - ip) // 2, ip, tok["text"])
-        text(scr, f, r[0] + px(44, s), row[1] + (row[3] - f[2]) // 2, label_text, tok["text"])
+        grey, tick = (m.get("greyed", 0) >> i) & 1, (m.get("ticked", 0) >> i) & 1     # 1.5 stage 13
+        fg = tok["text.muted" if grey else "text"]
+        ic = "check" if tick else d["icons"][i]
+        a = MENU_ALTS.get((m["kind"], i))                   # 1.5 stage 15f: its alternative's icon
+        if not tick and a and (m.get("alt", 0) >> i) & 1:
+            ic = a[2]
+        if ic:
+            icon(scr, ic, r[0] + px(16, s), row[1] + (row[3] - ip) // 2, ip, fg)
+        ty = row[1] + (row[3] - f[2]) // 2
+        text(scr, f, r[0] + px(44, s), ty, menu_label(m, i), fg)        # 1.5 stage 15e: its alternative's
+        hint = d.get("hints", [None] * 9)[i]
+        if hint:
+            text(scr, f, r[0] + px(d["w"] - 16, s) - len(hint) * f[1], ty, hint, tok["text.muted"])
     frame_round(scr, r, R, e, 15, tok["border.panel"])
 
 
-DIALOG_LINES = (b"Restart Madire OS now?", b"Files in Live mode are lost.")
-DIALOG_PARTS = ("Cancel", "Restart", "the close button")
+DIALOG_LINES = (b"Shut down or restart Madire OS?", b"Files in Live mode are lost.")
+# 1.5 stage 6: the power dialog's buttons left to right (Tab's order), then
+# its close button, as the desktoplog lines name them.
+DIALOG_PARTS = ("Cancel", "Restart", "Shut down", "the close button")
+DIALOG_LABELS = (b"Cancel", b"Restart", b"Shut down")
+DIALOG_HITS = ("cancel", "restart", "shutdown")
 
 
 def dialog_new(w, h, s, ring):
-    """The Restart dialog (ui_dialog.h) on a w x h screen: centred above
+    """The power dialog (ui_dialog.h) on a w x h screen: centred above
     the taskbar, Cancel focused, the ring as given, every button normal."""
     dw, dh, bar = px(360, s), px(172, s), h - px(40, s)
     return {"r": ((w - dw) // 2, max((bar - dh) // 2, 0), dw, dh), "s": s, "focus": 0, "ring": ring,
-            "btn": ["normal", "normal"], "close": "normal"}
+            "btn": ["normal", "normal", "normal"], "close": "normal"}
 
 
 def dialog_button(r, s, b):
-    x0, x1 = (px(136, s), px(232, s)) if b == 0 else (px(240, s), px(336, s))
+    """Button b (0 Cancel, 1 Restart, 2 Shut down): 96 dp wide from 32,
+    136 or 240 dp across, from 116 to 148 dp down."""
+    a = (32, 136, 240)[b]
+    x0, x1 = px(a, s), px(a + 96, s)
     return (r[0] + x0, r[1] + px(116, s), x1 - x0, px(148, s) - px(116, s))
 
 
@@ -1306,14 +4313,16 @@ def dialog_hit(dlg, x, y):
     tb = px(32, s)
     if WM.inside((r[0] + r[2] - tb, r[1], tb, tb), x, y):
         return "close"
-    for b, name in ((0, "cancel"), (1, "restart")):
+    for b, name in enumerate(DIALOG_HITS):
         if WM.inside(dialog_button(r, s, b), x, y):
             return name
     return "body"
 
 
 def dialog_draw(scr, tok, s, dlg):
-    """The dialog: a window (always active) with its text and buttons."""
+    """The dialog: a window (always active) with its text and buttons
+    (Cancel and Restart in the neutral style, Shut down in the accent
+    style, bold)."""
     t = tok
     st = [([t["surface.active"], t["surface.hover"], t["accent.pressed"]], [t["text"]] * 3, False, 4, 15),
           ([t["accent"], t["accent.hover"], t["accent.pressed"]], [t["text.on.accent"], t["text.on.accent"], t["text"]],
@@ -1323,47 +4332,148 @@ def dialog_draw(scr, tok, s, dlg):
         f = font(s, False)
         text(scr_, f, r[0] + px(24, s), r[1] + px(56, s), DIALOG_LINES[0], tok["text"])
         text(scr_, f, r[0] + px(24, s), r[1] + px(76, s), DIALOG_LINES[1], tok["text"])
-        for b in (0, 1):
-            button(scr_, tok, dialog_button(r, s, b), st[b], dlg["btn"][b], dlg["ring"] and dlg["focus"] == b, s,
-                   lab=(b"Cancel", b"Restart")[b])
-    window(scr, tok, s, dlg["r"], b"Restart", "restart", True, dlg["close"], client)
+        for b in (0, 1, 2):
+            button(scr_, tok, dialog_button(r, s, b), st[1 if b == 2 else 0], dlg["btn"][b],
+                   dlg["ring"] and dlg["focus"] == b, s, lab=DIALOG_LABELS[b])
+    window(scr, tok, s, dlg["r"], b"Power", "power", True, dlg["close"], client)
 
 
-MENU_NAMES = {"M": "M", "desktop": "desktop"}
-WHY = {"mouse": "the mouse", "key": "the Windows key", "esc": "Esc", "outside": "a click outside",
-       "windows": "the Windows key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
+# 1.5 stage 15e: the M menu is the M panel.
+MENU_NAMES = {"M": "M panel", "desktop": "desktop", "Files item": "Files item", "Files space": "Files space",
+              "Trash item": "Trash item", "Trash space": "Trash space",        # 1.5 stage 13
+              "Desktop item": "Desktop item", "Trash icon": "Trash icon",      # 1.5 stage 15b
+              **{k: k for k in ("Window", "Window maximised", "Window min only", "Window close only",
+                                "Taskbar button minimised", "Taskbar button minimised no maximise", "taskbar",
+                                "This PC card", "This PC space", "location", "location open only",
+                                "location properties only", "Trash place")},       # 1.5 stage 15c
+              **{k: k for k in ("path bar part", "path bar folder shown", "text field", "Console window",
+                                "Text Viewer", "About window")},                    # 1.5 stage 15d
+              **{k: k for k in ("M app tile", "M pinned tile")},                   # 1.5 stage 15e
+              **{k: k for k in ("Taskbar button", "Taskbar button maximised", "Taskbar button min only",
+                                "Taskbar button close only", "Taskbar pin")}}      # 1.5 stage 15f
+WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
+       "mouse": "the mouse", "key": "the Super key", "esc": "Esc", "outside": "a click outside",
+       "windows": "the Super key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
        "close": "the close button"}
 KEYS = {"up": "up", "down": "down", "ret": "enter", "kp_enter": "enter", "tab": "tab", "esc": "esc",
-        "meta_l": "windows", "meta_r": "windows"}
+        "meta_l": "windows", "meta_r": "windows",
+        "left": "left", "right": "right",             # 1.5 stage 15e: the M panel's grid (the Menu key: key())
+        "pgup": "pgup", "pgdn": "pgdn"}
+
+
+class DeskKeys:
+    """1.5 stage 9b: kernel/display/deskkeys_core.h written again: the Super
+    key (opens the M menu on its release, alone) and the window shortcuts.
+    key() takes a qcode and the modifiers held (qmp_desktop.py's mods);
+    QEMU sends Pause only when it is pressed, so its release is no event."""
+
+    SUPER = {"meta_l": 1, "meta_r": 2}
+    WITH_SUPER = {"up": "up", "down": "down", "left": "left", "right": "right", "pause": "about",
+                  "d": "show_desktop", "e": "files",          # 1.5 stage 12: Super+E opens Files
+                  "t": "taskbar"}                             # 1.5 stage 15f: Super+T, the taskbar's focus
+
+    def __init__(self):
+        self.held, self.other = 0, False
+
+    def pointer(self):
+        if self.held:
+            self.other = True
+
+    def lost(self):
+        """A key event dropped (the kernel's keyboard_dropped() moved)."""
+        self.held, self.other = 0, False
+
+    def key(self, qcode, pressed, mods, menu_open, dlg_open, switching, focused):
+        """"pass", "taken", "none" (no kernel event: Pause's release),
+        "menu" or a shortcut name for WM.shortcut."""
+        if qcode == "pause" and not pressed:
+            return "none"
+        bit = self.SUPER.get(qcode)
+        if bit:
+            if pressed:
+                if self.held & bit:
+                    return "taken"
+                if not self.held:
+                    self.other = False
+                self.held |= bit
+                return "taken"
+            if not self.held & bit:
+                return "taken"
+            self.held &= ~bit
+            if self.held:
+                return "taken"
+            alone, self.other = not self.other, False
+            return "menu" if alone and not dlg_open else "taken"
+        if self.held:
+            if not pressed:
+                return "pass"
+            self.other = True
+            if dlg_open:
+                return "taken"
+            if qcode == "m":
+                return "restore_all" if mods & {"shift", "shift_r"} else "minimise_all"
+            return self.WITH_SUPER.get(qcode, "taken")
+        if qcode == "f4" and pressed and mods & {"alt", "alt_r"} and not mods & {"ctrl", "ctrl_r"}:
+            if switching or menu_open or dlg_open or not focused:
+                return "taken"
+            return "close"
+        return "pass"
 
 
 class Menus:
     """ui_menus.h's rules written again: the pointer and the keys on the
     menus and the dialog, before the window manager (WM); each change kept
-    as the kernel's desktoplog line would say it, in the kernel's order."""
+    as the kernel's desktoplog line would say it, in the kernel's order.
+    1.5 stage 9b: it holds the Super key's state (dk, DeskKeys), which
+    every mouse button press reaches first (desktop_pointer)."""
 
     def __init__(self, wm):
         self.wm = wm
+        self.dk = DeskKeys()
         bar = px(40, wm.s)
         self.m_cell = (0, wm.h - bar, bar, bar)
         self.menu, self.dlg = None, None
         self.x, self.y = wm.x, wm.y
         self.left, self.press = False, None
         self.m_state = "normal"
-        self.done, self.restart = None, False
+        self.done, self.restart, self.shutdown = None, False, False
         self.events = []
+        # 1.5 stage 15b: the desktop menu's greyed rows when it opens and
+        # whether (x, y) is on a desktop icon (the caller's view of the
+        # kernel's Desktop folder and clipboard; desktop.c's desk_greyed).
+        self.desk_greyed = lambda: 0
+        self.icon_at = lambda x, y: False
+        # 1.5 stage 15c: the window menu's window; the clock's box (no menu there).
+        self.menu_win = None
+        # 1.5 stage 15e: the M panel's pins when it opens [(name, icon)] (the
+        # caller's: the kernel's "files: pins" lines); the panel kept under a
+        # tile's menu; the tile a tile's menu is about; the tile a pinned
+        # tile's choice left (done_tile).
+        self.panel_pins = lambda: []
+        # 1.5 stage 15f: a pinned tile's key for its Pin to taskbar row (the
+        # kernel's: the pin's path, never an app's name; files_app_tile_key).
+        self.tile_key = lambda tile: "pin %d" % tile
+        self.panel, self.menu_tile, self.done_tile = None, -1, -1
+        self.menu_pin, self.done_pin, self.done_win = -1, -1, None     # 1.5 stage 15f
+        L = layout(wm.w, wm.h)
+        f = L["font"]
+        self.clock = (L["clock"][0], L["clock"][1], 5 * f[1], f[2])
 
     def ev(self, line):
         self.events.append("desktop: " + line)
 
     def view(self):
         return {"m": self.m_state, "menu": dict(self.menu) if self.menu else None,
-                "dialog": {**self.dlg, "btn": list(self.dlg["btn"])} if self.dlg else None}
+                "panel": dict(self.panel) if self.panel else None,     # 1.5 stage 15e
+                "dialog": {**self.dlg, "btn": list(self.dlg["btn"])} if self.dlg else None,
+                "task": self.wm.task_view(),                    # 1.5 stage 8
+                "tip": self.wm.tip}                             # 1.5 stage 15f
 
     def state(self):
         m = self.menu
         d = self.dlg
-        return (self.m_state, (m["kind"], m["r"], m["sel"], m["ring"]) if m else None,
+        return (self.m_state, (m["kind"], m["r"], m["sel"], m["ring"], m["tiles"]) if m else None,
+                (self.panel["sel"], self.panel["tiles"]) if self.panel else None,
                 (d["focus"], d["ring"], tuple(d["btn"]), d["close"]) if d else None)
 
     def over_m(self):
@@ -1374,22 +4484,189 @@ class Menus:
 
     def open_menu(self, kind, by_key):
         s = self.wm.s
-        r = menu_place_m(s, self.wm.bar) if kind == "M" else menu_place_at(s, self.wm.w, self.wm.bar, self.x, self.y)
-        self.menu = menu_new(kind, s, r)
+        if kind == "M":
+            # 1.5 stage 15e: the M panel with the pins the caller gives (the kernel drops the gone ones first).
+            pins = list(self.panel_pins())[:MENU_TILES_MAX - MENU_APPS]
+            self.menu = menu_new(kind, s, menu_place_panel(s, self.wm.bar), pins=pins)
+        else:
+            self.menu = menu_new(kind, s, menu_place_at(s, self.wm.w, self.wm.bar, self.x, self.y))
+        r = self.menu["r"]
         if by_key:
             self.menu["sel"], self.menu["ring"] = 0, True
-        self.ev("menu %s opened by %s at (%d, %d) %dx%d%s" % ((MENU_NAMES[kind], WHY["key" if by_key else "mouse"])
-                                                             + r + (", About selected" if by_key else "",)))
+        if kind == "desktop":
+            # 1.5 stage 15b: its greyed rows, logged as a Files menu's are (desktop.c).
+            self.menu["greyed"] = self.desk_greyed()
+            self.ev(files_menu_line(self.menu, False))
+            return
+        self.ev("menu %s opened by %s at (%d, %d) %dx%d, %d tiles%s" % (
+            (MENU_NAMES[kind], WHY["key" if by_key else "mouse"]) + r +
+            (self.menu["tiles"], ", %s selected" % menu_label(self.menu, 0).decode() if by_key else "")))
+
+    def open_files(self, kind, x, y, by_key, greyed, ticked, alt=0):
+        """1.5 stage 13 (ui_menus_open_at): a Files menu at (x, y) with its
+        greyed and ticked rows (from the kernel's view of Files); 1.5 stage
+        15e: and the rows showing their alternative (alt)."""
+        # 1.5 stage 15b: the desktop menu and the desktop icons' menus too (never the M menu).
+        if self.menu or self.dlg or kind not in MENU_DEFS or kind == "M":
+            return
+        self.open_kind(kind, x, y, by_key, greyed, ticked, alt)
+
+    def open_kind(self, kind, x, y, by_key, greyed, ticked, alt):
+        """ui_menus.c's menus_open_kind (1.5 stage 15e: also over the panel, a tile's menu)."""
+        self.menu_win = None                    # 1.5 stage 15c: window_menu sets it after
+        s = self.wm.s
+        r = menu_place_at(s, self.wm.w, self.wm.bar, x, y, kind)
+        self.menu = menu_new(kind, s, r, greyed, ticked, alt)
+        if by_key:
+            self.menu["sel"], self.menu["ring"] = menu_next(self.menu, 1), True
+        self.ev(files_menu_line(self.menu, by_key))
+        self.update_m()
 
     def wm_follows(self):
         self.wm.pointer(self.x, self.y)
 
-    def close_menu(self, why):
+    def window_menu(self, win, x, y, by_key, task):
+        """1.5 stage 15c (ui_menus_window_menu): window win's menu, its kind
+        by the window's state and buttons."""
+        if self.menu or self.dlg or win is None or win not in self.wm.z:
+            return
+        if task and win["minimised"]:
+            kind = "Taskbar button minimised" if "max" in win["buttons"] and not win["maximised"] else \
+                "Taskbar button minimised no maximise"
+        elif win["maximised"]:
+            kind = "Taskbar button maximised" if task else "Window maximised"    # 1.5 stage 15f
+        elif "max" in win["buttons"]:
+            kind = "Taskbar button" if task else "Window"
+        elif "min" in win["buttons"]:
+            kind = "Taskbar button min only" if task else "Window min only"
+        else:
+            kind = "Taskbar button close only" if task else "Window close only"
+        greyed = alt = 0
+        if task:                                    # 1.5 stage 15f: the Pin row, the last (menus_tpin_bits)
+            greyed, alt = self.tpin_bits(win.get("pin_key"), len(MENU_DEFS[kind]["rows"]) - 1)
+        self.open_files(kind, x, y, by_key, greyed, 0, alt)
+        if self.menu and self.menu["kind"] == kind:
+            self.menu_win = win
+
+    def task_menu(self, k, x, y, by_key):
+        """1.5 stage 15f (ui_menus_task_menu): taskbar button k's menu: its
+        window's (as a right press on it), or a pin's with no window."""
+        sl = task_slots(self.wm)
+        if self.menu or self.dlg or k < 0 or k >= len(sl):
+            return
+        p, win = sl[k]
+        if win is not None:
+            self.window_menu(win, x, y, by_key, True)
+            return
+        self.open_files("Taskbar pin", x, y, by_key, 0, 0)
+        if self.menu and self.menu["kind"] == "Taskbar pin":
+            self.menu_pin = p
+
+    def tpin_bits(self, key, row):
+        """1.5 stage 15f (menus_tpin_bits): (greyed, alt) for the Pin to
+        taskbar row: shown as Unpin when key is pinned, greyed when there is
+        no key or the taskbar holds 9 pins."""
+        if key is not None and any(p["key"] == key for p in self.wm.pins):
+            return 0, 1 << row
+        if key is None or len(self.wm.pins) >= 9:
+            return 1 << row, 0
+        return 0, 0
+
+    def taskbar_greyed(self):
+        """1.5 stage 15c (menus_taskbar_greyed)."""
+        shown = sum(1 for w in self.wm.order if not w["minimised"])
+        g = 0
+        if not shown and self.wm.shown is None:
+            g |= 1
+        if not shown:
+            g |= 2
+        if not self.wm.minall:
+            g |= 4
+        return g
+
+    def close_menu(self, why, back=None):
+        """The open menu closed; 1.5 stage 15e: a tile's menu over the panel
+        closes alone with `back` (Esc by default: the panel shown again),
+        else the panel closes with it."""
         if not self.menu:
             return
+        if back is None:
+            back = why == "esc"
         self.ev("menu %s closed (%s)" % (self.name(), WHY[why]))
         self.menu = None
+        if self.panel is not None:
+            self.menu, self.panel, self.menu_tile = self.panel, None, -1
+            if back:
+                self.ev_shown_again()
+                return
+            self.ev("menu %s closed (%s)" % (self.name(), WHY[why]))
+            self.menu = None
         self.wm_follows()
+
+    def ev_paged(self):
+        self.ev("menu %s page %d of %d" % (self.name(), self.menu["page"] + 1, panel_pages(self.menu)))
+
+    def page_to(self, page):
+        """menus_page_to: a tile selected by the keyboard moves to the new
+        page's first tile, one selected by the pointer is no longer selected."""
+        m = self.menu
+        if not panel_turn(m, page):
+            return
+        self.ev_paged()
+        if 0 <= m["sel"] < m["tiles"] and panel_page_of(m, m["sel"]) != m["page"]:
+            self.select(m["page"] * panel_per_page(m) if m["ring"] else -1, m["ring"])
+
+    def wheel(self, x, y, notches):
+        """ui_menus_wheel: True if the open M panel takes the notches."""
+        m = self.menu
+        if self.dlg or not m or m["kind"] != "M" or not WM.inside(m["r"], x, y):
+            return False
+        self.page_to(m["page"] + notches)
+        return True
+
+    def ev_shown_again(self):
+        m = self.menu
+        self.ev("menu %s shown again at (%d, %d) %dx%d, %d tiles, %s selected" % (
+            (self.name(),) + m["r"] + (m["tiles"], menu_label(m, m["sel"]).decode() if m["sel"] >= 0 else "nothing")))
+
+    def tile_menu(self, tile, by_key):
+        """1.5 stage 15e (menus_tile_menu): tile `tile`'s menu over the panel
+        (kept, that tile selected), at the pointer or by the keyboard at the
+        tile's centre."""
+        m = self.menu
+        if not m or m["kind"] != "M" or not 0 <= tile < m["tiles"]:
+            return
+        tr = menu_row_rect(m, tile)
+        x, y = (tr[0] + tr[2] // 2, tr[1] + tr[3] // 2) if by_key else (self.x, self.y)
+        self.panel = dict(m)
+        self.panel["sel"] = tile
+        self.menu_tile = tile
+        # 1.5 stage 15f: the Pin to taskbar row (an app's key: its name; a pin's: the caller's path).
+        kind = "M app tile" if tile < MENU_APPS else "M pinned tile"
+        key = ("Files", "Console", "About")[tile] if tile < MENU_APPS else self.tile_key(tile)
+        greyed, alt = self.tpin_bits(key, len(MENU_DEFS[kind]["rows"]) - 1)
+        self.open_kind(kind, x, y, by_key, greyed, 0, alt)
+
+    def panel_refresh(self, removed):
+        """1.5 stage 15e (ui_menus_panel_refresh): after the caller removed
+        pin `removed` (a tile; Unpin from M panel, the panel left open)."""
+        m = self.menu
+        if not m or m["kind"] != "M":
+            return
+        i = removed - MENU_APPS
+        pins = [p_ for k, p_ in enumerate(m["pins"]) if k != i]
+        tiles = MENU_APPS + len(pins)
+        m["pins"], m["tiles"] = pins, tiles
+        m["r"] = menu_place_panel(m["s"], self.wm.bar)
+        if removed >= 0:
+            m["sel"] = removed if removed < tiles else tiles - 1
+        elif m["sel"] > tiles:
+            m["sel"] = tiles
+        sp = panel_page_of(m, m["sel"])                  # the selected tile's page (or the page shown)
+        if panel_turn(m, sp if sp >= 0 else m["page"]):
+            self.ev_paged()
+        self.ev_shown_again()
+        self.update_m()
 
     def select(self, row, ring):
         m = self.menu
@@ -1399,66 +4676,124 @@ class Menus:
         if row < 0:
             self.ev("menu %s: no row selected" % self.name())
         else:
-            self.ev("menu %s: %s selected (%s)" % (self.name(), MENU_DEFS[m["kind"]]["labels"][row].decode(),
+            self.ev("menu %s: %s selected (%s)" % (self.name(), menu_label(m, row).decode(),
                                                    "the keyboard" if ring else "the pointer"))
 
     def wm_open(self, name):
-        """ui_wm_open: open the window, or raise and focus it if it is open."""
+        """ui_wm_open: open the window, or raise and focus it if it is open
+        (1.5 stage 8: restored first if it is minimised)."""
         win = next((w for w in self.wm.z if w["name"] == name), None)
         if win is None:
             w, h = about_size(self.wm.s) if name == "About" else console_size(self.wm.s)
-            self.wm.open(name, w, h, name == "About")
+            self.wm.open(name, w, h, name == "About", WINDOW_BUTTONS[name])
         else:
-            self.wm.raise_(win)
-            self.wm.set_focus(win)
-            self.wm.states()
+            self.wm.activate(win)
 
-    def choose(self, row, by_key):
-        d = MENU_DEFS[self.menu["kind"]]
-        action = d["actions"][row]
-        self.ev("menu %s: %s chosen" % (self.name(), d["labels"][row].decode()))
-        self.close_menu("chosen")
+    def app(self, tile):
+        """1.5 stage 15e (menus_app): an app tile chosen (or its menu's Open)."""
+        action = MENU_DEFS["M"]["actions"][tile]
         if action in ("about", "console"):
             self.wm_open("About" if action == "about" else "Console")
+        self.done = action
+
+    def choose(self, row, by_key):
+        m = self.menu
+        kind, action, tile = m["kind"], menu_action(m, row), self.menu_tile
+        self.ev("menu %s: %s chosen" % (self.name(), menu_label(m, row).decode()))
+        # 1.5 stage 15e: Unpin from M panel leaves the panel open; every other row closes both.
+        self.close_menu("chosen", kind == "M pinned tile" and action == "unpin")
+        win, self.menu_win = self.menu_win, None
+        if kind == "M" and 0 <= row < MENU_APPS:        # 1.5 stage 15e: the panel's tiles and the tiles' menus
+            self.app(row)
+            return
+        if kind == "M" and action == "m_tile":
+            self.done, self.done_tile = action, row
+            return
+        if kind in ("M app tile", "M pinned tile"):
+            if tile < 0:
+                return
+            if action == "f_open" and tile < MENU_APPS:
+                self.app(tile)
+                return
+            self.done, self.done_tile = ("m_tile" if action == "f_open" else action), tile
+            return
+        if kind == "Taskbar pin":               # 1.5 stage 15f: Open, Unpin from taskbar (the pin in done_pin)
+            if self.menu_pin >= 0:
+                self.done, self.done_pin = action, self.menu_pin
+            self.menu_pin = -1
+            return
+        if action in ("tpin", "tunpin") and win is not None:     # 1.5 stage 15f: a window's button
+            if win in self.wm.z:
+                self.done, self.done_win = action, win
+            return
+        if action.startswith("w_"):             # 1.5 stage 15c: the window menus' rows
+            if win is None or win not in self.wm.z:
+                return
+            if action == "w_minimise":
+                self.wm.minimise(win)
+            elif action in ("w_maximise", "w_restore"):
+                if win["minimised"]:
+                    self.wm.activate(win)
+                self.wm.toggle_max(win)
+            elif action == "w_unminimise":
+                self.wm.activate(win)
+            else:
+                self.wm.close(win, "its menu")
+            return
+        if action.startswith("t_"):             # the taskbar menu's rows, as their shortcuts
+            self.wm.shortcut({"t_show_desktop": "show_desktop", "t_min_all": "minimise_all",
+                              "t_restore_all": "restore_all"}[action])
+            return
+        if action in ("about", "console"):
+            self.wm_open("About" if action == "about" else "Console")
+            self.done = action
+        elif action.startswith("f_") or action.startswith("e_") or action in ("files", "pin", "unpin", "tpin",
+                                                                              "tunpin"):
+            # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files; 15d: a text menu's row;
+            # 15e: the item menus' Pin row (desktop.c or files_app.c acts on it; nothing here)
             self.done = action
         else:
             self.dlg_open(by_key)
 
     def dlg_open(self, ring):
         self.dlg = dialog_new(self.wm.w, self.wm.h, self.wm.s, ring)
-        self.ev("dialog Restart opened at (%d, %d) %dx%d, Cancel focused%s" % (
+        self.ev("dialog Power opened at (%d, %d) %dx%d, Cancel focused%s" % (
             self.dlg["r"] + (" (the focus ring on)" if ring else "",)))
         self.dlg_states()
 
     def dlg_close(self, why):
         self.dlg = None
-        self.ev("dialog Restart closed (%s)" % WHY[why])
+        self.ev("dialog Power closed (%s)" % WHY[why])
         self.wm_follows()
 
     def do_restart(self):
         self.restart = True
-        self.ev("dialog Restart: Restart chosen")
+        self.ev("dialog Power: Restart chosen")
+
+    def do_shutdown(self):
+        self.shutdown = True
+        self.ev("dialog Power: Shut down chosen")
 
     def dlg_states(self):
         at = dialog_hit(self.dlg, self.x, self.y)
-        for i, part in enumerate(("cancel", "restart", "close")):
+        for i, part in enumerate(DIALOG_HITS + ("close",)):
             over = at == part
             if self.left and self.press == part:
                 st = "pressed" if over else "normal"
             else:
                 st = "hover" if over and not self.left else "normal"
-            now = self.dlg["btn"][i] if i < 2 else self.dlg["close"]
+            now = self.dlg["btn"][i] if i < 3 else self.dlg["close"]
             if st == now:
                 continue
-            if i < 2:
+            if i < 3:
                 self.dlg["btn"][i] = st
             else:
                 self.dlg["close"] = st
-            self.ev("dialog Restart: %s %s" % (DIALOG_PARTS[i], st))
+            self.ev("dialog Power: %s %s" % (DIALOG_PARTS[i], st))
 
     def update_m(self):
         over = self.over_m()
-        if self.menu and self.menu["kind"] == "M":
+        if self.menu and (self.menu["kind"] == "M" or self.panel is not None):     # 1.5 stage 15e
             st = "open"
         elif self.left and self.press == "m":
             st = "pressed" if over else "normal"
@@ -1479,16 +4814,18 @@ class Menus:
                 self.open_menu("M", False)
         elif press == "menu" and self.menu:
             row = menu_row_at(self.menu, self.x, self.y)
-            if row >= 0:
+            if row >= 0 and menu_live(self.menu, row):     # 1.5 stage 13: never a greyed row
                 self.choose(row, False)
 
-    def pointer(self, x, y, down=False, up=False, right=False):
+    def pointer(self, x, y, down=False, up=False, right=False, double=False):
         self.x, self.y = x, y
+        if down or right:
+            self.dk.pointer()                           # 1.5 stage 9b
         if self.dlg:
             at = dialog_hit(self.dlg, x, y)
             if down and not self.left:
                 self.left = True
-                self.press = at if at in ("cancel", "restart", "close") else "outside"
+                self.press = at if at in DIALOG_HITS + ("close",) else "outside"
             closed = False
             if up and self.left:
                 press, self.left, self.press = self.press, False, None
@@ -1500,10 +4837,14 @@ class Menus:
                     closed = True
                 elif press == "restart" and at == "restart":
                     self.do_restart()
+                elif press == "shutdown" and at == "shutdown":
+                    self.do_shutdown()
             if not closed:
                 self.dlg_states()
         elif self.menu:
             row = menu_row_at(self.menu, x, y)
+            if row >= 0 and not menu_live(self.menu, row):
+                row = -1                                # 1.5 stage 13: a greyed row is as no row
             if row >= 0:
                 self.select(row, False)
             elif not self.menu["ring"]:
@@ -1515,11 +4856,20 @@ class Menus:
                     self.press = "m"
                 elif inside:
                     self.press = "menu"
+                    if self.menu["kind"] == "M":            # 1.5 stage 15e: a press on a page dot
+                        dot = panel_dot_at(self.menu, x, y)
+                        if dot >= 0:
+                            self.page_to(dot)
                 else:
                     self.press = "outside"
-                    self.close_menu("outside")
+                    # 1.5 stage 15e: on the panel under a tile's menu: the menu alone
+                    self.close_menu("outside", self.panel is not None and WM.inside(self.panel["r"], x, y))
             elif right and not inside:
-                self.close_menu("outside")
+                self.close_menu("outside", self.panel is not None and WM.inside(self.panel["r"], x, y))
+            elif right and self.menu["kind"] == "M" and not self.left:
+                t_ = menu_row_at(self.menu, x, y)       # 1.5 stage 15e: a tile's menu
+                if 0 <= t_ < self.menu["tiles"]:
+                    self.tile_menu(t_, False)
             if up and self.left:
                 self.release()
         elif self.left:
@@ -1527,35 +4877,97 @@ class Menus:
                 self.release()
         elif down and self.over_m() and not self.wm.left:
             self.left, self.press = True, "m"
+        elif right and self.over_m() and not self.wm.left:
+            self.open_menu("M", False)              # 1.5 stage 15c: as its left click
         else:
-            self.wm.pointer(x, y, down, up)
-            if right and not self.wm.left and self.wm.hit(x, y)[0] == "desktop":
+            self.wm.pointer(x, y, down, up, double)
+            # 1.5 stage 15b: a right press on a desktop icon opens the icon's
+            # menu (files_app.c, through ui_menus_open_at), not this one.
+            part, win = self.wm.hit(x, y) if right and not self.wm.left else (None, None)
+            if part == "desktop" and not self.wm.switching:
+                # 1.5 stage 17 (note (19)(a), desktop.c's ui_wm_unfocus): a
+                # right press on the desktop or an icon unfocuses first.
+                self.wm.set_focus(None)
+            if part == "desktop" and not self.icon_at(x, y):
                 self.open_menu("desktop", False)
+            elif part == "title" and win is not None:      # 1.5 stage 15c
+                self.wm.activate(win)
+                self.window_menu(win, x, y, False, False)
+            elif part == "taskbutton" and win is not None:
+                self.window_menu(win, x, y, False, True)
+            elif part == "taskpin":                     # 1.5 stage 15f: a pin's button with no window
+                self.open_files("Taskbar pin", x, y, False, 0, 0)
+                if self.menu and self.menu["kind"] == "Taskbar pin":
+                    self.menu_pin = win
+            elif part == "taskbar" and not WM.inside(self.clock, x, y):
+                self.open_files("taskbar", x, y, False, self.taskbar_greyed(), 0)
+        if right:
+            self.wm.tip_press()                         # 1.5 stage 15f
         self.update_m()
 
-    def key(self, qcode, pressed=True):
-        """One key event (its qcode); "wm" if the window manager takes it."""
+    def middle(self, x, y):
+        """1.5 stage 8 (desktop_pointer): the middle button pressed, after
+        the packet's pointer() call; nothing with a menu or the dialog open."""
+        self.dk.pointer()                               # 1.5 stage 9b
+        if not self.menu and not self.dlg:
+            self.wm.middle(x, y)
+        self.wm.tip_press()                             # 1.5 stage 15f
+
+    def close(self):
+        """1.5 stage 9b (ui_menus_close): a Super key shortcut closes an open
+        menu first."""
+        if self.menu:
+            self.close_menu("windows")
+        self.update_m()
+
+    def key(self, qcode, pressed=True, mods=frozenset()):
+        """One key event (its qcode); "wm" if the window manager takes it.
+        1.5 stage 15e: the Menu key (compose) and Shift+F10 with the
+        modifiers held (desktop.c's desk_key_of)."""
         k = KEYS.get(qcode, "other")
+        ctrl_alt = bool(mods & {"ctrl", "ctrl_r", "alt", "alt_r"})
+        if qcode == "compose" and not ctrl_alt:
+            k = "menu"
+        elif qcode == "f10" and mods & {"shift", "shift_r"} and not ctrl_alt:
+            k = "menu"
         route = "taken"
         if self.dlg:
             if pressed and k == "enter":
                 if self.dlg["focus"] == 0:
                     self.dlg_close("cancel")
-                else:
+                elif self.dlg["focus"] == 1:
                     self.do_restart()
+                else:
+                    self.do_shutdown()
             elif pressed and k == "tab":
-                self.dlg["focus"], self.dlg["ring"] = 1 - self.dlg["focus"], True
-                self.ev("dialog Restart: %s focused" % DIALOG_PARTS[self.dlg["focus"]])
+                self.dlg["focus"], self.dlg["ring"] = (self.dlg["focus"] + 1) % 3, True
+                self.ev("dialog Power: %s focused" % DIALOG_PARTS[self.dlg["focus"]])
             elif pressed and k == "esc":
                 self.dlg_close("esc")
         elif k == "windows":
-            if pressed and self.menu and self.menu["kind"] == "M":
+            if pressed and self.menu and (self.menu["kind"] == "M" or self.panel is not None):     # 1.5 stage 15e
                 self.close_menu("windows")
             elif pressed:
                 self.close_menu("windows")
                 self.left, self.press = False, None
                 self.wm.cancel()
                 self.open_menu("M", True)
+        elif self.menu and self.menu["kind"] == "M":
+            # 1.5 stage 15e: the M panel's grid, its tiles' menus.
+            if pressed and k in ("up", "down", "left", "right"):
+                to = grid_move(self.menu, {"left": -1, "right": 1}.get(k, 0), {"up": -1, "down": 1}.get(k, 0))
+                tp = panel_page_of(self.menu, to)
+                if tp >= 0 and panel_turn(self.menu, tp):     # across a page's edge: its page shown
+                    self.ev_paged()
+                self.select(to, True)
+            elif pressed and k in ("pgup", "pgdn"):
+                self.page_to(self.menu["page"] + (1 if k == "pgdn" else -1))
+            elif pressed and k == "enter" and self.menu["sel"] >= 0:
+                self.choose(self.menu["sel"], True)
+            elif pressed and k == "esc":
+                self.close_menu("esc")
+            elif pressed and k == "menu":
+                self.tile_menu(self.menu["sel"], True)
         elif self.menu:
             if pressed and k in ("up", "down"):
                 self.select(menu_next(self.menu, 1 if k == "down" else -1), True)
@@ -1594,13 +5006,15 @@ def scene_menus(scr, tok, s, name):
         if name == "dialog":
             dlg["close"] = "hover"
         elif name == "dialog_key":
-            dlg["ring"], dlg["btn"][1] = True, "hover"
+            dlg["ring"], dlg["btn"][2] = True, "hover"      # 1.5 stage 6: Shut down (was Restart)
         elif name == "dialog_tab":
             dlg["focus"], dlg["ring"], dlg["btn"][0] = 1, True, "hover"
         elif name == "dialog_pressed_cancel":
             dlg["focus"], dlg["ring"], dlg["btn"][0] = 1, True, "pressed"
         elif name == "dialog_pressed_restart":
             dlg["ring"], dlg["btn"][1] = True, "pressed"
+        elif name == "dialog_pressed_shutdown":                 # 1.5 stage 6
+            dlg["ring"], dlg["btn"][2] = True, "pressed"
     taskbar(scr, tok, FIXED_CLOCK, m)
     desc = "the M button %s" % m
     if menu is not None:
@@ -1609,14 +5023,261 @@ def scene_menus(scr, tok, s, name):
             (menu["kind"],) + menu["r"] + (menu["sel"], ", the ring on" if menu["ring"] else ""))
     if dlg is not None:
         dialog_draw(scr, tok, s, dlg)
-        desc += "; the dialog at (%d, %d) %dx%d, focus %s%s, buttons %s %s, close %s" % (
+        desc += "; the dialog at (%d, %d) %dx%d, focus %s%s, buttons %s %s %s, close %s" % (
             dlg["r"] + (DIALOG_PARTS[dlg["focus"]], " (ring)" if dlg["ring"] else "", dlg["btn"][0], dlg["btn"][1],
-                        dlg["close"]))
+                        dlg["btn"][2], dlg["close"]))
     return desc
 
 
 MENU_SCENES = ("mbutton_hover", "mbutton_pressed", "menu_mouse", "menu_key", "menu_hover", "menu_desktop", "dialog",
-               "dialog_key", "dialog_tab", "dialog_pressed_cancel", "dialog_pressed_restart")
+               "dialog_key", "dialog_tab", "dialog_pressed_cancel", "dialog_pressed_restart",
+               "dialog_pressed_shutdown")
+
+# 1.5 stage 15e (note (17)(d)): the M panel with six pins (tests/desktopdump.c's PANEL_PINS: a home
+# folder's emblem twice, a folder, a text file, a long name cut with "...", a link): nine tiles in two
+# rows; the scenes: as the mouse opens it, a pin on hover, Power... focused by the keyboard, a pinned
+# tile's menu over it (Copy as path on hover); and panel_ring, the panel full (32 pins: the six and
+# "Pin 06" to "Pin 31", folders), the ring on the last tile, on its page (2 of 2 where the rows do not
+# all fit: 800 x 600, 3 rows a page; 1024 x 768, 5) with the page dots (the owner's decision, 2026-12-07).
+PANEL_PINS = (("D", b"/home/user/Documents"), ("D", b"/home/user/Music"), ("D", b"/home/user/Work/Projects"),
+              ("F", b"/home/user/Desktop/notes.txt"), ("F", b"/home/user/Documents/Quarterly report 2026.pdf"),
+              ("L", b"/home/user/Desktop/shortcut"))
+PANEL_SCENES = ("panel_pins", "panel_hover", "panel_ring", "panel_power", "panel_tilemenu")
+
+
+def scene_panel(scr, tok, s, name):
+    """tests/desktopdump.c's stage 15e scenes on bg.deep: the taskbar (09:41,
+    the M button open), the M panel with PANEL_PINS."""
+    W, H = scr.w, scr.h
+    bar = H - px(40, s)
+    pins = [pin_tile(k, pth) for k, pth in PANEL_PINS]
+    if name == "panel_ring":
+        pins += [pin_tile("D", b"/home/user/Pins/Pin %02d" % k) for k in range(6, 32)]
+    m = menu_new("M", s, menu_place_panel(s, bar), pins=pins)
+    tm = None
+    if name == "panel_hover":
+        m["sel"] = 4
+    elif name == "panel_ring":
+        m["sel"], m["ring"] = m["tiles"] - 1, True
+        panel_turn(m, panel_page_of(m, m["sel"]))
+    elif name == "panel_power":
+        m["sel"], m["ring"] = m["tiles"], True
+    elif name == "panel_tilemenu":
+        m["sel"] = 5
+        tr = panel_rect(m, 5)
+        tm = menu_new("M pinned tile", s, menu_place_at(s, W, bar, tr[0] + tr[2] // 2, tr[1] + tr[3] // 2,
+                                                         "M pinned tile"))
+        tm["sel"] = 1
+    taskbar(scr, tok, FIXED_CLOCK, "open")
+    menu_draw(scr, tok, m)
+    desc = "the M panel at (%d, %d) %dx%d, %d tiles, tile %d selected%s, page %d of %d" % (
+        m["r"] + (m["tiles"], m["sel"], ", the ring on" if m["ring"] else "", m["page"] + 1, panel_pages(m)))
+    if tm is not None:
+        menu_draw(scr, tok, tm)
+        desc += "; the M pinned tile menu at (%d, %d) %dx%d, row %d selected" % (tm["r"] + (tm["sel"],))
+    return desc
+
+
+# ---- 1.5 stage 15b: the desktop's icons and dialog (kernel/display/ui_deskicons.h, ui_deskdraw.h) ----
+
+DESK_ICONS_MAX = 128
+DESK_TRASH_NAME = b"Trash"
+DESK_DLG_TITLE = b"Desktop"
+DESK_AROUND = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
+
+
+def desk_layout(w, h, s, items):
+    """ui_deskicons.h: Files' grid cells (96 x 88 dp) in columns from the
+    top left of the area above the taskbar, 8 dp in; the Trash and `items`
+    items, as many as fit, at most DESK_ICONS_MAX."""
+    bar = h - px(40, s)
+    m, cw, ch = px(8, s), px(96, s), px(88, s)
+    cols = max((w - 2 * m) // cw if w - 2 * m > 0 else 0, 1)
+    rows = max((bar - 2 * m) // ch if bar - 2 * m > 0 else 0, 1)
+    return {"s": s, "rows": rows, "cols": cols, "n": min(items + 1, rows * cols, DESK_ICONS_MAX)}
+
+
+def desk_cell(d, i):
+    if not 0 <= i < d["n"]:
+        return (0, 0, 0, 0)
+    s = d["s"]
+    m, cw, ch = px(8, s), px(96, s), px(88, s)
+    return (m + (i // d["rows"]) * cw, m + (i % d["rows"]) * ch, cw, ch)
+
+
+def desk_at(d, x, y):
+    """desk_icons_at: the icon whose cell holds (x, y), or -1."""
+    s = d["s"]
+    m, cw, ch = px(8, s), px(96, s), px(88, s)
+    rx, ry = x - m, y - m
+    if rx < 0 or ry < 0:
+        return -1
+    col, row = rx // cw, ry // ch
+    if col >= d["cols"] or row >= d["rows"]:
+        return -1
+    i = col * d["rows"] + row
+    return i if i < d["n"] else -1
+
+
+def desk_field_rect(d, i):
+    s, c = d["s"], desk_cell(d, i)
+    return (c[0] + px(2, s), c[1] + px(58, s), c[2] - px(4, s), px(26, s))
+
+
+def desk_view(w, h, items=(), sel=(), cursor=-1, ring=False, drop=-1, renaming=-1, field=None, trash=False,
+              band=None):
+    """The desktop's icons as drawn: items [(name bytes, colour icon)] of
+    the Desktop folder (icon k + 1 is items[k]), the icons selected, the
+    cursor and its ring, a drag's target icon, the icon renamed and its
+    Field, whether the Trash holds something, the band (x, y, w, h)."""
+    s = scale_of(w, h)
+    return {"layout": desk_layout(w, h, s, len(items)), "items": list(items), "sel": set(sel), "cursor": cursor,
+            "ring": ring, "drop": drop, "renaming": renaming, "field": field, "trash": trash, "band": band}
+
+
+def desk_key(v):
+    f = v["field"]
+    return (v["layout"]["n"], tuple(v["items"]), tuple(sorted(v["sel"])), v["cursor"], v["ring"], v["drop"],
+            v["renaming"], (f.buf, f.pos, f.first, getattr(f, "sel", False)) if f else None, v["trash"], v["band"])
+
+
+def desk_icon(scr, tok, name, x, y, p, s):
+    """A desktop icon with its 1 dp bg.deep edge: the icon in bg.deep alone,
+    shifted by 1 dp to each of its eight neighbours, then in its colours."""
+    e = px(1, s)
+    for dx, dy in DESK_AROUND:
+        cicon(scr, name, x + dx * e, y + dy * e, p, mono=tok["bg.deep"])
+    cicon(scr, name, x, y, p)
+
+
+def desk_draw(scr, tok, v):
+    """ui_desk_draw: each icon's marks (Files' grid cell's), its icon with
+    its edge, its name on a bg.deep plate (on the selection's fill when
+    selected) or the rename field; then the band."""
+    d = v["layout"]
+    s = d["s"]
+    f = font(s, False)
+    ip, g, in4 = px(48, s), px(2, s), px(4, s)
+    keep = scr.clip
+    for i in range(d["n"]):
+        cell = desk_cell(d, i)
+        scr.clip = meet(keep, cell)
+        if scr.clip is None:
+            continue
+        shape = inflate(cell, -g)
+        selected = i in v["sel"]
+        if selected:
+            fill_round(scr, shape, in4, 15, tok["surface.active"])
+            fill(scr, (shape[0] + in4, shape[1] + shape[3] - in4, shape[2] - 2 * in4, g), tok["accent"])
+        if v["ring"] and v["cursor"] == i:
+            frame_round(scr, shape, in4, g, 15, tok["accent"])
+        if v["drop"] == i:
+            fill_round(scr, shape, in4, 15, tok["surface.hover"])
+            frame_round(scr, shape, in4, px(1, s), 15, tok["accent"])
+        if i == 0:
+            name, ic = DESK_TRASH_NAME, "trash_full" if v["trash"] else "trash"
+        else:
+            name, ic = v["items"][i - 1]
+        if ic:
+            desk_icon(scr, tok, ic, cell[0] + (cell[2] - ip) // 2, cell[1] + px(8, s), ip, s)
+        if v["renaming"] == i and v["field"] is not None:
+            field_draw(scr, tok, v["field"], desk_field_rect(d, i), s, True)
+        else:
+            cut = fit(f, shown_name(name), cell[2] - 4 * g, LIST_TEXT_MAX)
+            tw = len(cut) * f[1]
+            tx, ty = cell[0] + (cell[2] - tw) // 2, cell[1] + px(64, s)
+            if not selected:
+                fill_round(scr, (tx - in4, ty - g, tw + 2 * in4, f[2] + 2 * g), in4, 15, tok["bg.deep"])
+            text(scr, f, tx, ty, cut, tok["text"])
+    scr.clip = keep
+    if v["band"] is not None:
+        frame_round(scr, v["band"], 0, px(1, s), 15, tok["accent"])
+
+
+def desk_dialog_new(w, h, s, line1, line2, labels, focus=0, ring=False, st=("normal", "normal"), close="normal"):
+    """ui_deskdraw.h's dialog on a w x h screen: centred above the taskbar;
+    labels: [b"OK"] (a message) or [b"Cancel", action] (a question)."""
+    dw, dh, bar = px(360, s), px(172, s), h - px(40, s)
+    return {"r": ((w - dw) // 2, max((bar - dh) // 2, 0), dw, dh), "s": s, "lines": (line1, line2),
+            "labels": list(labels), "focus": focus, "ring": ring, "st": list(st), "close": close}
+
+
+def desk_dialog_button(r, s, buttons, b):
+    """A question's buttons from 136 and 240 dp across, a message's one from
+    240 dp; 96 dp wide, from 116 to 148 dp down."""
+    a = 136 if buttons == 2 and b == 0 else 240
+    x0, x1 = px(a, s), px(a + 96, s)
+    return (r[0] + x0, r[1] + px(116, s), x1 - x0, px(148, s) - px(116, s))
+
+
+def desk_dialog_draw(scr, tok, s, dlg):
+    """The desktop's dialog: a window (always active) titled "Desktop" with
+    the Desktop folder's icon, its two lines cut to 312 dp, its buttons (the
+    last in the accent style, bold: the action, or a message's OK)."""
+    t = tok
+    st = [([t["surface.active"], t["surface.hover"], t["accent.pressed"]], [t["text"]] * 3, False, 4, 15),
+          ([t["accent"], t["accent.hover"], t["accent.pressed"]], [t["text.on.accent"], t["text.on.accent"], t["text"]],
+           True, 4, 15)]
+    n = len(dlg["labels"])
+
+    def client(scr_, r):
+        f = font(s, False)
+        for k, y in ((0, 56), (1, 76)):
+            text(scr_, f, r[0] + px(24, s), r[1] + px(y, s), fit(f, dlg["lines"][k] or b"", px(312, s), 96),
+                 tok["text"])
+        for b in range(n):
+            button(scr_, tok, desk_dialog_button(r, s, n, b), st[1 if b == n - 1 else 0], dlg["st"][b],
+                   dlg["ring"] and dlg["focus"] == b, s, lab=dlg["labels"][b])
+    window(scr, tok, s, dlg["r"], DESK_DLG_TITLE, "desktop", True, dlg["close"], client)
+
+
+# The desktop's static scenes (tests/desktopdump.c builds the same; part static compares them).
+DESK_SCENE_ITEMS = [(b"Projects", "folder"), (b"notes.txt", "textfile"), (b"photo.png", "file"),
+                    (b"A name much longer than its cell.txt", "textfile"), (b"shortcut", "link"),
+                    (b"caf\xe9 \x01menu.txt", "textfile")]
+DESK_SCENES = ("desk_icons", "desk_selected", "desk_band", "desk_drop", "desk_rename", "desk_full", "desk_ask",
+               "desk_message")
+
+
+def scene_desk(scr, tok, s, name):
+    """tests/desktopdump.c's stage 15b scenes on bg.deep: the icons of a
+    Desktop folder of DESK_SCENE_ITEMS in their states, or the dialog."""
+    W, H = scr.w, scr.h
+    items = DESK_SCENE_ITEMS
+    v = desk_view(W, H, items)
+    desc = "the desktop's icons (%d of %d items shown)" % (v["layout"]["n"] - 1, len(items))
+    if name == "desk_selected":
+        v.update({"sel": {2, 4}, "cursor": 4, "ring": True})
+        desc += ", icons 2 and 4 selected, the ring on 4"
+    elif name == "desk_band":
+        c1, c3 = desk_cell(v["layout"], 1), desk_cell(v["layout"], 3)
+        v.update({"sel": {1, 2, 3}, "band": (c1[0] + px(20, s), c1[1] + px(30, s), px(60, s),
+                                             c3[1] + px(10, s) - c1[1] - px(30, s))})
+        desc += ", the band across icons 1 to 3"
+    elif name == "desk_drop":
+        v.update({"sel": {2}, "drop": 1})
+        desc += ", icon 2 selected, the folder icon 1 a drop target"
+    elif name == "desk_rename":
+        fl = Field(items[1][0])
+        fl.sel = True
+        field_fit(fl, field_cols(desk_field_rect(v["layout"], 2), s, font(s, False)))
+        v.update({"sel": {2}, "cursor": 2, "renaming": 2, "field": fl})
+        desc += ", icon 2 renamed (its whole name selected)"
+    elif name == "desk_full":
+        v.update({"trash": True, "sel": {0}, "cursor": 0, "ring": True})
+        desc += ", the Trash full, selected, the ring on"
+    if name in ("desk_ask", "desk_message"):
+        if name == "desk_ask":
+            dlg = desk_dialog_new(W, H, s, b"Delete 'notes.txt' permanently?", b"", [b"Cancel", b"Delete"], 0, True,
+                                  ("normal", "hover"))
+        else:
+            dlg = desk_dialog_new(W, H, s, b"Can't paste 'notes.txt': the disk is", b"full.", [b"OK"], 0, False,
+                                  ("hover", "normal"), "normal")
+        desk_dialog_draw(scr, tok, s, dlg)
+        return "the desktop's dialog at (%d, %d) %dx%d: %r, buttons %s" % (dlg["r"] + (dlg["lines"],
+                                                                                    b"/".join(dlg["labels"])))
+    desk_draw(scr, tok, v)
+    return desc
 
 
 # ---- The contrast check (1.3 stage 4a; the Design Guide, section 12) ----
@@ -1752,14 +5413,32 @@ def contrast_check(path):
     return 0 if bad == 0 else 1
 
 
-SCENES = {"prims": scene_prims, "icons": scene_icons, "widgets": scene_widgets, "background": scene_background,
+SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scene_files_grid,  # 1.5 stage 12
+          **{n: (lambda scr, tok, s, n=n: scene_files_s13(scr, tok, s, n)) for n in FILES_S13_SCENES},  # 13
+          **{n: (lambda scr, tok, s, n=n: scene_files_s14(scr, tok, s, n)) for n in FILES_S14_SCENES},  # 14b
+          "storageicons": scene_storageicons,                                                     # 14b
+          **{n: (lambda scr, tok, s, n=n: scene_files_s14(scr, tok, s, n)) for n in FILES_S15C_SCENES},  # 15c
+          **{n: (lambda scr, tok, s, n=n: scene_rmenus(scr, tok, s, n)) for n in RMENU_SCENES},          # 15c
+          **{n: (lambda scr, tok, s, n=n: scene_desk(scr, tok, s, n)) for n in DESK_SCENES},       # 15b
+          "prims": scene_prims, "icons": scene_icons, "widgets": scene_widgets, "background": scene_background,
           "taskbar": scene_taskbar, "windows": scene_windows, "windows_exposed": scene_windows,
           "windows_hover": lambda scr, tok, s: scene_windows(scr, tok, s, "hover"),
           "windows_pressed": lambda scr, tok, s: scene_windows(scr, tok, s, "pressed"),
           "console": lambda scr, tok, s: scene_console(scr, tok, s, "active"),
           "console_inactive": lambda scr, tok, s: scene_console(scr, tok, s, "inactive"),
-          "console_about": lambda scr, tok, s: scene_console(scr, tok, s, "about")}
+          "console_about": lambda scr, tok, s: scene_console(scr, tok, s, "about"),
+          "console_sel": lambda scr, tok, s: scene_console(scr, tok, s, "sel"),        # 1.5 stage 15d
+          "textfield_sel": scene_textfield_sel, "viewer_sel": scene_viewer_sel,
+          # 1.5 stage 8
+          "chrome": lambda scr, tok, s: scene_chrome(scr, tok, s, "normal"),
+          "chrome_hover": lambda scr, tok, s: scene_chrome(scr, tok, s, "hover"),
+          "chrome_max": lambda scr, tok, s: scene_chrome(scr, tok, s, "max"),
+          "taskbuttons": scene_taskbuttons,
+          **{n: (lambda scr, tok, s, n=n: scene_taskpins(scr, tok, s, n)) for n in TASK_PIN_SCENES},   # 15f
+          # 1.5 stage 10
+          "textfield": scene_textfield, "list": scene_list, "grid": scene_grid, "scrollbar": scene_scrollbar}
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_menus(scr, tok, s, n)) for name in MENU_SCENES})
+SCENES.update({name: (lambda scr, tok, s, n=name: scene_panel(scr, tok, s, n)) for name in PANEL_SCENES})  # 15e
 
 
 def scale_of(w, h):

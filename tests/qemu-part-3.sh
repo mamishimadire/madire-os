@@ -4,7 +4,13 @@
 # moved unchanged from the single script. 1.3 stage 8: the real ISO's
 # session shows the Console window (its screen after clear with the clock
 # read from the kernel; the stack's peak after the desktop), and the
-# splash-to-desktop handover at 800x600x24 comes at the end.
+# splash-to-desktop handover at 800x600x24 comes at the end. 1.5 stage 10:
+# the menus at 800x600x24 (1.3 stage 5) moved unchanged to part 5 (A3).
+# 1.5 stage 15e: the handover's rule on the references with the VirtualBox
+# desktop group's plan and references (1.3 stage 8) moved unchanged from
+# part 5, at the end (docs/plans/1.5.md note (16): part 5 at 925 s).
+# 1.5 stage 15f: that section moved unchanged to part 6, at its end
+# (docs/plans/1.5.md note (16): part 3 at 896 s in run 47966178236).
 
 fixture_normal_boot     # 0.12: tests/qemu-lib.sh (the normal boot is read below)
 # Logs of part 1 that this part reads: the most-modules check reads the 32M
@@ -159,27 +165,8 @@ expect "$LOG" "^User preemption test: PASS$"          "[0.10] userpreempt: PASS"
 reject "$LOG" "PANIC"                                 "[0.10] userpreempt: no panic"
 expect "$LOG" "System ready\."                        "[0.10] userpreempt: System ready afterwards"
 
-section "[0.10] Process churn: 1000 processes (test=userchurn)"
-thread_diag userchurn 180
-grep -E "^User churn test: " "$LOG" | grep -vE ': (PASS|FAIL)$|started and ended\.\.\.$' | sed 's/^/      /'
-expect "$LOG" "^User churn test: 500 hello processes one after another: 500 exited with status 0: OK$" \
-                                                      "[0.10] userchurn: 500 hello processes in sequence, each status 0"
-expect "$LOG" "^User churn test: 200 nullptr processes one after another: 200 ended by #PF: OK$" \
-                                                      "[0.10] userchurn: 200 nullptr processes in sequence, each ended by #PF"
-expect "$LOG" "^User churn test: 10 batches of 30 at once \(hello and nullptr alternating; at most 30 alive\): 300 of 300 results right: OK$" \
-                                                      "[0.10] userchurn: 10 batches of 30 processes alive at once, every result right"
-TD=$(grep -m1 -E '^User churn test: [0-9]+ address spaces torn down' "$LOG")
-F0=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\1/p' <<< "$TD")
-F1=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\2/p' <<< "$TD")
-if grep -qE '^User churn test: 1000 address spaces torn down by their own threads: [0-9]+ user frames and 6000 lower-half tables freed, 0 wrong; .*processes left 0: OK$' <<< "$TD" &&
-   [ -n "$F0" ] && [ "$F0" = "$F1" ]; then
-    pass "[0.10] userchurn: 1000 address spaces torn down; free pages ($F0 -> $F1), tables, stack slots, threads and process table exactly restored"
-else
-    fail "[0.10] userchurn: teardown or free pages wrong (${TD:-no line})"
-fi
-expect "$LOG" "^User churn test: PASS$"               "[0.10] userchurn: PASS"
-reject "$LOG" "PANIC"                                 "[0.10] userchurn: no panic"
-expect "$LOG" "System ready\."                        "[0.10] userchurn: System ready afterwards"
+# 1.5 stage 15a: the [0.10] process churn (test=userchurn) moved unchanged
+# to part 5.
 
 section "[0.11] ELF checks on the host: the built programs and the malformed fixtures"
 # The kernel's own elf_core.c, built as a host tool (build/elfcheck), on the
@@ -906,11 +893,6 @@ section "[1.3] The Console window at 800x600x24: a key opens it, commands, Shift
 # desktop_console_case (tests/qemu-lib.sh): 7 checks, two boots.
 desktop_console_case 800 800x600x24 100 "Console window at 800x600x24" "resolution: 800x600x24"
 
-section "[1.3] The menus at 800x600x24: the M button and menu, the right-click menu, the Restart dialog, the Windows key, no mouse (stage 5)"
-# desktop_menu_case (tests/qemu-lib.sh): 18 checks, three boots (the mouse,
-# ending with Restart; the decision 20 key session; test=mousefail=4).
-desktop_menu_case 800 800x600x24 100 "menus at 800x600x24" "resolution: 800x600x24"
-
 # ---- 1.3 stage 7b: the console keys (decision 16; docs/commands.md) ----
 
 section "[1.3] Console keys: Ctrl+L, A, E, K, U and W in the Console window at 800x600x24 and the full-screen console; scrollback first (stage 7b)"
@@ -1011,7 +993,8 @@ section "[1.4] Disk mode: the About window and the Restart dialog against tests/
 # row "Disk (home is saved)" (logged, and the screen pixel for pixel as
 # tests/desktop_ref.py --diskmode rw draws it); closed; the M menu's
 # Restart opens the dialog "Files in /home are saved first." (pixel for
-# pixel); Restart: the save before Restart marks the volume clean, then the
+# pixel; 1.5 stage 6: the row Power... opens the power dialog, and its
+# Restart button is pressed); Restart: the save before Restart marks the volume clean, then the
 # reset (QEMU -no-reboot exits); e2fsck -fn reports nothing. (4-10) A
 # -kernel boot with a marked disk and no test= option (the home folders
 # made at the mount): the console's Disk-mode lines and the start folder
@@ -1033,10 +1016,10 @@ desktop_iso "disk" "test=desktop desktopabout desktoplog mouselog" ""
 DT_OUT=""; DT_EXITED=no
 if [ -n "$DT_ISO" ] && [ "$D12_OK" -eq 1 ]; then
     DT_DISK=$D12_W/desktop-disk.img desktop_boot_end "$D12_LOG" "$DT_ISO" 1024x768 wshot rel:-1000,-1000 \
-        to:close press release wshot to:m click "to:row@Restart" click wshot "to:btn@Restart" press release \
+        to:close press release wshot to:m click "to:row@Power..." click wshot "to:btn@Restart" press release \
         "wait:Restart: keyboard controller reset (0xfe to port 0x64)" --about --diskmode rw
 else : > "$D12_LOG"; fi
-grep -E "^(Storage|Desktop: Restart|ext2: save before restart|Restart: )|^desktop: (about Mode|dialog Restart opened)" "$D12_LOG" |
+grep -E "^(Storage|Desktop: Restart|ext2: save before restart|Restart: )|^desktop: (about Mode|dialog Power opened)" "$D12_LOG" |
     sed 's/^/      /'
 d12_ws() { grep -qE "^WSCREEN $1 size=1024x768 differ=0 " <<< "$DT_OUT"; }
 if grep -qxF "desktop: about Mode: Disk (home is saved)" "$D12_LOG" &&
@@ -1045,10 +1028,10 @@ if grep -qxF "desktop: about Mode: Disk (home is saved)" "$D12_LOG" &&
 else
     fail "[1.4] Disk-mode desktop: the About window's Mode row or its screen ($(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '); see ${D12_LOG##*/})"
 fi
-if grep -qE "^desktop: dialog Restart opened at " "$D12_LOG" && d12_ws 2 && d12_ws 3; then
-    pass "[1.4] Disk-mode desktop: the About window closed (the plain desktop) and the Restart dialog with 'Files in /home are saved first.', both screens pixel for pixel as tests/desktop_ref.py draws them"
+if grep -qE "^desktop: dialog Power opened at " "$D12_LOG" && d12_ws 2 && d12_ws 3; then
+    pass "[1.4] Disk-mode desktop: the About window closed (the plain desktop) and the power dialog with 'Files in /home are saved first.', both screens pixel for pixel as tests/desktop_ref.py draws them"
 else
-    fail "[1.4] Disk-mode desktop: the Restart dialog or the desktop before it differs ($(grep -E '^(WSCREEN [23]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
+    fail "[1.4] Disk-mode desktop: the power dialog or the desktop before it differs ($(grep -E '^(WSCREEN [23]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
 fi
 disk_image extract "$D12_W/desktop-disk.img" "$D12_W/desktop-part.img" > /dev/null 2>&1
 D12_STATE=$(disk_debugfs "$D12_W/desktop-part.img" stats | sed -nE 's/^Filesystem state:[[:space:]]*(.*)$/\1/p')
@@ -1075,7 +1058,7 @@ grep -E '^(home: |Disk mode|Files elsewhere|madire> |Filesystem: |Blocks: |Inode
     sed 's/^/      console: /'
 D12_NEXT="^(console: |madire> )"
 expect_in_order "$D12_CL" "[1.4] Disk-mode console: the home folders made at the mount; the start lines say Disk mode (C10) and the shell starts in /home/user (C11)" \
-    "^home: 8 folders made, 0 already there " "^Disk mode: files in /home are saved on the disk\.$" \
+    "^home: 7 folders made, 0 already there " "^Disk mode: files in /home are saved on the disk\.$" \
     "^Files elsewhere \(such as /tmp\) are lost when the computer restarts\.$" "^madire> pwd$" "^/home/user$"
 expect_lines "$D12_CL" "[1.4] Disk-mode console: version's second line is 'Disk mode (/home is saved on the disk)'" \
     "^madire> version$" "^Madire OS v$VRE \(64-bit x86-64, Multiboot 1\)$" "^Disk mode \(/home is saved on the disk\)$" \
@@ -1085,8 +1068,8 @@ expect_lines "$D12_CL" "[1.4] Disk-mode console: df shows the RAM filesystem as 
     "^Space: " "^Filesystem: ext2 'madire-test' \(disk 0, partition 1\), mounted on /home$" \
     "^Blocks:      *[0-9]+ used of ${D12_BLOCKS:-x} \([0-9]+ free\), 1 KiB each$" \
     "^Inodes:      *[0-9]+ used of ${D12_INODES:-x} \([0-9]+ free\)$" "$D12_NEXT"
-expect_in_order "$D12_CL" "[1.4] Disk-mode console: du counts the disk's own blocks in KiB: the 7 empty home folders 0 KiB, a 6-byte file 1 KiB (one 1 KiB block)" \
-    "^madire> du$" "^0 KiB on the disk in 0 files and 7 folders$" "^madire> du note\.txt$" \
+expect_in_order "$D12_CL" "[1.4] Disk-mode console: du counts the disk's own blocks in KiB: the 6 empty home folders 0 KiB, a 6-byte file 1 KiB (one 1 KiB block)" \
+    "^madire> du$" "^0 KiB on the disk in 0 files and 6 folders$" "^madire> du note\.txt$" \
     "^1 KiB on the disk in 1 file and 0 folders$"
 expect_lines "$D12_CL" "[1.4] Disk-mode console: disk shows the disk (port 0, QEMU's model and size, AHCI 00:05.0), its partitions, the write guard's decision and the read-write mount on /home" \
     "^madire> disk$" "^Disk on port 0: QEMU HARDDISK, [0-9]+ MiB \(AHCI 00:05\.0\)$" "^  Partitions:  MBR, 1 partition$" \

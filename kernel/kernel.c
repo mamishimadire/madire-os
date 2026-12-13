@@ -38,6 +38,8 @@
 #include "kernel/fs/fsiotest.h"
 #include "kernel/fs/fstest.h"
 #include "kernel/fs/vfs.h"
+#include "kernel/power/power.h"
+#include "kernel/proc/disklock.h"
 #include "kernel/proc/fd.h"
 #include "kernel/proc/fdtest.h"
 #include "kernel/proc/klock.h"
@@ -482,6 +484,12 @@ static void run_diagnostics(void)
     } else if (cmdline_has("test=selfcheckyieldlock")) {  /* 1.0 stage 7b */
         diag_message("Self-check test: a yield under the VFS lock (must panic)");
         fdtest_selfcheck_yieldlock();
+    } else if (cmdline_has("test=selfcheckdisklock")) {   /* 1.5 stage 4 */
+        diag_message("Self-check test: the disk lock under the VFS lock (must panic)");
+        disklock_selfcheck_order();
+    } else if (cmdline_has("test=selfcheckdiskrelock")) { /* 1.5 stage 4 */
+        diag_message("Self-check test: the disk lock taken twice (must panic)");
+        disklock_selfcheck_relock();
     } else if (cmdline_has("test=selfcheckcr3")) {
         /* 0.12 stage 2b: each self-check test must panic, naming the state.
          * cmdline_has matches substrings: ring3cr3 before ring3. */
@@ -655,6 +663,12 @@ static void run_diagnostics(void)
     } else if (cmdline_has("test=diskchurn")) {   /* 1.4 stage 11 */
         diag_message("Disk churn test: 1000 create, write and delete cycles...");
         disktest_churn();
+    } else if (cmdline_has("test=diskcontend")) { /* 1.5 stage 4 */
+        diag_message("Disk contention test: a program writes under /home while saves run...");
+        disktest_contend();
+    } else if (cmdline_has("test=blkslow")) {     /* 1.5 stage 4 */
+        diag_message("Slow disk test: every write and FLUSH waits longer, yielding...");
+        blk_slow_start();
     } else if (cmdline_has("test=filecontend")) { /* 1.0 stage 5 */
         diag_message("File contention test: the busy mark and the VFS lock under load...");
         diag_message(fsiotest_contend() ? "File contention test: done"
@@ -825,8 +839,8 @@ static void __attribute__((noreturn)) idle_loop(const struct memory_stats *mem,
                  * one starts the console); with the Console window
                  * focused the console takes it; with the About window
                  * focused Esc closes it. 1.3 stage 5: the menus, the
-                 * Restart dialog and the Windows key read it first. */
-                enum desktop_key_route r = desktop_key(e.keycode, e.flags & KEY_PRESSED);
+                 * Restart dialog and the Super key read it first. */
+                enum desktop_key_route r = desktop_key(e.keycode, e.ascii, e.flags & KEY_PRESSED, e.flags);  /* 1.5 stage 9b */
                 if (r == DESKTOP_KEY_OPENED && !console_active()) {
                     BOOTSCREEN_SAFE(bootscreen_last_key(&e));
                     console_start(mem);
@@ -859,6 +873,11 @@ static void __attribute__((noreturn)) idle_loop(const struct memory_stats *mem,
          * window: start the console, as a key that opens it does. */
         if (desktop_take_console() && !console_active())
             console_start(mem);
+        /* 1.5 stage 7 (C8): the wheel over the Console window scrolls the
+         * console's scrollback (3 lines a notch). */
+        int32_t notches = desktop_take_wheel();
+        if (notches)
+            console_wheel(notches);
         desktop_poll();                     /* 1.3 stage 3: the clock, then one composition */
 
         /* 1.1: the lights follow the lock keys; a change is logged only
@@ -890,10 +909,48 @@ static void __attribute__((noreturn)) idle_loop(const struct memory_stats *mem,
                 kserialf("uptime: %u s\n", seconds);
         }
 
+        blk_slow_idle();                    /* 1.5 stage 4: test=blkslow counts the passes */
+
         /* 0.9: free exited detached threads, then let another thread run
          * or wait for the next interrupt (hlt, as before 0.9). */
         thread_idle();
     }
+}
+
+/*
+ * 1.5 stage 3 (docs/plans/1.5.md, C10): the boot phases, report only. At
+ * each fixed point the raw TSC count and the timer's ticks (0 until the
+ * timer runs, in start_devices) are taken; every line is logged at once,
+ * "boot-phase: <name> tsc=<n> ticks=<n>", after the diagnostics and right
+ * before the Descriptors: line, so before System ready on every boot that
+ * reaches it. Logged together, not at each point: checks pin the lines
+ * next to some points (the PCI: line right after "Filesystem self-test:
+ * PASS", "Key events:" right after the Storage: line, System ready right
+ * after the Descriptors: line), and the block stays outside every
+ * expect_lines window (risk 62).
+ */
+enum boot_phase {
+    PHASE_KERNEL_ENTRY, PHASE_MEMORY_READY, PHASE_INTERRUPTS_ON, PHASE_FILESYSTEM_READY,
+    PHASE_STORAGE_DONE, PHASE_BOOT_DONE, PHASE_COUNT
+};
+static const char *const phase_names[PHASE_COUNT] = {
+    "kernel entry", "memory ready", "interrupts on", "filesystem ready", "storage done", "boot done",
+};
+static uint64_t phase_tsc[PHASE_COUNT], phase_ticks[PHASE_COUNT];
+
+static void boot_phase(enum boot_phase p)
+{
+    uint32_t lo, hi;
+    __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+    phase_tsc[p] = (uint64_t)hi << 32 | lo;
+    phase_ticks[p] = timer_ticks();
+}
+
+static void boot_phase_log(void)
+{
+    for (int p = 0; p < PHASE_COUNT; p++)
+        klogf("boot-phase: %s tsc=%llu ticks=%llu\n", phase_names[p],
+              (unsigned long long)phase_tsc[p], (unsigned long long)phase_ticks[p]);
 }
 
 void kernel_main(uint32_t magic, uint32_t mb_info)
@@ -903,6 +960,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
     paint_lo = (uint8_t *)stack_bottom;
     paint_len = (size_t)(paint_rsp - STACK_PAINT_MARGIN - (uint64_t)(uintptr_t)stack_bottom);
     stack_paint(paint_lo, paint_len);
+    boot_phase(PHASE_KERNEL_ENTRY);         /* 1.5 stage 3 */
 
     serial_init();
     bool display_ok = vga_init();
@@ -946,6 +1004,9 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
     desktop_options(cmdline_has("test=desktop"), !cmdline_has("test="), cmdline_word("desktoplog"),
                     cmdline_word("desktopnocache"), cmdline_word("desktopnosurface"), cmdline_word("desktopabout"),
                     cmdline_word("desktoppanic"));                                  /* 1.3 stage 4b */
+    /* 1.5 stage 12: Live mode's home folders on a test=desktop boot, and
+     * the Files window's test options (files_app.h). */
+    desktop_files_options(cmdline_word("livehome"), cmdline_word("filesnomem"), cmdline_word("filesfill"));
 
     bootscreen_draw_header();
 
@@ -1052,6 +1113,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
                            "Paging enabled:", "paging", paging_on ? BOOT_OK : BOOT_FAILED, paging_note,
                            "Kernel heap:", "heap", heap_ok ? BOOT_OK : BOOT_FAILED, heap_note);
     splash_step(!paging_on || !heap_ok);
+    boot_phase(PHASE_MEMORY_READY);         /* 1.5 stage 3: allocator, paging, heap */
 
     /* 0.9: kernel_main becomes thread 0 ("kernel"). Other threads get their
      * stacks from slot 507, so they exist only with paging on. */
@@ -1061,6 +1123,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
     check_boot_modules(mbi);
 
     bool keyboard_ok = start_devices();
+    boot_phase(PHASE_INTERRUPTS_ON);        /* 1.5 stage 3: IRQ0 and IRQ1 unmasked, the timer counting */
     /* 1.2 stage 7: the mouse only on framebuffer boots and for test=mouse
      * (decision 10), after the keyboard and its IRQ mask line; a missing
      * or failing aux port is one log line, and the boot goes on. The
@@ -1124,6 +1187,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
     } else {
         klogf("Filesystem: NOT AVAILABLE (the kernel heap is off)\n");
     }
+    boot_phase(PHASE_FILESYSTEM_READY);     /* 1.5 stage 3 */
     splash_tick();
 
     /* 1.4 stage 3: the PCI scan, read only, and its PCI: and Storage:
@@ -1139,7 +1203,16 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
     ext2_disk_options((cmdline_has("test=") ? EXT2_DISK_TEST_BOOT : 0u) |
                       (cmdline_has("test=diskro") ? EXT2_DISK_RO : 0u) |
                       (cmdline_has("test=blkdebug") ? EXT2_DISK_BLKDEBUG : 0u) |
-                      (cmdline_has("test=autosave") ? EXT2_DISK_AUTOSAVE : 0u));
+                      (cmdline_has("test=autosave") ? EXT2_DISK_AUTOSAVE : 0u) |
+                      (cmdline_has("test=blkslow") ? EXT2_DISK_BLKSLOW : 0u) |
+                      (cmdline_has("test=diskrmem") ? EXT2_DISK_RMEM : 0u) |     /* 1.5 stage 5 */
+                      (cmdline_has("test=diskwmem") ? EXT2_DISK_WMEM : 0u) |
+                      (cmdline_has("test=disksavefail") ? EXT2_DISK_SAVEFAIL : 0u));    /* 1.5 stage 6 */
+    /* 1.5 stage 4 (C1): test=blkslow=<ms>, a slow disk from the first write
+     * on (the mount's save 0 included). */
+    uint32_t slow_ms = 0;
+    if (cmdline_has("test=blkslow") && cmdline_u32("test=blkslow=", &slow_ms))
+        blk_slow(slow_ms);
     if (cmdline_has("test=diskcut")) {
         uint32_t cut_after = 0;
         bool cut = cmdline_u32("test=diskcut=", &cut_after);
@@ -1152,7 +1225,14 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
      * none on a test= boot), after "Key events:" so the Storage: line stays
      * right before it. */
     ext2_disk_home();
+    boot_phase(PHASE_STORAGE_DONE);         /* 1.5 stage 3: the PCI scan, the disk's mount, the home folders */
     run_diagnostics();
+    /* 1.5 stage 7: test=poweroffwait (power.h), outside the diagnostics'
+     * chain, so test=blkslow=<ms> can come with it. */
+    if (cmdline_has("test=poweroffwait"))
+        power_test_start();
+    boot_phase(PHASE_BOOT_DONE);            /* 1.5 stage 3: after the diagnostics */
+    boot_phase_log();
     /* 1.0 stage 4: every process so far (the boot self-test's, a
      * diagnostic's) has closed its descriptors. */
     klogf("Descriptors: %u per process, %u open files system-wide; %u open files now\n",

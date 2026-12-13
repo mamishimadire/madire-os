@@ -25,6 +25,11 @@ static int32_t px, py;                  /* the hot spot */
 static int32_t drawn_x, drawn_y;        /* where it is drawn */
 static uint32_t width, height;
 static uint32_t reported_dropped;
+/* 1.5 stage 14b: the kind shown, the busy pointer's frame, its hot spot in
+ * pixels (the sprite's top left is the position less it). */
+static enum pointer_kind pointer_now = POINTER_ARROW;
+static uint32_t pointer_frame;
+static int32_t pointer_hx, pointer_hy;
 
 /* test=mouse's sums */
 static int64_t sum_dx, sum_dy;
@@ -81,8 +86,9 @@ static void draw_at(int32_t x, int32_t y)
 {
     if (shown && !hidden)
         pointer_restore(&under, front);
-    pointer_save(&under, front, pointer_area(&sprite, x, y, width, height));
-    pointer_paint(front, &sprite, x, y);
+    /* 1.5 stage 14b: the hot spot at (x, y) (the arrow's is (0, 0)). */
+    pointer_save(&under, front, pointer_area(&sprite, x - pointer_hx, y - pointer_hy, width, height));
+    pointer_paint(front, &sprite, x - pointer_hx, y - pointer_hy);
     drawn_x = x;
     drawn_y = y;
     shown = true;
@@ -115,6 +121,39 @@ void pointer_unhide(void)
         return;
     }
     draw_at(drawn_x, drawn_y);
+}
+
+/* ---- 1.5 stage 14b: the kind of pointer ---- */
+
+bool pointer_set_kind(enum pointer_kind k, uint32_t frame)
+{
+    if (!on_screen || (uint32_t)k >= POINTER_KINDS)
+        return false;
+    if (k != POINTER_BUSY)
+        frame = 0;
+    if (k == pointer_now && frame % POINTER_BUSY_FRAMES == pointer_frame)
+        return false;
+    /* Made in place (no struct copy: the kernel has no memcpy); it checks
+     * the scale and the kind before it writes anything. */
+    if (!pointer_sprite_kind(&sprite, k, sprite.scale, frame))
+        return false;
+    pointer_now = k;
+    pointer_frame = frame % POINTER_BUSY_FRAMES;
+    pointer_hot(k, sprite.scale, &pointer_hx, &pointer_hy);
+    return true;
+}
+
+enum pointer_kind pointer_kind_shown(void)
+{
+    return pointer_now;
+}
+
+bool pointer_redraw(void)
+{
+    if (!on_screen || !shown || hidden || panic_active || !thread_screen_allowed())
+        return false;
+    draw_at(px, py);
+    return true;
 }
 
 /* ---- Packets ---- */
@@ -160,15 +199,19 @@ static void count_edges(uint8_t b, uint32_t *n)
 
 static void log_packet(uint32_t n, const struct mouse_event *e)
 {
-    char held[4], down[16], up[16], at[32];
+    char held[4], down[16], up[16], at[32], wheel[16];
     buttons_str(held, e->buttons);
     edge_str(down, sizeof(down), "pressed", e->pressed);
     edge_str(up, sizeof(up), "released", e->released);
     at[0] = 0;
     if (on_screen)
         ksnprintf(at, sizeof(at), " at (%d, %d)", px, py);
-    kserialf("mouse: packet %u: dx %c%u dy %c%u buttons %s%s%s%s%s\n", n, sign(e->dx), magnitude(e->dx),
-             sign(e->dy), magnitude(e->dy), held, down, up, e->overflow ? " overflow (motion dropped)" : "", at);
+    wheel[0] = 0;                       /* 1.5 stage 7: only a packet that moved the wheel says so */
+    if (e->wheel)
+        ksnprintf(wheel, sizeof(wheel), " wheel %c%u", sign(e->wheel), magnitude(e->wheel));
+    kserialf("mouse: packet %u: dx %c%u dy %c%u buttons %s%s%s%s%s%s\n", n, sign(e->dx), magnitude(e->dx),
+             sign(e->dy), magnitude(e->dy), held, down, up, wheel, e->overflow ? " overflow (motion dropped)" : "",
+             at);
 }
 
 uint32_t pointer_poll(void)
@@ -193,10 +236,16 @@ uint32_t pointer_poll(void)
             mouse_counts(&c);
             log_packet(c.packets, &e);
         }
-        /* 1.3 stage 4a: the desktop's windows (after the packet's line). */
-        if (on_screen)
+        /* 1.3 stage 4a: the desktop's windows (after the packet's line).
+         * 1.5 stage 7: the middle button's press passed on too, and the
+         * wheel's notches after the buttons. */
+        if (on_screen) {
             desktop_pointer(px, py, e.pressed & MOUSE_B0_LEFT, e.released & MOUSE_B0_LEFT,
-                            e.pressed & MOUSE_B0_RIGHT);        /* 1.3 stage 5: the right button too */
+                            e.pressed & MOUSE_B0_RIGHT,         /* 1.3 stage 5: the right button too */
+                            e.pressed & MOUSE_B0_MIDDLE);
+            if (e.wheel)
+                desktop_wheel(px, py, e.wheel);
+        }
     }
     if (taken && on_screen && thread_screen_allowed() && !panic_active) {
         draw_at(px, py);

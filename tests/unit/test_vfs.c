@@ -251,6 +251,36 @@ static void test_rename_cases(void)
     CHECK(get("/g") == f && get("/h") == NULL);
 }
 
+/* 1.5 stage 15d follow-up (the owner's request): a path whose last part is
+ * "." or ".." (trailing slashes too) is refused by the filesystem itself,
+ * with real /home and /tmp folders (the shell skips its protected check
+ * for such paths): unlink "is a folder", rmdir "." EINVAL and ".."
+ * ENOTEMPTY, rename EBUSY; nothing removed or moved. /tmp is empty, so a
+ * resolved "/tmp/." would have removed it. */
+static void test_dot_paths(void)
+{
+    setup();
+    CHECK_EQ(mkd("/home"), 0);
+    CHECK_EQ(mkd("/home/user"), 0);
+    CHECK_EQ(mkd("/tmp"), 0);
+    CHECK_EQ(mkd("/d"), 0);
+    struct vnode *home = get("/home"), *user = get("/home/user"), *tmp = get("/tmp"), *d = get("/d");
+    uint32_t nodes = fs.nodes;
+    static const char *const unl[] = { "./", "/d/./", "/d/../", "/home/..", "/tmp/.", "/tmp/./" };
+    for (unsigned i = 0; i < sizeof(unl) / sizeof(unl[0]); i++)
+        CHECK_EQ(vfs_unlink(&v, R, unl[i]), -FS_EISDIR);
+    CHECK_EQ(vfs_rmdir(&v, R, "./"), -FS_EINVAL);
+    CHECK_EQ(vfs_rmdir(&v, R, "/d/../"), -FS_ENOTEMPTY);
+    CHECK_EQ(vfs_rmdir(&v, R, "/home/.."), -FS_ENOTEMPTY);
+    CHECK_EQ(vfs_rmdir(&v, R, "/tmp/."), -FS_EINVAL);
+    CHECK_EQ(vfs_rename(&v, R, "./", R, "/x"), -FS_EBUSY);
+    CHECK_EQ(vfs_rename(&v, R, "/tmp/.", R, "/x"), -FS_EBUSY);
+    CHECK_EQ(vfs_rename(&v, R, "/home/..", R, "/x"), -FS_EBUSY);
+    CHECK_EQ(fs.nodes, nodes);                                  /* nothing removed */
+    CHECK(get("/home") == home && get("/home/user") == user && get("/tmp") == tmp && get("/d") == d);
+    CHECK(get("/x") == NULL && home->parent == R && tmp->parent == R);   /* nothing moved */
+}
+
 static void test_holds(void)
 {
     setup();
@@ -339,6 +369,7 @@ int main(void)
     RUN(test_unlink_cases);
     RUN(test_rmdir_cases);
     RUN(test_rename_cases);
+    RUN(test_dot_paths);            /* 1.5 stage 15d follow-up */
     RUN(test_holds);
     RUN(test_times);
     RUN(test_no_leak);

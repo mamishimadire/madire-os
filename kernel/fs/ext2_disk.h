@@ -17,11 +17,20 @@
  * MiB or 1/16 of the free pages: VM_SV_BASE in slot 508); a save writes at
  * most 8 disk commands per hold of the VFS lock and runs in pieces.
  *
+ * 1.5 stage 5 (docs/plans/1.5.md, C2): the read core's buffers and the
+ * write core's tables are not in .bss: the mount maps them in slot 508
+ * (VM_EXT2_CORE_BASE first, then VM_EXT2_WT_BASE; frames of free RAM, each
+ * zeroed when mapped); a refused mount gives both back, a read-only mount
+ * the write tables. Live mode costs nothing.
+ *
  * D16 since stage 10:
  *   not ext2, a superblock that fails its checks, an unknown INCOMPAT flag
  *       -> not mounted (Live mode): one ext2: line with the reason;
+ *   1.5 stage 5: too little memory for the read core's pages
+ *       -> not mounted (Live mode): one ext2: line, before any disk read;
  *   an unknown RO_COMPAT flag, an unknown COMPAT flag (the owner's rule),
- *   the error bit, test=diskro, or too little memory for the store
+ *   the error bit, test=diskro, too little memory for the store, or (1.5
+ *   stage 5) for the write tables' pages
  *       -> mounted read-only ("Disk mode, read-only"), one ext2: line each;
  *   not cleanly unmounted (no error bit) -> recounted from the bitmaps,
  *       mounted read-write with the D12 warning line;
@@ -37,15 +46,27 @@
  * piece. A failed save makes the volume read-only (D9; the write core
  * writes its error state once if it still can).
  *
+ * 1.5 stage 4 (docs/plans/1.5.md, C1): the per-disk I/O lock
+ * (kernel/proc/disklock.h). The mount switches it on (Disk mode) and does
+ * its reads and save 0 under it alone, then takes the VFS lock for the
+ * adapter and the mount table; a refused mount switches it off (Live
+ * mode). A save piece holds ONLY the disk lock (no VFS lock), with
+ * preemption on; the save functions are called holding neither lock. The
+ * mount's "blk:" line gives the write and FLUSH commands sent while the
+ * VFS lock was held since boot (blk_vfs_commands: 0).
+ *
  * Its lines, logged after the work (never while the lock is held), all
  * between the guard's lines and the Storage: line:
  *   ext2: port P partition I: revision R, B-byte blocks, ...; state ...
  *   ext2: port P partition I: not mounted: <reason>
+ *   ext2: too little memory for the read core: not mounted (Live mode) /
+ *         for the write tables: mounted read-only (1.5 stage 5)
  *   ext2: unknown COMPAT flags 0x...: ... / unknown RO_COMPAT ... /
  *         the error bit ... / warning: not cleanly unmounted ...
  *   mount: ext2 '<label>' on /home (filesystem N), read-write | read-only
  *          (<why>); ...
  *   mount: the mount held the VFS lock ...
+ *   blk: the mount: save 0 under the disk lock only; N write or FLUSH ...
  *   mount: file-size limits from each filesystem's ops table: ...
  *   mount: changes are kept in memory ... (read-write only)
  */
@@ -60,6 +81,10 @@
 #define EXT2_DISK_RO         0x2u       /* test=diskro: mounted read-only */
 #define EXT2_DISK_BLKDEBUG   0x4u       /* test=blkdebug: injected disk errors */
 #define EXT2_DISK_AUTOSAVE   0x8u       /* test=autosave: the automatic save on, each save logged (stage 11) */
+#define EXT2_DISK_BLKSLOW    0x10u      /* 1.5 stage 4, test=blkslow=<ms>: the automatic save on (not logged) */
+#define EXT2_DISK_RMEM       0x20u      /* 1.5 stage 5, test=diskrmem: the read core's pages fail (Live mode) */
+#define EXT2_DISK_WMEM       0x40u      /* 1.5 stage 5, test=diskwmem: the write tables' pages fail (read-only) */
+#define EXT2_DISK_SAVEFAIL   0x80u      /* 1.5 stage 6, test=disksavefail: the mount's writes fail (save 0, D9) */
 void ext2_disk_options(uint32_t flags);
 
 /* Stage 11, test=diskcut[=N] (docs/plans/1.4.md, section D (b)): every disk
@@ -104,6 +129,16 @@ enum ext2_disk_save ext2_disk_sync(uint64_t *blocks);
  * file with no name left forgotten, a full save, the clean state, a full
  * save, within 10 s; one log line ("done" or "FAILED ...: restarting anyway"). */
 enum ext2_disk_save ext2_disk_restart_save(void);
+/* 1.5 stage 6 (docs/plans/1.5.md, C3): before power-off (thread 0, no lock
+ * held). Live mode: EXT2_DISK_NONE, nothing taken. Disk mode: the automatic
+ * save stopped, then the disk lock taken and KEPT (the caller owns it on
+ * return and never gives it back: the S5 write or the fallback halt
+ * follows); read-only: one line ("nothing saved (/home is read-only:
+ * <why>)"); read-write: no more changes, every open file with no name left
+ * forgotten, a full save, the clean state, a full save, by the lock's owner,
+ * within 10 s of `clicked` (timer ticks); one line ("done in <n> ms ..." or
+ * "not finished (...): powering off anyway (D9)"). */
+enum ext2_disk_save ext2_disk_poweroff_save(uint64_t clicked);
 
 /* After a VFS call answered -FS_EAGAIN (the VFS lock given back): true if
  * the caller should try the call again, after one save (*tries counts

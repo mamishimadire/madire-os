@@ -57,23 +57,50 @@
  * composed through ui_blit_round; console_exposed: console_about painted
  * directly in tiles of 97 x 61 pixels from (-7, -13) (the exposure path).
  *
+ * 1.5 stage 8: chrome, chrome_hover, chrome_max (the title-bar buttons,
+ * a maximised window) and taskbuttons (the taskbar's window buttons in
+ * each state, the Alt+Tab ring); see scene_chrome and scene_taskbuttons.
+ *
+ * 1.5 stage 10: textfield, list, grid and scrollbar (kernel/display/
+ * ui_textfield.h, ui_list.h): eight text fields on a surface.window panel;
+ * two lists (20 items scrolled, a range selected, the ring on an item not
+ * selected, the thumb; 3 items, the first selected with the ring); two
+ * grids (14 items; the second scrolled a line, the thumb on hover); eight
+ * scroll bars in their states; see scene_textfield and the three after it
+ * (tests/desktop_ref.py builds the same items).
+ *
  * 1.3 stage 5: the menus, the M button and the Restart dialog
  * (kernel/display/ui_menu.h, ui_dialog.h, desktop_core.h), each on bg.deep
  * with the taskbar (the clock 09:41) and its M button: mbutton_hover,
  * mbutton_pressed (the button alone); menu_mouse (the M menu as the mouse
  * opens it, no row selected, the M button open), menu_key (About selected
- * with the focus ring, as the Windows key opens it), menu_hover (Restart
- * selected by the pointer); menu_desktop (the desktop menu for a hot spot
- * 10 dp left of the screen's right edge and above the taskbar, so moved
- * left and up, its second row selected); the dialog: dialog (Cancel
- * focused, no ring, its close button on hover), dialog_key (the ring on
- * Cancel, Restart on hover), dialog_tab (Restart focused with the ring,
- * Cancel on hover), dialog_pressed_cancel (Cancel pressed, the ring on
- * Restart), dialog_pressed_restart (Restart pressed, the ring on Cancel).
+ * with the focus ring, as the Super key opens it), menu_hover (Restart
+ * selected by the pointer; 1.5 stage 6: the row Power...); menu_desktop
+ * (the desktop menu for a hot spot 10 dp left of the screen's right edge
+ * and above the taskbar, so moved left and up, its second row selected);
+ * the dialog (1.5 stage 6: the power dialog, Cancel, Restart, Shut down):
+ * dialog (Cancel focused, no ring, its close button on hover), dialog_key
+ * (the ring on Cancel, Shut down on hover; Restart until 1.5),
+ * dialog_tab (Restart focused with the ring, Cancel on hover),
+ * dialog_pressed_cancel (Cancel pressed, the ring on Restart),
+ * dialog_pressed_restart (Restart pressed, the ring on Cancel),
+ * dialog_pressed_shutdown (1.5 stage 6: Shut down pressed, the ring on
+ * Cancel).
  * menu_tiles and dialog_tiles are menu_key and dialog_tab painted in tiles
  * of 97 x 61 pixels from (-7, -13) (as the compositor paints them, clipped
  * to each damaged rectangle); they record no colour pair (a mark's colour
  * under it is read before the tile that holds it is drawn).
+ * 1.5 stage 15e (note (17)(d)): the M menu is the M panel (menu_mouse,
+ * menu_key and menu_hover show it with its apps alone: no tile, Files with
+ * the ring, About on hover); and the panel with six pins (panel_pins
+ * below: two home folders' emblems, a folder, a text file, a long name
+ * cut with "...", a link), nine tiles in two rows: panel_pins (as the
+ * mouse opens it), panel_hover (a pin on hover), panel_power (Power...
+ * with the ring), panel_tilemenu (a pinned tile's menu over the panel at
+ * its tile's centre, Copy as path on hover); and panel_ring, the panel
+ * full (32 pins: the six and "Pin 06" to "Pin 31", folders), the ring on
+ * the last tile, on its page (2 of 2 where the rows do not all fit) with
+ * the page dots; see scene_panel.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,12 +110,18 @@
 #include "kernel/display/tokens.h"
 #include "kernel/display/ui_about.h"
 #include "kernel/display/ui_console.h"
+#include "kernel/display/ui_deskdraw.h"
+#include "kernel/display/ui_deskicons.h"
 #include "kernel/display/ui_dialog.h"
 #include "kernel/display/ui_draw.h"
+#include "kernel/display/ui_files.h"
 #include "kernel/display/ui_font.h"
 #include "kernel/display/ui_icon.h"
+#include "kernel/display/ui_list.h"
 #include "kernel/display/ui_menu.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_textfield.h"
+#include "kernel/display/ui_viewer.h"         /* 1.5 stage 15d: viewer_sel */
 #include "kernel/display/ui_trace.h"
 #include "kernel/display/ui_widget.h"
 #include "kernel/display/ui_window.h"
@@ -495,11 +528,15 @@ static const uint8_t dump_palette[16][3] = {      /* the VGA's 16 default colour
     { 63, 21, 63 }, { 63, 63, 21 }, { 63, 63, 63 },
 };
 
+static uint32_t dump_sel_a, dump_sel_b;    /* 1.5 stage 15d: console_sel's selection (cells [a, b)) */
+
 static void dump_console_paint(const struct ui_canvas *c, struct rect r, void *ctx)
 {
     const struct ui_fonts *f = ctx;
     struct ui_console_grid g = { dump_cells, dump_palette, true, 24, 0 };
     ui_console_paint(c, r, S, f->regular, &g);
+    if (dump_sel_b > dump_sel_a)        /* 1.5 stage 15d: as desktop.c draws it above the cells */
+        ui_console_paint_sel(c, r, S, f->regular, &g, dump_sel_a, dump_sel_b);
 }
 
 /* kind 0: console (active), 1: console_inactive, 2: console_about. */
@@ -573,6 +610,182 @@ static int scene_console(struct surface *s, const struct fbcon_layout *cl, int k
     return n == 2 && about.short_scratch ? 1 : 0;
 }
 
+/* ---- 1.5 stage 8: the title-bar buttons and the taskbar's window buttons ---- */
+
+/* variant 0 chrome: on bg.deep the Console window (minimise only) and an
+ * About window opened over it (minimise and maximise), every button
+ * normal; 1 chrome_hover: the About window's minimise button on hover, its
+ * maximise button pressed, the Console window's minimise on hover; 2
+ * chrome_max: an About window alone, maximised (the restore icon; its
+ * content in its own size, centred across). Each window painted whole, in
+ * one pass, as the traced 1.3 window scenes (the colour pairs are recorded
+ * from a button's centre whatever the clip, so tiles would record pixels
+ * not yet painted or already painted; the exposure path is proven by
+ * windows_exposed and console_exposed). */
+static int scene_chrome(struct surface *s, const struct fbcon_layout *cl, int variant)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    for (uint32_t i = 0; i < UI_CONSOLE_COLS * UI_CONSOLE_ROWS; i++) {
+        uint32_t row = i / UI_CONSOLE_COLS, col = i % UI_CONSOLE_COLS;
+        dump_cells[i] = (uint16_t)(((i * 7 + row) & 0xFF) | ((row + col) % 16) << 8 | ((row / 5) % 8) << 12);
+    }
+    dump_cells[24 * 80] = 0x1FDB;
+    dump_cells[24 * 80 + 79] = 0x1FDB;
+    static const char display[] = "2560x1440x32";
+    static struct ui_about about;
+    struct ui_window win[2];
+    struct ui_wm wm;
+    int32_t w, h;
+    int n = 0;
+    ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
+    if (variant != 2) {
+        ui_console_size(sc, f.regular, &w, &h);
+        win[n] = (struct ui_window){ .name = "Console", .title = "Console", .icon = UI_ICON_CONSOLE, .w = w, .h = h,
+                                     .buttons = UI_WIN_MINIMISE, .paint = dump_console_paint, .ctx = &f };
+        if (!ui_wm_open(&wm, &win[n++]))
+            return 1;
+    }
+    ui_about_setup(&about, sc, &f, "1.3", dump_loader, display, "127 MB", about_scratch[0], UI_ABOUT_SCRATCH);
+    ui_about_size(sc, &w, &h);
+    win[n] = (struct ui_window){ .name = "About", .title = UI_ABOUT_TITLE, .icon = UI_ICON_ABOUT, .w = w, .h = h,
+                                 .esc_closes = true, .buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE,
+                                 .paint = ui_about_paint, .ctx = &about };
+    if (!ui_wm_open(&wm, &win[n++]))
+        return 1;
+    struct ui_window *a = &win[n - 1];
+    if (variant == 1) {
+        a->min_st = UI_BUTTON_HOVER;
+        a->max_st = UI_BUTTON_PRESSED;
+        win[0].min_st = UI_BUTTON_HOVER;
+    } else if (variant == 2) {
+        ui_wm_toggle_maximise(&wm, a);
+    }
+    for (int i = 0; i < n; i++) {
+        struct ui_canvas c;
+        ui_canvas_init(&c, s);
+        ui_canvas_clip(&c, win[i].r);
+        ui_window_draw(&c, &win[i], win[i].r, &win[i] == a, UI_BUTTON_NORMAL, sc, &f);
+    }
+    printf("SCENE chrome: scale %u %%, %s; the About window at (%d, %d) %dx%d%s\n", sc * 25,
+           variant == 0 ? "every button normal" : variant == 1 ? "minimise on hover, maximise pressed" : "maximised",
+           a->r.x, a->r.y, a->r.w, a->r.h, variant != 2 ? ", over the Console window" : "");
+    return about.short_scratch ? 1 : 0;
+}
+
+/* The taskbar (its clock "09:41") with six window buttons, in the order
+ * they opened: About (focused: the fill and the bar), Console (hover),
+ * a long title clipped (pressed), Power (minimised: normal), Restart (the
+ * Alt+Tab ring), Close (normal); the six share the span. */
+static int scene_taskbuttons(struct surface *s, const struct fbcon_layout *cl)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    static const char *const titles[6] = { UI_ABOUT_TITLE, "Console", "A title much longer than its button",
+                                           "Power", "Restart", "Close" };
+    static const int icons[6] = { UI_ICON_ABOUT, UI_ICON_CONSOLE, UI_ICON_CALCULATOR, UI_ICON_POWER,
+                                  UI_ICON_RESTART, UI_ICON_CLOSE };
+    struct ui_window win[6];
+    struct ui_wm wm;
+    desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "09:41");
+    ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
+    ui_wm_set_taskbar(&wm, l.m_cell.x + l.m_cell.w + ui_px(4, sc), l.clock_box.x - ui_px(16, sc));
+    for (int i = 0; i < 6; i++) {
+        win[i] = (struct ui_window){ .name = titles[i], .title = titles[i], .icon = icons[i], .w = 100, .h = 100 };
+        if (!ui_wm_open(&wm, &win[i]))
+            return 1;
+    }
+    ui_wm_activate(&wm, &win[0]);
+    win[1].task_st = UI_BUTTON_HOVER;
+    win[2].task_st = UI_BUTTON_PRESSED;
+    ui_wm_minimise(&wm, &win[3]);
+    wm.switching = true;
+    wm.target = &win[4];
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    ui_wm_draw_taskbar(&c, &wm, &f);
+    struct rect b0 = ui_wm_task_rect(&wm, 0);
+    printf("SCENE taskbuttons: scale %u %%, six buttons %dx%d from (%d, %d), 4 dp apart\n", sc * 25, b0.w, b0.h,
+           b0.x, b0.y);
+    return 0;
+}
+
+/* 1.5 stage 15f (note (17)(e)): the taskbar with four pins (Files, the
+ * Documents folder, notes.txt, Console) and four windows: Files on its pin
+ * (focused: the plate, a 24 dp line), Console on its pin (minimised: a
+ * 16 dp line), About and a long title after the pins (16 dp lines). variant
+ * 0 (taskpins): the Documents pin on hover, notes.txt's pressed; 1
+ * (tasktip): the pointer resting on the long title's button, its tooltip
+ * (cut with "..." to 320 dp); 2 (taskfocus): Super+T and Right twice, the
+ * keyboard's ring on notes.txt's pin and its tooltip. desktop_ref.py's
+ * scene_taskpins. */
+static const char *const task_scene_names[3] = { "taskpins", "tasktip", "taskfocus" };
+
+static int scene_taskpins(struct surface *s, const struct fbcon_layout *cl, int variant)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    static const struct ui_task_pin pins[4] = {
+        { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL },
+        { "/home/user/Documents", "Documents", UI_ICON_DOCUMENTS, UI_BUTTON_NORMAL },
+        { "/home/user/Desktop/notes.txt", "notes.txt", UI_ICON_TEXTFILE, UI_BUTTON_NORMAL },
+        { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL },
+    };
+    static const char *const names[4] = { "Files", "Console", "About", "Long" };
+    static const char *const titles[4] = { "Files", "Console", UI_ABOUT_TITLE,
+                                           "A title much longer than its button, cut in the tooltip" };
+    static const char *const keys[4] = { "Files", "Console", "About", 0 };
+    static const int icons[4] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_CALCULATOR };
+    struct ui_window win[4];
+    struct ui_wm wm;
+    desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "09:41");
+    ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
+    ui_wm_set_taskbar(&wm, l.m_cell.x + l.m_cell.w + ui_px(4, sc), l.clock_box.x - ui_px(16, sc));
+    ui_wm_set_font(&wm, f.regular);
+    ui_wm_set_pins(&wm, 4, pins);
+    for (int i = 0; i < 4; i++) {
+        win[i] = (struct ui_window){ .name = names[i], .title = titles[i], .icon = icons[i], .w = 100, .h = 100,
+                                     .pin_key = keys[i] };
+        if (!ui_wm_open(&wm, &win[i]))
+            return 1;
+    }
+    ui_wm_minimise(&wm, &win[1]);
+    ui_wm_activate(&wm, &win[0]);
+    if (variant == 0) {
+        wm.pins[1].st = UI_BUTTON_HOVER;
+        wm.pins[2].st = UI_BUTTON_PRESSED;
+    } else if (variant == 1) {
+        struct rect b = ui_wm_task_rect(&wm, 5);
+        ui_wm_set_now(&wm, 0);
+        ui_wm_pointer(&wm, b.x + b.w / 2, b.y + b.h / 2, false, false);
+        ui_wm_tip_poll(&wm, UI_WM_TIP_TICKS, true);
+    } else {
+        ui_wm_task_focus(&wm);
+        ui_wm_task_move(&wm, 1);
+        ui_wm_task_move(&wm, 1);
+    }
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    ui_wm_draw_taskbar(&c, &wm, &f);
+    ui_wm_draw_tip(&c, &wm, &f);
+    struct rect b0 = ui_wm_task_rect(&wm, 0);
+    printf("SCENE %s: scale %u %%, six buttons %dx%d from (%d, %d)", task_scene_names[variant], sc * 25, b0.w, b0.h,
+           b0.x, b0.y);
+    if (wm.tip_on)
+        printf(", the tooltip '%s' at (%d, %d) %dx%d", wm.tip_text, wm.tip_r.x, wm.tip_r.y, wm.tip_r.w, wm.tip_r.h);
+    printf("\n");
+    return 0;
+}
+
 /* ---- 1.3 stage 5: the menus, the M button and the Restart dialog ---- */
 
 static uint16_t menu_scratch[UI_ABOUT_SCRATCH];
@@ -617,7 +830,7 @@ static int scene_menus(struct surface *s, const struct fbcon_layout *cl, const c
             d->w.close = UI_BUTTON_HOVER;
         } else if (strcmp(name, "dialog_key") == 0) {
             d->ring = true;
-            d->btn[UI_DLG_RESTART] = UI_BUTTON_HOVER;
+            d->btn[UI_DLG_SHUTDOWN] = UI_BUTTON_HOVER;  /* 1.5 stage 6: the accent button (was Restart) */
         } else if (strcmp(name, "dialog_tab") == 0 || strcmp(name, "dialog_tiles") == 0) {
             d->focus = UI_DLG_RESTART;
             d->ring = true;
@@ -629,6 +842,9 @@ static int scene_menus(struct surface *s, const struct fbcon_layout *cl, const c
         } else if (strcmp(name, "dialog_pressed_restart") == 0) {
             d->ring = true;
             d->btn[UI_DLG_RESTART] = UI_BUTTON_PRESSED;
+        } else if (strcmp(name, "dialog_pressed_shutdown") == 0) {     /* 1.5 stage 6 */
+            d->ring = true;
+            d->btn[UI_DLG_SHUTDOWN] = UI_BUTTON_PRESSED;
         } else {
             return 2;
         }
@@ -657,6 +873,840 @@ static int scene_menus(struct surface *s, const struct fbcon_layout *cl, const c
     if (has_dialog)
         printf("; the dialog at (%d, %d) %dx%d", dump_dialog.w.r.x, dump_dialog.w.r.y, dump_dialog.w.r.w,
                dump_dialog.w.r.h);
+    printf("\n");
+    return whole ? 0 : 1;
+}
+
+/* ---- 1.5 stage 10: the text field, the list and grid views, the scroll bar ---- */
+
+static const char *const dump_titles[4] = { "Name", "Size", "Type", "Modified" };
+static const char dump_long[] = "A very long file name that cannot fit in the name column at all.txt";
+static const char dump_odd[] = "caf\xe9 \x01menu.txt";
+static char dump_names[20][32], dump_sizes[20][32], dump_mods[20][48];   /* room for any uint32_t */
+
+/* desktop_ref.py's scene_items: n items, those in sel selected. */
+static void dump_items(struct ui_list_item *it, uint32_t n, const uint32_t *sel, int nsel)
+{
+    static const int icons[4] = { UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_CALCULATOR, UI_ICON_RESTART };
+    for (uint32_t i = 0; i < n; i++) {
+        if (i == 4) {
+            it[i].name = dump_long;
+        } else if (i == 5) {
+            it[i].name = dump_odd;
+        } else {
+            if (i < 4)
+                snprintf(dump_names[i], sizeof(dump_names[i]), "Folder %u", i + 1);
+            else
+                snprintf(dump_names[i], sizeof(dump_names[i]), "file-%02u.txt", i);
+            it[i].name = dump_names[i];
+        }
+        if (i < 4) {
+            it[i].size = 0;
+        } else if (i == 7) {
+            it[i].size = "123456789 KiB";
+        } else {
+            snprintf(dump_sizes[i], sizeof(dump_sizes[i]), "%u KiB", 3 * i + 1);
+            it[i].size = dump_sizes[i];
+        }
+        it[i].type = i < 4 ? "Folder" : "Text file";
+        snprintf(dump_mods[i], sizeof(dump_mods[i]), "2026-11-%02u 14:%02u", i + 1, 3 * i);
+        it[i].modified = dump_mods[i];
+        it[i].icon = i == 2 ? UI_ICON_NONE : icons[i % 4];
+        it[i].selected = false;
+        for (int k = 0; k < nsel; k++)
+            if (sel[k] == i)
+                it[i].selected = true;
+    }
+}
+
+static int scene_textfield(struct ui_canvas *c, int32_t W, int32_t H)
+{
+    static const struct {
+        const char *text;
+        int pos;                /* -1: the end */
+        int32_t w_dp;
+        bool focused;
+    } cases[8] = {
+        { "New Folder", -1, 240, false },
+        { "New Folder", -1, 240, true },
+        { "", -1, 240, true },
+        { "report-2026.txt", 6, 240, true },
+        { "A long name that does not fit its field at all, so it scrolls.txt", -1, 240, true },
+        { "A long name that does not fit its field at all, so it scrolls.txt", 0, 240, true },
+        { "caf\xe9 \x01name.txt", -1, 240, false },
+        { "abcdef", 1, 40, true },
+    };
+    static struct ui_textfield t;
+    struct ui_fonts f;
+    struct flow fl;
+    if (!ui_fonts_for_scale(S, &f))
+        return 1;
+    ui_fill(c, (struct rect){ d(16), d(16), W - 2 * d(16), H - 2 * d(16) }, UI_SURFACE_WINDOW);
+    flow_init(&fl, W, d(32), d(16));
+    fl.y = d(32);
+    for (int i = 0; i < 8; i++) {
+        struct rect r = flow_place(&fl, d(cases[i].w_dp), d(32));
+        ui_textfield_set(&t, cases[i].text);
+        if (cases[i].pos >= 0)
+            t.pos = (uint16_t)cases[i].pos;
+        ui_textfield_fit(&t, ui_textfield_cols(r, S, f.regular));
+        ui_textfield_draw(c, &t, r, S, &f, cases[i].focused);
+    }
+    printf("SCENE textfield: scale %u %%, 8 fields, bottom %d\n", S * 25, flow_bottom(&fl));
+    return 0;
+}
+
+/* 1.5 stage 15d (note (17)(c)): eight fields with a part selected
+ * (desktop_ref.py's scene_textfield_sel): the start, the end, the middle,
+ * the middle chosen backwards (unfocused), a long name scrolled to its end
+ * with the selection starting before what is shown, the same shown from
+ * its start with the selection running past it, the whole text (stage
+ * 13's picture), a narrow field. */
+static int scene_textfield_sel(struct ui_canvas *c, int32_t W, int32_t H)
+{
+    static const struct {
+        const char *text;
+        int anchor, pos;        /* -1: the end */
+        int32_t w_dp;
+        bool focused;
+    } cases[8] = {
+        { "New Folder", 0, 3, 240, true },
+        { "New Folder", 4, -1, 240, true },
+        { "report-2026.txt", 7, 11, 240, true },
+        { "report-2026.txt", 11, 7, 240, false },
+        { "A long name that does not fit its field at all, so it scrolls.txt", 10, -1, 240, true },
+        { "A long name that does not fit its field at all, so it scrolls.txt", 40, 0, 240, true },
+        { "abcdef", 0, -1, 240, true },
+        { "abcdef", 2, 4, 40, true },
+    };
+    static struct ui_textfield t;
+    struct ui_fonts f;
+    struct flow fl;
+    if (!ui_fonts_for_scale(S, &f))
+        return 1;
+    ui_fill(c, (struct rect){ d(16), d(16), W - 2 * d(16), H - 2 * d(16) }, UI_SURFACE_WINDOW);
+    flow_init(&fl, W, d(32), d(16));
+    fl.y = d(32);
+    for (int i = 0; i < 8; i++) {
+        struct rect r = flow_place(&fl, d(cases[i].w_dp), d(32));
+        ui_textfield_set(&t, cases[i].text);
+        t.anchor = (uint16_t)(cases[i].anchor < 0 ? t.len : cases[i].anchor);
+        t.pos = (uint16_t)(cases[i].pos < 0 ? t.len : cases[i].pos);
+        t.sel = t.anchor != t.pos;
+        ui_textfield_fit(&t, ui_textfield_cols(r, S, f.regular));
+        ui_textfield_draw(c, &t, r, S, &f, cases[i].focused);
+    }
+    printf("SCENE textfield_sel: scale %u %%, 8 fields, bottom %d\n", S * 25, flow_bottom(&fl));
+    return 0;
+}
+
+/* 1.5 stage 15d: the Text Viewer at (40, 24) dp, 640 x 480 dp, active, a
+ * text of short and long lines and a tab, bytes 30 to 170 selected
+ * (desktop_ref.py's scene_viewer_sel). */
+static const char dump_viewer_text[] =
+    "Madire OS notes\n\nThe text clipboard holds 4 KiB.\tA tab before this.\n"
+    "A long line that runs on past the right edge of the Text Viewer's text area so that it wraps onto the next "
+    "line as the viewer's rules say.\nshort\n";
+static struct ui_viewer dump_viewer;
+
+static void dump_viewer_paint(const struct ui_canvas *c, struct rect r, void *ctx)
+{
+    ui_viewer_draw(c, &dump_viewer, r, S, ctx);
+}
+
+static int scene_viewer_sel(struct ui_canvas *c)
+{
+    struct ui_fonts f;
+    if (!ui_fonts_for_scale(S, &f))
+        return 1;
+    dump_viewer = (struct ui_viewer){ (const uint8_t *)dump_viewer_text, (uint32_t)sizeof(dump_viewer_text) - 1u,
+                                      false, 0, UI_SB_NORMAL, true, 30, 170 };
+    struct rect r = { d(40), d(24), d(640), d(480) };
+    struct ui_window w = { .name = "Text Viewer", .title = "notes.txt", .icon = UI_ICON_TEXTFILE, .w = r.w, .h = r.h,
+                           .buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE, .resizable = true, .grows = true,
+                           .paint = dump_viewer_paint, .ctx = &f };
+    ui_window_draw(c, &w, r, true, UI_BUTTON_NORMAL, S, &f);
+    printf("SCENE viewer_sel: scale %u %%, the window at (%d, %d) %dx%d, bytes 30-170 selected\n", S * 25, r.x, r.y,
+           r.w, r.h);
+    return 0;
+}
+
+static int scene_list(struct ui_canvas *c)
+{
+    static struct ui_list_item a_items[20], b_items[3];
+    static const uint32_t a_sel[2] = { 4, 5 }, b_sel[1] = { 0 };
+    struct ui_fonts f;
+    struct ui_list a, b;
+    if (!ui_fonts_for_scale(S, &f))
+        return 1;
+    dump_items(a_items, 20, a_sel, 2);
+    ui_list_init(&a, UI_LIST_DETAILS, a_items, 20, dump_titles, (struct rect){ d(16), d(16), d(600), d(266) }, S);
+    a.top = 3;
+    a.cursor = 6;
+    a.anchor = 4;
+    a.ring = true;
+    ui_list_draw(c, &a, &f);
+    dump_items(b_items, 3, b_sel, 1);
+    ui_list_init(&b, UI_LIST_DETAILS, b_items, 3, dump_titles,
+                 (struct rect){ d(16), d(16) + d(266) + d(16), d(600), d(140) }, S);
+    b.ring = true;
+    ui_list_draw(c, &b, &f);
+    printf("SCENE list: scale %u %%, page %u of %u lines; page %u of %u\n", S * 25, ui_list_page(&a),
+           ui_list_lines(&a), ui_list_page(&b), ui_list_lines(&b));
+    return 0;
+}
+
+static int scene_grid(struct ui_canvas *c)
+{
+    static struct ui_list_item a_items[14], b_items[14];
+    static const uint32_t a_sel[2] = { 1, 2 }, b_sel[1] = { 8 };
+    struct ui_fonts f;
+    struct ui_list a, b;
+    if (!ui_fonts_for_scale(S, &f))
+        return 1;
+    dump_items(a_items, 14, a_sel, 2);
+    ui_list_init(&a, UI_LIST_GRID, a_items, 14, 0, (struct rect){ d(16), d(16), d(504), d(216) }, S);
+    a.cursor = 7;
+    a.ring = true;
+    ui_list_draw(c, &a, &f);
+    dump_items(b_items, 14, b_sel, 1);
+    ui_list_init(&b, UI_LIST_GRID, b_items, 14, 0, (struct rect){ d(16), d(16) + d(216) + d(16), d(504), d(216) },
+                 S);
+    b.top = 1;
+    b.cursor = 8;
+    b.anchor = 8;
+    b.ring = true;
+    b.sb = UI_SB_HOVER;
+    ui_list_draw(c, &b, &f);
+    printf("SCENE grid: scale %u %%, %u columns, page %u of %u lines\n", S * 25, ui_list_columns(&a),
+           ui_list_page(&a), ui_list_lines(&a));
+    return 0;
+}
+
+static int scene_scrollbar(struct ui_canvas *c, int32_t W)
+{
+    static const struct {
+        uint32_t lines, page, top;
+        enum ui_sb_state st;
+    } cases[8] = {
+        { 100, 10, 0, UI_SB_NORMAL }, { 100, 10, 45, UI_SB_HOVER }, { 100, 10, 90, UI_SB_DRAG },
+        { 1000, 10, 500, UI_SB_NORMAL }, { 20, 10, 10, UI_SB_NORMAL }, { 11, 10, 1, UI_SB_HOVER },
+        { 10, 10, 0, UI_SB_NORMAL }, { 3, 10, 0, UI_SB_NORMAL },
+    };
+    struct flow fl;
+    flow_init(&fl, W, d(16), d(16));
+    for (int i = 0; i < 8; i++) {
+        struct rect r = flow_place(&fl, d(24), d(160));
+        ui_fill(c, r, UI_SURFACE_WINDOW);
+        ui_scrollbar_draw(c, r, cases[i].lines, cases[i].page, cases[i].top, cases[i].st, S);
+    }
+    printf("SCENE scrollbar: scale %u %%, 8 scroll bars, bottom %d\n", S * 25, flow_bottom(&fl));
+    return 0;
+}
+
+/* ---- 1.5 stage 12: the Files window's icons and the window ---- */
+
+static const uint32_t fileicon_pairs[8][2] = {     /* foreground, background (tests/desktop_ref.py's) */
+    { UI_TEXT, UI_SURFACE }, { UI_TEXT_MUTED, UI_SURFACE }, { UI_ACCENT, UI_SURFACE }, { UI_ACCENT, UI_SURFACE_ACTIVE },
+    { UI_TEXT_ON_ACCENT, UI_ACCENT }, { UI_TEXT, UI_SURFACE_HOVER }, { UI_TEXT, UI_ACCENT_PRESSED },
+    { UI_TEXT, UI_SURFACE_ACTIVE },
+};
+
+/* Every colour icon at 16 and 48 dp on surface.window, surface and
+ * surface.active; the Files window's stroke icons at 16 and 48 dp in the
+ * pairs above. */
+static int scene_fileicons(struct ui_canvas *c, int32_t W)
+{
+    static const uint32_t bgs[3] = { UI_SURFACE_WINDOW, UI_SURFACE, UI_SURFACE_ACTIVE };
+    struct flow f;
+    flow_init(&f, W, 8, 4);
+    uint32_t k = 0, j = 0;
+    for (int b = 0; b < 3; b++)
+        for (int z = 0; z < 2; z++) {
+            int32_t p = d(z ? 48 : 16);
+            for (int i = UI_CICON_FIRST; i <= UI_ICON_TRASH_FULL; i++, k++) {   /* 1.5 stage 14b: stage 12's */
+                struct rect cell = flow_place(&f, p + 4, p + 4);
+                ui_fill(c, cell, bgs[b]);
+                ui_icon_draw(c, i, cell.x + 2, cell.y + 2, p, UI_TEXT);
+            }
+            flow_break(&f);
+        }
+    for (int z = 0; z < 2; z++) {
+        int32_t p = d(z ? 48 : 16);
+        for (int i = UI_SICON_FIRST; i < UI_SICON_END; i++, j++) {
+            struct rect cell = flow_place(&f, p + 4, p + 4);
+            ui_fill(c, cell, fileicon_pairs[j % 8][1]);
+            ui_icon_draw(c, i, cell.x + 2, cell.y + 2, p, fileicon_pairs[j % 8][0]);
+        }
+        flow_break(&f);
+    }
+    printf("SCENE fileicons: scale %u %%, %u colour icons, %u stroke icons, bottom %d\n", S * 25, k, j,
+           flow_bottom(&f));
+    return 0;
+}
+
+static struct ui_files_view files_scene_view;
+static struct ui_fonts files_scene_fonts;
+
+static void files_scene_paint(const struct ui_canvas *c, struct rect r, void *ctx)
+{
+    (void)ctx;
+    ui_files_draw(c, r, S, &files_scene_fonts, &files_scene_view);
+}
+
+/* 1.5 stage 13: the scenes after files and files_grid (desktop_ref.py's
+ * scene_files_s13: the same views). */
+enum { DUMP_FILES, DUMP_GRID, DUMP_TRASH, DUMP_ASK, DUMP_RENAME_SEL, DUMP_MENU_ITEM, DUMP_MENU_SPACE };
+static const char *const files_scene_names[7] = { "files", "files_grid", "files_trash", "files_ask",
+                                                  "files_rename_sel", "files_menu_item", "files_menu_space" };
+static const char *const dump_trash_titles[4] = { "Name", "", "Original location", "Deleted" };
+static uint16_t files_menu_scratch[UI_ABOUT_SCRATCH];
+
+/* The Files window at (16, 4) dp (1.5 stage 15c: (16, 16) before; 4 + 552
+ * fits above 800x600's taskbar), UI_FILES_W_DP x UI_FILES_H_DP, active (desktop_ref.py's
+ * scene_files: the same view). 1.5 stage 13: `variant` (FS_*); files and
+ * files_grid as in 1.5 stage 12. */
+static int scene_files(struct ui_canvas *c, int variant)
+{
+    bool grid = variant == DUMP_GRID;
+    static const struct {
+        const char *name, *size, *type, *mod;
+        int icon;
+    } rows[7] = {
+        { "Projects", 0, "Folder", "2026-11-20 09:15", UI_ICON_FOLDER },
+        { "Work", 0, "Folder", "2026-11-19 17:02", UI_ICON_FOLDER },
+        { ".hidden-notes", "0 B", "File", "2026-11-18 08:00", UI_ICON_FILE },
+        { "Notes.txt", "1.2 KiB", "Text file", "2026-11-20 10:41", UI_ICON_TEXTFILE },
+        { "Plan.md", "3.4 KiB", "Text file", "2026-11-20 11:05", UI_ICON_TEXTFILE },
+        { "Project Link", "24 B", "Link", "2026-11-17 12:30", UI_ICON_LINK },
+        { "data.bin", "12.0 MiB", "File", "2026-11-16 22:59", UI_ICON_FILE },
+    };
+    static struct ui_list_item items[7];
+    static struct ui_list list;
+    static struct ui_textfield field;
+    static struct files_pathbar pb;
+    static struct ui_window w;
+    if (!ui_fonts_for_scale(S, &files_scene_fonts))
+        return 1;
+    struct rect r = { d(16), d(4), d(UI_FILES_W_DP), d(UI_FILES_H_DP) };    /* 1.5 stage 15c */
+    struct ui_files_layout lay;
+    ui_files_layout(r, S, files_scene_fonts.regular, true, &lay);
+    for (int i = 0; i < 7; i++) {
+        items[i].name = rows[i].name;
+        items[i].size = rows[i].size;
+        items[i].type = rows[i].type;
+        items[i].modified = rows[i].mod;
+        items[i].icon = rows[i].icon;
+        items[i].selected = grid ? i == 3 : (i == 3 || i == 4);
+    }
+    ui_list_init(&list, grid ? UI_LIST_GRID : UI_LIST_DETAILS, items, 7, dump_titles, lay.content, S);
+    list.cursor = grid ? 3 : 4;
+    list.ring = grid;
+    ui_textfield_set(&field, "Plan-2026.md");
+    ui_textfield_fit(&field, ui_textfield_cols(ui_files_field_rect(&list, 4), S, files_scene_fonts.regular));
+    files_pathbar(FILES_VIEW_FOLDER, "/home/user/Documents", 20, ui_files_path_cells(&lay, S, files_scene_fonts.regular),
+                  &pb);
+    struct ui_files_view *v = &files_scene_view;
+    v->mode = UI_FILES_LIST;
+    v->bar = UI_FILES_BAR_LIVE;
+    for (int i = 0; i < UF_BUTTONS; i++) {
+        v->enabled[i] = i != UF_FORWARD;
+        v->chosen[i] = i == UF_LIST || i == UF_HIDDEN;      /* files_grid: List stale on purpose */
+    }
+    v->hover = grid ? UF_NONE : UF_NEWFILE;
+    v->pressed = grid ? UF_NONE : UF_OPEN;
+    v->tip = grid ? UF_NONE : UF_BACK;
+    v->place = 2;
+    v->pb = &pb;
+    v->list = &list;
+    v->renaming = !grid;
+    v->field = &field;
+    v->panel_icon = UI_ICON_NONE;
+    v->status = "7 items, 300.0 MiB free";
+    v->status_error = false;
+    /* 1.5 stage 13: the Trash view (and the question over it), the
+     * selected rename field, the menus. */
+    static const struct {
+        const char *name, *loc, *date;
+        int icon;
+    } trows[4] = {
+        { "Old Projects", "Home > Documents", "2026-11-20 09:15", UI_ICON_FOLDER },
+        { "notes.txt", "Home", "2026-11-20 10:41", UI_ICON_TEXTFILE },
+        { "Project Link", "... > Projects > 2026", "2026-11-19 17:02", UI_ICON_LINK },
+        { "lost.bin", "(unknown original location)", "(unknown date)", UI_ICON_FILE },
+    };
+    if (variant == DUMP_TRASH || variant == DUMP_ASK) {
+        for (int i = 0; i < 4; i++) {
+            items[i].name = trows[i].name;
+            items[i].size = 0;
+            items[i].type = trows[i].loc;
+            items[i].modified = trows[i].date;
+            items[i].icon = trows[i].icon;
+            items[i].selected = i == 1;
+        }
+        ui_list_init(&list, UI_LIST_DETAILS, items, 4, dump_trash_titles, lay.content, S);
+        list.wide = true;
+        list.cursor = 1;
+        files_pathbar(FILES_VIEW_TRASH, "", 0, ui_files_path_cells(&lay, S, files_scene_fonts.regular), &pb);
+        v->trash = true;
+        v->place = 7;
+        v->renaming = false;
+        v->hover = variant == DUMP_TRASH ? UF_RESTORE_ALL : UF_NONE;
+        v->pressed = UF_NONE;
+        v->tip = UF_NONE;
+        v->status = "4 items, 300.0 MiB free";
+        if (variant == DUMP_ASK) {
+            v->mode = UI_FILES_ASK;
+            v->ask_line1 = "Empty the Trash?";
+            v->ask_line2 = "4 items will be deleted permanently.";
+            v->ask_label = "Empty Trash";
+            v->ask_focus = 0;
+            v->ask_ring = true;
+            v->ask_state[0] = UI_BUTTON_NORMAL;
+            v->ask_state[1] = UI_BUTTON_HOVER;
+        }
+    } else if (variant >= DUMP_RENAME_SEL) {
+        ui_textfield_set(&field, "Plan.md");
+        ui_textfield_select_all(&field);
+        ui_textfield_fit(&field, ui_textfield_cols(ui_files_field_rect(&list, 4), S, files_scene_fonts.regular));
+        v->renaming = variant == DUMP_RENAME_SEL;
+        v->hover = variant == DUMP_RENAME_SEL ? UF_PASTE : UF_NONE;
+        v->pressed = UF_NONE;
+        v->tip = variant == DUMP_RENAME_SEL ? UF_PASTE : UF_NONE;
+        v->chosen[UF_HIDDEN] = variant == DUMP_MENU_SPACE;
+    }
+    w.name = "Files";
+    w.title = "Files";
+    w.icon = UI_ICON_FOLDER;
+    w.w = r.w;
+    w.h = r.h;
+    w.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    w.resizable = true;
+    w.grows = true;
+    w.paint = files_scene_paint;
+    ui_window_draw(c, &w, r, true, UI_BUTTON_NORMAL, S, &files_scene_fonts);
+    if (variant == DUMP_MENU_ITEM || variant == DUMP_MENU_SPACE) {
+        /* The menu above the window (the desktop draws it last), at a
+         * point inside it: the item's with Paste greyed and Cut selected
+         * by the pointer; the empty space's with Show hidden files ticked,
+         * opened by the keyboard (New Folder selected, the ring). */
+        struct ui_menu m;
+        enum ui_menu_kind k = variant == DUMP_MENU_ITEM ? UI_MENU_FILES_ITEM : UI_MENU_FILES_SPACE;
+        int32_t W = (int32_t)c->s->width, bar = (int32_t)c->s->height - d(40);
+        ui_menu_init(&m, k, S, ui_menu_place_kind(k, S, W, bar, d(300), d(200)));
+        if (k == UI_MENU_FILES_ITEM) {
+            m.greyed = 1u << 4;         /* Paste (1.5 stage 15d: row 4, after Copy as path) */
+            m.sel = 1;
+        } else {
+            m.ticked = 1u << 3;
+            m.sel = 0;
+            m.ring = true;
+        }
+        if (!ui_menu_draw(c, &m, &files_scene_fonts, files_menu_scratch, UI_ABOUT_SCRATCH))
+            return 1;
+    }
+    printf("SCENE %s: scale %u %%, the window %dx%d, %u path cells\n", files_scene_names[variant], S * 25, r.w,
+           r.h, ui_files_path_cells(&lay, S, files_scene_fonts.regular));
+    return 0;
+}
+
+/* 1.5 stage 14b (notes (12), (14), (15)): This PC (Live; Disk with the CD
+ * drive, a card selected; read-only, a card hovered and Open's tooltip), box
+ * selection in the list and the grid, a drag (the drop target row and the
+ * badge); desktop_ref.py's scene_files_s14 draws the same views. */
+static const char *const files14_names[8] = { "files_thispc", "files_thispc_cd", "files_thispc_ro", "files_band",
+                                              "files_band_grid", "files_drag",
+                                              "files_tree", "files_cardpanel" };     /* 1.5 stage 15c */
+
+static int scene_files_s14(struct ui_canvas *c, int variant)
+{
+    static const struct {
+        const char *name, *size, *type, *mod;
+        int icon;
+    } rows[7] = {
+        { "Projects", 0, "Folder", "2026-11-20 09:15", UI_ICON_FOLDER },
+        { "Work", 0, "Folder", "2026-11-19 17:02", UI_ICON_FOLDER },
+        { ".hidden-notes", "0 B", "File", "2026-11-18 08:00", UI_ICON_FILE },
+        { "Notes.txt", "1.2 KiB", "Text file", "2026-11-20 10:41", UI_ICON_TEXTFILE },
+        { "Plan.md", "3.4 KiB", "Text file", "2026-11-20 11:05", UI_ICON_TEXTFILE },
+        { "Project Link", "24 B", "Link", "2026-11-17 12:30", UI_ICON_LINK },
+        { "data.bin", "12.0 MiB", "File", "2026-11-16 22:59", UI_ICON_FILE },
+    };
+    static struct ui_list_item items[7];
+    static struct ui_list list;
+    static struct files_pathbar pb;
+    static struct ui_window w;
+    static struct ui_files_card cards[3];
+    static char figs[3][FILES_USAGE_TEXT];
+    if (!ui_fonts_for_scale(S, &files_scene_fonts))
+        return 1;
+    const struct font *fr = files_scene_fonts.regular;
+    struct ui_files_view *v = &files_scene_view;
+    memset(v, 0, sizeof(*v));
+    /* 1.5 stage 15c: files_tree and files_cardpanel on files_thispc_cd's This PC (Disk mode). */
+    bool thispc = variant <= 2 || variant >= 6;
+    int dv = variant >= 6 ? 1 : variant;
+    enum ui_files_bar bar = dv == 1 ? UI_FILES_BAR_NONE : dv == 2 ? UI_FILES_BAR_RO : UI_FILES_BAR_LIVE;
+    if (!thispc)
+        bar = UI_FILES_BAR_LIVE;
+    struct rect r = { d(16), d(4), d(UI_FILES_W_DP), d(UI_FILES_H_DP) };    /* 1.5 stage 15c */
+    struct ui_files_layout lay;
+    ui_files_layout(r, S, fr, bar != UI_FILES_BAR_NONE, &lay);
+    for (int i = 0; i < 7; i++) {
+        items[i].name = rows[i].name;
+        items[i].size = rows[i].size;
+        items[i].type = rows[i].type;
+        items[i].modified = rows[i].mod;
+        items[i].icon = rows[i].icon;
+        items[i].selected = false;
+    }
+    ui_list_init(&list, UI_LIST_DETAILS, items, thispc ? 0 : 7, dump_titles, lay.content, S);
+    v->mode = UI_FILES_LIST;
+    v->bar = bar;
+    for (int i = 0; i < UF_BUTTONS; i++) {
+        v->enabled[i] = i != UF_FORWARD;
+        v->chosen[i] = i == UF_LIST || i == UF_HIDDEN;
+    }
+    v->hover = v->pressed = v->tip = UF_NONE;
+    v->place = 2;
+    v->pb = &pb;
+    v->list = &list;
+    v->panel_icon = UI_ICON_NONE;
+    v->status = "7 items, 300.0 MiB free";
+    files_pathbar(FILES_VIEW_FOLDER, "/home/user/Documents", 20, ui_files_path_cells(&lay, S, fr), &pb);
+    int32_t badge_x = 0, badge_y = 0;
+    if (thispc) {
+        static const struct {
+            const char *name;
+            int icon;
+            bool bar, ro;
+            uint64_t used, total;
+        } defs[3][3] = {
+            { { "Memory (Live): /, /tmp", UI_ICON_MEMORY, true, false, 4194304, 67108864 },
+              { "No disk in use", UI_ICON_DISK, false, false, 0, 0 } },
+            { { "Memory: /, /tmp", UI_ICON_MEMORY, true, false, 1048576, 67108864 },
+              { "Disk 0 'madire-test': /home", UI_ICON_DISK, true, false, 2621440, 66060288 },
+              { "CD drive: not used", UI_ICON_CD, false, false, 0, 0 } },
+            { { "Memory: /, /tmp", UI_ICON_MEMORY, true, false, 0, 67108864 },
+              { "Disk 1 'madire-test': /home (read-only)", UI_ICON_DISK, true, true, 66060288, 66060288 } },
+        };
+        static const uint32_t counts[3] = { 2, 3, 2 };
+        static const int32_t sels[3] = { -1, 1, 1 }, hovers[3] = { 0, -1, 0 };
+        for (uint32_t k = 0; k < counts[dv]; k++) {
+            files_usage_text(defs[dv][k].used, defs[dv][k].total, figs[k]);
+            cards[k].name = defs[dv][k].name;
+            cards[k].figures = figs[k];
+            cards[k].icon = defs[dv][k].icon;
+            cards[k].bar = defs[dv][k].bar;
+            cards[k].ro = defs[dv][k].ro;
+            cards[k].used = defs[dv][k].used;
+            cards[k].total = defs[dv][k].total;
+        }
+        for (int i = 0; i < UF_BUTTONS; i++)
+            v->enabled[i] = true;
+        v->enabled[UF_FORWARD] = v->enabled[UF_UP] = v->enabled[UF_LIST] = v->enabled[UF_GRID] = false;
+        v->card_sel = sels[dv];
+        v->card_hover = hovers[dv];
+        v->enabled[UF_OPEN] = v->card_sel >= 0 && cards[v->card_sel].bar;   /* a card that opens: the ones with a bar */
+        v->thispc = true;
+        v->cards = cards;
+        v->ncards = counts[dv];
+        v->place = 8;
+        v->status = "";
+        v->tip = variant == 2 ? UF_OPEN : UF_NONE;
+        files_pathbar(FILES_VIEW_THISPC, "/", 1, ui_files_path_cells(&lay, S, fr), &pb);
+        if (variant == 6) {             /* 1.5 stage 15c: the tree unfolded (every card, note (17)(b)) */
+            static const char *const tnames[3] = { "Memory", "madire-test", "CD drive" };
+            v->tree_open = true;
+            v->tree_n = 3;
+            v->tree_icon[0] = UI_ICON_MEMORY;
+            v->tree_icon[1] = UI_ICON_DISK;
+            v->tree_icon[2] = UI_ICON_CD;
+            v->tree_name[0] = tnames[0];
+            v->tree_name[1] = tnames[1];
+            v->tree_name[2] = tnames[2];
+        } else if (variant == 7) {      /* 1.5 stage 15c: the disk card's Properties */
+            static char cvals[3][FILES_SIZE_TEXT];
+            files_size_text(cards[1].used, cvals[0]);
+            files_size_text(cards[1].total - cards[1].used, cvals[1]);
+            files_size_text(cards[1].total, cvals[2]);
+            v->mode = UI_FILES_PANEL;
+            v->panel_card = true;
+            v->panel_cardp = &cards[1];
+            v->panel_icon = UI_ICON_DISK;
+            v->panel_card_values[0] = cards[1].name;
+            v->panel_card_values[1] = "ext2";
+            v->panel_card_values[2] = "/home";
+            v->panel_card_values[3] = cvals[0];
+            v->panel_card_values[4] = cvals[1];
+            v->panel_card_values[5] = cvals[2];
+        }
+    } else if (variant == 3 || variant == 4) {
+        struct rect cr = lay.content;
+        int32_t ax, bx;
+        int64_t ay, by;
+        if (variant == 3) {
+            ax = cr.x + d(200);
+            ay = d(10);
+            bx = cr.x + d(400);
+            by = d(80);
+        } else {
+            list.view = UI_LIST_GRID;
+            ax = cr.x + d(110);
+            ay = d(20);
+            bx = cr.x + d(290);
+            by = d(120);
+        }
+        ui_list_band(&list, ax, ay, bx, by, 0, false);
+        v->band_on = true;
+        v->band = ui_list_band_rect(&list, ax, ay, bx, by);
+    } else {                            /* files_drag: Notes.txt and Plan.md dragged onto Work */
+        items[3].selected = items[4].selected = true;
+        list.drop = 1;
+        struct rect b = ui_list_body(&list);
+        badge_x = lay.content.x + d(300);
+        badge_y = b.y + d(28) + d(14);
+    }
+    w.name = "Files";
+    w.title = "Files";
+    w.icon = UI_ICON_FOLDER;
+    w.w = r.w;
+    w.h = r.h;
+    w.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    w.resizable = true;
+    w.grows = true;
+    w.paint = files_scene_paint;
+    ui_window_draw(c, &w, r, true, UI_BUTTON_NORMAL, S, &files_scene_fonts);
+    int sel = 0;
+    for (uint32_t i = 0; i < list.n; i++)
+        sel += list.items[i].selected;
+    if (variant == 5) {
+        struct rect br = ui_files_badge_rect(badge_x, badge_y, S, fr, "2 items");
+        ui_files_badge_draw(c, br, S, fr, UI_ICON_TEXTFILE, "2 items");
+        printf("SCENE %s: scale %u %%, the window %dx%d, the badge at (%d, %d) %dx%d\n", files14_names[variant],
+               S * 25, r.w, r.h, br.x, br.y, br.w, br.h);
+    } else if (thispc) {
+        printf("SCENE %s: scale %u %%, the window %dx%d, %u cards\n", files14_names[variant], S * 25, r.w, r.h,
+               v->ncards);
+    } else {
+        printf("SCENE %s: scale %u %%, the window %dx%d, %d selected\n", files14_names[variant], S * 25, r.w, r.h,
+               sel);
+    }
+    return 0;
+}
+
+/* 1.5 stage 14b: This PC, the disk, the memory and the CD drive at 16 and
+ * 48 dp on surface.window, surface and surface.active. */
+static int scene_storageicons(struct ui_canvas *c, int32_t W)
+{
+    static const uint32_t bgs[3] = { UI_SURFACE_WINDOW, UI_SURFACE, UI_SURFACE_ACTIVE };
+    struct flow f;
+    flow_init(&f, W, 8, 4);
+    uint32_t k = 0;
+    for (int b = 0; b < 3; b++)
+        for (int z = 0; z < 2; z++) {
+            int32_t p = d(z ? 48 : 16);
+            for (int i = UI_ICON_THISPC; i <= UI_ICON_CD; i++, k++) {
+                struct rect cell = flow_place(&f, p + 4, p + 4);
+                ui_fill(c, cell, bgs[b]);
+                ui_icon_draw(c, i, cell.x + 2, cell.y + 2, p, UI_TEXT);
+            }
+            flow_break(&f);
+        }
+    printf("SCENE storageicons: scale %u %%, %u colour icons, bottom %d\n", S * 25, k, flow_bottom(&f));
+    return 0;
+}
+
+/* 1.5 stage 15b: the desktop's icons (a Desktop folder of six items) in
+ * their states on bg.deep, and the desktop's dialog (a question, a
+ * message); desktop_ref.py's scene_desk draws the same views. */
+static const char *const desk_names[8] = { "desk_icons", "desk_selected", "desk_band", "desk_drop", "desk_rename",
+                                           "desk_full", "desk_ask", "desk_message" };
+
+static int scene_desk(struct ui_canvas *c, int32_t W, int32_t H, int variant)
+{
+    static const struct ui_desk_item items[6] = {
+        { "Projects", UI_ICON_FOLDER },
+        { "notes.txt", UI_ICON_TEXTFILE },
+        { "photo.png", UI_ICON_FILE },
+        { "A name much longer than its cell.txt", UI_ICON_TEXTFILE },
+        { "shortcut", UI_ICON_LINK },
+        { "caf\xe9 \x01menu.txt", UI_ICON_TEXTFILE },
+    };
+    static struct desk_icons di;
+    static struct ui_textfield field;
+    static struct ui_fonts fonts;
+    static struct ui_desk_dialog dlg;
+    if (!ui_fonts_for_scale(S, &fonts))
+        return 1;
+    int32_t bar = H - d(40);
+    if (variant >= 6) {
+        if (variant == 6) {
+            ui_desk_dialog_init(&dlg, S, &fonts, W, bar, "Delete 'notes.txt' permanently?", "", "Delete", true);
+            dlg.st[1] = UI_BUTTON_HOVER;
+        } else {
+            ui_desk_dialog_init(&dlg, S, &fonts, W, bar, "Can't paste 'notes.txt': the disk is", "full.", 0, false);
+            dlg.st[0] = UI_BUTTON_HOVER;
+        }
+        ui_desk_dialog_draw(c, &dlg);
+        printf("SCENE %s: scale %u %%, the dialog at (%d, %d) %dx%d, %d buttons\n", desk_names[variant], S * 25,
+               dlg.w.r.x, dlg.w.r.y, dlg.w.r.w, dlg.w.r.h, dlg.buttons);
+        return 0;
+    }
+    desk_icons_init(&di, (struct rect){ 0, 0, W, bar }, S, 6);
+    struct ui_desk_view v = { &di, items, false, -1, 0, false, { 0, 0, 0, 0 } };
+    if (variant == 1) {                 /* icons 2 and 4 selected, the ring on 4 */
+        di.sel[2] = di.sel[4] = 1;
+        di.cursor = 4;
+        di.ring = true;
+    } else if (variant == 2) {          /* the band across icons 1 to 3 */
+        struct rect c1 = desk_icons_cell(&di, 1), c3 = desk_icons_cell(&di, 3);
+        di.sel[1] = di.sel[2] = di.sel[3] = 1;
+        v.band_on = true;
+        v.band = (struct rect){ c1.x + d(20), c1.y + d(30), d(60), c3.y + d(10) - c1.y - d(30) };
+    } else if (variant == 3) {          /* icon 2 selected, the folder icon 1 a drop target */
+        di.sel[2] = 1;
+        di.drop = 1;
+    } else if (variant == 4) {          /* icon 2 renamed, its whole name selected */
+        di.sel[2] = 1;
+        di.cursor = 2;
+        ui_textfield_set(&field, items[1].name);
+        ui_textfield_select_all(&field);
+        ui_textfield_fit(&field, ui_textfield_cols(ui_desk_field_rect(&di, 2), S, fonts.regular));
+        v.renaming = 2;
+        v.field = &field;
+    } else if (variant == 5) {          /* the Trash full, selected, the ring on */
+        v.trash_full = true;
+        di.sel[0] = 1;
+        di.cursor = 0;
+        di.ring = true;
+    }
+    ui_desk_draw(c, &v, &fonts);
+    printf("SCENE %s: scale %u %%, %u rows x %u columns, %u icons, %u selected\n", desk_names[variant], S * 25,
+           di.rows, di.cols, di.n, desk_icons_nsel(&di));
+    return 0;
+}
+
+/* 1.5 stage 15c (note (17)): the right-click menus on the taskbar (09:41):
+ * a menu of each new kind at its point (dx, dy dp from the screen's right
+ * edge and the taskbar's top; placed as the Files menus), its row
+ * selected, the ring, the greyed rows; desktop_ref.py's RMENU_SCENES. */
+static const struct {
+    const char *name;
+    enum ui_menu_kind kind;
+    int32_t dx, dy;
+    int sel;
+    bool ring;
+    uint8_t greyed;
+} rmenus[12] = {
+    { "rmenu_win", UI_MENU_WIN, 400, 300, 0, true, 0 },
+    { "rmenu_winmax", UI_MENU_WIN_MAX, 400, 300, 1, false, 0 },
+    { "rmenu_taskmin", UI_MENU_TASK_MIN, 300, 10, 2, false, 0 },
+    { "rmenu_taskbar", UI_MENU_TASKBAR, 200, 10, 0, false, 4 },
+    { "rmenu_pccard", UI_MENU_PC_CARD, 500, 400, 2, false, 0 },        /* 1.5 stage 15d: Properties is row 2 */
+    { "rmenu_loc", UI_MENU_LOC, 600, 200, 0, false, 0 },
+    /* 1.5 stage 15d (note (17)(c)): the path bar's (Copy address selected), a text field's (by the keyboard:
+     * Copy selected with the ring, Paste greyed), the Console window's (Paste selected), the Text Viewer's
+     * (Copy greyed, Select all selected) */
+    { "rmenu_pathbar", UI_MENU_PATH_PART, 600, 300, 1, false, 0 },
+    { "rmenu_field", UI_MENU_FIELD, 500, 300, 1, true, 4 },
+    { "rmenu_console", UI_MENU_CONSOLE_WIN, 400, 200, 1, false, 0 },
+    { "rmenu_viewer", UI_MENU_VIEWER, 300, 200, 1, false, 1 },
+    /* 1.5 stage 15f (note (17)(e)): a window's taskbar button menu (Pin to taskbar selected, the pin), a pin's
+     * button with no window (Open, Unpin from taskbar selected, the crossed pin) */
+    { "rmenu_taskbtn", UI_MENU_TASK_WIN, 300, 10, 3, false, 0 },
+    { "rmenu_taskpin", UI_MENU_TASK_PIN, 300, 10, 1, false, 0 },
+};
+
+static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const char *name)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    int32_t W = (int32_t)s->width;
+    int k = -1;
+    for (int i = 0; i < 12; i++)
+        if (strcmp(name, rmenus[i].name) == 0)
+            k = i;
+    if (k < 0)
+        return 2;
+    struct ui_menu menu;
+    ui_menu_init(&menu, rmenus[k].kind, sc,
+                 ui_menu_place_kind(rmenus[k].kind, sc, W, l.bar.y, W - ui_px(rmenus[k].dx, sc),
+                                    l.bar.y - ui_px(rmenus[k].dy, sc)));
+    menu.sel = rmenus[k].sel;
+    menu.ring = rmenus[k].ring;
+    menu.greyed = rmenus[k].greyed;
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    desktop_draw_taskbar_m(s, &l, (struct rect){ 0, 0, W, (int32_t)s->height }, "09:41", UI_M_NORMAL);
+    bool whole = ui_menu_draw(&c, &menu, &f, menu_scratch, UI_ABOUT_SCRATCH);
+    printf("SCENE %s: scale %u %%, the menu at (%d, %d) %dx%d, row %d selected%s\n", name, sc * 25, menu.r.x,
+           menu.r.y, menu.r.w, menu.r.h, menu.sel, menu.ring ? ", the ring on" : "");
+    return whole ? 0 : 1;
+}
+
+/* 1.5 stage 15e: the M panel with six pins (tests/desktop_ref.py's PANEL_PINS). */
+static const struct ui_menu_tile panel_pins[6] = {
+    { "Documents", UI_ICON_DOCUMENTS }, { "Music", UI_ICON_MUSIC }, { "Projects", UI_ICON_FOLDER },
+    { "notes.txt", UI_ICON_TEXTFILE }, { "Quarterly report 2026.pdf", UI_ICON_FILE }, { "shortcut", UI_ICON_LINK },
+};
+
+static int scene_panel(struct surface *s, const struct fbcon_layout *cl, const char *name)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    int32_t W = (int32_t)s->width;
+    static char more[26][16];
+    struct ui_menu_tile tiles[UI_MENU_TILES_MAX];
+    for (int k = 0; k < UI_MENU_APPS; k++)
+        tiles[k] = ui_menu_app_tile(k);
+    for (int k = 0; k < 6; k++)
+        tiles[UI_MENU_APPS + k] = panel_pins[k];
+    for (int k = 6; k < UI_MENU_PINS_MAX; k++) {
+        snprintf(more[k - 6], sizeof(more[k - 6]), "Pin %02d", k);
+        tiles[UI_MENU_APPS + k] = (struct ui_menu_tile){ more[k - 6], UI_ICON_FOLDER };
+    }
+    struct ui_menu m, tm;
+    bool has_tm = false;
+    ui_menu_init(&m, UI_MENU_M, sc, ui_menu_place_panel(sc, l.bar.y));
+    m.tiles = UI_MENU_APPS + 6;
+    if (strcmp(name, "panel_hover") == 0) {
+        m.sel = 4;
+    } else if (strcmp(name, "panel_ring") == 0) {
+        m.tiles = UI_MENU_TILES_MAX;
+        m.sel = m.tiles - 1;
+        m.ring = true;
+        ui_menu_panel_turn(&m, ui_menu_panel_page_of(&m, m.sel));
+    } else if (strcmp(name, "panel_power") == 0) {
+        m.sel = m.tiles;
+        m.ring = true;
+    } else if (strcmp(name, "panel_tilemenu") == 0) {
+        m.sel = 5;
+        struct rect tr = ui_menu_row_rect(&m, 5);
+        ui_menu_init(&tm, UI_MENU_M_PIN, sc,
+                     ui_menu_place_kind(UI_MENU_M_PIN, sc, W, l.bar.y, tr.x + tr.w / 2, tr.y + tr.h / 2));
+        tm.sel = 1;
+        has_tm = true;
+    } else if (strcmp(name, "panel_pins") != 0) {
+        return 2;
+    }
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    desktop_draw_taskbar_m(s, &l, (struct rect){ 0, 0, W, (int32_t)s->height }, "09:41", UI_M_OPEN);
+    bool whole = ui_menu_draw_tiles(&c, &m, &f, menu_scratch, UI_ABOUT_SCRATCH, tiles);
+    printf("SCENE %s: scale %u %%, the M panel at (%d, %d) %dx%d, %u tiles, tile %d selected%s, page %u of %d", name,
+           sc * 25, m.r.x, m.r.y, m.r.w, m.r.h, (uint32_t)m.tiles, m.sel, m.ring ? ", the ring on" : "",
+           (uint32_t)m.page + 1u, ui_menu_panel_pages(&m));
+    if (has_tm) {
+        whole &= ui_menu_draw(&c, &tm, &f, menu_scratch, UI_ABOUT_SCRATCH);
+        printf("; the M pinned tile menu at (%d, %d) %dx%d, row %d selected", tm.r.x, tm.r.y, tm.r.w, tm.r.h, tm.sel);
+    }
     printf("\n");
     return whole ? 0 : 1;
 }
@@ -723,6 +1773,73 @@ int main(int argc, char **argv)
         rc = scene_console(&s, &cl, 2, false);
     } else if (strcmp(argv[4], "console_exposed") == 0) {
         rc = scene_console(&s, &cl, 2, true);
+    } else if (strcmp(argv[4], "chrome") == 0) {                  /* 1.5 stage 8 */
+        rc = scene_chrome(&s, &cl, 0);
+    } else if (strcmp(argv[4], "chrome_hover") == 0) {
+        rc = scene_chrome(&s, &cl, 1);
+    } else if (strcmp(argv[4], "chrome_max") == 0) {
+        rc = scene_chrome(&s, &cl, 2);
+    } else if (strcmp(argv[4], "taskbuttons") == 0) {
+        rc = scene_taskbuttons(&s, &cl);
+    } else if (strcmp(argv[4], "taskpins") == 0) {                /* 1.5 stage 15f */
+        rc = scene_taskpins(&s, &cl, 0);
+    } else if (strcmp(argv[4], "tasktip") == 0) {
+        rc = scene_taskpins(&s, &cl, 1);
+    } else if (strcmp(argv[4], "taskfocus") == 0) {
+        rc = scene_taskpins(&s, &cl, 2);
+    } else if (strcmp(argv[4], "textfield") == 0) {               /* 1.5 stage 10 */
+        rc = scene_textfield(&c, (int32_t)w, (int32_t)h);
+    } else if (strcmp(argv[4], "textfield_sel") == 0) {           /* 1.5 stage 15d */
+        rc = scene_textfield_sel(&c, (int32_t)w, (int32_t)h);
+    } else if (strcmp(argv[4], "viewer_sel") == 0) {
+        rc = scene_viewer_sel(&c);
+    } else if (strcmp(argv[4], "console_sel") == 0) {
+        dump_sel_a = 85;                /* cells 85 .. 1289: from row 1 into row 16 */
+        dump_sel_b = 1290;
+        rc = scene_console(&s, &cl, 0, false);
+    } else if (strcmp(argv[4], "list") == 0) {
+        rc = scene_list(&c);
+    } else if (strcmp(argv[4], "grid") == 0) {
+        rc = scene_grid(&c);
+    } else if (strcmp(argv[4], "scrollbar") == 0) {
+        rc = scene_scrollbar(&c, (int32_t)w);
+    } else if (strcmp(argv[4], "fileicons") == 0) {               /* 1.5 stage 12 */
+        rc = scene_fileicons(&c, (int32_t)w);
+    } else if (strcmp(argv[4], "storageicons") == 0) {            /* 1.5 stage 14b */
+        rc = scene_storageicons(&c, (int32_t)w);
+    } else if (strncmp(argv[4], "panel_", 6) == 0) {              /* 1.5 stage 15e */
+        rc = scene_panel(&s, &cl, argv[4]);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
+    } else if (strncmp(argv[4], "rmenu_", 6) == 0) {              /* 1.5 stage 15c */
+        rc = scene_rmenus(&s, &cl, argv[4]);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
+    } else if (strncmp(argv[4], "desk_", 5) == 0) {               /* 1.5 stage 15b */
+        rc = 2;
+        for (int k = 0; k < 8; k++)
+            if (strcmp(argv[4], desk_names[k]) == 0)
+                rc = scene_desk(&c, (int32_t)w, (int32_t)h, k);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
+    } else if (strncmp(argv[4], "files", 5) == 0) {                /* 1.5 stage 12; 13: the variants; 14b */
+        rc = 2;
+        for (int k = 0; k < 7; k++)
+            if (strcmp(argv[4], files_scene_names[k]) == 0)
+                rc = scene_files(&c, k);
+        for (int k = 0; k < 8; k++)
+            if (strcmp(argv[4], files14_names[k]) == 0)
+                rc = scene_files_s14(&c, k);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
     } else if (strncmp(argv[4], "mbutton_", 8) == 0 || strncmp(argv[4], "menu_", 5) == 0 ||
                strncmp(argv[4], "dialog", 6) == 0) {          /* 1.3 stage 5 */
         rc = scene_menus(&s, &cl, argv[4]);

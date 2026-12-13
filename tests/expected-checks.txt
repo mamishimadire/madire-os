@@ -11,7 +11,10 @@
 0.6 49
 0.7 96
 0.8 32
-0.9 139
+# 1.5 stage 15c: 1 more, part 7's "[0.9] threadleak: every exit line: 0 <
+# stack peak < 16384" (the threadleak section moved from part 1 to part 7;
+# part 1's check over every exit line no longer reads its log).
+0.9 140
 0.9.1 32
 0.9.2 25
 0.10 253
@@ -152,7 +155,7 @@
 # now includes the Console window's lines). The stress part's 3 drag
 # burst checks are [stress], counted apart. Stage 5: 104 more: in part
 # static 68 (the M button on hover and pressed, the M menu opened by the
-# mouse, by the Windows key and with a row hovered, the desktop menu moved
+# mouse, by the Super key and with a row hovered, the desktop menu moved
 # to stay on the screen, the Restart dialog in five states, and the M menu
 # and the dialog painted in tiles: tests/desktopdump.c against
 # tests/desktop_ref.py, thirteen scenes in five modes; the contrast check
@@ -321,4 +324,306 @@
 # i_blocks), the Disk-mode console's sync line (either answer), -boot d
 # with DT_DISK.
 1.4 172
-unit-suites 107
+# 1.5 stage 1: 1 check in part static: the ISO built a second time from the
+# same files (make isorepro) is byte-identical to build/madire-os.iso. Changed,
+# not added (the owner's approval, before the commit): tests/combine-shards.sh
+# requires ISO_IDENTICAL_IN_ALL_JOBS=yes (a combine check, not counted here).
+# Stage 2: none (moves only). Stage 3: 3 more in part final, the boot-phase
+# lines (C10): in every boot that reached System ready, the six lines before
+# it, each once, in order (1); their figures, the TSC rising and the ticks
+# never falling, 0 before the timer runs (1); the six lines in dmesg, part
+# 3's program-module boot (1). Changed, not added (the owner's approval,
+# before the commit): tests/serial_twin.py's timing kind and
+# scripts/compare-serial.py's kept lines take the boot-phase lines.
+# Stage 4: 10 more in part 5, the per-disk I/O lock (C1): test=blkslow=500
+# (3: thread 0's idle loop and the ticker ran during the automatic save's
+# slow FLUSH; no write or FLUSH under the VFS lock from the boot mount on;
+# the image), test=diskcontend (3: the program and the saves both finished,
+# the file exact; the image; the mount and the boot's health), the two
+# self-check boots (4: L1 and L3, each its panic and the halt); 1 unit
+# suite (disklock). Changed, not added (the owner's approval, before the
+# commit): part static's [1.4] boot-time read-write mount check (H2 item 3:
+# no write or FLUSH while the VFS lock is held, the boot mount included).
+# Stage 5: 7 more in part 5, the ext2 tables at the mount (C2): madire.elf's
+# .bss at least 130,000 bytes below v1.4's (1); test=diskwmem (4: read-only
+# with its line; the file read, a write refused; the image unchanged; slot
+# 508 keeps the read core's pages only); test=diskrmem (2: Live mode with
+# its line, the image unchanged; slot 508 keeps none of its pages); new
+# cases in the unit suites ext2_core and ext2_write (no new suite). Moved,
+# not changed (A3): part 1's [0.4] unexpected IRQ (4), [0.12] uptime
+# heartbeat (2) and [1.1] console keys (11) sections to part 5, every count
+# unchanged.
+# Stage 6: 19 more (C3, Shut down): in part static 12: poweroff -y in Live
+# mode (2: the lines; the guest-shutdown event within 5 s and QEMU's own
+# exit), in Disk mode (3: the lines with the save; the event within 10 s;
+# the volume clean, e2fsck -fn quiet, the file saved), with -machine
+# acpi=off (2: the fallback screen on serial; in the cell grid, QEMU still
+# running), and the power dialog's new scene dialog_pressed_shutdown in five
+# modes (5); in part 5 7: the power dialog on the desktop by the mouse (3)
+# and by the keyboard (2), the D9 fix with test=disksavefail (2); 2 unit
+# suites (acpi_core, shell_power15). Changed, not added (the owner's
+# approval, before the commit; H2 items 6-8): the help lists' checks (43
+# commands, poweroff in the system section), the menus' checks in parts 2
+# and 3 and part 3's Disk-mode desktop (Power..., the power dialog's lines),
+# part static's menu and Disk-mode dialog scenes (the power dialog's
+# pixels) and its contrast check (12 scenes); the unit suites ui_dialog,
+# ui_menu and ui_menus (the power dialog's layout, the row Power...).
+# Stage 7: 12 more (C8, the wheel; the S6 review's Shut down with a waiter):
+# in part static 7: test=mouse under QEMU -kernel (3: the ID 3 line between
+# the start line and the IRQ12 line; the wheel packets exact; 3 packets from
+# 12 bytes), Shut down in Disk mode with a thread waiting for the disk lock
+# (4: -machine acpi=off with test=blkslow=20, the lines and the waiter's
+# line, the fallback screen with no panic; the ACPI tables with the 2 s
+# wait, the same two); in part 5 5: the wheel in the Console window (the ID
+# line, the window and the first notch; the scroll positions; the grid; the
+# notch over the desktop ignored; every packet exact). New cases in the
+# unit suites mouse and scrollback (no new suite). Changed, not added (the
+# owner's approval, before the commit): mouse_done_ok's bytes per packet
+# (4 after the ID 3 line) and the texts of part 1's and the stress part's
+# mouse counts checks (44 and 4000 bytes).
+# Stage 8: 29 more (C4, window management; Alt+Tab; the power icon): in
+# part static 21: the scenes chrome, chrome_hover, chrome_max and
+# taskbuttons in five modes (20) and their contrast check (1); in part 5 8:
+# one window-management session (two windows and their taskbar buttons;
+# minimise and restore by the taskbar button; maximise, restore and the
+# double click; the middle click; Alt+Tab, Shift+Alt+Tab and Esc; the
+# Alt+Tab ring; plain Tab in the Console window; every line and packet as
+# the model predicts). New cases in the unit suite ui_window (no new
+# suite). Changed, not added (the owner's approval, before the commit; H2
+# item 9): every QEMU screen with a window or a taskbar window button (the
+# title-bar buttons, the taskbar's buttons), the M menu's Power... row and
+# the power dialog's title (the power icon), part static's icons scene (the
+# four new icons) and its menu and dialog scenes; the unit checks of the
+# window limit (6) and of the Power... row's and the dialog's icon.
+# Stage 9: 10 more (C4, resizing by the edges and corners), all in part 5:
+# one session (About's right edge, bottom-left corner and top edge; the
+# resized window maximised and restored, then dragged; the minimum; the
+# limits at the screen's edges and the taskbar; the Console window has no
+# grab band; About's full-width surface with tests/pagetables.py's model;
+# every line and packet as the model predicts) and one desktopnosurface
+# boot (1). New cases in the unit suites ui_window and ui_plan (no new
+# suite). Changed, not added (the owner's approval, before the commit): the
+# [1.3] window-surface check of desktop_about_case in parts 2 and 3 (About's
+# surface is the screen's width by the area above the taskbar).
+# Stage 9b: 14 more (C4 snapping, item (6) shortcuts and its S9b rules), all
+# in part 5, two boots: boot A 8 (snap to the top; dragging away; the left
+# half; Super+Right and Super+Left; Super+Up and Super+Down; Super+Pause;
+# the Console window neither snaps nor maximises; every line and packet as
+# the model predicts); boot B 6 (the Super key opens the menu on its
+# release, alone, not after a click; Super+D and again; Super+D's fresh set;
+# Super+M and Super+Shift+M; Alt+F4 with and without a focused window and
+# during Alt+Tab; every line and packet as the model predicts). 1 unit
+# suite (deskkeys); new cases in ui_window. Changed, not added (the owner's
+# approval, before the commit): ui_window's test_min_max_restore (a
+# maximised window stays while the pointer moves at most 4 dp; further, it
+# is dragged away).
+# Stage 10: 21 more (C5's toolkit widgets, the Design Guide's section 13),
+# all in part static: the scenes textfield, list, grid and scrollbar in
+# five modes against tests/desktop_ref.py (20) and their contrast check
+# (1). 2 unit suites (ui_textfield, with the name rules; ui_list). Moved,
+# not changed (A3): part 3's "[1.3] The menus at 800x600x24" section (18
+# checks) to part 5; every count unchanged by it.
+# Stage 11: 15 more (C5, C6 with addition a, C6c rule SL: the Files and
+# Trash cores), all in part static: files_core.o and trash_core.o pure (no
+# symbol needed outside them, no libgcc/libc helper, no SSE/x87, no .data or
+# .bss, stack frames of at most 512 bytes; 5), tests/files_ref.py against the
+# host tool (the sanitizer build, trash, encode, sort, limit, pathbar,
+# history, walk, clip; 9) and both linked into madire.elf (1). 2 unit suites
+# (trash_core, files_core). Changed, not added (the owner's approval, before
+# the commit): tests/desktop_ref.py's grid label width (the cell less
+# 4 x d(2), not d(88): the same at 100, 150 and 200 %, so no scene changes).
+# Stage 12: 37 more (C5, C6c, note (12) with the S12 change, the owner's
+# mockup decisions and review): part static 16 (the scenes fileicons,
+# files and files_grid in five modes against tests/desktop_ref.py, 15, and
+# their contrast check, 1); part 5 21 (boot A, Live mode, 17: Super+E and
+# the memory, the Live home folders, opening a folder, New Folder and
+# rename, the refused names and Esc, New File, the Text Viewer and 64 KiB,
+# the info panel and Esc, hidden files, Back/Forward/Up, the keys, a
+# path-bar jump, a removed folder, the history of 64, the clipped path bar,
+# the close and the memory given back, every line and packet; boot B, the
+# 1,000 limit in holds of 16; boot C, no memory; boot D, read-only Disk
+# mode with links, 2). 2 unit suites (ui_cicon, ui_files); new cases in
+# ext2_vfs (the link mark). Changed, not added (the owner's approval,
+# before the commit): test_deskkeys's Super+E row (DK_TAKEN -> DK_FILES,
+# with E and another letter added), test_ui_icon's point total (144 ->
+# 159: Back, Forward, Up) and part static's 1.3 icons scene (the three
+# arrows). Moved, not changed (A3): part 2's "[0.10] SMEP and SMAP
+# enforced" section (four boots) to part 5; every count unchanged by it.
+# Stage 13: 62 more (C5, C6, C6b, C6c, notes (13) and (14), the S13
+# decisions D1-D5 and Q1-Q9, the multi-select rules): part static 28 (the
+# scenes files_trash, files_ask, files_rename_sel, files_menu_item and
+# files_menu_space in five modes against tests/desktop_ref.py, 25, their
+# contrast check, 1, and 1.4's visible Trash at the mount, empty and not,
+# 2); part 5 34 (boot E1, Live: the rename field's selection, typing over
+# it, Ctrl keys in it, Paste greyed, Copy, the " 2" name, Cut, Ctrl+A,
+# every line and packet, 9; boot E2: a selection copied, cut and moved to
+# the Trash, the Trash view, its menu's Restore, Keep both, Restore all,
+# Empty Trash, 8; boot E3: /tmp's question, Shift+Delete, Paste into
+# itself, the item's and the empty space's menus, the Menu key, Shift+F10,
+# Properties, 8; boot F, Disk mode: rule SL with a fast and a slow link,
+# the refused .trashinfo, the restore through a link, the full disk, the
+# info file written, Empty Trash with debugfs and e2fsck -fn, 9). 2 unit
+# suites (files_ops; ui_fileswire, files_app.c's hooks connected as the
+# desktop connects them, added after the first sharded run); new cases
+# in ui_textfield, ui_menu, ui_menus, ui_files and ui_list. Changed, not added (the owner's approval, before
+# the commit): part 1's two home-folder checks and part 3's two (six
+# folders), part static's write-session tree (no user/Trash), part 5's
+# Files page bound (at most 256), its read-only boot's en= flags (22
+# buttons), test_ui_files's Open, Rename and pressed-Open probes and
+# test_ui_cicon's second table's totals (242 points, 63 polylines, 20).
+# Stage 14a: none added (part 6, the Files part: the stage 13 section
+# moved unchanged from part 5).
+# Stage 14b: 73 more (C5, notes (11), (12), (14), (15), item 7): part static
+# 48 (the eleven new pointer kinds against tests/pointer_ref.py, 11, and the
+# arrow's rows unchanged, 1; the scenes files_thispc, files_thispc_cd,
+# files_thispc_ro, files_band, files_band_grid, files_drag and
+# storageicons in five modes, 35, and their contrast check, 1); part 6 25
+# (boot G1, Live: This PC's two cards, opening them, the hand, the four
+# resize pointers, the move pointer, the I-beam, a box, a box with Ctrl,
+# Esc during a box, every line and packet, 10; boot G2: a drag onto a file
+# and Esc, a move, a Ctrl copy, a selection of two, onto itself, onto the
+# Trash, out of the Trash and Restore, 7; boot H, Disk mode with a CD
+# drive: the three cards, the disk's card, a copy across filesystems, the
+# busy pointer, a move kept on the disk, 5; boot H2, after a reboot, 1; boot
+# I, read-only: the card, the refused drops, 2). 1 unit suite
+# (pointer_shapes); new cases in files_core, files_ops, ui_list, ui_files,
+# ui_fileswire and ui_cicon. Changed, not added (the owner's approval,
+# before the commit): test_ui_cicon's totals (436 -> 520 points, 149 ->
+# 185 shapes, 14 -> 18 icons), tests/desktop_ref.py's sidebar (This PC
+# drawn as the other places, no longer muted: every Files screen of parts
+# static, 5 and 6), qmp_desktop.py's window screens (the pointer drawn in
+# the kind of the kernel's last "desktop: pointer" line) and its fbtn
+# target (where the view puts the button).
+# Stage 15b: 78 more (C6b, C7, notes (12)(a), (14), (16), D1-D9): part
+# static 41 (the scenes desk_icons, desk_selected, desk_band, desk_drop,
+# desk_rename, desk_full, desk_ask and desk_message in five modes, 40, and
+# their contrast check, 1); part 6 37 (boot J1, Live: the icons read, a
+# click and a Ctrl click, a box, the keys, modifiers alone, F2, the icons'
+# menus, the desktop menu's New Folder, one clipboard, a folder icon opened,
+# every line and packet, 11; boot J2: the M menu's Files row, a drag from
+# the desktop, a drag onto it, onto the Trash icon, the dialog and Esc,
+# Delete in the dialog, Empty Trash, the Trash icon opened with every line
+# and packet, 8; boot J3: Shift click and Ctrl+A, a refused drop, a Ctrl
+# copy by drag, the Menu key, Ctrl+X with Files' Paste, Refresh and F5,
+# Alt+Enter, the desktop's Paste with Files closed, Shift+F10, every line
+# and packet, 10; boot K, no memory (D1): the Trash icon alone, the greyed
+# menus, Files' message, 3; boot L, Disk mode: the desktop's actions, Shut
+# down with the save, the disk's Desktop and Documents (debugfs), its Trash,
+# clean and e2fsck -fn with every line and packet, 5). 1 unit suite
+# (desktop_icons); new cases in
+# files_ops and ui_fileswire (test_desktop_wired, the kernel hooks).
+# Changed, not added (the owner's approval, before the commit): part 5's
+# Files memory checks (D1: mapped and zeroed once when the desktop starts,
+# kept at the close; no memory: only the Trash icon), the menus' sizes
+# (part 2's and 5's M menu 288x218 dp and desktop menu 264x242 dp with its
+# greyed and ticked rows), test_ui_menu's and test_ui_menus' sizes, rows and
+# places, test_ui_fileswire's setup (files_app_start), tests/desktop_ref.py's
+# desktop (the Trash icon on every desktop screen of parts 2, 3, 5 and 6,
+# the handover's "Trash icon" box, the menu scenes), qmp_desktop.py's
+# desktop target (never on an icon) and its keys with no window focused
+# (D6).
+# Stage 15c: 56 more (note (17)(b)): part static 41 (the scenes files_tree,
+# files_cardpanel, rmenu_win, rmenu_winmax, rmenu_taskmin, rmenu_taskbar,
+# rmenu_pccard and rmenu_loc in five modes, 40, and their contrast check,
+# 1); part 6 15 (boot M1, Live: the M button's right press, the title
+# bar's window menu, Alt+Space and the maximised window's menu, the taskbar
+# button's menus, the taskbar's menu, the tree in Live mode (unfolded and
+# folded), a place's Properties, the path bar's and This PC place's menus,
+# the Trash place's Empty Trash, a card's Properties, This PC's Refresh and
+# the window menu's Close with every line and packet, 11; boot M2, Disk mode with a CD drive:
+# the tree's three rows, the CD drive's and the disk's rows, the disk row's
+# Properties, Alt+Space's Close with every line and packet, 4). No unit
+# suite added. The threadleak section (11 [0.9] checks and 1 [0.11]) moved
+# from part 1 to part 7 unchanged. Changed, not added (the owner's approval,
+# before the commit): test_ui_cicon's totals (242 -> 245 points, 63 -> 64
+# polylines, 20 -> 21 icons), test_ui_menus' empty-taskbar case (its menu),
+# the Files window's default size 720x480 -> 720x552 dp (part 5's and part
+# 6's "open Files at (152, 124) 720x480" -> "(152, 88) 720x552"), every
+# Files screen (This PC's chevron, the taller window: parts static, 5 and 6
+# through tests/desktop_ref.py; the static Files scenes at (16, 4) dp) and
+# part 1's "[0.9] every exit line" check (threadleak's log read in part 7).
+# Stage 15d: 54 more (note (17)(c)): part static 36 (the scenes
+# textfield_sel, viewer_sel, console_sel, rmenu_pathbar, rmenu_field,
+# rmenu_console and rmenu_viewer in five modes, 35, and their contrast
+# check over every scene but console_sel, 1); part 6 15 (boot T1, Live:
+# Documents' menu with the protected rows greyed, Delete, Shift+Delete,
+# F2 and Ctrl+X refused, Copy as path by Ctrl+Shift+C (20 and 21 bytes),
+# the rename field's Shift selection and Ctrl+C, the field's menu, the
+# Console's Paste (never Enter, never logged before Enter), its drag
+# selection and Ctrl+Shift+C, its menu and Select all, rmdir and mv
+# refused, the About window's Copy with every line and packet, 10; boot T2,
+# Live: the Text Viewer's drag selection and Ctrl+C, its menu and Select
+# all, Documents' drags (the Trash refused, a Ctrl copy), Copy address and
+# Copy as path in the menus, the desktop icon's Ctrl+Shift+C with every
+# line and packet, 5); part 7 3 (a missing standard folder made again at a
+# Disk-mode start: the line, the disk, e2fsck). One unit suite added
+# (test_textclip). Changed, not added (listed with the stage): the Files
+# item and Desktop item menus' size and greyed bits (parts 6 and static's
+# files_menu_item; test_ui_menu, test_ui_menus, test_files_ops), This PC
+# card's and the sidebar place's menus (part 6, part static's rmenu_pccard
+# and rmenu_loc), the path bar's menus' names (part 6, test_ui_fileswire).
+# Stage 15e: 43 more (note (17)(d) with the owner's decisions of
+# 2026-12-05 and 2026-12-07): part static 26 (the scenes panel_pins,
+# panel_hover, panel_ring, panel_power and panel_tilemenu in five modes,
+# 25, and their contrast check, 1); part 6 16 (boot P1, Live: the apps
+# alone, pinning from the desktop and from Files, the Unpin row, the pins
+# on the panel, a tile's menu over the panel and Esc back, its Copy as
+# path, opening a pinned folder and text file, the keyboard and Unpin
+# keeping the panel open, the boot's lines, 10; boot P2, Live: a gone pin
+# dropped, a pinned other file's info panel, 2; boots D1 and D2, Disk
+# mode: a refused pins file, the pins saved on the disk, read at the next
+# start, the pages (PgDn, a dot, the arrows across a page), the boots'
+# lines, 5). One unit suite added with the code commit
+# (test_pins_core). Changed, not added (listed with the stage): the M
+# menu's checks become the M panel's (parts 2 and 5's desktop_menu_case,
+# part 5's power dialog and Super key, part 6's M button right press and
+# the M menu's Files row, part static's menu_mouse, menu_key, menu_hover
+# and menu_tiles, tests/screen_ref.py's references), the Files item and
+# Desktop item menus' size and bits (264x323 -> 264x368, 8 -> 9 bits:
+# part 6, part static's files_menu_item; test_ui_menu, test_ui_menus).
+# Stage 15f: 45 more (note (17)(e) with the owner's decisions of
+# 2026-12-07): part static 26 (the scenes taskpins, tasktip, taskfocus,
+# rmenu_taskbtn and rmenu_taskpin in five modes, 25, and their contrast
+# check, 1); part 6 19 (boot T1, Live: no pins file, pinning from an M
+# panel app tile, two desktop icons and a minimised window's button, the
+# pins on the taskbar, a pin's tooltip, a click opening a pinned folder,
+# Super+T with the tooltips, Enter opening a pinned file, the Menu key's
+# button menu and Unpin, a pin's menu and Unpin, Unpin from a desktop
+# icon, the boot's lines, 12; boots TD1 and TD2, Disk mode: the pins read
+# from the disk, a gone pin dropped, pinning About from its button's menu,
+# the file on the disk and fsck, the pins read again after a restart,
+# Super+T and Enter, the boots' lines, 7). No unit suite added (new checks
+# in test_ui_menu, test_ui_menus, test_ui_window, test_pins_core,
+# test_deskkeys, test_ui_fileswire). Changed, not added (listed with the
+# stage): every taskbar screen (icon-only buttons: parts 3 and 5's window
+# screens, part static's taskbuttons), the item menus' size and bits
+# (264x368 -> 264x404, 9 -> 10 bits: part 6, part static's
+# files_menu_item), the M panel tile menus (264x44 -> 264x89, 264x125 ->
+# 264x161: part 6, part static's panel_tilemenu), the taskbar button menus
+# (a shown window's Window -> Taskbar button, 264x170; minimised 264x125 ->
+# 264x170: part 6, part static's rmenu_taskmin), the pin row icons (part
+# static's fileicons), tests/qmp_desktop.py's window lines (not "desktop:
+# taskbar pins N") and to:task@ (the window's slot after the pins).
+# Stage 16b: 2 more: part 6 1 (B4: the wheel over the open M panel in
+# boot D2, two screens), part static 1 (B13: files_grid at 1280x1024x32,
+# the 125 % scale, no colour pairs recorded). No unit suite added.
+# Changed, not added (listed with the stage): "Windows key" -> "Super key"
+# in desktop.c's logged reasons (B11: 8 checks, parts 2, 5 and 6), the
+# save pieces' "disk lock hold" (B10: 3 patterns, part 7), boot D2's pages
+# check counting the page lines before the first wheel line (B4).
+# Stage 17: 12 more, all part 6 (note (19): boot N, the desktop's focus
+# on a right press, 4, and drops into the folder Files shows, 6, the
+# boot's lines, 1; boot L's copy onto /tmp, 1). No unit suite added (new cases in test_ui_window and
+# test_files_ops). Changed, not added: part 6's G2 drag over a file in
+# the items' own folder and test_ui_fileswire's ("not a folder" ->
+# "here", note (19)(b)).
+# Stage 17, D1 and D2 (note (20)): 4 more, all part 6 (boot O: a drag
+# refused while a copy runs, 1, and while Files asks, 1; the disk saved
+# and clean, 1; the boot's lines, 1). No unit suite added (new cases in
+# test_ui_fileswire). No check changed.
+# Stage 17, note (20) (f) (the fresh-eyes review): 2 more, all part 6
+# (boot O: Files closed with its question waiting cancels it, 1; a right
+# press on the desktop with Files focused, 1). No unit suite added (new
+# cases in test_ui_fileswire). No check changed.
+1.5 609
+unit-suites 123

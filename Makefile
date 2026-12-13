@@ -45,7 +45,8 @@ ISO    := $(BUILD)/madire-os.iso
 # coverage_core.c is linked (the splash uses it), so it is no longer here.
 # 1.3 stage 3b: the whole toolkit is linked (the desktop draws with it);
 # TOOLKIT_SRCS still names it for the host tools and part static's checks.
-TOOLKIT_SRCS := $(sort $(wildcard kernel/display/ui_*.c)) kernel/display/icons.c
+# 1.5 stage 12: and cicons.c, the colour icons' tables.
+TOOLKIT_SRCS := $(sort $(wildcard kernel/display/ui_*.c)) kernel/display/icons.c kernel/display/cicons.c
 # 1.4 stage 6: the ext2 read core (kernel/fs/ext2_core.c) is pure code,
 # compiled with the kernel's flags (make ext2core) for part static's checks,
 # and built into the host tool tests/ext2dump.c and its unit suite. 1.4
@@ -150,7 +151,7 @@ UNIT_MODULES := $(wildcard kernel/memory/mmap.c kernel/memory/pmm.c kernel/memor
                             kernel/fs/fsys_core.c kernel/fs/mount_core.c)
 UNIT_TESTS   := $(patsubst tests/unit/%.c,$(BUILD)/unit/%,$(wildcard tests/unit/test_*.c))
 
-.PHONY: all iso run test test-shard unit user elfcheck splashdump desktopdump toolkit ext2core repro padkernel clean
+.PHONY: all iso run test test-shard unit user elfcheck splashdump desktopdump pointerdump toolkit ext2core filesdump repro isorepro padkernel clean
 
 all: $(KERNEL)
 
@@ -264,7 +265,13 @@ $(BUILD)/wallpaper.png: scripts/make-wallpaper.py kernel/kernel.h kernel/logo.c
 # whose partition starts at sector 63 or later: --protective-msdos-label with
 # -partition_offset 16 gives one starting at sector 64. SOURCE_DATE_EPOCH
 # (fixed, 2026-10-12 00:00 UTC) was the 0.13 attempt (D5) at a reproducible
-# ISO; the ISO still differs between builds (a watch item, docs/PROGRESS.md).
+# ISO; the ISO still differed between builds (a watch item, docs/PROGRESS.md):
+# SOURCE_DATE_EPOCH makes xorriso take each file's dates from its
+# modification time (its manual page: -volume_date "all_file_dates"
+# "set_to_mtime"), and the staged files carried the build time. 1.5 stage 1
+# (plan C9): every staged file and folder gets the modification time
+# ISO_EPOCH before xorriso runs; make isorepro builds the ISO a second time
+# for part static's comparison.
 # 1.0 (stage 0a): Madire's own LICENSE, NOTICE and THIRD_PARTY_NOTICES go to
 # the ISO root (Apache 2.0, section 4); Limine's stay in /boot/limine/.
 # 1.1: the boot menu's wallpaper goes to /boot/limine/wallpaper.png.
@@ -287,6 +294,7 @@ $(ISO): $(KERNEL) $(BUILD)/limine.conf $(BUILD)/wallpaper.png $(ISO_PROGS:%=$(BU
 	cp $(LIMINE_DIR)/limine-bios.sys $(LIMINE_DIR)/limine-bios-cd.bin $(LIMINE_DIR)/LICENSE \
 	    $(LIMINE_DIR)/3RDPARTY.md $(BUILD)/isodir/boot/limine/
 	for p in $(ISO_PROGS); do cp $(BUILD)/user/$$p.elf $(BUILD)/isodir/boot/prog/$$p.elf || exit 1; done
+	find $(BUILD)/isodir -exec touch -h -d @$(ISO_EPOCH) {} +
 	SOURCE_DATE_EPOCH=$(ISO_EPOCH) xorriso -as mkisofs -R -r -J -b boot/limine/limine-bios-cd.bin \
 	    -no-emul-boot -boot-load-size 4 -boot-info-table --protective-msdos-label -partition_offset 16 \
 	    -o $@ $(BUILD)/isodir 2>/dev/null
@@ -321,8 +329,24 @@ $(GEN)/coverage_ref.h: tests/desktop_ref.py scripts/make-wallpaper.py tests/fbco
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/desktop_ref.py --coverage-table $@
 $(BUILD)/unit/test_coverage: $(GEN)/coverage_ref.h
 
-unit: $(UNIT_TESTS)
-	@for t in $(UNIT_TESTS); do $$t || exit 1; done
+# 1.5 stage 16a: every suite is built (-k: one that does not compile does
+# not stop the others) and run; each failed or unbuilt suite is named, and
+# the target fails at the end if any did (the f859f8c trial stopped at the
+# first failure, hiding 19 suites). The suites' "-> PASS" lines are as before.
+unit:
+	@built=yes; $(MAKE) --no-print-directory -k $(UNIT_TESTS) || built=no; \
+	bad=0; \
+	for t in $(UNIT_TESTS); do \
+	    if [ ! -x $$t ]; then \
+	        echo "UNIT SUITE NOT BUILT: $$t"; bad=$$((bad + 1)); \
+	    elif ! $$t; then \
+	        echo "UNIT SUITE FAILED: $$t"; bad=$$((bad + 1)); \
+	    fi; \
+	done; \
+	if [ $$built = no ]; then echo "make unit: a suite or a tool it needs did not build (see the errors above)"; fi; \
+	if [ $$bad -ne 0 ] || [ $$built = no ]; then \
+	    echo "make unit: $$bad of $(words $(UNIT_TESTS)) suites failed or not built"; exit 1; \
+	fi
 
 # 0.11: the kernel's ELF checks (kernel/proc/elf_core.c) as a host tool, for
 # the built programs and the malformed fixtures (tests/elf-fixtures.py);
@@ -356,13 +380,25 @@ splashdump: $(SPLASHDUMP)
 DESKTOPDUMP := $(BUILD)/desktopdump
 $(DESKTOPDUMP): tests/desktopdump.c $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) kernel/display/wallpaper_core.c \
                 kernel/display/surface_core.c kernel/display/fbcon_core.c kernel/display/coverage_core.c \
-                kernel/display/desktop_core.c $(GEN)/splash_data.h $(FONT_C)
+                kernel/display/desktop_core.c kernel/files/files_core.c kernel/files/files_core.h \
+                $(GEN)/splash_data.h $(FONT_C)
 	@mkdir -p $(dir $@)
 	$(UNIT_CC) $(UNIT_CFLAGS) -DUI_TRACE -I$(GEN) tests/desktopdump.c $(TOOLKIT_SRCS) kernel/display/wallpaper_core.c \
 	    kernel/display/surface_core.c kernel/display/fbcon_core.c kernel/display/coverage_core.c \
-	    kernel/display/desktop_core.c $(FONT_C) -o $@
+	    kernel/display/desktop_core.c kernel/files/files_core.c $(FONT_C) -o $@
 
 desktopdump: $(DESKTOPDUMP)
+
+# 1.5 stage 14b: the v1.5 pointer set (kernel/display/pointer_core.c, with
+# surface_core.c) as a host tool that prints every kind's sprite at every
+# scale; part static compares it with tests/pointer_ref.py.
+POINTERDUMP := $(BUILD)/pointerdump
+$(POINTERDUMP): tests/pointerdump.c kernel/display/pointer_core.c kernel/display/pointer_core.h \
+                kernel/display/surface_core.c kernel/display/surface_core.h kernel/display/tokens.h
+	@mkdir -p $(dir $@)
+	$(UNIT_CC) $(UNIT_CFLAGS) tests/pointerdump.c kernel/display/pointer_core.c kernel/display/surface_core.c -o $@
+
+pointerdump: $(POINTERDUMP)
 
 # 1.4 stage 6: the ext2 read core as a host tool (tests/ext2dump.c, built
 # from kernel/fs/ext2_core.c itself); part static compares it with debugfs
@@ -394,6 +430,41 @@ $(BUILD)/unit/test_blk_core_save: kernel/storage/blk_core_save.c
 # 1.4 stage 10: the read-write VFS adapter's suite includes the adapter, its
 # writer, the write core and the save order.
 $(BUILD)/unit/test_ext2_vfs_rw: $(EXT2_SRCS) $(EXT2_WRITE_SRCS) kernel/fs/ext2_vfs.c kernel/fs/ext2_vfs_rw.c
+# 1.5 stage 6: the ACPI tables' suite includes their pure core.
+$(BUILD)/unit/test_acpi_core: kernel/power/acpi_core.c kernel/power/acpi_core.h
+# 1.5 stage 11: the Files and Trash cores' suites include their pure cores
+# (and the fake filesystem, tests/files_fakefs.h). The host tool filesdump
+# runs the same cores for tests/files_ref.py (part static), built plainly and
+# with AddressSanitizer and UndefinedBehaviorSanitizer; test_files_core needs
+# both, so make unit (and the Kali trial) compiles them too.
+FILES_SRCS := kernel/files/files_core.c kernel/files/trash_core.c
+FILES_DEPS := $(FILES_SRCS) kernel/files/files_core.h kernel/files/trash_core.h tests/files_fakefs.h
+FILESDUMP := $(BUILD)/filesdump
+FILESDUMP_ASAN := $(BUILD)/filesdump-asan
+$(FILESDUMP): tests/filesdump.c $(FILES_DEPS)
+	@mkdir -p $(dir $@)
+	$(UNIT_CC) $(UNIT_CFLAGS) tests/filesdump.c $(FILES_SRCS) -o $@
+$(FILESDUMP_ASAN): tests/filesdump.c $(FILES_DEPS)
+	@mkdir -p $(dir $@)
+	gcc -m64 -std=gnu11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all \
+	    -Wall -Wextra -I. tests/filesdump.c $(FILES_SRCS) -o $@
+filesdump: $(FILESDUMP) $(FILESDUMP_ASAN)
+$(BUILD)/unit/test_files_core: $(FILES_DEPS) | $(FILESDUMP) $(FILESDUMP_ASAN)
+$(BUILD)/unit/test_trash_core: kernel/files/trash_core.c kernel/files/trash_core.h
+# 1.5 stage 15e: the M panel's pins (the suite includes their pure core).
+$(BUILD)/unit/test_pins_core: kernel/files/pins_core.c kernel/files/pins_core.h
+# 1.5 stage 12: the Files window's suite includes the Files core (the path bar).
+$(BUILD)/unit/test_ui_files: kernel/files/files_core.c kernel/files/files_core.h
+# 1.5 stage 13: the Files actions' suite includes their pure core and the
+# Files and Trash cores it calls.
+$(BUILD)/unit/test_files_ops: kernel/files/files_ops.c kernel/files/files_ops.h $(FILES_SRCS) \
+                              kernel/files/files_core.h kernel/files/trash_core.h
+# 1.5 stage 13: the Files app's wiring suite includes files_app.c itself, the
+# cores it calls and the VFS under it (vfs_core over ramfs_core).
+$(BUILD)/unit/test_ui_fileswire: kernel/display/files_app.c kernel/files/files_ops.c kernel/files/files_ops.h \
+                                 $(FILES_SRCS) kernel/files/files_core.h kernel/files/trash_core.h \
+                                 kernel/files/pins_core.c kernel/files/pins_core.h \
+                                 kernel/fs/path_core.c kernel/fs/mount_core.c kernel/fs/ramfs_core.c kernel/fs/vfs_core.c
 
 toolkit: $(TOOLKIT_OBJS)
 
@@ -425,6 +496,20 @@ repro: $(KERNEL)
 	echo "identical" > $(REPRO)/result || echo "different" > $(REPRO)/result
 	@echo "Reproducible build: $$(cat $(REPRO)/result)"
 
+# 1.5 stage 1 (plan C9): the ISO built a second time from the same files, at
+# least 2 s after the first, into build/isorepro (the staging folder
+# build/isodir is made again); part static compares the two ISOs. The second
+# build's output goes to build/isorepro/build.log; a failed second build
+# leaves no ISO there (the log's last 20 lines are printed), and the check
+# fails.
+ISOREPRO := $(BUILD)/isorepro
+isorepro: $(ISO)
+	rm -rf $(ISOREPRO) && mkdir -p $(ISOREPRO)
+	sleep 2
+	$(MAKE) -s ISO=$(ISOREPRO)/madire-os.iso $(ISOREPRO)/madire-os.iso > $(ISOREPRO)/build.log 2>&1 || rm -f $(ISOREPRO)/madire-os.iso
+	@test -f $(ISOREPRO)/madire-os.iso || { echo "ISO built again: FAILED; the last 20 lines of $(ISOREPRO)/build.log:"; tail -n 20 $(ISOREPRO)/build.log; }
+	@echo "ISO built again: $$(sha256sum < $(ISO) | cut -d' ' -f1) and $$(sha256sum < $(ISOREPRO)/madire-os.iso 2>/dev/null | cut -d' ' -f1)"
+
 # 1.0 stage 1 (D1): the padded test kernel (2 MiB of .bss more since stage 5:
 # the kernel itself is past 2 MiB, so the pad takes it past 4 MiB) in build/pad,
 # for the [1.0] checks in tests/qemu-part-4.sh. A failed build is reported
@@ -438,7 +523,7 @@ padkernel:
 	then echo "PADKERNEL_BUILD_SECONDS=$$(( $$(date +%s) - start ))"; \
 	else echo "PADKERNEL_BUILD=FAILED (see $(BUILD)/padkernel.log)"; rm -f $(PAD_BUILD)/madire.kernel; fi
 
-test: unit user elfcheck splashdump desktopdump toolkit ext2core $(ISO) $(BUILD)/limine.conf $(BUILD)/wallpaper.png repro padkernel
+test: unit user elfcheck splashdump desktopdump pointerdump toolkit ext2core $(ISO) $(BUILD)/limine.conf $(BUILD)/wallpaper.png repro isorepro padkernel
 	bash tests/qemu-tests.sh $(KERNEL) $(ISO)
 
 # 0.12 (stage 0c): one part of the QEMU tests (make test-shard SHARD=<part>;
@@ -447,9 +532,11 @@ test: unit user elfcheck splashdump desktopdump toolkit ext2core $(ISO) $(BUILD)
 # only with SHARD=static, so a sharded run runs them once; the padded test
 # kernel (1.0) is built only for part 4, which boots it. 1.4 stage 11: the
 # stress part's power cuts need the host tool ext2write (their model).
+# 1.5 stage 15a: part 7 holds the 1.4 storage sections moved from part
+# static, so it needs the ext2 host tools (ext2core) too.
 SHARD ?= static
-test-shard: user elfcheck $(ISO) $(BUILD)/limine.conf $(BUILD)/wallpaper.png $(if $(filter static,$(SHARD)),unit repro splashdump desktopdump toolkit ext2core) \
-            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
+test-shard: user elfcheck $(ISO) $(BUILD)/limine.conf $(BUILD)/wallpaper.png $(if $(filter static,$(SHARD)),unit repro isorepro splashdump desktopdump pointerdump toolkit ext2core) \
+            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter 7,$(SHARD)),ext2core) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
 	bash tests/qemu-tests.sh $(KERNEL) $(ISO) --shard $(SHARD)
 
 run: $(ISO)

@@ -19,7 +19,8 @@
  *     fx(250 s, 2576) for OS (the About window's weights at 10/16),
  *     tracking 6 units, pen = (r.x + ui_px(52)) x 256 (12 dp after the M),
  *     its cap top at (r.y + ui_px(4) + (hh - ui_px(10)) / 2) x 256. Its
- *     dividers at 56 and 137 dp; its rows About, Console and Restart from
+ *     dividers at 56 and 137 dp; its rows About, Console and Power...
+ *     (1.5 stage 6: Restart until then; it opens the power dialog) from
  *     61, 97 and 142 dp;
  *   - the desktop menu (the right-click menu): 224 x 80 dp, no header, no
  *     divider; its rows "Open Console" and "About Madire OS" from 4 and
@@ -50,6 +51,160 @@
  * The keyboard: Down selects the next row (the first when none is
  * selected), Up the one before (the last when none is); both wrap around,
  * and turn the focus ring on.
+ *
+ * 1.5 stage 13 (docs/plans/1.5.md, note (13)): the Files menus, 264 dp
+ * wide, no header, rows and dividers as above:
+ *   - Files item (287 dp): Open, Cut, Copy, Paste, Rename, Move to Trash,
+ *     Properties from 4, 49, 85, 121, 166, 202, 247 dp; dividers at 44,
+ *     161, 242;
+ *   - Files space (170 dp): New Folder, New File, Paste, Show hidden files
+ *     from 4, 40, 85, 130; dividers at 80, 125;
+ *   - Trash item (134 dp): Restore, Delete permanently, Properties from 4,
+ *     49, 94; dividers at 44, 89;
+ *   - Trash space (125 dp): Restore all, Empty Trash, Show hidden files
+ *     from 4, 40, 85; divider at 80.
+ * A menu's greyed rows (the greyed bits, row k bit k): icon and label in
+ * `text.muted`; never selected (the pointer over one selects nothing, the
+ * keyboard skips it; with every row greyed the keyboard selects none) and
+ * never chosen. A row's key hint (ui_menu_hint; null for none) in the
+ * regular font in `text.muted`, its right end 16 dp before the panel's
+ * right, at the label's y. A ticked row (the ticked bits) shows the check
+ * icon in its icon's place (in `text`, or `text.muted` if greyed). The M
+ * and desktop menus have no greyed rows, ticks or hints (drawn as before).
+ * Placement of the Files menus: as the desktop menu's, by their own size
+ * (ui_menu_place_kind).
+ * 1.5 stage 15b (docs/plans/1.5.md, C6b, C7, notes (16) and the S15b
+ * decisions D6-D9; docs/backlog.md's S15 rows):
+ *   - the M menu: 288 x 218 dp; its rows About, Console, Files (Files'
+ *     open-folder stroke icon; it opens Files, as Super+E) and Power...
+ *     from 61, 97, 133 and 178 dp; its dividers at 56 and 173 dp;
+ *   - the desktop menu: 264 x 242 dp, no header; New Folder, New File,
+ *     Paste, Refresh, Open Console, About Madire OS from 4, 40, 85, 121,
+ *     166, 202 dp; dividers at 80 and 161; the hints "Ctrl+V" (Paste) and
+ *     "F5" (Refresh); its greyed rows as files_ops_greyed's desktop menu
+ *     says (the M and desktop menus' rows were never greyed before);
+ *   - Files space: New Folder, New File, Paste, Refresh, Show hidden files
+ *     (206 dp) from 4, 40, 85, 121, 166; dividers at 80, 161; Refresh's
+ *     hint "F5" (Show hidden files is row 4, its tick bit 4);
+ *   - Desktop item (a desktop icon's): the Files item menu's rows, size
+ *     and hints;
+ *   - Trash icon (the desktop's Trash): Open, Empty Trash (264 x 80 dp)
+ *     from 4 and 40 dp, no divider; Open's hint "Enter".
+ * Refresh has no icon (as Show hidden files). The desktop menu is placed
+ * as before (ui_menu_place_at, now by its own size); the two icon menus as
+ * the Files menus.
+ * 1.5 stage 15c (docs/plans/1.5.md, note (17): every area shows a working
+ * menu or nothing; rows that cannot work are left out, so each case is its
+ * own kind), no header, 264 dp wide unless said, placed as the Files menus:
+ *   - Window (a window that can minimise and maximise, not maximised):
+ *     Minimise ("Super+Down"), Maximise ("Super+Up") from 4 and 40 dp, a
+ *     divider at 80, Close ("Alt+F4") from 85 dp (125 dp);
+ *   - Window maximised: Restore (unmaximise icon, "Super+Down"), Minimise,
+ *     Close ("Alt+F4") as Window's places (125 dp);
+ *   - Window min only (no maximise button): Minimise ("Super+Down") from
+ *     4 dp, a divider at 44, Close ("Alt+F4") from 49 dp (89 dp);
+ *   - Window close only (no button but close): Close ("Alt+F4") from 4 dp
+ *     (44 dp);
+ *   - Taskbar button minimised: Restore (restore icon), Maximise, Close
+ *     as Window's places, no hints (125 dp); minimised, no maximise
+ *     button: Restore, Close from 4 and 49 dp, a divider at 44 (89 dp);
+ *   - Taskbar (304 dp): Show the desktop (place_desktop icon, "Super+D"),
+ *     Minimise all ("Super+M"), Restore all (restore icon,
+ *     "Super+Shift+M") from 4, 40 and 76 dp (116 dp);
+ *   - This PC card: Open ("Enter") from 4 dp, a divider at 44, Properties
+ *     ("Alt+Enter") from 49 dp (89 dp); This PC space: Refresh ("F5")
+ *     from 4 dp (44 dp);
+ *   - Location (a sidebar place, a path bar part): Open, a divider at 44,
+ *     Properties (89 dp); Location open only: Open (44 dp); Location
+ *     properties only: Properties (44 dp); Trash place: Open, Empty Trash
+ *     from 4 and 40 dp (80 dp).
+ * 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)), 264 dp wide, no header:
+ *   - Files item and Desktop item (323 dp): Open, Cut, Copy, Copy as path
+ *     (no icon, "Ctrl+Shift+C"), Paste, Rename, Move to Trash, Properties
+ *     from 4, 49, 85, 121, 157, 202, 238, 283 dp; dividers at 44, 197, 278;
+ *   - This PC card: Open ("Enter"), Copy as path, Properties
+ *     ("Alt+Enter") from 4, 40, 85 dp, a divider at 80 (125 dp); Location
+ *     (a sidebar place): Open, Copy as path, Properties, the same places;
+ *   - Path bar part (a part that jumps): Open, Copy address, Properties
+ *     as the card's places (125 dp); Path bar folder shown: Copy address,
+ *     a divider at 44, Properties from 49 dp (89 dp);
+ *   - Field (a rename field): Cut ("Ctrl+X"), Copy ("Ctrl+C"), Paste
+ *     ("Ctrl+V"), Delete ("Delete", no icon) from 4, 40, 76, 112 dp, a
+ *     divider at 152, Select all ("Ctrl+A", no icon) from 157 dp (197 dp);
+ *   - Console window: Copy ("Ctrl+Shift+C"), Paste ("Ctrl+Shift+V") from
+ *     4 and 40 dp, a divider at 80, Select all (no icon) from 85 dp (125
+ *     dp);
+ *   - Text Viewer: Copy ("Ctrl+C") from 4 dp, a divider at 44, Select all
+ *     ("Ctrl+A") from 49 dp (89 dp);
+ *   - About window: Copy from 4 dp (44 dp).
+ * Copy as path and Copy address leave UI_MENU_F_COPY_PATH, the text rows
+ * UI_MENU_E_* in done (ui_menus.h) for the caller.
+ * 1.5 stage 15e (docs/plans/1.5.md, note (17)(d)): the M menu becomes the
+ * M panel (kind UI_MENU_M), a grid of tiles, `tiles` of them (the apps
+ * Files, Console and About first, UI_MENU_APPS, then the pins; at most
+ * UI_MENU_TILES_MAX), then Power... (the owner's decision, 2026-12-07:
+ * Windows 11's size) It is 640 dp wide and 720 dp tall, or, where 720 dp
+ * does not fit, the height of the area above the taskbar less 8 dp above
+ * and below (H, in pixels); placed 8 dp from the left and 8 dp above the
+ * taskbar. Its header (the M and the wordmark) and its divider at 56 dp as
+ * the M menu's; the heading "Pinned" (the bold font, `text`) at 24 dp
+ * across, centred down [64, 104) dp; the tiles' grid from 104 dp down to
+ * H - 96 dp (ui_menu_panel_area); the page dots' row [H - 96, H - 56) dp;
+ * a divider at H - 52 dp; Power... across [W - 152, W - 8) dp (W the
+ * width) from H - 44 dp to H - 8 dp (as a row: its icon at 16 dp across,
+ * its label at 44 dp), always shown. The tiles, 6 a row, 96 x 88 dp, in
+ * pages (the owner's decision, 2026-12-07: as Windows 11 does for pinned
+ * apps) of as many whole rows as fit in the grid (ui_menu_panel_fit, at
+ * least 1; 3 rows, 18 tiles, at 800 x 600): page p holds tiles p x per
+ * page up to the next page's; tile k of the page shown, `page` (from 0),
+ * at (24 + 96 (j mod 6), 104 + 88 (j div 6)) dp, j its place on the page;
+ * a tile on another page is no row there (no rectangle); no tile is ever
+ * shown cut. With more than one page, the page dots: a dot each, 8 dp
+ * across, in cells of 16 dp centred across the panel, centred down the
+ * dots' row; the page shown's in `accent`, the others' `text.muted`; a
+ * press on a dot's cell (16 x 40 dp) shows its page (ui_menu_panel_dot_at).
+ * A tile: its 48 dp icon at (24, 8) dp in it (an app's stroke
+ * icon in `accent`: Files' open folder, the Console's, About's; a pin's
+ * colour icon as Files shows it), its label (cut to fit 88 dp, "..."
+ * ending a cut one) centred across, from 62 dp down. The selected tile:
+ * its rectangle shrunk by 2 dp filled in `surface.active` (radius 6 dp),
+ * its `accent` bar across [28, 68) dp, down [82, 84) dp; with the focus
+ * ring, an `accent` frame 2 dp wide of radius 8 dp at the tile's edge.
+ * The selected Power...: its rectangle filled in `surface.active` (radius
+ * 4 dp), the `accent` bar and the ring as a row's. The keyboard
+ * (ui_menu_grid_move): Right and Left the next and the one before (Power...
+ * after the last tile, wrapping around), Down the tile 6 on (Power... from
+ * the last row, the first tile from Power...), Up the tile 6 back (Power...
+ * from the first row, the last tile from Power...); with nothing selected,
+ * the first tile. Its row k is tile k, row `tiles` Power...
+ * The tiles' menus, 264 dp wide, no header: M app tile: Open ("Enter")
+ * from 4 dp (44 dp); M pinned tile: Open ("Enter"), Copy as path from 4
+ * and 40 dp, a divider at 80, Unpin from M panel from 85 dp (125 dp).
+ * Files item and Desktop item gain row 8, Pin to M panel (1.5 stage 15f: the pin icon), after
+ * a divider at 323 dp, from 328 dp (368 dp): its alternative (the `alt`
+ * bit 8 set: what is selected is pinned) Unpin from M panel; a row's label
+ * and action are its alternative's while its `alt` bit is set.
+ * 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): "Pin to taskbar" (the
+ * pin icon, the owner's decision of 2026-12-07, as Pin to M panel now; its
+ * alternative "Unpin from taskbar" while its `alt` bit is set: what it is
+ * on is pinned; every Unpin row, alternative or not, the crossed pin,
+ * unpin, so the flip changes the icon too): Files
+ * item and Desktop item row 9 from 364 dp, after Pin to M panel (404 dp);
+ * M app tile: Open, a divider at 44, Pin to taskbar from 49 dp (89 dp); M
+ * pinned tile: row 3 from 121 dp (161 dp); a minimised window's taskbar
+ * button: Taskbar button minimised: Restore, Maximise, Close as before, a
+ * divider at 125, Pin to taskbar from 130 dp (170 dp); its no-maximise
+ * kind: Restore, a divider at 44, Close from 49, a divider at 89, Pin to
+ * taskbar from 94 dp (134 dp). A shown window's taskbar button has its
+ * own kinds now (the title bar's window menus have no Pin row): Taskbar
+ * button (UI_MENU_TASK_WIN: Minimise, Maximise, Close, then as the
+ * minimised one's: 170 dp), Taskbar button maximised (Restore, Minimise,
+ * Close, Pin: 170 dp), Taskbar button min only (Minimise, a divider at
+ * 44, Close from 49, a divider at 89, Pin from 94 dp: 134 dp), Taskbar
+ * button close only (Close, a divider at 44, Pin from 49 dp: 89 dp; a
+ * window with no minimise or maximise button, About), with the window
+ * menus' hints; a pin's button with no window: Taskbar pin (Open
+ * "Enter", a divider at 44, Unpin from taskbar from 49 dp: 89 dp).
  */
 
 #include <stdbool.h>
@@ -58,10 +213,60 @@
 #include "kernel/display/ui_draw.h"
 #include "kernel/display/ui_font.h"
 
-#define UI_MENU_ROWS_MAX 3
+#define UI_MENU_ROWS_MAX 10         /* 1.5 stage 13: 3 -> 7 (the Files item menu); 1.5 stage 15d: 8; 15e: 9; 15f: 10 */
+#define UI_MENU_APPS 3              /* 1.5 stage 15e: the M panel's app tiles (Files, Console, About) */
+#define UI_MENU_PINS_MAX 32         /* its pins (pins_core.h's PINS_MAX) */
+#define UI_MENU_TILES_MAX (UI_MENU_APPS + UI_MENU_PINS_MAX)
+#define UI_MENU_COLS 6              /* its tiles a row (the owner's decision, 2026-12-07: Windows 11's) */
 
-enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP };
-enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_RESTART };
+enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILES_SPACE, UI_MENU_TRASH_ITEM,
+                    UI_MENU_TRASH_SPACE,
+                    UI_MENU_DESK_ITEM, UI_MENU_DESK_TRASH,      /* 1.5 stage 15b: a desktop icon's, the Trash icon's */
+                    /* 1.5 stage 15c (note (17)): the window menus (a title bar, Alt+Space, a taskbar button),
+                     * the taskbar's, This PC's, a location's (a sidebar place, a path bar part) */
+                    UI_MENU_WIN, UI_MENU_WIN_MAX, UI_MENU_WIN_MIN, UI_MENU_WIN_CLOSE, UI_MENU_TASK_MIN,
+                    UI_MENU_TASK_MIN_NOMAX, UI_MENU_TASKBAR, UI_MENU_PC_CARD, UI_MENU_PC_SPACE, UI_MENU_LOC,
+                    UI_MENU_LOC_OPEN, UI_MENU_LOC_PROPS, UI_MENU_PLACE_TRASH,
+                    /* 1.5 stage 15d (note (17)(c)): the path bar's (a part that jumps, the folder shown), a text
+                     * field's, the Console window's, the Text Viewer's, the About window's */
+                    UI_MENU_PATH_PART, UI_MENU_PATH_SHOWN, UI_MENU_FIELD, UI_MENU_CONSOLE_WIN, UI_MENU_VIEWER,
+                    UI_MENU_ABOUT_WIN,
+                    UI_MENU_M_APP, UI_MENU_M_PIN,       /* 1.5 stage 15e: the M panel's tiles' menus */
+                    /* 1.5 stage 15f (note (17)(e)): a shown window's taskbar button menus (with the maximise
+                     * button, maximised, the minimise button only, the close button only) and a pin's button
+                     * with no window */
+                    UI_MENU_TASK_WIN, UI_MENU_TASK_WIN_MAX, UI_MENU_TASK_WIN_MIN, UI_MENU_TASK_WIN_CLOSE,
+                    UI_MENU_TASK_PIN,
+                    UI_MENU_KINDS };
+enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
+                      /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
+                      UI_MENU_F_OPEN, UI_MENU_F_CUT, UI_MENU_F_COPY, UI_MENU_F_PASTE, UI_MENU_F_RENAME,
+                      UI_MENU_F_TRASH, UI_MENU_F_PROPERTIES, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE,
+                      UI_MENU_F_HIDDEN, UI_MENU_F_RESTORE, UI_MENU_F_DELETE, UI_MENU_F_RESTORE_ALL,
+                      UI_MENU_F_EMPTY,
+                      /* 1.5 stage 15b: Refresh (the desktop's and Files' empty-space menus) and the M menu's
+                       * Files row (desktop.c opens Files, as Super+E) */
+                      UI_MENU_F_REFRESH, UI_MENU_FILES,
+                      /* 1.5 stage 15c: the window menus' rows (ui_menus.c acts on the menu's window) and the
+                       * taskbar menu's (as Super+D, Super+M and Super+Shift+M) */
+                      UI_MENU_W_RESTORE, UI_MENU_W_MINIMISE, UI_MENU_W_MAXIMISE, UI_MENU_W_CLOSE,
+                      UI_MENU_W_UNMINIMISE, UI_MENU_T_SHOW_DESKTOP, UI_MENU_T_MIN_ALL, UI_MENU_T_RESTORE_ALL,
+                      /* 1.5 stage 15d: Copy as path (and Copy address), for files_app; the text rows (a field's,
+                       * the Console's, the Text Viewer's, the About window's), for their owner */
+                      UI_MENU_F_COPY_PATH, UI_MENU_E_CUT, UI_MENU_E_COPY, UI_MENU_E_PASTE, UI_MENU_E_DELETE,
+                      UI_MENU_E_SELECT_ALL,
+                      /* 1.5 stage 15e: Pin to M panel and Unpin from M panel (the item menus' row 8, a pinned
+                       * tile's menu), and a pinned tile chosen in the M panel (ui_menus_take_tile) */
+                      UI_MENU_PIN, UI_MENU_UNPIN, UI_MENU_M_TILE,
+                      /* 1.5 stage 15f: Pin to taskbar and Unpin from taskbar */
+                      UI_MENU_TPIN, UI_MENU_TUNPIN };
+
+/* 1.5 stage 15e: an M panel tile as drawn: its label and its icon (an app's
+ * stroke icon, drawn in `accent`, or a colour icon). */
+struct ui_menu_tile {
+    const char *label;
+    int icon;
+};
 
 /* The M button's states (the Design Guide, section 10; desktop_core.h draws them). */
 enum ui_m_state { UI_M_NORMAL, UI_M_HOVER, UI_M_PRESSED, UI_M_OPEN };
@@ -72,25 +277,75 @@ struct ui_menu {
     struct rect r;
     int sel;                    /* the selected row, -1 for none */
     bool ring;                  /* the focus ring on the selected row */
+    uint16_t greyed, ticked;    /* 1.5 stage 13: row k is bit k (1.5 stage 15e: 16 bits, 9 rows) */
+    uint16_t alt;               /* 1.5 stage 15e: row k shows its alternative (Unpin from M panel) */
+    uint8_t tiles;              /* 1.5 stage 15e: the M panel's tiles (UI_MENU_APPS when initialised) */
+    uint8_t page;               /* 1.5 stage 15e: the M panel's page shown (0 when initialised) */
 };
 
 /* The menu's rows, and each row's label, icon and action. */
 int ui_menu_rows(enum ui_menu_kind k);
 const char *ui_menu_label(enum ui_menu_kind k, int row);
 int ui_menu_icon(enum ui_menu_kind k, int row);
+/* 1.5 stage 15f: row `row`'s icon as shown with the alt bits `alt` (its
+ * alternative's, the crossed pin, while its bit is set). */
+int ui_menu_icon_alt(enum ui_menu_kind k, int row, uint16_t alt);
 enum ui_menu_action ui_menu_action(enum ui_menu_kind k, int row);
+/* 1.5 stage 13: a row's key hint (null for none). */
+const char *ui_menu_hint(enum ui_menu_kind k, int row);
+/* 1.5 stage 13: row `row` exists and is not greyed. */
+bool ui_menu_row_live(const struct ui_menu *m, int row);
+/* 1.5 stage 15e: menu m's rows (the M panel: its tiles and Power...), and
+ * row `row`'s label and action as shown (its alternative's while its alt
+ * bit is set; an M panel tile's label is the caller's: "" here past the
+ * apps); ui_menu_label_alt: the same from a kind and alt bits. */
+int ui_menu_count(const struct ui_menu *m);
+const char *ui_menu_label_alt(enum ui_menu_kind k, int row, uint16_t alt);
+enum ui_menu_action ui_menu_row_action(const struct ui_menu *m, int row);
 
-/* The menu's size at scale s. */
+/* The menu's size at scale s (the M panel: 640 x 720 dp, before it is
+ * fitted above the taskbar). */
 void ui_menu_size(enum ui_menu_kind k, uint32_t s, int32_t *w, int32_t *h);
+/* 1.5 stage 15e: the M panel's size above a taskbar whose top is at bar_y. */
+void ui_menu_panel_size(uint32_t s, int32_t bar_y, int32_t *w, int32_t *h);
 
-/* Where the M menu opens, the taskbar's top at bar_y. */
+/* Where the M menu opens, the taskbar's top at bar_y (1.5 stage 15e: the
+ * M panel; ui_menu_place_panel the same). */
 struct rect ui_menu_place_m(uint32_t s, int32_t bar_y);
+struct rect ui_menu_place_panel(uint32_t s, int32_t bar_y);
+
+/* 1.5 stage 15e: the M panel's grid of tiles (the screen's rectangle),
+ * the rows a page holds (at least 1), its tiles a page, its pages (at
+ * least 1) and the page tile `row` is on (-1 for Power... or no tile). */
+struct rect ui_menu_panel_area(const struct ui_menu *m);
+int ui_menu_panel_fit(const struct ui_menu *m);
+int ui_menu_panel_per_page(const struct ui_menu *m);
+int ui_menu_panel_pages(const struct ui_menu *m);
+int ui_menu_panel_page_of(const struct ui_menu *m, int row);
+/* 1.5 stage 15e: the M panel shows page `page` (clamped to its pages);
+ * true if the page changed. */
+bool ui_menu_panel_turn(struct ui_menu *m, int page);
+/* 1.5 stage 15e: the page whose dot's cell holds (x, y), or -1 (none, or
+ * a single page). */
+int ui_menu_panel_dot_at(const struct ui_menu *m, int32_t x, int32_t y);
+
+/* 1.5 stage 15e: the M panel's selection after an arrow key (the rules
+ * above): dx -1 Left, 1 Right, dy -1 Up, 1 Down. */
+int ui_menu_grid_move(const struct ui_menu *m, int dx, int dy);
+
+/* 1.5 stage 15e: tile k of the M panel as drawn without the caller's
+ * tiles (an app's; past the apps an empty label and no icon). */
+struct ui_menu_tile ui_menu_app_tile(int k);
 
 /* Where the desktop menu opens for the hot spot (x, y) on a screen
  * `width` wide, the taskbar's top at bar_y. */
 struct rect ui_menu_place_at(uint32_t s, int32_t width, int32_t bar_y, int32_t x, int32_t y);
 
-/* A menu of kind k at r, no row selected, the ring off. */
+/* 1.5 stage 13: the same placement for a menu of kind k (its own size). */
+struct rect ui_menu_place_kind(enum ui_menu_kind k, uint32_t s, int32_t width, int32_t bar_y, int32_t x, int32_t y);
+
+/* A menu of kind k at r, no row selected, the ring off, nothing greyed or
+ * ticked. */
 void ui_menu_init(struct ui_menu *m, enum ui_menu_kind k, uint32_t s, struct rect r);
 
 /* Row `row`'s rectangle (empty for no such row). */
@@ -100,7 +355,8 @@ struct rect ui_menu_row_rect(const struct ui_menu *m, int row);
 int ui_menu_row_at(const struct ui_menu *m, int32_t x, int32_t y);
 
 /* The row the keyboard selects from the selection now: dir > 0 Down,
- * else Up (the rules above). */
+ * else Up (the rules above; 1.5 stage 13: greyed rows skipped, -1 if every
+ * row is greyed). */
 int ui_menu_next(const struct ui_menu *m, int dir);
 
 /* The 16-bit entries the M menu's wordmark needs at scale s on a screen of
@@ -111,5 +367,9 @@ size_t ui_menu_scratch(uint32_t s, uint32_t width, uint32_t height);
  * in scratch. False if the wordmark was not drawn whole (scratch too small). */
 bool ui_menu_draw(const struct ui_canvas *c, const struct ui_menu *m, const struct ui_fonts *f, uint16_t *scratch,
                   size_t entries);
+/* 1.5 stage 15e: the same, the M panel's tiles from `tiles` (m->tiles of
+ * them; null: ui_menu_app_tile's); ui_menu_draw calls it with null. */
+bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, const struct ui_fonts *f,
+                        uint16_t *scratch, size_t entries, const struct ui_menu_tile *tiles);
 
 #endif

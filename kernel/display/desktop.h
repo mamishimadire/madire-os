@@ -74,17 +74,22 @@
  * ui_dialog.h; docs/plans/1.3.md, C5, decisions 9 and 20): the M button
  * (hover, pressed, open) and the M menu (About, Console, Restart), the
  * desktop menu on a right click (Open Console, About Madire OS), the
- * Restart dialog (Cancel, Restart), and the Windows key, which toggles the
+ * Restart dialog (Cancel, Restart), and the Super key, which toggles the
  * M menu from anywhere and never reaches a window. They are painted above
  * everything else, into the back buffer during composition. A row that
  * opens the About window logs its values ("desktop: about ..."); one that
  * opens the Console window logs "Desktop: a menu opened the Console
  * window", and the console starts if it is not running. Restart in the
- * dialog logs "Desktop: Restart chosen in the Restart dialog: restarting"
+ * dialog logs "Desktop: Restart chosen in the power dialog: restarting"
  * and takes the existing reset path (kernel/arch/x86/reset.c, as the
  * shell's reboot). With desktoplog, also a line for each change: "desktop:
  * menu <M|desktop> opened|closed|...", "desktop: M button: <state>",
- * "desktop: dialog Restart ...". desktopabout stays a test option.
+ * "desktop: dialog Power ...". desktopabout stays a test option.
+ * 1.5 stage 6 (docs/plans/1.5.md, C3): the M menu's Restart row is
+ * Power..., which opens the power dialog (Cancel, Restart, Shut down); Shut
+ * down logs "Desktop: Shut down chosen in the power dialog: shutting down"
+ * and takes power.h's path (the save in Disk mode, the ACPI power-off, or
+ * the fallback screen).
  *
  * 1.3 stage 8, the switch (docs/plans/1.3.md, decision 6; the stage 8
  * decisions D1 and D2): the desktop also shows on the default path, a boot
@@ -117,6 +122,11 @@
 void desktop_options(bool wanted, bool default_path, bool log, bool nocache, bool nosurface, bool about,
                      bool panic_test);
 
+/* 1.5 stage 12 (docs/plans/1.5.md, C5): livehome (Live mode's home folders
+ * made when a test=desktop desktop starts, as on the default path),
+ * filesnomem and filesfill (files_app.h's test options). */
+void desktop_files_options(bool livehome, bool nomem, bool fill);
+
 /* 1.3 stage 4a: the About window's values the desktop cannot read itself:
  * the boot loader's name (Multiboot's, or none) and the usable memory in
  * MB (the boot's "Memory: ... MB usable" figure). */
@@ -140,8 +150,26 @@ void desktop_poll(void);
 
 /* 1.3 stage 4a: each mouse packet, after its move: the pointer's (clamped)
  * hot spot, the left button pressed or released in it; 1.3 stage 5: the
- * right button pressed in it (the menus first, ui_menus.h). */
-void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool right_down);
+ * right button pressed in it (the menus first, ui_menus.h); 1.5 stage 7:
+ * the middle button pressed in it (decoded and passed on; nothing uses it
+ * yet: S8's taskbar buttons close a window on it). */
+void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool right_down, bool middle_down);
+
+/* 1.5 stage 7 (docs/plans/1.5.md, C8): a packet's wheel notches (negative
+ * up, away from the user) at the pointer's hot spot, after desktop_pointer.
+ * Over the Console window's body (the window at that point, from the top
+ * down), with no menu or dialog open, the notches are kept for the idle
+ * loop (desktop_take_wheel), which scrolls the console's scrollback 3
+ * lines a notch (console_wheel); anywhere else they are ignored. The first
+ * notch of the boot logs "Desktop: the wheel's first notch: <+-n> at (x,
+ * y), <over the Console window|not over the Console window|a menu or
+ * dialog is open>"; with
+ * desktoplog each packet logs "desktop: wheel <+-n> over the Console
+ * window" or "desktop: wheel <+-n> ignored (<why>)". */
+void desktop_wheel(int32_t x, int32_t y, int32_t notches);
+
+/* 1.5 stage 7: the notches kept since the last call (0: none), cleared. */
+int32_t desktop_take_wheel(void);
 
 /* 1.3 stage 5: true once after a menu row chosen with the pointer opened
  * the Console window (the idle loop then starts the console if it is not
@@ -156,6 +184,18 @@ bool desktop_take_console(void);
  * typed); DESKTOP_KEY_CONSOLE: the console takes the key; DESKTOP_KEY_TAKEN:
  * nothing more to do. */
 enum desktop_key_route { DESKTOP_KEY_TAKEN, DESKTOP_KEY_OPENED, DESKTOP_KEY_CONSOLE };
-enum desktop_key_route desktop_key(uint8_t keycode, bool pressed);
+/* 1.5 stage 8: `flags`, the event's KEY_SHIFT / KEY_CTRL / KEY_ALT
+ * (drivers/keyboard/scancode.h): with no menu or dialog open, Tab pressed
+ * with Alt held (no Ctrl) is Alt+Tab (with Shift: back): the taskbar's
+ * ring moves (ui_window.h); while a window is marked, the Tab's release is
+ * taken, Alt's release chooses it and Esc cancels. None of these keys
+ * reaches the console; plain Tab does, as before. 1.5 stage 9b: `ascii`,
+ * the event's character; before everything else the Super key and the
+ * window shortcuts (deskkeys_core.h): the Super key opens the M menu on
+ * its release when no other key or mouse button came while it was held;
+ * Super+Up, Down, Left, Right, D, M, Shift+M, Pause and Alt+F4 act on the
+ * windows (ui_window.h's ui_wm_shortcut; Super+Pause opens About), an open
+ * menu closed first; none of these keys reaches the console. */
+enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, uint8_t flags);
 
 #endif

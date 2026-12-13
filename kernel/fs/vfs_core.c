@@ -431,6 +431,17 @@ uint64_t vfs_file_max(const struct vfs *v, const struct vnode *n)
     return m->ops->file_max ? m->ops->file_max(m->fs) : 0;
 }
 
+bool vfs_is_mount_path(struct vfs *v, const char *path)
+{
+    struct vnode *n = 0;
+    if (!v->root || vfs_lookup(v, v->root, path, &n) != 0 || !n)
+        return false;
+    if (n == v->root || mount_is_point(&v->mounts, n))
+        return true;
+    const struct mount *m = mount_of(&v->mounts, n);
+    return m && m->root == n;
+}
+
 struct vnode *vfs_enter(const struct vfs *v, struct vnode *n)
 {
     return mount_enter(&v->mounts, n);

@@ -2,6 +2,7 @@
  * The display the boot loader gave (1.2 stage 5); see display.h.
  */
 #include "kernel/display/display.h"
+#include "kernel/display/tokens.h"         /* 1.5 stage 16a: fbpattern's background */
 #include "kernel/kprintf.h"
 #include "kernel/memory/kmalloc.h"
 #include "kernel/memory/mmap.h"
@@ -144,7 +145,9 @@ void display_fbpattern(void)
     int32_t w = (int32_t)back.width, h = (int32_t)back.height;
     uint32_t rects = 0, blits = 0;
 
-    surface_fill(&back, (struct rect){ 0, 0, w, h }, 0x0B1220u);
+    /* 1.5 stage 16a (the colour audit): bg.deep's token, not the 1.1 provisional value 0B1220 (which
+     * only Limine's backdrop and the 1.1 boot-menu wallpaper keep, Design Guide section 2). */
+    surface_fill(&back, (struct rect){ 0, 0, w, h }, UI_BG_DEEP);
     rects++;
     /* An 8 x 6 grid of tiles, each inset by 4 pixels. */
     for (uint32_t i = 0; i < 48; i++, rects++) {

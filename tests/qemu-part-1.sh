@@ -301,15 +301,6 @@ expect_in_order "$LOG" "[0.4] flood: kept events are the oldest, in order" \
 expect "$LOG" "System ready\."                        "[0.4] flood: system ready afterwards"
 reject "$LOG" "PANIC"                                 "[0.4] flood: no panic"
 
-section "[0.4] Unexpected IRQ"
-LOG=$OUT/serial-irqunexpected.log
-boot "$LOG" 8 -m 32M -kernel "$KERNEL" -append "test=irqunexpected"
-expect "$LOG" "Unexpected IRQ test: PASS \(IRQ 2 counted and acknowledged, total 1\)" \
-                                                      "[0.4] unexpected IRQ counted and acknowledged"
-expect "$LOG" "Unexpected IRQ 2 \(total 1\)"          "[0.4] unexpected IRQ reported from normal context"
-expect "$LOG" "System ready\."                        "[0.4] unexpected IRQ: system ready afterwards"
-reject "$LOG" "PANIC"                                 "[0.4] unexpected IRQ: no panic"
-
 # ---- 0.5: console and shell, typed through the real keyboard path ----
 # Every key goes QMP -> i8042 -> IRQ1 -> 0.4 driver -> decoder -> key queue
 # -> idle loop -> console. The console copies each submitted line to serial
@@ -860,19 +851,6 @@ expect "$LOG" "^Scheduler self-test: longest turn taken by thread [0-9]+ '[^']+'
 LT=$(grep -m1 -E "^Scheduler self-test: longest turn: [0-9]+ ticks" "$LOG" | sed -nE 's/.*longest turn: ([0-9]+) ticks.*/\1/p')
 owner_check "self-test" "Scheduler self-test" "$LT"
 
-# diag_clean <label>: no panic, no mismatch, System ready afterwards, and the
-# longest-turn metric (0.9 known limitation of the deferred switch) logged.
-diag_clean() {
-    reject "$LOG" "PANIC|MISMATCH"                    "[0.9] $1: no panic, no mismatch"
-    expect "$LOG" "System ready\."                     "[0.9] $1: System ready afterwards"
-    expect "$LOG" ": longest turn: [0-9]+ ticks \(slice 5\); highest thread stack peak: [0-9]+ of 16384 bytes$" \
-                                                      "[0.9] $1: longest turn and highest stack peak logged"
-    grep -E ": longest turn: " "$LOG" | tail -1 | sed 's/^/      /'
-    local lt
-    lt=$(grep -E ": longest turn: [0-9]+ ticks" "$LOG" | tail -1 | sed -nE 's/.*: longest turn: ([0-9]+) ticks.*/\1/p')
-    owner_check "$1" ".*" "$lt"
-}
-
 section "[0.9] Cooperative context switches (test=threads)"
 thread_diag threads 15
 expect "$LOG" "^Thread test: create: 8 threads: OK$"  "[0.9] threads: 8 threads created"
@@ -1038,27 +1016,10 @@ expect "$LOG" "^Frame threads test: everything returned: free pages ([0-9]+) -> 
 expect "$LOG" "^Frame threads test: PASS \("          "[0.9] framethreads: PASS"
 diag_clean framethreads
 
-section "[0.9] 2000 threads created and freed; per-thread stack peaks (test=threadleak)"
-thread_diag threadleak 40
-grep -E "^Thread churn test: (stack peak|2000 threads|exit codes)" "$LOG" | sed 's/^/      /'
-expect "$LOG" "^Thread churn test: stack peak reported per thread: .*: OK$" \
-                                                      "[0.9] threadleak: a thread over 8 KiB deep reports a peak of 8192..16383 bytes"
-expect "$LOG" "^Thread 1 'deep' exited: code [0-9]+, stack peak (8[2-9][0-9]{2}|9[0-9]{3}|1[0-5][0-9]{3}|16[0-2][0-9]{2}|163[0-7][0-9]|1638[0-3]) of 16384$" \
-                                                      "[0.9] threadleak: its exit line shows that peak"
-expect "$LOG" "^Thread churn test: 2000 threads created and freed: 2000 created \([0-9]+ joined, [0-9]+ detached reaped\), 0 create failures: OK$" \
-                                                      "[0.9] threadleak: 2000 threads created, run and freed (joined and detached)"
-expect "$LOG" "^Thread churn test: exit codes and limits: 0 wrong exit codes; .*: OK$" \
-                                                      "[0.9] threadleak: every exit code right, never over the limits"
-expect "$LOG" "^Thread churn test: heap unchanged: .*: OK$" "[0.9] threadleak: heap use unchanged"
-expect "$LOG" "^Thread churn test: everything returned: free pages ([0-9]+) -> \1, stack slots in use 0, live threads 1: OK$" \
-                                                      "[0.9] threadleak: free pages, stack slots and threads exactly as before"
-count_lines "$LOG" "^Thread [0-9]+ 'churn' exited" 0  "[0.9] threadleak: no exit line per churn thread (logging off)"
-expect "$LOG" "^Thread churn test: PASS \("           "[0.9] threadleak: PASS"
-diag_clean threadleak
-
 section "[0.9] Every thread's exit line has a stack peak below the stack size"
 peaks_ok=0; peaks_bad=0
-for l in boot threads join ifstate preempt preemptoff sleep heapthreads framethreads threadleak \
+# 1.5 stage 15c: threadleak's exit lines are checked in part 7, with its section.
+for l in boot threads join ifstate preempt preemptoff sleep heapthreads framethreads \
          pingpongpreempt pingpongbad; do
     while read -r p; do
         if [ "$p" -gt 0 ] && [ "$p" -lt 16384 ]; then peaks_ok=$((peaks_ok + 1)); else peaks_bad=$((peaks_bad + 1)); fi
@@ -1169,201 +1130,8 @@ else
 fi
 reject "$LOG" "^key: "                                "[0.9.2] normal boot with typed commands: no key event in the serial log"
 
-section "[0.12] Console: set, unset, export, env, sleep, presskey, time and kill -y"
-# 0.12 stage 2, in a boot of its own (here because shard 1 is the shortest).
-# The boot self-test uses process IDs 1-3, so the programs started here are
-# 4 (spin), 5 (spin) and 6 (hello). Keys typed while "sleep" waits are
-# ignored, so every sleep is followed by a pause longer than it. About 900
-# keys: the {wait:4} pauses let QEMU's key queue drain (see stage 1).
-LOG=$OUT/serial-shell0122.log
-V63=$(printf 'v%.0s' $(seq 1 63))
-S="x{wait:1}"
-S+="run -b spin{ret}{wait:1}kill -y 4{ret}{wait:1}"
-S+="kill -y 0{ret}kill -y 99{ret}kill -y 4{ret}kill -y x{ret}kill -y{ret}kill{ret}kill --help{ret}"
-S+="run -b spin{ret}{wait:1}time kill -y 5{ret}{wait:1}"
-S+="{wait:4}time echo hi{ret}time run hello{ret}{wait:2}"
-S+="time time echo x{ret}time nosuch{ret}alias ll echo hi{ret}time ll{ret}time{ret}time --help{ret}"
-S+="{wait:4}sleep 1{ret}{wait:4}sleep 0{ret}sleep 3601{ret}sleep x{ret}sleep{ret}sleep --help{ret}"
-S+="sleep 10{ret}{wait:1}echo lost{ret}{wait:1}{ctrl+c}{wait:1}"
-S+="time sleep 1{ret}{wait:4}"
-S+="presskey{ret}{wait:1}{shift+ctrl}{wait:1}q{wait:1}echo after-presskey{ret}"
-S+="presskey {ret}{wait:1}{ctrl+c}{wait:1}"
-S+="time presskey{ret}{wait:1}z{wait:1}presskey x{ret}help presskey{ret}"
-S+="{wait:4}set{ret}env{ret}set A=1{ret}set A{ret}set B=b=c{ret}set E={ret}set W=x   y  z{ret}set W{ret}"
-S+="set a=small{ret}set _u=under{ret}set {ret}"
-S+="{wait:4}set nosuch{ret}set A b{ret}set 1abc=v{ret}set =v{ret}set abcdefghijklmnopq=v{ret}"
-S+="set abcdefghijklmnop=16{ret}help set{ret}"
-S+="{wait:4}set V=${V63}{ret}set V=${V63}v{ret}set V{ret}"
-# The env lines differ in trailing spaces (ignored by the shell), so each
-# logged line is unique.
-S+="{wait:4}export A{ret}export a{ret}env {ret}set A=2{ret}env  {ret}unset a{ret}env   {ret}set a=back{ret}env    {ret}"
-S+="{wait:4}unset nosuch{ret}unset{ret}export nosuch{ret}export B=2{ret}export{ret}env x{ret}"
-for i in $(seq -w 0 23); do
-    case $i in 08|16) S+="{wait:4}" ;; esac
-    S+="set V$i=$((10#$i)){ret}"
-done
-S+="{wait:4}set V24=24{ret}set A=3{ret}unset V00{ret}set V24=24{ret}set  {ret}"
-S+="echo end-of-0122-test{ret}"
-boot_text "$LOG" 240 "System ready." "$S" 0.03 $'\nend-of-0122-test\n' -m 32M -kernel "$KERNEL" \
-    -initrd "$OUT/user/spin.elf,$OUT/user/hello.elf"
-grep -E "^madire> (run|kill|time|sleep|presskey)|^\[process |^time: |^console: (kill -y|sleep|presskey|Ctrl\+C)|^(sleep|presskey): " \
-    "$LOG" | sed 's/^/      /'
-
-# The kernel logs "uptime: N s" every 5 s between any two lines; it may
-# follow a command's output (before the screen is full no "scrolled" line
-# comes first), and it may fall inside a wait, so the sequences across a
-# wait are checked in order.
-NEXT="^(console: |madire> |uptime: [0-9]+ s$)"
-TL="^time: [0-9]+ ticks? \([0-9]+\.[0-9]{2} s\)$"
-# kill -y
-expect "$LOG" "^\[process 4 'spin' started in the background\]$" \
-                                                      "[0.12] kill -y session: spin started in the background as process 4"
-expect_next "$LOG" "[0.12] kill -y 4: no question, kill -y logged at once" \
-    "^madire> kill -y 4$" "^console: kill -y for process 4$"
-expect_in_order "$LOG" "[0.12] kill -y 4: its end line, then the next prompt" \
-    "^madire> kill -y 4$" "^console: kill -y for process 4$" "^\[process 4 'spin' killed\]$" "^madire> kill -y 0$"
-reject "$LOG" "^End process|^yes/no> "                "[0.12] kill -y never asks (no question, no yes/no prompt)"
-expect_next "$LOG" "[0.12] kill -y 0: refused (the kernel, not a process)" \
-    "^madire> kill -y 0$" "^kill: PID 0 is the kernel, not a process\.$"
-expect_next "$LOG" "[0.12] kill -y 99: refused (no such process)" \
-    "^madire> kill -y 99$" "^kill: no process with PID 99\.$"
-expect_in_order "$LOG" "[0.12] kill -y 4 after it ended: no process with PID 4" \
-    "^madire> kill -y 99$" "^madire> kill -y 4$" "^kill: no process with PID 4\.$"
-expect_next "$LOG" "[0.12] kill -y x: refused (not a process ID)" \
-    "^madire> kill -y x$" "^kill: 'x' is not a process ID\.$"
-expect_next "$LOG" "[0.12] kill -y without a PID: usage" "^madire> kill -y$" "^Usage: kill \[-y\] <pid>$"
-expect_next "$LOG" "[0.12] kill alone: the usage names -y" "^madire> kill$" "^Usage: kill \[-y\] <pid>$"
-expect_lines "$LOG" "[0.12] kill --help: the row's text, then the usage with -y" \
-    "^madire> kill --help$" "^kill: End a process: kill <pid> \(asks first\)$" "^Usage: kill \[-y\] <pid>$" "$NEXT"
-expect_in_order "$LOG" "[0.12] time kill -y 5: killed, then the time line, then the prompt" \
-    "^madire> time kill -y 5$" "^console: kill -y for process 5$" "^\[process 5 'spin' killed\]$" "$TL" \
-    "^madire> time echo hi$"
-# time
-expect_in_order "$LOG" "[0.12] time echo hi: its output, then 0 or 1 tick" \
-    "^madire> time echo hi$" "^hi$" "^time: [01] ticks? \(0\.0[01] s\)$" "^madire> time run hello$"
-expect_in_order "$LOG" "[0.12] time run hello: waits for the end line, then the time line" \
-    "^madire> time run hello$" "^\[process 6 'hello' exited, status 0\]$" "$TL" "^madire> time time echo x$"
-expect_next "$LOG" "[0.12] time time: refused" "^madire> time time echo x$" "^time: cannot time time$"
-expect_next "$LOG" "[0.12] time nosuch: not a built-in command" \
-    "^madire> time nosuch$" "^time: 'nosuch' is not a built-in command\.$"
-expect_next "$LOG" "[0.12] time ll: an alias is not expanded" \
-    "^madire> time ll$" "^time: 'll' is an alias; time runs built-in commands only\.$"
-expect_next "$LOG" "[0.12] time alone: usage" "^madire> time$" "^Usage: time <command\.\.\.>$"
-expect_lines "$LOG" "[0.12] time --help: time's own help" \
-    "^madire> time --help$" "^time: Time a command: time <command>$" "^Usage: time <command\.\.\.>$" "$NEXT"
-count_lines "$LOG" "^time: [0-9]" 5              "[0.12] exactly 5 time lines (one per timed command, none for the refusals)"
-# sleep
-expect_in_order "$LOG" "[0.12] sleep 1: the wait logged, then done, then the next prompt" \
-    "^madire> sleep 1$" "^console: sleep 1 s$" "^console: sleep done after [0-9]+ ticks$" "^madire> sleep 0$"
-t=$(sed -nE '0,/^console: sleep done after/s/^console: sleep done after ([0-9]+) ticks$/\1/p' "$LOG")
-if [ -n "$t" ] && [ "$t" -ge 100 ] && [ "$t" -le 101 ]; then pass "[0.12] sleep 1: woke after $t ticks (100 or 101)"
-else fail "[0.12] sleep 1: woke after ${t:-?} ticks (expected 100 or 101)"; fi
-for a in 0 3601 x; do
-    expect_next "$LOG" "[0.12] sleep $a: refused" "^madire> sleep $a$" "^sleep: give whole seconds from 1 to 3600$"
-done
-expect_next "$LOG" "[0.12] sleep alone: usage" "^madire> sleep$" "^Usage: sleep <seconds>$"
-expect_lines "$LOG" "[0.12] sleep --help" \
-    "^madire> sleep --help$" "^sleep: Wait: sleep <seconds> \(1-3600, Ctrl\+C stops\)$" "^Usage: sleep <seconds>$"
-expect_in_order "$LOG" "[0.12] sleep 10, Ctrl+C: cancelled (logged as Ctrl+C, then the message)" \
-    "^madire> sleep 10$" "^console: sleep 10 s$" "^console: Ctrl\+C: sleep cancelled after [0-9]+ ticks$" \
-    "^sleep: cancelled\.$" "^madire> time sleep 1$"
-t=$(sed -nE 's/^console: Ctrl\+C: sleep cancelled after ([0-9]+) ticks$/\1/p' "$LOG")
-if [ -n "$t" ] && [ "$t" -lt 1000 ]; then pass "[0.12] sleep 10, Ctrl+C: ended early, after $t ticks (fewer than 1000)"
-else fail "[0.12] sleep 10, Ctrl+C: cancelled after ${t:-?} ticks (expected fewer than 1000)"; fi
-reject "$LOG" "^madire> echo lost$|^lost$"            "[0.12] keys typed during sleep are ignored (echo lost never ran)"
-expect_in_order "$LOG" "[0.12] time sleep 1: the time line after the wait, 100 or 101 ticks" \
-    "^madire> time sleep 1$" "^console: sleep 1 s$" "^console: sleep done after" "^time: 10[01] ticks \(1\.0[01] s\)$" \
-    "^madire> presskey$"
-# presskey
-expect_in_order "$LOG" "[0.12] presskey: the text, then one key ends it (Shift+Ctrl alone ignored, the key not typed)" \
-    "^madire> presskey$" "^Press any key to continue\.\.\.$" "^console: presskey: waiting for a key$" \
-    "^console: presskey: key pressed$" "^madire> echo after-presskey$" "^after-presskey$"
-expect_in_order "$LOG" "[0.12] presskey, Ctrl+C: cancelled" \
-    "^madire> presskey $" "^Press any key to continue\.\.\.$" "^console: presskey: waiting for a key$" \
-    "^console: Ctrl\+C: presskey cancelled$" "^presskey: cancelled\.$" "^madire> time presskey$"
-expect_in_order "$LOG" "[0.12] time presskey: the time line after the key" \
-    "^madire> time presskey$" "^Press any key to continue\.\.\.$" "^console: presskey: key pressed$" "$TL" \
-    "^madire> presskey x$"
-count_lines "$LOG" "^console: presskey: key pressed$" 2 "[0.12] exactly 2 key presses ended presskey"
-expect_next "$LOG" "[0.12] presskey x: usage" "^madire> presskey x$" "^Usage: presskey$"
-expect_lines "$LOG" "[0.12] help presskey" \
-    "^madire> help presskey$" "^presskey: Wait for a key press \(Ctrl\+C cancels\)$" "^Usage: presskey$"
-# set, unset, export, env
-expect_lines "$LOG" "[0.12] set: no variables yet" "^madire> set$" "^No variables\.$" "$NEXT"
-expect_lines "$LOG" "[0.12] env: nothing exported yet" "^madire> env$" "^No exported variables\.$" "$NEXT"
-expect_next "$LOG" "[0.12] set A=1: nothing printed" "^madire> set A=1$" "$NEXT"
-expect_next "$LOG" "[0.12] set A: shows one" "^madire> set A$" "^A=1$"
-expect_next "$LOG" "[0.12] set W=x   y  z: the words joined with single spaces" "^madire> set W$" "^W=x y z$"
-expect_lines "$LOG" "[0.12] set: all, by name in byte order (the first '=' ends the name; an empty value)" \
-    "^madire> set $" "^A=1$" "^B=b=c$" "^E=$" "^W=x y z$" "^_u=under$" "^a=small$" "$NEXT"
-expect_next "$LOG" "[0.12] set nosuch: not set" "^madire> set nosuch$" "^set: nosuch is not set$"
-expect_next "$LOG" "[0.12] set A b: usage" "^madire> set A b$" "^Usage: set \[NAME\[=value\]\] \(names are case-sensitive\)$"
-expect_next "$LOG" "[0.12] set 1abc=v: invalid name" "^madire> set 1abc=v$" "^set: invalid name: 1abc$"
-expect_next "$LOG" "[0.12] set =v: invalid name (empty)" "^madire> set =v$" "^set: invalid name: \(empty\)$"
-expect_next "$LOG" "[0.12] set with a 17-character name: invalid name" \
-    "^madire> set abcdefghijklmnopq=v$" "^set: invalid name: abcdefghijklmnopq$"
-expect_next "$LOG" "[0.12] set with a 16-character name: accepted" "^madire> set abcdefghijklmnop=16$" "$NEXT"
-expect_lines "$LOG" "[0.12] help set: case-sensitive names in the usage" \
-    "^madire> help set$" "^set: Show or set variables: set \[NAME\[=value\]\]$" \
-    "^Usage: set \[NAME\[=value\]\] \(names are case-sensitive\)$"
-expect_next "$LOG" "[0.12] set with a 63-character value: accepted" "^madire> set V=v{63}$" "$NEXT"
-expect_next "$LOG" "[0.12] set with a 64-character value: refused" \
-    "^madire> set V=v{64}$" "^set: value longer than 63 characters$"
-expect_next "$LOG" "[0.12] set V: the 63-character value kept" "^madire> set V$" "^V=v{63}$"
-expect_lines "$LOG" "[0.12] env after export A, export a: both, sorted" "^madire> env $" "^A=1$" "^a=small$" "$NEXT"
-expect_lines "$LOG" "[0.12] set A=2: the new value keeps the export mark" "^madire> env  $" "^A=2$" "^a=small$" "$NEXT"
-expect_lines "$LOG" "[0.12] unset a: gone from env" "^madire> env   $" "^A=2$" "$NEXT"
-expect_lines "$LOG" "[0.12] set a again after unset: not exported (unset removed the mark)" \
-    "^madire> env    $" "^A=2$" "$NEXT"
-expect_next "$LOG" "[0.12] unset nosuch: not set" "^madire> unset nosuch$" "^unset: nosuch is not set$"
-expect_next "$LOG" "[0.12] unset alone: usage" "^madire> unset$" "^Usage: unset <NAME>$"
-expect_next "$LOG" "[0.12] export nosuch: not set" "^madire> export nosuch$" "^export: nosuch is not set$"
-expect_next "$LOG" "[0.12] export B=2: refused, with what to do instead" \
-    "^madire> export B=2$" "^export: NAME=value is not supported; use set NAME=value, then export NAME\.$"
-expect_next "$LOG" "[0.12] export alone: usage" "^madire> export$" "^Usage: export <NAME>$"
-expect_next "$LOG" "[0.12] env x: usage" "^madire> env x$" "^Usage: env$"
-expect_next "$LOG" "[0.12] the 32nd variable: accepted" "^madire> set V23=23$" "$NEXT"
-expect_next "$LOG" "[0.12] a 33rd variable: refused (no room)" "^madire> set V24=24$" "^set: no room \(32 variables\)$"
-expect_next "$LOG" "[0.12] with 32 variables a value can still change" "^madire> set A=3$" "$NEXT"
-expect_in_order "$LOG" "[0.12] after unset: room again" \
-    "^madire> set V24=24$" "^set: no room" "^madire> unset V00$" "^madire> set V24=24$" "^madire> set  $"
-P=("^madire> set  $" "^A=3$" "^B=b=c$" "^E=$" "^V=v{63}$")
-for i in $(seq -w 1 24); do P+=("^V$i=$((10#$i))$"); done
-P+=("^W=x y z$" "^_u=under$" "^a=back$" "^abcdefghijklmnop=16$" "$NEXT")
-expect_lines "$LOG" "[0.12] set: all 32, sorted, values as set" "${P[@]}"
-w=$(max_width "$LOG" "^console: started$" "^end-of-0122-test$")
-if grep -q "^end-of-0122-test$" "$LOG" && [ "$w" -le 79 ]; then
-    pass "[0.12] stage 2 session: every console line at most 79 characters (longest $w)"
-else
-    fail "[0.12] stage 2 session: a console line of $w characters (limit 79), or the session did not finish"
-fi
-reject "$LOG" "^key: "                                "[0.12] stage 2 session: no key events logged (keylog off; presskey's key never logged)"
-reject "$LOG" "PANIC|events dropped|Screen output from thread|Unexpected IRQ" \
-                                                      "[0.12] stage 2 session: no panic, dropped key or screen-rule violation"
-
-section "[0.12] The uptime heartbeat: serial log only, never in dmesg (stage 4, option B)"
-# The console idles for 15 s (at least 10 s of guest time, so two or more
-# heartbeats even on a slow host), then "dmesg 5". The command runs on
-# thread 0, which also writes the heartbeat, so no heartbeat can come
-# between the command's line and its 5 output lines.
-LOG=$OUT/serial-dmesgidle.log
-boot_text "$LOG" 90 "System ready." "x{wait:1}echo before-idle{ret}{wait:15}dmesg 5{ret}echo end-of-dmesgidle-test{ret}" \
-    0.05 $'\nend-of-dmesgidle-test\n' -kernel "$KERNEL"
-DM=$(awk '/^madire> dmesg 5$/ && !n { n = 1; next } n >= 1 && n <= 5 { print; n++ }' "$LOG")
-sed 's/^/      dmesg 5: /' <<< "$DM"
-if [ "$(grep -c '' <<< "$DM")" -eq 5 ] && ! grep -q '^uptime: ' <<< "$DM" &&
-   [ "$(sed -n 4p <<< "$DM")" = "madire> echo before-idle" ] && [ "$(sed -n 5p <<< "$DM")" = "madire> dmesg 5" ]; then
-    pass "[0.12] dmesg 5 after 15 s idle: no uptime line; the last two are the command before the pause and dmesg 5"
-else
-    fail "[0.12] dmesg 5 after 15 s idle: an uptime line in dmesg, or not the last 5 kernel-log lines"
-fi
-HB=$(awk '/^madire> echo before-idle$/ && !d { n = 1; next } /^madire> dmesg 5$/ && n { n = 0; d = 1 }
-          n && /^uptime: [0-9]+ s$/' "$LOG" | grep -c '')
-if [ "$HB" -ge 2 ]; then
-    pass "[0.12] the heartbeat is still in the serial log during the idle period ($HB lines)"
-else
-    fail "[0.12] the heartbeat is missing from the serial log during the idle period ($HB lines, at least 2 expected)"
-fi
+# 1.5 stage 15a: the [0.12] console session (set, unset, export, env, sleep,
+# presskey, time and kill -y) moved unchanged to part 7.
 
 # ---- 0.13: where Limine places the boot data (the real ISO's normal boot) ----
 
@@ -1558,49 +1326,6 @@ expect_next "$LOG" "[1.1] keyboard lights: typed text exact across two light cha
     '^madire> echo aBc$' '^aBc$'
 reject "$LOG" 'Keyboard lights: not acknowledged|events dropped|key=UNKNOWN|PANIC' \
     "[1.1] lights boot: no light failure, nothing dropped or unknown, no panic"
-
-# 1.1 stage 8: Ctrl+C, Esc and Tab at the prompt, in a normal boot (no
-# keylog): C1-C10 and L6. The cleared lines' text must never reach the
-# serial log (C3: the history and dmesg output is on it too).
-section "[1.1] Console keys: Ctrl+C, Esc and Tab (no keylog)"
-LOG=$OUT/serial-conskeys11.log
-S="x{wait:1}"
-S+="echo secretmarker11{ctrl+c}"                      # C1 Ctrl+C with text
-S+="{ctrl+c}"                                         # C1 Ctrl+C on an empty line
-S+="echo escmarker11{esc}"                            # C2 Esc
-S+="echo after-clear{ret}"
-S+="history{ret}"                                     # C3 (the markers must not be listed)
-S+="reboot{ret}{wait:1}ye{ctrl+c}{wait:1}"            # C4 Ctrl+C at the question
-S+="his{tab}{ret}"                                    # C5 unique: "history "
-S+="un{tab}{tab}{ctrl+c}"                             # C6 ambiguous: the list
-S+="echo a{tab}b{ret}"                                # C7 a later word: nothing
-S+="zz{tab}{bs}{bs}echo nomatch-ok{ret}"              # C7 no match: nothing
-S+="echo {caps}q{caps}r{ret}"                         # C8, L6 Caps Lock without keylog
-S+="dmesg 9999{ret}"                                  # C3 dmesg's text on the serial log
-S+="echo end-of-conskeys-test{ret}"
-boot_text "$LOG" 120 "System ready." "$S" 0.05 $'\nend-of-conskeys-test\n' -m 32M -kernel "$KERNEL"
-expect_in_order "$LOG" "[1.1] Ctrl+C at the prompt clears the line, with text and on an empty line (logged only as a fixed line)" \
-    '^console: Ctrl\+C: line cleared$' '^console: Ctrl\+C: line cleared$' '^madire> echo after-clear$'
-expect_next "$LOG" "[1.1] Esc clears the line: the next line runs exactly as echo after-clear" \
-    '^madire> echo after-clear$' '^after-clear$'
-reject "$LOG" 'secretmarker11|escmarker11' \
-    "[1.1] cleared lines reach neither the serial log, the history nor dmesg (secretmarker11, escmarker11)"
-expect_in_order "$LOG" "[1.1] Ctrl+C at a yes/no question answers no: Restart cancelled., no restart" \
-    '^madire> reboot$' '^console: Ctrl\+C: answered no$' '^Restart cancelled\.$' '^madire> history $'
-expect "$LOG" '^madire> history $' \
-    "[1.1] Tab completes a unique command name and adds a space (his: history)"
-expect_in_order "$LOG" "[1.1] Tab on an ambiguous name: the second Tab lists the matches (un: unalias  uname  unset)" \
-    '^unalias  uname  unset$' '^console: Ctrl\+C: line cleared$'
-expect_in_order "$LOG" "[1.1] Tab in a later word, or with no match, types nothing (echo ab, echo nomatch-ok)" \
-    '^madire> echo ab$' '^ab$' '^madire> echo nomatch-ok$' '^nomatch-ok$'
-expect_next "$LOG" "[1.1] Caps Lock in a normal boot types exactly (echo Qr)" \
-    '^madire> echo Qr$' '^Qr$'
-reject "$LOG" '^Keyboard lights: Num Lock on, Caps Lock on|^key: ' \
-    "[1.1] keyboard lights: Caps Lock changes not logged without keylog (no light or key lines)"
-expect_next "$LOG" "[1.1] console keys boot: the session ran to its end" \
-    '^madire> echo end-of-conskeys-test$' '^end-of-conskeys-test$'
-reject "$LOG" 'PANIC|events dropped|Keyboard lights: not acknowledged' \
-    "[1.1] console keys boot: no panic, nothing dropped, no light failure"
 
 # ---- 1.2: the Display line of the text boots (stage 5) ----
 
@@ -2094,7 +1819,7 @@ else
 fi
 if mouse_done_ok "$LOG" 11 &&
    grep -qxF "Mouse test: motion dx -17 dy -15; pressed L 1 M 1 R 1, released L 1 M 1 R 1" "$LOG"; then
-    pass "[1.2] -kernel test=mouse: IRQ12 delivered every byte (33 read, one interrupt each), no bad byte, overflow or drop; the motion and button totals as injected"
+    pass "[1.2] -kernel test=mouse: IRQ12 delivered every byte (44 read: 4-byte packets since the wheel's ID 3, 1.5 stage 7; one interrupt each), no bad byte, overflow or drop; the motion and button totals as injected"
 else
     fail "[1.2] -kernel test=mouse: the counts or the totals are not as injected (see $LOG)"
 fi
@@ -2505,8 +2230,9 @@ section "[1.4] The home folders (D18): made once on a read-write mount, never re
 # 1). -kernel boots at -m 128M with no test= option (a test= boot makes no
 # home folders, as D8's automatic save), the disk on ich9-ahci: (1) a
 # fresh marked disk: /home/user with Desktop, Documents, Downloads,
-# Pictures, Music, Videos and Trash made and saved at the mount ("home:"
-# line); debugfs lists exactly those under /user and e2fsck -fn reports
+# Pictures, Music and Videos made and saved at the mount ("home:" line;
+# 1.5 stage 13: six folders, the Trash is .local/share/Trash, made by
+# Files when first needed); debugfs lists exactly those under /user and e2fsck -fn reports
 # nothing. (2) The same image again: nothing made (its line), the folders'
 # inode numbers unchanged. (3) A marked disk with an unknown RO_COMPAT flag
 # (mounted read-only): no home: line, the image unchanged. (4) No disk
@@ -2515,7 +2241,7 @@ H12_W=$OUT/home-folders
 rm -rf "${H12_W:?}" && mkdir -p "$H12_W"
 H12_OK=1
 H12_READY="System ready. Press any key to open the console."
-H12_NAMES="Desktop Documents Downloads Pictures Music Videos Trash"
+H12_NAMES="Desktop Documents Downloads Pictures Music Videos"
 disk_mkfs "$H12_W/fs.img" 4096 1024 256 256 "" > "$H12_W/mkfs.txt" 2>&1 &&
     disk_image mbr "$H12_W/fs.img" "$H12_W/disk.img" > /dev/null 2>&1 || H12_OK=0
 python3 -I -B "$(dirname "$0")/ext2_view.py" set "$H12_W/fs.img" "$H12_W/ro-fs.img" $((1024 + 100)) 4 0x8 or > /dev/null 2>&1 &&
@@ -2550,10 +2276,10 @@ H12_WANT=$(for n in $H12_NAMES; do echo "$n"; done | LC_ALL=C sort | tr '\n' ' '
 H12_GOT=$(awk '$3 ~ /^0?40/ { print $1 }' <<< "$H12_U1" | tr '\n' ' ')
 if [ "$H12_OK" -eq 1 ] && h12_health "$OUT/serial-home-first.log" &&
    [ "$(grep -c '^home: ' "$OUT/serial-home-first.log")" -eq 1 ] &&
-   grep -qE '^home: 8 folders made, 0 already there \(/home/user with Desktop, Documents, Downloads, Pictures, Music, Videos and Trash\); saved: [1-9][0-9]* saves, [1-9][0-9]* writes; ' "$OUT/serial-home-first.log" &&
-   [ -n "$H12_ROOT1" ] && [ "$H12_GOT" = "$H12_WANT" ] && [ "$(grep -c . <<< "$H12_U1")" -eq 7 ] &&
+   grep -qE '^home: 7 folders made, 0 already there \(/home/user with Desktop, Documents, Downloads, Pictures, Music and Videos\); saved: [1-9][0-9]* saves, [1-9][0-9]* writes; ' "$OUT/serial-home-first.log" &&
+   [ -n "$H12_ROOT1" ] && [ "$H12_GOT" = "$H12_WANT" ] && [ "$(grep -c . <<< "$H12_U1")" -eq 6 ] &&
    [ "$H12_FRC" -eq 0 ] && [ -z "$H12_FX" ]; then
-    pass "[1.4] home folders, the first read-write mount: /home/user and its 7 folders (Desktop, Documents, Downloads, Pictures, Music, Videos, Trash) made and saved at the mount (one home: line); debugfs lists exactly those 7 folders under /user, e2fsck -fn reports nothing"
+    pass "[1.4] home folders, the first read-write mount: /home/user and its 6 folders (Desktop, Documents, Downloads, Pictures, Music, Videos) made and saved at the mount (one home: line); debugfs lists exactly those 6 folders under /user, e2fsck -fn reports nothing"
 else
     fail "[1.4] home folders, the first read-write mount: the home: line, the folders on the disk or e2fsck -fn not as expected (see serial-home-first.log)"
 fi
@@ -2563,9 +2289,9 @@ H12_U2=$(h12_user "$H12_W/disk.img")
 H12_ROOT2=$(disk_debugfs "$H12_W/part.img" "ls -p /" | awk -F/ '$6 == "user" { print $2, $3 }')
 if [ "$H12_OK" -eq 1 ] && h12_health "$OUT/serial-home-second.log" &&
    [ "$(grep -c '^home: ' "$OUT/serial-home-second.log")" -eq 1 ] &&
-   grep -qxF "home: /home/user and its 7 folders are already there; nothing made (D18: never recreated)" "$OUT/serial-home-second.log" &&
+   grep -qxF "home: /home/user and its 6 folders are already there; nothing made (D18: never recreated)" "$OUT/serial-home-second.log" &&
    [ -n "$H12_U1" ] && [ "$H12_U1" = "$H12_U2" ] && [ "$H12_ROOT1" = "$H12_ROOT2" ]; then
-    pass "[1.4] home folders, the second mount of the same disk: nothing made (its home: line), /user and its 7 folders keep their inode numbers (never recreated)"
+    pass "[1.4] home folders, the second mount of the same disk: nothing made (its home: line), /user and its 6 folders keep their inode numbers (never recreated)"
 else
     fail "[1.4] home folders, the second mount: folders made again, or their inode numbers changed (see serial-home-second.log)"
 fi

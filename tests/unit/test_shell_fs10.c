@@ -117,7 +117,7 @@ static int fake_cat_open(void *c, const char *p)
 
 static const struct shell_files files = {
     fake_cwd_path, fake_removed, fake_chdir, fake_stat, fake_mkdir, fake_rmdir, fake_touch,
-    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL,
+    fake_list_open, fake_list_next, fake_list_close, fake_cat_open, NULL, NULL,
 };
 
 /* ---- the rest of the full shell ---- */

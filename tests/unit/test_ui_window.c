@@ -12,7 +12,19 @@
  * window painted on its own surface and composed through ui_blit_round
  * equal, byte for byte, to the window painted on the screen directly, in
  * every state, at every scale, at both pixel formats, partly off the
- * screen and in odd tiles (docs/plans/1.3.md, C4, A1). Fonts are made
+ * screen and in odd tiles (docs/plans/1.3.md, C4, A1). 1.5 stage 9: the
+ * grab band (8 dp, each edge and corner, the buttons first, none when not
+ * resizable, maximised or minimised), the resize (capture, 1:1, the
+ * minimum, the event, maximise and restore, cancel), extreme pointer
+ * values for every edge and corner, and a resized window on a larger
+ * surface equal to the window painted directly. 1.5 stage 9b: snapping (the
+ * 4 dp zones above the taskbar, the halves, the kept rectangle, no snap for
+ * a click, without the maximise button, when not resizable or when the
+ * minimum does not fit), dragging away from a maximised or snapped window
+ * (with extreme pointer values), and the shortcuts (Super+Up, Down, Left,
+ * Right, Pause, Alt+F4, Super+D with its reset, Super+M and Shift+M). 1.5
+ * stage 15f: the icon-only taskbar buttons (40 dp), the taskbar's pins, the
+ * tooltip and the taskbar's keyboard focus. Fonts are made
  * here (a fixed bit pattern), so the suite needs no generated font. The
  * toolkit's modules are included directly; surface_core.c,
  * wallpaper_core.c and coverage_core.c are linked (the Makefile). */
@@ -24,6 +36,8 @@
 #include "kernel/display/ui_draw.c"
 #include "kernel/display/icons.c"
 #include "kernel/display/ui_icon.c"
+#include "kernel/display/cicons.c"            /* 1.5 stage 12: ui_icon.c draws the colour icons */
+#include "kernel/display/ui_cicon.c"
 #include "kernel/display/ui_widget.c"
 #include "kernel/display/ui_window.c"
 
@@ -165,10 +179,11 @@ static void test_hit_z_focus(void)
     /* Opening an open window raises and focuses it. */
     ui_wm_open(&m, &b);
     CHECK(m.z[1] == &b && m.focus == &b && count(&m, UI_EV_OPEN) == 0 && count(&m, UI_EV_RAISE) == 1);
-    /* At most UI_WINDOWS_MAX. */
+    /* At most UI_WINDOWS_MAX (1.5 stage 8: 6). */
     struct ui_window c = win("C", 100, 100, false), d = win("D", 100, 100, false), e = win("E", 100, 100, false);
-    CHECK(ui_wm_open(&m, &c) && ui_wm_open(&m, &d));
-    CHECK(!ui_wm_open(&m, &e) && m.n == 4);
+    struct ui_window f = win("F", 100, 100, false), g = win("G", 100, 100, false);
+    CHECK(ui_wm_open(&m, &c) && ui_wm_open(&m, &d) && ui_wm_open(&m, &e) && ui_wm_open(&m, &f));
+    CHECK(!ui_wm_open(&m, &g) && m.n == 6);
 }
 
 static void test_drag(void)
@@ -382,16 +397,1002 @@ static void test_frame_pixels(void)
     CHECK_EQ(surface_get(&sf, 10 + 352 - 33, 10 + 31), UI_SURFACE_WINDOW);
 }
 
+/* ---- 1.5 stage 8 ---- */
+
+static void click(struct ui_wm *m, int32_t x, int32_t y)
+{
+    ui_wm_pointer(m, x, y, true, false);
+    ui_wm_pointer(m, x, y, false, true);
+}
+
+/* The title-bar buttons, minimise, maximise and restore. */
+static void test_min_max_restore(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window a = win("A", 352, 377, false), c = win("C", 642, 433, false);
+    a.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    c.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &c);                             /* (191, 147) */
+    ui_wm_open(&m, &a);                             /* (336, 175) */
+    struct ui_window *at;
+    CHECK(same_rect(ui_window_part_rect(&a, a.r, 4, UI_HIT_MAXIMISE), 336 + 352 - 64, 175, 32, 32));
+    CHECK(same_rect(ui_window_part_rect(&a, a.r, 4, UI_HIT_MINIMISE), 336 + 352 - 96, 175, 32, 32));
+    CHECK(same_rect(ui_window_part_rect(&c, c.r, 4, UI_HIT_MINIMISE), 191 + 642 - 64, 147, 32, 32));
+    CHECK(ui_rect_empty(ui_window_part_rect(&c, c.r, 4, UI_HIT_MAXIMISE)));
+    CHECK(ui_wm_hit(&m, 600, 190, &at) == UI_HIT_MINIMISE && at == &a);
+    CHECK(ui_wm_hit(&m, 630, 190, &at) == UI_HIT_MAXIMISE && at == &a);
+    CHECK(ui_wm_hit(&m, 670, 190, &at) == UI_HIT_CLOSE && at == &a);
+    CHECK(ui_wm_hit(&m, 780, 160, &at) == UI_HIT_MINIMISE && at == &c);
+    CHECK(ui_wm_hit(&m, 740, 160, &at) == UI_HIT_TITLE && at == &c);      /* no maximise button */
+    /* Hover and press states, as the close button's. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 630, 190, false, false);
+    CHECK(a.max_st == UI_BUTTON_HOVER && count(&m, UI_EV_MAX_STATE) == 1 && a.dirty);
+    ui_wm_pointer(&m, 630, 190, true, false);
+    CHECK(a.max_st == UI_BUTTON_PRESSED && m.pressed == &a && m.pressed_part == UI_HIT_MAXIMISE);
+    /* Maximise: the area above the taskbar; the rectangle kept. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 630, 190, false, true);
+    CHECK(a.maximised && same_rect(a.r, 0, 0, 1024, 728) && same_rect(a.normal_r, 336, 175, 352, 377));
+    CHECK(count(&m, UI_EV_MAXIMISE) == 1);
+    /* A maximised window stays while the pointer moves at most 4 dp from the
+     * press (1.5 stage 9b: further, it is dragged away and restored); the
+     * press and release make a click. */
+    ui_wm_pointer(&m, 500, 10, true, false);
+    ui_wm_pointer(&m, 504, 14, false, false);
+    CHECK(same_rect(a.r, 0, 0, 1024, 728));
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 504, 14, false, true);
+    CHECK(count(&m, UI_EV_DRAG) == 0 && m.click_w == &a);
+    /* Restore (the maximise button's place at the right end). */
+    CHECK(ui_wm_hit(&m, 970, 10, &at) == UI_HIT_MAXIMISE && at == &a);
+    ui_wm_clear_events(&m);
+    click(&m, 970, 10);
+    CHECK(!a.maximised && same_rect(a.r, 336, 175, 352, 377) && count(&m, UI_EV_UNMAXIMISE) == 1);
+    /* Minimise: no hit, the focus to the top window shown. */
+    ui_wm_clear_events(&m);
+    click(&m, 600, 190);
+    CHECK(a.minimised && m.focus == &c && count(&m, UI_EV_MINIMISE) == 1 && count(&m, UI_EV_FOCUS) == 1);
+    CHECK(ui_wm_hit(&m, 400, 300, &at) == UI_HIT_BODY && at == &c);
+    ui_wm_clear_events(&m);
+    click(&m, 780, 160);
+    CHECK(c.minimised && m.focus == 0 && count(&m, UI_EV_UNFOCUS) == 1);
+    /* No window focused: a key opens the Console window: restored. */
+    ui_wm_clear_events(&m);
+    CHECK(ui_wm_key(&m, &c, true, false) == UI_KEY_OPENED);
+    CHECK(!c.minimised && m.focus == &c && count(&m, UI_EV_RESTORE) == 1 && count(&m, UI_EV_OPEN) == 0);
+    /* No maximise for a window without the button. */
+    ui_wm_toggle_maximise(&m, &c);
+    CHECK(!c.maximised && same_rect(c.r, 191, 147, 642, 433));
+    /* Opening a minimised window restores it. */
+    CHECK(ui_wm_open(&m, &a) && !a.minimised && m.focus == &a && m.z[1] == &a);
+}
+
+/* The taskbar's window buttons: places, states, the click and the middle
+ * click. 1.5 stage 15f (CHANGED): icon-only, 40 dp each, 4 dp apart (were
+ * 160 dp, the span shared). */
+static void test_taskbar_buttons(void)
+{
+    struct ui_wm m = wm_1024();
+    ui_wm_set_taskbar(&m, 44, 952);
+    struct ui_window a = win("A", 352, 377, false), c = win("C", 642, 433, false);
+    a.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    c.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &a);
+    ui_wm_open(&m, &c);
+    CHECK(m.order[0] == &a && m.order[1] == &c);
+    CHECK(same_rect(ui_wm_task_rect(&m, 0), 44, 729, 40, 39) && same_rect(ui_wm_task_rect(&m, 1), 88, 729, 40, 39));
+    CHECK(same_rect(ui_wm_task_strip(&m), 44, 729, 908, 39));
+    struct ui_window *at;
+    CHECK(ui_wm_hit(&m, 60, 740, &at) == UI_HIT_TASKBUTTON && at == &a);
+    CHECK(ui_wm_hit(&m, 100, 740, &at) == UI_HIT_TASKBUTTON && at == &c);
+    CHECK(ui_wm_hit(&m, 86, 740, &at) == UI_HIT_TASKBAR && !at);           /* the 4 dp gap */
+    CHECK(ui_wm_hit(&m, 500, 740, &at) == UI_HIT_TASKBAR && !at);
+    CHECK(ui_wm_hit(&m, 60, 728, &at) == UI_HIT_TASKBAR);                  /* the top line */
+    /* Hover, pressed; the release over it raises and focuses A. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 60, 740, false, false);
+    CHECK(a.task_st == UI_BUTTON_HOVER && count(&m, UI_EV_TASK_STATE) == 1);
+    ui_wm_pointer(&m, 60, 740, true, false);
+    CHECK(a.task_st == UI_BUTTON_PRESSED && m.task_pressed == &a && m.focus == &c);
+    ui_wm_pointer(&m, 60, 740, false, true);
+    CHECK(m.focus == &a && m.z[1] == &a && a.task_st == UI_BUTTON_HOVER);
+    /* The focused window's button minimises it; again restores it. */
+    ui_wm_clear_events(&m);
+    click(&m, 60, 740);
+    CHECK(a.minimised && m.focus == &c && count(&m, UI_EV_MINIMISE) == 1);
+    ui_wm_clear_events(&m);
+    click(&m, 60, 740);
+    CHECK(!a.minimised && m.focus == &a && count(&m, UI_EV_RESTORE) == 1 && m.z[1] == &a);
+    /* Released elsewhere: nothing. */
+    ui_wm_pointer(&m, 100, 740, true, false);
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 500, 740, false, true);
+    CHECK(m.focus == &a && c.task_st == UI_BUTTON_NORMAL && count(&m, UI_EV_FOCUS) == 0);
+    /* The middle button closes C; A's button stays first. */
+    ui_wm_clear_events(&m);
+    ui_wm_middle(&m, 100, 740);
+    CHECK(!c.open && m.n == 1 && m.order[0] == &a && count(&m, UI_EV_CLOSE_MIDDLE) == 1);
+    ui_wm_middle(&m, 500, 740);                     /* not on a button: nothing */
+    CHECK(m.n == 1);
+    /* Six windows: each 40 dp, the sixth at 44 + 5 x 44. */
+    struct ui_window w2 = win("W2", 100, 100, false), w3 = win("W3", 100, 100, false);
+    struct ui_window w4 = win("W4", 100, 100, false), w5 = win("W5", 100, 100, false);
+    struct ui_window w6 = win("W6", 100, 100, false);
+    CHECK(ui_wm_open(&m, &w2) && ui_wm_open(&m, &w3) && ui_wm_open(&m, &w4) && ui_wm_open(&m, &w5) &&
+          ui_wm_open(&m, &w6) && m.n == 6);
+    CHECK(same_rect(ui_wm_task_rect(&m, 5), 264, 729, 40, 39));
+    CHECK(ui_rect_empty(ui_wm_task_rect(&m, 6)));   /* no seventh */
+    /* A button past the span's end is neither drawn nor hit. */
+    ui_wm_set_taskbar(&m, 44, 304);
+    CHECK(same_rect(ui_wm_task_rect(&m, 5), 264, 729, 40, 39));
+    ui_wm_set_taskbar(&m, 44, 303);
+    CHECK(ui_rect_empty(ui_wm_task_rect(&m, 5)) && ui_wm_task_at(&m, 280, 740) == -1);
+}
+
+/* 1.5 stage 15f (note (17)(e)): the taskbar's pins: the pins first, a
+ * pinned app's window on its pin's button, the others after; a pin's
+ * button with no window: its states and its click (left to the owner). */
+static void test_taskbar_pins(void)
+{
+    struct ui_wm m = wm_1024();
+    ui_wm_set_taskbar(&m, 44, 952);
+    struct ui_task_pin pins[3] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL },
+                                   { "/home/user/Documents", "Documents", UI_ICON_DOCUMENTS, UI_BUTTON_NORMAL },
+                                   { "About", "About", UI_ICON_ABOUT, UI_BUTTON_NORMAL } };
+    ui_wm_set_pins(&m, 3, pins);
+    CHECK(m.npins == 3 && ui_wm_pin_of(&m, "About") == 2 && ui_wm_pin_of(&m, "Console") == -1 &&
+          ui_wm_pin_of(&m, 0) == -1);
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    CHECK(ui_wm_task_slots(&m, sl) == 3 && sl[0].pin == 0 && !sl[0].w && sl[2].pin == 2 && !sl[2].w);
+    struct ui_window *at;
+    CHECK(ui_wm_hit(&m, 60, 740, &at) == UI_HIT_TASKPIN && !at);
+    CHECK(ui_wm_task_at(&m, 100, 740) == 1 && ui_wm_task_at(&m, 140, 740) == 2 && ui_wm_task_at(&m, 184, 740) == -1);
+    /* A window no pin names after the pins; the About window on About's pin. */
+    struct ui_window c = win("C", 300, 200, false), a = win("About", 300, 200, false);
+    a.pin_key = "About";
+    a.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &c);
+    ui_wm_open(&m, &a);
+    CHECK(ui_wm_task_slots(&m, sl) == 4 && sl[2].w == &a && sl[2].pin == 2 && sl[3].w == &c && sl[3].pin == -1);
+    CHECK(ui_wm_task_slot_of(&m, &a) == 2 && ui_wm_task_slot_of(&m, &c) == 3);
+    CHECK(ui_wm_hit(&m, 140, 740, &at) == UI_HIT_TASKBUTTON && at == &a);
+    CHECK(same_rect(ui_wm_task_rect(&m, 3), 176, 729, 40, 39));
+    /* A pin's button: hover, pressed, the click leaves it to open. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 100, 740, false, false);
+    CHECK(m.pins[1].st == UI_BUTTON_HOVER && count(&m, UI_EV_PIN_STATE) == 1);
+    ui_wm_pointer(&m, 100, 740, true, false);
+    CHECK(m.pins[1].st == UI_BUTTON_PRESSED && m.pin_pressed == 1);
+    ui_wm_pointer(&m, 100, 740, false, true);
+    CHECK(count(&m, UI_EV_PIN_OPEN) == 1 && ui_wm_take_pin_open(&m) == 1 && ui_wm_take_pin_open(&m) == -1);
+    CHECK(m.focus == &a);                           /* nothing else changed */
+    /* Released elsewhere: nothing. */
+    ui_wm_pointer(&m, 100, 740, true, false);
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 500, 740, false, true);
+    CHECK(count(&m, UI_EV_PIN_OPEN) == 0 && m.pin_pressed == -1 && m.pins[1].st == UI_BUTTON_NORMAL);
+    /* The pinned window's button acts as a window button: the focused About minimised. */
+    click(&m, 140, 740);
+    CHECK(a.minimised);
+    /* About closed: its pin's button stays, with no window. */
+    ui_wm_activate(&m, &a);
+    ui_wm_middle(&m, 140, 740);
+    CHECK(!a.open && ui_wm_task_slots(&m, sl) == 4 && !sl[2].w && sl[3].w == &c);
+    ui_wm_middle(&m, 100, 740);                     /* a pin with no window: nothing */
+    CHECK(m.npins == 3 && c.open);
+    /* The pins taken away: C first. */
+    ui_wm_set_pins(&m, 0, pins);
+    CHECK(ui_wm_task_slots(&m, sl) == 1 && sl[0].w == &c && same_rect(ui_wm_task_rect(&m, 0), 44, 729, 40, 39));
+    /* No more than UI_TASK_PINS_MAX kept. */
+    struct ui_task_pin many[UI_TASK_PINS_MAX + 2];
+    for (int i = 0; i < UI_TASK_PINS_MAX + 2; i++)
+        many[i] = (struct ui_task_pin){ "k", "t", UI_ICON_FILE, UI_BUTTON_NORMAL };
+    ui_wm_set_pins(&m, UI_TASK_PINS_MAX + 2, many);
+    CHECK(m.npins == UI_TASK_PINS_MAX && ui_wm_task_slots(&m, sl) == UI_TASK_PINS_MAX + 1);
+}
+
+/* 1.5 stage 15f: the tooltip: after UI_WM_TIP_TICKS resting on a button,
+ * above it (kept 8 dp inside the screen), hidden when the pointer leaves,
+ * blocked by a press until it leaves, hidden while not allowed, cut with
+ * "..." to 320 dp. */
+static void test_task_tip(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_fonts f = fonts_for(4);
+    ui_wm_set_taskbar(&m, 44, 952);
+    ui_wm_set_font(&m, f.regular);
+    struct ui_window a = win("About Madire OS", 300, 200, false);
+    a.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &a);
+    ui_wm_set_now(&m, 1000);
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 60, 740, false, false);       /* resting on A's button from tick 1000 */
+    ui_wm_tip_poll(&m, 1000 + UI_WM_TIP_TICKS - 1, true);
+    CHECK(!m.tip_on && count(&m, UI_EV_TIP_SHOW) == 0);
+    ui_wm_tip_poll(&m, 1000 + UI_WM_TIP_TICKS, true);
+    int32_t tw = ui_text_width(f.regular, "About Madire OS") + 16, ex = 64 - tw / 2 < 8 ? 8 : 64 - tw / 2;
+    CHECK(m.tip_on && count(&m, UI_EV_TIP_SHOW) == 1 && same_rect(m.tip_r, ex, 692, tw, 28));
+    CHECK(strcmp(m.tip_text, "About Madire OS") == 0);
+    ui_wm_tip_poll(&m, 1000 + 2 * UI_WM_TIP_TICKS, true);
+    CHECK(count(&m, UI_EV_TIP_SHOW) == 1);          /* shown once */
+    /* The pointer leaves: hidden. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 500, 740, false, false);
+    CHECK(!m.tip_on && count(&m, UI_EV_TIP_HIDE) == 1);
+    /* A press hides it until the pointer leaves the button. */
+    ui_wm_set_now(&m, 2000);
+    ui_wm_pointer(&m, 60, 740, false, false);
+    ui_wm_tip_poll(&m, 2000 + UI_WM_TIP_TICKS, true);
+    CHECK(m.tip_on);
+    click(&m, 60, 740);                             /* the focused A minimised */
+    ui_wm_tip_poll(&m, 3000, true);
+    CHECK(a.minimised && !m.tip_on && m.tip_block == 0);
+    ui_wm_pointer(&m, 61, 741, false, false);
+    ui_wm_tip_poll(&m, 4000, true);
+    CHECK(!m.tip_on);
+    ui_wm_pointer(&m, 500, 740, false, false);
+    CHECK(m.tip_block == -1);
+    ui_wm_set_now(&m, 5000);
+    ui_wm_pointer(&m, 60, 740, false, false);
+    ui_wm_tip_poll(&m, 5000 + UI_WM_TIP_TICKS, true);
+    CHECK(m.tip_on);
+    /* Not allowed (a menu or a dialog open): hidden. */
+    ui_wm_tip_poll(&m, 6000, false);
+    CHECK(!m.tip_on);
+    /* A long title cut with "..." to 320 dp. */
+    a.title = "A title much longer than a tooltip may show, so it is cut with three dots at its end";
+    ui_wm_tip_poll(&m, 7000, true);
+    size_t n = strlen(m.tip_text);
+    CHECK(m.tip_on && n > 3 && strcmp(m.tip_text + n - 3, "...") == 0 &&
+          ui_text_width(f.regular, m.tip_text) <= 320 && m.tip_r.w <= 336);
+    /* The tooltip drawn: its edge and its plate. */
+    static uint8_t px[1024 * 768 * 4];
+    struct surface sf;
+    surface_init(&sf, px, 1024, 768, 1024 * 4, 4);
+    struct ui_canvas cv;
+    ui_canvas_init(&cv, &sf);
+    ui_fill(&cv, (struct rect){ 0, 0, 1024, 768 }, 0x123456);
+    ui_wm_draw_tip(&cv, &m, &f);
+    struct rect r = m.tip_r;
+    CHECK_EQ(surface_get(&sf, (uint32_t)(r.x + r.w / 2), (uint32_t)r.y), UI_BORDER_PANEL);
+    CHECK_EQ(surface_get(&sf, (uint32_t)(r.x + 2), (uint32_t)(r.y + r.h / 2)), UI_SURFACE);
+    CHECK_EQ(surface_get(&sf, (uint32_t)(r.x + r.w / 2), (uint32_t)(r.y - 1)), 0x123456);
+}
+
+/* 1.5 stage 15f: the taskbar's keyboard focus (Super+T): the first button,
+ * its tooltip at once; Left and Right wrap; Enter clicks and leaves; a
+ * press leaves. */
+static void test_task_focus(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_fonts f = fonts_for(4);
+    ui_wm_set_taskbar(&m, 44, 952);
+    ui_wm_set_font(&m, f.regular);
+    CHECK(!ui_wm_task_focus(&m) && m.kfocus == -1);      /* no button */
+    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL } };
+    ui_wm_set_pins(&m, 1, pins);
+    struct ui_window b = win("B", 300, 200, false);
+    b.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &b);
+    ui_wm_clear_events(&m);
+    CHECK(ui_wm_task_focus(&m) && m.kfocus == 0 && count(&m, UI_EV_TASK_FOCUS) == 1 && m.tip_on &&
+          strcmp(m.tip_text, "Files") == 0);
+    ui_wm_task_move(&m, 1);
+    CHECK(m.kfocus == 1 && m.tip_on && strcmp(m.tip_text, "B") == 0);
+    ui_wm_task_move(&m, 1);
+    CHECK(m.kfocus == 0);                           /* round again */
+    ui_wm_task_move(&m, -1);
+    CHECK(m.kfocus == 1);
+    ui_wm_tip_poll(&m, 100000, true);
+    CHECK(m.tip_on && strcmp(m.tip_text, "B") == 0);     /* the keyboard's tooltip stays */
+    /* Enter on the focused B: minimised, the focus left. */
+    ui_wm_clear_events(&m);
+    ui_wm_task_enter(&m);
+    CHECK(b.minimised && m.kfocus == -1 && !m.tip_on && count(&m, UI_EV_TASK_UNFOCUS) == 1);
+    /* Enter on the pin: left to the owner to open. */
+    CHECK(ui_wm_task_focus(&m));
+    ui_wm_task_enter(&m);
+    CHECK(ui_wm_take_pin_open(&m) == 0 && m.kfocus == -1);
+    /* A press leaves the focus. */
+    CHECK(ui_wm_task_focus(&m));
+    ui_wm_pointer(&m, 500, 300, true, false);
+    CHECK(m.kfocus == -1 && !m.tip_on);
+}
+
+/* 1.5 stage 15f: the buttons drawn icon-only: a pin with no window (no
+ * plate, no line), the focused window's (the plate, a 24 dp line), another
+ * window's (a 16 dp line, no plate; its stroke icon in `accent`), hover
+ * (the plate alone) and the keyboard's ring. */
+static void test_taskbar_draw(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_fonts f = fonts_for(4);
+    ui_wm_set_taskbar(&m, 44, 952);
+    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL } };
+    ui_wm_set_pins(&m, 1, pins);
+    struct ui_window b = win("B", 300, 200, false), c = win("C", 300, 200, false);
+    ui_wm_open(&m, &c);
+    ui_wm_open(&m, &b);                             /* slots: the pin at 44, C at 88, B at 132 */
+    CHECK(m.focus == &b && ui_wm_task_slot_of(&m, &c) == 1 && ui_wm_task_slot_of(&m, &b) == 2);
+    static uint8_t px[1024 * 768 * 4];
+    struct surface sf;
+    surface_init(&sf, px, 1024, 768, 1024 * 4, 4);
+    struct ui_canvas cv;
+    ui_canvas_init(&cv, &sf);
+    ui_fill(&cv, (struct rect){ 0, 0, 1024, 768 }, 0x123456);
+    ui_wm_draw_taskbar(&cv, &m, &f);
+    CHECK_EQ(surface_get(&sf, 45, 730), 0x123456);              /* the pin: no plate */
+    CHECK_EQ(surface_get(&sf, 64, 767), 0x123456);              /* no line */
+    CHECK_EQ(surface_get(&sf, 89, 730), 0x123456);              /* C: no plate */
+    CHECK_EQ(surface_get(&sf, 100, 766), UI_ACCENT);            /* its 16 dp line [100, 116) */
+    CHECK_EQ(surface_get(&sf, 115, 767), UI_ACCENT);
+    CHECK_EQ(surface_get(&sf, 99, 766), 0x123456);
+    CHECK_EQ(surface_get(&sf, 116, 766), 0x123456);
+    CHECK_EQ(surface_get(&sf, 133, 730), UI_SURFACE_ACTIVE);    /* B focused: the plate */
+    CHECK_EQ(surface_get(&sf, 140, 766), UI_ACCENT);            /* its 24 dp line [140, 164) */
+    CHECK_EQ(surface_get(&sf, 163, 767), UI_ACCENT);
+    CHECK_EQ(surface_get(&sf, 139, 766), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&sf, 164, 766), UI_SURFACE_ACTIVE);
+    int accent = 0, text = 0;                       /* C's stroke icon (24 dp at (96, 736)) in accent */
+    for (uint32_t y = 736; y < 760; y++)
+        for (uint32_t x = 96; x < 120; x++) {
+            accent += surface_get(&sf, x, y) == UI_ACCENT;
+            text += surface_get(&sf, x, y) == UI_TEXT;
+        }
+    CHECK(accent > 0 && text == 0);
+    /* Hover on the pin: the plate alone; the keyboard's ring on C. */
+    m.pins[0].st = UI_BUTTON_HOVER;
+    m.kfocus = 1;
+    ui_wm_draw_taskbar(&cv, &m, &f);
+    CHECK_EQ(surface_get(&sf, 45, 730), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&sf, 64, 767), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&sf, 108, 731), UI_ACCENT);            /* the ring, 2 dp inside */
+    CHECK_EQ(surface_get(&sf, 108, 733), 0x123456);
+}
+
+/* Alt+Tab over the most-recently-focused order, minimised windows included. */
+static void test_switch(void)
+{
+    struct ui_wm m = wm_1024();
+    ui_wm_set_taskbar(&m, 44, 952);                 /* 1.5 stage 15f: a button past the span is no button */
+    CHECK(!ui_wm_switch_step(&m, false));           /* no window */
+    struct ui_window a = win("A", 100, 100, false), b = win("B", 100, 100, false), c = win("C", 100, 100, false);
+    ui_wm_open(&m, &a);
+    ui_wm_open(&m, &b);
+    ui_wm_open(&m, &c);
+    CHECK(m.mru[0] == &c && m.mru[1] == &b && m.mru[2] == &a);
+    ui_wm_clear_events(&m);
+    CHECK(ui_wm_switch_step(&m, false) && m.switching && m.target == &b);  /* the previous window */
+    CHECK(ui_wm_switch_step(&m, false) && m.target == &a);
+    CHECK(ui_wm_switch_step(&m, false) && m.target == &c);                 /* round again */
+    CHECK(count(&m, UI_EV_SWITCH_SELECT) == 3 && m.focus == &c);           /* nothing moves yet */
+    ui_wm_switch_step(&m, false);
+    ui_wm_clear_events(&m);
+    ui_wm_switch_commit(&m);
+    CHECK(!m.switching && m.focus == &b && m.z[2] == &b && count(&m, UI_EV_SWITCH_CHOSEN) == 1);
+    CHECK(m.mru[0] == &b && m.mru[1] == &c && m.mru[2] == &a);
+    /* A minimised window is chosen and restored. */
+    ui_wm_minimise(&m, &a);
+    CHECK(a.minimised && m.focus == &b);
+    ui_wm_switch_step(&m, true);                    /* back: the last one, A */
+    CHECK(m.target == &a);
+    ui_wm_switch_commit(&m);
+    CHECK(!a.minimised && m.focus == &a && m.mru[0] == &a);
+    /* Back twice (the order A, B, C: C, then B), then Esc: nothing changes. */
+    ui_wm_switch_step(&m, true);
+    CHECK(m.target == &c);
+    ui_wm_switch_step(&m, true);
+    CHECK(m.target == &b);
+    ui_wm_clear_events(&m);
+    ui_wm_switch_cancel(&m);
+    CHECK(!m.switching && m.focus == &a && count(&m, UI_EV_SWITCH_CANCEL) == 1 && count(&m, UI_EV_FOCUS) == 0);
+    /* The marked window closed (its taskbar button, the middle button): no switch left. */
+    ui_wm_switch_step(&m, false);
+    CHECK(m.target == &b && m.order[1] == &b);
+    ui_wm_middle(&m, -1, -1);                       /* no button there: still marked */
+    CHECK(m.switching && m.target == &b);
+    ui_wm_middle(&m, ui_wm_task_rect(&m, 1).x + 1, 740);
+    CHECK(!b.open && !m.switching && m.target == 0 && m.focus == &a);
+}
+
+/* The double click on a title bar toggles maximise (UI_WM_DCLICK_TICKS). */
+static void test_double_click(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window a = win("A", 352, 377, false), b = win("B", 352, 377, false);
+    a.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    ui_wm_open(&m, &a);                             /* (336, 175) */
+    ui_wm_set_now(&m, 100);
+    click(&m, 400, 190);
+    CHECK(m.click_w == &a && !a.maximised);
+    ui_wm_set_now(&m, 150);                         /* 50 ticks: still a double click */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 404, 194, true, false);       /* 4 px away: still */
+    CHECK(a.maximised && m.drag == 0 && count(&m, UI_EV_MAXIMISE) == 1);
+    ui_wm_pointer(&m, 404, 194, false, true);
+    CHECK(m.click_w == 0);                          /* the second press makes no new click */
+    ui_wm_set_now(&m, 300);
+    click(&m, 400, 10);
+    ui_wm_set_now(&m, 351);                         /* 51 ticks: two clicks */
+    click(&m, 400, 10);
+    CHECK(a.maximised);
+    ui_wm_set_now(&m, 360);
+    ui_wm_pointer(&m, 405, 10, true, false);        /* 5 px away: not a double click */
+    ui_wm_pointer(&m, 405, 10, false, true);
+    CHECK(a.maximised);
+    ui_wm_set_now(&m, 365);
+    click(&m, 405, 10);
+    CHECK(!a.maximised && same_rect(a.r, 336, 175, 352, 377));
+    /* A window without maximise: a double click only drags (nothing moves). */
+    ui_wm_open(&m, &b);                             /* (360, 199) */
+    ui_wm_set_now(&m, 400);
+    click(&m, 420, 210);
+    ui_wm_pointer(&m, 420, 210, true, false);
+    CHECK(m.drag == &b && !b.maximised);
+    ui_wm_pointer(&m, 420, 210, false, true);
+    /* A drag is not a click. */
+    ui_wm_pointer(&m, 420, 210, true, false);
+    ui_wm_pointer(&m, 430, 220, false, false);
+    ui_wm_pointer(&m, 430, 220, false, true);
+    CHECK(m.click_w == 0);
+}
+
+/* ---- 1.5 stage 9: resizing by the edges and corners ---- */
+
+static struct ui_window resizable_win(const char *name)
+{
+    struct ui_window a = win(name, 352, 377, false);
+    a.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    a.resizable = true;
+    a.min_w = 352;
+    a.min_h = 377;
+    return a;
+}
+
+static uint32_t edges_at(const struct ui_wm *m, int32_t x, int32_t y)
+{
+    struct ui_window *at;
+    if (ui_wm_hit(m, x, y, &at) != UI_HIT_RESIZE)
+        return 0;
+    return ui_window_edges(at, at->r, m->scale, x, y);
+}
+
+/* The band: 8 dp inside each edge, the corners, the buttons first; none on
+ * a window that is not resizable, maximised or minimised. */
+static void test_resize_band(void)
+{
+    CHECK_EQ(ui_window_band(4), 8);
+    CHECK_EQ(ui_window_band(5), 10);
+    CHECK_EQ(ui_window_band(6), 12);
+    CHECK_EQ(ui_window_band(8), 16);
+    struct ui_wm m = wm_1024();
+    struct ui_window a = resizable_win("A"), *at;
+    ui_wm_open(&m, &a);                             /* (336, 175) 352 x 377: right 688, bottom 552 */
+    CHECK_EQ(edges_at(&m, 336, 300), UI_EDGE_LEFT);
+    CHECK_EQ(edges_at(&m, 343, 300), UI_EDGE_LEFT);
+    CHECK(ui_wm_hit(&m, 344, 300, &at) == UI_HIT_BODY && at == &a);
+    CHECK_EQ(edges_at(&m, 687, 300), UI_EDGE_RIGHT);
+    CHECK_EQ(edges_at(&m, 680, 300), UI_EDGE_RIGHT);
+    CHECK(ui_wm_hit(&m, 679, 300, &at) == UI_HIT_BODY);
+    CHECK_EQ(edges_at(&m, 500, 175), UI_EDGE_TOP);
+    CHECK_EQ(edges_at(&m, 500, 182), UI_EDGE_TOP);
+    CHECK(ui_wm_hit(&m, 500, 183, &at) == UI_HIT_TITLE);
+    CHECK_EQ(edges_at(&m, 500, 551), UI_EDGE_BOTTOM);
+    CHECK_EQ(edges_at(&m, 500, 544), UI_EDGE_BOTTOM);
+    CHECK(ui_wm_hit(&m, 500, 543, &at) == UI_HIT_BODY);
+    CHECK_EQ(edges_at(&m, 336, 175), UI_EDGE_LEFT | UI_EDGE_TOP);
+    CHECK_EQ(edges_at(&m, 336, 551), UI_EDGE_LEFT | UI_EDGE_BOTTOM);
+    CHECK_EQ(edges_at(&m, 687, 551), UI_EDGE_RIGHT | UI_EDGE_BOTTOM);
+    CHECK(ui_wm_hit(&m, 687, 175, &at) == UI_HIT_CLOSE);            /* the top-right corner: close */
+    CHECK_EQ(edges_at(&m, 591, 175), UI_EDGE_TOP);                  /* just left of minimise */
+    CHECK(ui_wm_hit(&m, 592, 175, &at) == UI_HIT_MINIMISE);
+    CHECK(ui_wm_hit(&m, 335, 300, &at) == UI_HIT_DESKTOP);          /* outside: the desktop */
+    /* The 1.3 checks' title point (8 dp in) and body point stay outside the band. */
+    CHECK(ui_wm_hit(&m, 336 + 8, 175 + 16, &at) == UI_HIT_TITLE);
+    CHECK(ui_wm_hit(&m, 336 + 40, 175 + 250, &at) == UI_HIT_BODY);
+    /* Not resizable, maximised, minimised: no band. */
+    a.resizable = false;
+    CHECK(ui_wm_hit(&m, 336, 300, &at) == UI_HIT_BODY && ui_window_edges(&a, a.r, 4, 336, 300) == 0);
+    a.resizable = true;
+    ui_wm_toggle_maximise(&m, &a);
+    CHECK(ui_wm_hit(&m, 0, 300, &at) == UI_HIT_BODY && ui_wm_hit(&m, 1023, 300, &at) == UI_HIT_BODY);
+    CHECK(ui_wm_hit(&m, 500, 727, &at) == UI_HIT_BODY);
+    ui_wm_toggle_maximise(&m, &a);
+    ui_wm_minimise(&m, &a);
+    CHECK(ui_window_edges(&a, a.r, 4, 336, 300) == 0 && ui_wm_hit(&m, 336, 300, &at) == UI_HIT_DESKTOP);
+    /* 200 %: 16 px. */
+    struct ui_wm big;
+    ui_wm_init(&big, 2560, 1440, 1440 - 80, 8, 0);
+    struct ui_window b = resizable_win("B");
+    b.r = (struct rect){ 100, 100, 704, 754 };
+    CHECK_EQ(ui_window_edges(&b, b.r, 8, 115, 400), UI_EDGE_LEFT);
+    CHECK_EQ(ui_window_edges(&b, b.r, 8, 116, 400), 0);
+}
+
+/* A resize: capture, 1:1 from the grab, the minimum, the event only if the
+ * rectangle changed, raised and focused by the press; each edge. */
+static void test_resize_drag(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window a = resizable_win("A"), c = win("C", 642, 433, false);
+    c.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &a);                             /* (336, 175) */
+    ui_wm_open(&m, &c);                             /* (191, 147) 642 x 433: over A's middle */
+    ui_wm_clear_events(&m);
+    /* C (191-832 x 147-579, not resizable) covers A whole: no band of A under it. */
+    struct ui_window *at;
+    CHECK(ui_wm_hit(&m, 687, 300, &at) == UI_HIT_BODY && at == &c);
+    CHECK(ui_wm_hit(&m, 340, 178, &at) == UI_HIT_TITLE && at == &c);
+    /* C dragged down by its title bar (clamped at y 728 - 433 = 295): A's top shows. */
+    ui_wm_pointer(&m, 300, 160, true, false);
+    ui_wm_pointer(&m, 300, 560, false, false);
+    ui_wm_pointer(&m, 300, 560, false, true);
+    CHECK(same_rect(c.r, 191, 295, 642, 433));
+    ui_wm_clear_events(&m);
+    ui_damage_clear(&dmg);
+    /* A's top-left corner: the press raises and focuses A and starts the resize. */
+    ui_wm_pointer(&m, 340, 178, true, false);
+    CHECK(m.resize == &a && m.resize_edges == (UI_EDGE_LEFT | UI_EDGE_TOP) && m.z[1] == &a && m.focus == &a);
+    CHECK(count(&m, UI_EV_RAISE) == 1 && count(&m, UI_EV_FOCUS) == 1 && !m.drag && !m.pressed);
+    ui_wm_pointer(&m, 290, 128, false, false);      /* 50 left, 50 up */
+    CHECK(same_rect(a.r, 286, 125, 402, 427) && a.dirty && dmg.n >= 1);
+    /* Captured: over C's minimise button nothing hovers. */
+    ui_wm_pointer(&m, 191 + 642 - 48, 295 + 16, false, false);
+    CHECK(c.min_st == UI_BUTTON_NORMAL && c.close == UI_BUTTON_NORMAL);
+    ui_wm_pointer(&m, 300, 140, false, false);      /* back: 1:1 from the grab again */
+    CHECK(same_rect(a.r, 296, 137, 392, 415));
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 300, 140, false, true);
+    CHECK(!m.resize && count(&m, UI_EV_RESIZE) == 1 && same_rect(m.ev[0].r, 296, 137, 392, 415));
+    /* The right edge (A at 296-687, now on top): grow by 100, then below the minimum. */
+    ui_wm_pointer(&m, 685, 300, true, false);
+    CHECK(m.resize == &a && m.resize_edges == UI_EDGE_RIGHT);
+    ui_wm_pointer(&m, 785, 330, false, false);      /* the y movement changes nothing */
+    CHECK(same_rect(a.r, 296, 137, 492, 415));
+    ui_wm_pointer(&m, 100, 330, false, false);      /* asks 392 - 585 + ...: the minimum, 352 */
+    CHECK(same_rect(a.r, 296, 137, 352, 415));
+    ui_wm_pointer(&m, 735, 330, false, true);
+    CHECK(same_rect(a.r, 296, 137, 442, 415));
+    /* The bottom edge: 415 -> 377 is the minimum. */
+    ui_wm_pointer(&m, 400, 137 + 415 - 1, true, false);
+    CHECK(m.resize_edges == UI_EDGE_BOTTOM);
+    ui_wm_pointer(&m, 400, 137 + 415 - 1 - 100, false, false);
+    CHECK(same_rect(a.r, 296, 137, 442, 377));
+    ui_wm_pointer(&m, 400, 137 + 415 - 1 - 100, false, true);
+    /* A press and release in the band without a move: no event, no click on the title bar. */
+    ui_wm_clear_events(&m);
+    click(&m, 298, 300);
+    CHECK(count(&m, UI_EV_RESIZE) == 0 && m.n_ev == 0 && m.click_w == 0 && !m.resize);
+    /* Maximise keeps the resized rectangle; restore puts it back; no band while maximised. */
+    ui_wm_toggle_maximise(&m, &a);
+    CHECK(same_rect(a.r, 0, 0, 1024, 728) && same_rect(a.normal_r, 296, 137, 442, 377));
+    ui_wm_pointer(&m, 1023, 300, true, false);
+    CHECK(!m.resize);
+    ui_wm_pointer(&m, 1023, 300, false, true);
+    ui_wm_toggle_maximise(&m, &a);
+    CHECK(same_rect(a.r, 296, 137, 442, 377));
+    /* The menus take the pointer during a resize (ui_wm_cancel): the event, nothing more. */
+    ui_wm_pointer(&m, 297, 300, true, false);
+    ui_wm_pointer(&m, 247, 300, false, false);
+    ui_wm_clear_events(&m);
+    ui_wm_cancel(&m);
+    CHECK(!m.resize && count(&m, UI_EV_RESIZE) == 1 && same_rect(a.r, 246, 137, 492, 377));
+    ui_wm_pointer(&m, 100, 300, false, false);
+    CHECK(same_rect(a.r, 246, 137, 492, 377));      /* no longer captured */
+    /* Closed, then opened again: its own size. */
+    ui_wm_pointer(&m, 247, 300, true, false);
+    ui_wm_minimise(&m, &a);
+    CHECK(!m.resize);
+    ui_wm_pointer(&m, 247, 300, false, true);
+    ui_wm_activate(&m, &a);
+    click(&m, 246 + 492 - 16, 137 + 16);            /* the close button */
+    CHECK(!a.open);
+    ui_wm_open(&m, &a);
+    CHECK(a.r.w == 352 && a.r.h == 377);
+}
+
+/* Extreme pointer values for each edge and corner: the limits hold. */
+static void test_resize_extremes(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window a = resizable_win("A");
+    ui_wm_open(&m, &a);                             /* (336, 175) 352 x 377 */
+    static const struct { int32_t px, py; } far[4] = {
+        { INT32_MIN, INT32_MIN }, { INT32_MAX, INT32_MAX }, { INT32_MIN, INT32_MAX }, { INT32_MAX, INT32_MIN },
+    };
+    struct { int32_t x, y; uint32_t e; } grab[8] = {
+        { 336, 300, UI_EDGE_LEFT }, { 687, 300, UI_EDGE_RIGHT }, { 500, 175, UI_EDGE_TOP },
+        { 500, 551, UI_EDGE_BOTTOM }, { 336, 175, UI_EDGE_LEFT | UI_EDGE_TOP },
+        { 336, 551, UI_EDGE_LEFT | UI_EDGE_BOTTOM }, { 687, 551, UI_EDGE_RIGHT | UI_EDGE_BOTTOM },
+        { 690, 551, 0 },                            /* outside: nothing */
+    };
+    for (int g = 0; g < 8; g++)
+        for (int f = 0; f < 4; f++) {
+            ui_wm_pointer(&m, grab[g].x, grab[g].y, true, false);
+            CHECK(m.resize_edges == grab[g].e || (!grab[g].e && !m.resize));
+            ui_wm_pointer(&m, far[f].px, far[f].py, false, false);
+            struct rect r = a.r;
+            /* The limits: the minimum, the area above the taskbar, 48 dp on the screen. */
+            CHECK(r.w >= 352 && r.h >= 377 && r.w <= 1024 && r.h <= 728);
+            CHECK(r.x >= 0 && r.y >= 0 && (int64_t)r.x + r.w <= 1024 && (int64_t)r.y + r.h <= 728);
+            /* The edges that do not move stay. */
+            if (!(grab[g].e & UI_EDGE_LEFT) && grab[g].e)
+                CHECK_EQ(r.x, 336);
+            if (!(grab[g].e & UI_EDGE_TOP) && grab[g].e)
+                CHECK_EQ(r.y, 175);
+            if (!(grab[g].e & UI_EDGE_RIGHT) && grab[g].e)
+                CHECK_EQ(r.x + r.w, 688);
+            if (!(grab[g].e & UI_EDGE_BOTTOM) && grab[g].e)
+                CHECK_EQ(r.y + r.h, 552);
+            ui_wm_pointer(&m, far[f].px, far[f].py, false, true);
+            /* Back to the start for the next case. */
+            a.r = (struct rect){ 336, 175, 352, 377 };
+        }
+    /* The exact figures, edge by edge (ui_wm_resize_rect; g = A's start). */
+    struct rect g = { 336, 175, 352, 377 };
+    int64_t big = (int64_t)1 << 40;
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_LEFT, -big, 0), 0, 175, 688, 377));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_LEFT, big, 0), 336, 175, 352, 377));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_RIGHT, big, 0), 336, 175, 688, 377));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_RIGHT, -big, 0), 336, 175, 352, 377));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_TOP, 0, -big), 336, 0, 352, 552));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_TOP, 0, big), 336, 175, 352, 377));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_BOTTOM, 0, big), 336, 175, 352, 553));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_BOTTOM, 0, -big), 336, 175, 352, 377));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_RIGHT | UI_EDGE_BOTTOM, big, big), 336, 175, 688, 553));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, UI_EDGE_LEFT | UI_EDGE_TOP, -big, -big), 0, 0, 688, 552));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, g, 0, -big, big), 336, 175, 352, 377));
+    /* A window mostly off the left (48 dp left on the screen): its left edge
+     * goes no further off, its right edge keeps 48 dp on the screen. */
+    struct rect off = { 48 - 600, 100, 600, 400 };
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, off, UI_EDGE_LEFT, -big, 0), -552, 100, 600, 400));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, off, UI_EDGE_RIGHT, -big, 0), -552, 100, 600, 400));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, off, UI_EDGE_LEFT, big, 0), -552 + 248, 100, 352, 400));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, off, UI_EDGE_RIGHT, big, 0), -552, 100, 1024, 400));
+    /* Mostly off the right: the right edge goes no further off; the left keeps 48 dp. */
+    struct rect offr = { 1024 - 48, 100, 600, 400 };
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, offr, UI_EDGE_RIGHT, big, 0), 976, 100, 600, 400));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, offr, UI_EDGE_LEFT, big, 0), 976, 100, 600, 400));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, offr, UI_EDGE_RIGHT, -big, 0), 976, 100, 352, 400));
+    /* Larger than the area at the start: kept, never forced smaller. */
+    struct rect huge = { 0, 0, 1100, 900 };
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, huge, UI_EDGE_RIGHT, big, 0), 0, 0, 1100, 900));
+    CHECK(same_rect(ui_wm_resize_rect(&m, &a, huge, UI_EDGE_BOTTOM, 0, -big), 0, 0, 1100, 377));
+    /* A minimum above the start (or none): the start is the smallest; 1 px at least. */
+    struct ui_window z = resizable_win("Z");
+    z.min_w = 0;
+    z.min_h = 5000;
+    CHECK(same_rect(ui_wm_resize_rect(&m, &z, g, UI_EDGE_RIGHT | UI_EDGE_BOTTOM, -big, -big), 336, 175, 1, 377));
+}
+
+/* A resized window painted on a larger (screen-wide) surface at (0, 0) and
+ * composed through ui_blit_round equals the window painted directly; its
+ * client in its own size, centred across. */
+static void test_resize_surface_equals_direct(void)
+{
+    static const uint32_t scales[2] = { 4, 8 };
+    for (int i = 0; i < 2; i++) {
+        uint32_t s = scales[i], W = 900, H = 700, bpp = 4;
+        struct ui_fonts f = fonts_for(s);
+        struct ui_window w = win("A", 200, 150, false);
+        w.paint = client;
+        w.ctx = &f;
+        w.resizable = true;
+        w.min_w = 200;
+        w.min_h = 150;
+        struct rect r = { 37, 41, 333, 261 };
+        uint8_t *a = malloc((size_t)W * H * bpp), *b = malloc((size_t)W * H * bpp), *sp = malloc((size_t)W * H * bpp);
+        for (size_t k = 0; k < (size_t)W * H * bpp; k++)
+            a[k] = b[k] = (uint8_t)(k * 5 + (k >> 8));
+        memset(sp, 0x5A, (size_t)W * H * bpp);
+        struct surface sa, sb, ss;
+        surface_init(&sa, a, W, H, W * bpp, bpp);
+        surface_init(&sb, b, W, H, W * bpp, bpp);
+        surface_init(&ss, sp, W, H, W * bpp, bpp);      /* larger than the window */
+        struct ui_canvas ca, cs, cb;
+        ui_canvas_init(&ca, &sa);
+        ui_window_draw(&ca, &w, r, true, UI_BUTTON_NORMAL, s, &f);
+        ui_canvas_init(&cs, &ss);
+        ui_window_draw(&cs, &w, (struct rect){ 0, 0, r.w, r.h }, true, UI_BUTTON_NORMAL, s, &f);
+        ui_canvas_init(&cb, &sb);
+        ui_blit_round(&cb, r, &ss, ui_window_radius(s), UI_CORNERS_ALL);
+        CHECK(memcmp(a, b, (size_t)W * H * bpp) == 0);
+        /* The client centred: its box at (r.w - 200) / 2 + 20 from the left, 50 down. */
+        CHECK_EQ(surface_get(&sa, (uint32_t)(r.x + (r.w - 200) / 2 + 20), (uint32_t)(r.y + 50)), UI_BORDER);
+        free(a);
+        free(b);
+        free(sp);
+    }
+}
+
+/* ---- 1.5 stage 9b: snapping and the window shortcuts ---- */
+
+static struct ui_wm_event *find_event(struct ui_wm *m, enum ui_wm_event_kind k)
+{
+    for (uint32_t i = 0; i < m->n_ev; i++)
+        if (m->ev[i].kind == k)
+            return &m->ev[i];
+    return 0;
+}
+
+/* A title-bar drag ending in a snap zone; dragging away; the zones' limits. */
+static void test_snap_drag(void)
+{
+    CHECK_EQ(ui_window_snap_zone(4), 4);
+    CHECK_EQ(ui_window_snap_zone(5), 5);
+    CHECK_EQ(ui_window_snap_zone(6), 6);
+    CHECK_EQ(ui_window_snap_zone(8), 8);
+    struct ui_wm m = wm_1024();
+    struct ui_window a = resizable_win("A"), *at;
+    ui_wm_open(&m, &a);                             /* (336, 175) */
+    CHECK(same_rect(ui_wm_half_rect(&m, UI_SNAP_LEFT), 0, 0, 512, 728));
+    CHECK(same_rect(ui_wm_half_rect(&m, UI_SNAP_RIGHT), 512, 0, 512, 728));
+    /* To the top edge (the pointer 2 px down): maximised; the start kept; no drag event. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 400, 190, true, false);
+    ui_wm_pointer(&m, 400, 2, false, false);
+    CHECK(same_rect(a.r, 336, 0, 352, 377));        /* during the drag: clamped as before */
+    ui_wm_pointer(&m, 400, 2, false, true);
+    CHECK(a.maximised && same_rect(a.r, 0, 0, 1024, 728) && same_rect(a.normal_r, 336, 175, 352, 377));
+    CHECK(count(&m, UI_EV_MAXIMISE) == 1 && count(&m, UI_EV_DRAG) == 0);
+    /* Dragged away: 4 dp is not enough; 10 px restores it under the pointer
+     * (x 500 - 500 * 352 / 1024 = 329, y 20 - 10), and the drag goes on. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 500, 10, true, false);
+    ui_wm_pointer(&m, 504, 6, false, false);
+    CHECK(a.maximised && count(&m, UI_EV_UNMAXIMISE) == 0);
+    ui_wm_pointer(&m, 500, 20, false, false);
+    CHECK(!a.maximised && same_rect(a.r, 329, 10, 352, 377) && count(&m, UI_EV_UNMAXIMISE) == 1);
+    ui_wm_pointer(&m, 560, 120, false, false);
+    CHECK(same_rect(a.r, 389, 110, 352, 377));
+    ui_wm_pointer(&m, 560, 120, false, true);
+    CHECK(count(&m, UI_EV_DRAG) == 1 && same_rect(find_event(&m, UI_EV_DRAG)->r, 389, 110, 352, 377));
+    /* To the left edge: the left half; the start kept; no band while snapped. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 420, 125, true, false);
+    ui_wm_pointer(&m, 2, 300, false, false);
+    ui_wm_pointer(&m, 2, 300, false, true);
+    CHECK(a.snapped == UI_SNAP_LEFT && !a.maximised && same_rect(a.r, 0, 0, 512, 728));
+    CHECK(same_rect(a.normal_r, 389, 110, 352, 377) && count(&m, UI_EV_SNAP) == 1 && count(&m, UI_EV_DRAG) == 0);
+    CHECK_EQ(find_event(&m, UI_EV_SNAP)->count, UI_SNAP_LEFT);
+    CHECK(ui_window_edges(&a, a.r, 4, 0, 300) == 0 && ui_wm_hit(&m, 0, 300, &at) == UI_HIT_BODY);
+    /* Dragged away from the half (256 - 256 * 352 / 512 = 80): unsnapped, a drag event on the release. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 256, 10, true, false);
+    ui_wm_pointer(&m, 256, 30, false, false);
+    ui_wm_pointer(&m, 256, 30, false, true);
+    CHECK(!a.snapped && same_rect(a.r, 80, 20, 352, 377));
+    CHECK(count(&m, UI_EV_UNSNAP) == 1 && count(&m, UI_EV_DRAG) == 1);
+    /* To the right edge (x 1021 >= 1024 - 4): the right half. */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 100, 30, true, false);
+    ui_wm_pointer(&m, 1021, 300, false, false);
+    ui_wm_pointer(&m, 1021, 300, false, true);
+    CHECK(a.snapped == UI_SNAP_RIGHT && same_rect(a.r, 512, 0, 512, 728) && same_rect(a.normal_r, 80, 20, 352, 377));
+    CHECK_EQ(find_event(&m, UI_EV_SNAP)->count, UI_SNAP_RIGHT);
+    /* At the right edge but over the taskbar: no snap, a drag (clamped). */
+    CHECK(ui_wm_snap(&m, &a, UI_SNAP_NONE) && same_rect(a.r, 80, 20, 352, 377));
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 100, 30, true, false);
+    ui_wm_pointer(&m, 1023, 767, false, false);
+    ui_wm_pointer(&m, 1023, 767, false, true);
+    CHECK(!a.snapped && !a.maximised && same_rect(a.r, 976, 351, 352, 377) && count(&m, UI_EV_DRAG) == 1);
+    /* No maximise button: the top zone only drags; not resizable: no half. */
+    struct ui_window b = win("B", 352, 377, false);
+    b.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &b);                             /* (336, 175) */
+    ui_wm_clear_events(&m);
+    ui_wm_pointer(&m, 400, 190, true, false);
+    ui_wm_pointer(&m, 400, 2, false, false);
+    ui_wm_pointer(&m, 400, 2, false, true);
+    CHECK(!b.maximised && b.r.y == 0 && count(&m, UI_EV_DRAG) == 1 && count(&m, UI_EV_MAXIMISE) == 0);
+    ui_wm_pointer(&m, 400, 10, true, false);
+    ui_wm_pointer(&m, 1, 300, false, false);
+    ui_wm_pointer(&m, 1, 300, false, true);
+    CHECK(!b.snapped && same_rect(b.r, -63, 290, 352, 377));
+    /* A minimum wider than the half (600 > 512): no snap. */
+    struct ui_window c = resizable_win("C");
+    c.min_w = 600;
+    ui_wm_open(&m, &c);                             /* (336, 175): free again */
+    CHECK(same_rect(c.r, 336, 175, 352, 377));
+    ui_wm_pointer(&m, 400, 190, true, false);
+    ui_wm_pointer(&m, 1, 300, false, false);
+    ui_wm_pointer(&m, 1, 300, false, true);
+    CHECK(!c.snapped && count(&m, UI_EV_SNAP) == 0);
+    /* A click (no move) in the top zone does not snap. */
+    struct ui_window d = win("D", 352, 377, false);
+    d.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    ui_wm_open(&m, &d);                             /* C was dragged to (-63, 285): (336, 175) free */
+    CHECK(same_rect(c.r, -63, 285, 352, 377) && same_rect(d.r, 336, 175, 352, 377));
+    ui_wm_pointer(&m, 400, 190, true, false);
+    ui_wm_pointer(&m, 400, 11, false, false);
+    ui_wm_pointer(&m, 400, 11, false, true);        /* y 11: outside the zone */
+    CHECK(!d.maximised && same_rect(d.r, 336, 0, 352, 377));
+    ui_wm_set_now(&m, 1000);
+    click(&m, 400, 2);
+    CHECK(!d.maximised && m.click_w == &d);
+    /* Extreme pointer values while dragging away: the clamp holds. */
+    ui_wm_toggle_maximise(&m, &d);
+    ui_wm_set_now(&m, 2000);
+    ui_wm_pointer(&m, 500, 10, true, false);
+    ui_wm_pointer(&m, INT32_MAX, INT32_MAX, false, false);
+    CHECK(!d.maximised && same_rect(d.r, 976, 351, 352, 377));
+    ui_wm_pointer(&m, INT32_MAX, INT32_MAX, false, true);       /* below the taskbar: no snap */
+    CHECK(!d.maximised && !d.snapped && same_rect(d.r, 976, 351, 352, 377));
+    ui_wm_toggle_maximise(&m, &d);
+    ui_wm_set_now(&m, 3000);
+    ui_wm_pointer(&m, 500, 10, true, false);
+    ui_wm_pointer(&m, INT32_MIN, INT32_MIN, false, false);
+    CHECK(!d.maximised && same_rect(d.r, 48 - 352, 0, 352, 377));
+    ui_wm_pointer(&m, INT32_MIN, INT32_MIN, false, true);       /* above the top: the top zone */
+    CHECK(d.maximised && same_rect(d.normal_r, 48 - 352, 0, 352, 377));
+}
+
+/* Super+Up, Down, Left, Right, Pause and Alt+F4 on the focused window. */
+static void test_shortcut_window(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window c = win("C", 642, 433, false), a = resizable_win("A");
+    c.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &c);                             /* (191, 147) */
+    ui_wm_open(&m, &a);                             /* (336, 175), focused */
+    ui_wm_clear_events(&m);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_UP), 1);
+    CHECK(a.maximised && m.ev[0].kind == UI_EV_SHORTCUT && m.ev[0].sc == UI_SC_UP && m.ev[0].count == 1);
+    CHECK(m.ev[1].kind == UI_EV_MAXIMISE);
+    ui_wm_clear_events(&m);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_UP), 0);      /* already maximised */
+    CHECK(m.ev[0].kind == UI_EV_SHORTCUT && m.ev[0].count == 0);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_DOWN), 1);    /* restored */
+    CHECK(!a.maximised && same_rect(a.r, 336, 175, 352, 377));
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_DOWN), 1);    /* minimised; the focus to C */
+    CHECK(a.minimised && m.focus == &c);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_UP), 0);      /* C: no maximise */
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_LEFT), 0);    /* C: not resizable */
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_RIGHT), 0);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_DOWN), 1);
+    CHECK(c.minimised && m.focus == 0);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_DOWN), 0);    /* no window focused */
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_CLOSE), 0);
+    ui_wm_clear_events(&m);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_ABOUT), 0);
+    CHECK(m.n_ev == 1 && m.ev[0].sc == UI_SC_ABOUT);
+    /* Left and right halves; the other half restores; Up from a half keeps
+     * the rectangle kept before the snap; Down restores it. */
+    ui_wm_activate(&m, &a);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_LEFT), 1);
+    CHECK(a.snapped == UI_SNAP_LEFT && same_rect(a.r, 0, 0, 512, 728) && same_rect(a.normal_r, 336, 175, 352, 377));
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_LEFT), 0);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_RIGHT), 1);
+    CHECK(!a.snapped && same_rect(a.r, 336, 175, 352, 377));
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_RIGHT), 1);
+    CHECK(a.snapped == UI_SNAP_RIGHT && same_rect(a.r, 512, 0, 512, 728));
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_UP), 1);
+    CHECK(a.maximised && !a.snapped && same_rect(a.normal_r, 336, 175, 352, 377));
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_DOWN), 1);
+    CHECK(!a.maximised && same_rect(a.r, 336, 175, 352, 377));
+    /* A half from maximised keeps the rectangle too; Down unsnaps. */
+    ui_wm_shortcut(&m, UI_SC_UP);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_LEFT), 1);
+    CHECK(!a.maximised && a.snapped == UI_SNAP_LEFT && same_rect(a.normal_r, 336, 175, 352, 377));
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_DOWN), 1);
+    CHECK(!a.snapped && same_rect(a.r, 336, 175, 352, 377));
+    /* Alt+F4 closes the focused window. */
+    ui_wm_clear_events(&m);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_CLOSE), 1);
+    CHECK(!a.open && count(&m, UI_EV_CLOSE_KEY) == 1 && m.focus == 0 && count(&m, UI_EV_UNFOCUS) == 1);
+    CHECK(m.ev[0].kind == UI_EV_SHORTCUT && m.ev[0].sc == UI_SC_CLOSE && m.ev[0].count == 1);
+}
+
+/* Super+D (and its reset), Super+M and Super+Shift+M. */
+static void test_shortcut_desktop(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window c = win("C", 100, 100, true), a = resizable_win("A"), b = win("B", 100, 100, false);
+    c.buttons = UI_WIN_MINIMISE;
+    b.buttons = UI_WIN_MINIMISE;
+    ui_wm_open(&m, &c);
+    ui_wm_open(&m, &a);                             /* z: C, A; A focused */
+    ui_wm_clear_events(&m);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP), 2);
+    CHECK(a.minimised && c.minimised && m.focus == 0 && m.shown_valid);
+    CHECK(m.ev[0].kind == UI_EV_SHORTCUT && m.ev[0].count == 2 && !m.ev[0].restored);
+    ui_wm_clear_events(&m);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP), 2);   /* back as they were */
+    CHECK(!a.minimised && !c.minimised && m.z[0] == &c && m.z[1] == &a && m.focus == &a);
+    CHECK(m.ev[0].restored && !m.shown_valid);
+    /* Something else restores a window in between: the next Super+D starts again. */
+    ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP);
+    ui_wm_activate(&m, &c);
+    ui_wm_clear_events(&m);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP), 1);   /* C, the one shown, minimised */
+    CHECK(!m.ev[0].restored && c.minimised && a.minimised);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP), 1);   /* C back; A stays minimised */
+    CHECK(!c.minimised && a.minimised && m.focus == &c);
+    /* A window opened in between: the same. */
+    ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP);
+    ui_wm_open(&m, &b);
+    ui_wm_clear_events(&m);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP), 1);
+    CHECK(b.minimised && !m.ev[0].restored);
+    /* No window focused when it was kept: none focused after. */
+    ui_wm_activate(&m, &a);
+    ui_wm_activate(&m, &c);
+    ui_wm_activate(&m, &b);
+    click(&m, 5, 5);
+    CHECK(m.focus == 0);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP), 3);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP), 3);
+    CHECK(!a.minimised && !b.minimised && !c.minimised && m.focus == 0);
+    /* Nothing shown: nothing kept. */
+    ui_wm_minimise(&m, &a);
+    ui_wm_minimise(&m, &b);
+    ui_wm_minimise(&m, &c);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_SHOW_DESKTOP), 0);
+    CHECK(!m.shown_valid);
+    /* Super+M and Super+Shift+M. */
+    ui_wm_activate(&m, &a);
+    ui_wm_activate(&m, &c);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_MINIMISE_ALL), 2);
+    CHECK(a.minimised && c.minimised && m.minall_n == 2);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_RESTORE_ALL), 2);
+    CHECK(!a.minimised && !c.minimised && b.minimised && m.focus == &c && m.minall_n == 0);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_RESTORE_ALL), 0);
+    /* A kept window closed in between is skipped. */
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_MINIMISE_ALL), 2);
+    ui_wm_activate(&m, &c);
+    CHECK(ui_wm_esc(&m) && !c.open);
+    CHECK_EQ(ui_wm_shortcut(&m, UI_SC_RESTORE_ALL), 1);
+    CHECK(!a.minimised && m.focus == &a);
+}
+
+/* 1.5 stage 17 (note (19)(a)): ui_wm_unfocus, as a left press on the
+ * desktop: no window focused, UI_EV_UNFOCUS once, nothing raised, the
+ * order of recent windows kept; a second call does nothing. */
+static void test_unfocus(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window a = win("A", 352, 377, false), b = win("B", 352, 377, false);
+    ui_wm_open(&m, &a);
+    ui_wm_open(&m, &b);
+    ui_wm_clear_events(&m);
+    b.dirty = false;
+    ui_wm_unfocus(&m);
+    CHECK(m.focus == 0 && count(&m, UI_EV_UNFOCUS) == 1 && m.n_ev == 1);
+    CHECK(m.z[0] == &a && m.z[1] == &b && m.mru[0] == &b && m.mru[1] == &a);
+    CHECK(b.dirty);                     /* its title bar drawn unfocused */
+    ui_wm_clear_events(&m);
+    ui_wm_unfocus(&m);
+    CHECK(m.focus == 0 && m.n_ev == 0);
+}
+
 int main(void)
 {
     printf("test_ui_window\n");
     RUN(test_frame_sizes);
     RUN(test_place_clamp);
     RUN(test_hit_z_focus);
+    RUN(test_unfocus);                  /* 1.5 stage 17 */
     RUN(test_drag);
     RUN(test_close_button);
     RUN(test_title_press_drags);
     RUN(test_surface_equals_direct);
     RUN(test_frame_pixels);
+    RUN(test_min_max_restore);
+    RUN(test_taskbar_buttons);
+    RUN(test_taskbar_pins);             /* 1.5 stage 15f */
+    RUN(test_task_tip);
+    RUN(test_task_focus);
+    RUN(test_taskbar_draw);
+    RUN(test_switch);
+    RUN(test_double_click);
+    RUN(test_resize_band);
+    RUN(test_resize_drag);
+    RUN(test_resize_extremes);
+    RUN(test_resize_surface_equals_direct);
+    RUN(test_snap_drag);
+    RUN(test_shortcut_window);
+    RUN(test_shortcut_desktop);
     return unit_report("test_ui_window");
 }

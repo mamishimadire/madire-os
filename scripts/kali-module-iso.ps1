@@ -1,5 +1,5 @@
-# The module ISO for the VirtualBox acceptance (1.3 stage 9; docs/testing.md,
-# Test I and "Stage 9's owner-run steps"): packaged on the Kali VM around
+# The module ISO for the VirtualBox acceptance (docs/testing.md, Test I and
+# "Stage 9's owner-run steps"): packaged on the Kali VM around
 # the kernel of the ISO under test by scripts/kali-module-iso.sh, as part 1
 # makes its own (the module entry with "textmode: yes"). Nothing is built:
 # the kernel is the ISO's own /boot/madire.kernel, checked against
@@ -23,6 +23,11 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\kali-module-iso.ps1 `
 #       -Iso <ISO under test> -IsoSha256 <sha256> -KernelSha256 <sha256>
+#
+# 1.5 stage 17 (docs/plans/1.5.md, note (18)): keep-awake while Kali runs
+# (scripts\owner-run-lib.ps1: no power setting changed; off at the end,
+# also after an error), and at the end the paste block (every noted line,
+# paths rewritten; also saved as module-iso-paste.txt).
 param(
     [Parameter(Mandatory = $true)][string]$Iso,
     [Parameter(Mandatory = $true)][string]$IsoSha256,
@@ -41,6 +46,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = (Get-Item (Split-Path $PSScriptRoot -Parent)).FullName
 $build = Join-Path $root "build"
+. (Join-Path $PSScriptRoot "owner-run-lib.ps1")     # 1.5 stage 17: keep-awake and the paste block
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 if (-not $OutDir) { $OutDir = Join-Path $build "kali-module-iso-$stamp" }
 
@@ -126,7 +132,7 @@ function Write-Lf([string]$path, [string[]]$lines) {
 }
 Write-Lf (Join-Path $OutDir "host-memory.txt") ($memSamples | ForEach-Object { "$_" })
 Write-Lf (Join-Path $OutDir "kali-vminfo-before.txt") $kaliBefore
-Note "module ISO step (1.3 stage 9; an owner-run step, AGENTS.md section 6)"
+Note "module ISO step (an owner-run step, AGENTS.md section 6)"
 Note ("started {0}; {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"), $memLine)
 Note "Kali: $KaliVM, memory $kaliMem MB; $TestVM and $ViewVM powered off"
 Note "ISO under test: $isoHash  $Iso (expected: OK)"
@@ -149,6 +155,7 @@ function ScpFrom([string]$remote, [string]$local) {
 
 $result = "FAIL"
 $kaliStarted = $false
+Note (Enable-KeepAwake)                 # 1.5 stage 17: off again in the finally below
 try {
     $null = VBox @("startvm", $KaliVM, "--type", "headless")
     $kaliStarted = $true
@@ -203,13 +210,20 @@ try {
         $diff = @(Compare-Object $kaliBefore $after)
         $other = @($diff | Where-Object { $_.InputObject -notmatch '^VMStateChangeTime=' })
         foreach ($d in $diff) { Note ("showvminfo {0}: {1}" -f $(if ($d.SideIndicator -eq "<=") { "before" } else { "after " }), $d.InputObject) }
-        Note ("showvminfo of Kali before and after: {0} lines differ, {1} other than VMStateChangeTime" -f $diff.Count, $other.Count)
+        # 1.5 stage 1: a changed setting appears once in each file; count it
+        # once (by the name before its "="); the verdict is unchanged.
+        $nDiff = @($diff | ForEach-Object { ($_.InputObject -split '=', 2)[0] } | Sort-Object -Unique).Count
+        $nOther = @($other | ForEach-Object { ($_.InputObject -split '=', 2)[0] } | Sort-Object -Unique).Count
+        Note ("showvminfo of Kali before and after: {0} settings differ (each counted once), {1} other than VMStateChangeTime" -f $nDiff, $nOther)
         if ($other.Count) { $result = "FAIL" }
     } catch { Note "showvminfo of Kali after: error: $($_.Exception.Message)"; $result = "FAIL" }
+    Note (Disable-KeepAwake)
     Note "RESULT=$result"
     $results.Add(("exit status {0}" -f $(if ($result -eq "PASS") { 0 } else { 1 })))
     Write-Lf (Join-Path $OutDir "module-iso-summary.txt") $results.ToArray()
     Write-Host "Summary: $(Join-Path $OutDir 'module-iso-summary.txt')"
+    $null = Write-PasteBlock -Name "kali-module-iso.ps1" -Lines $results.ToArray() -Exit $results[$results.Count - 1] `
+        -File (Join-Path $OutDir "module-iso-paste.txt") -Root $root
     try { Stop-Transcript | Out-Null } catch {}
 }
 if ($result -ne "PASS") { exit 1 }

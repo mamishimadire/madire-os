@@ -590,6 +590,21 @@ static enum shell_result cmd_reboot(int argc, char **argv, const struct shell_co
     return SHELL_REBOOT;
 }
 
+/* 1.5 stage 6: "poweroff" asks (SHELL_POWEROFF; the console powers off
+ * only on "yes", the reboot rule); "poweroff -y" does not ask
+ * (SHELL_POWEROFF_NOW). The console does the rest (power.h). */
+static enum shell_result cmd_poweroff(int argc, char **argv, const struct shell_context *c,
+                                      const struct shell_output *o)
+{
+    (void)c;
+    if (argc == 2 && !str_eq(argv[1], "-y"))
+        return usage_error(o, "poweroff [-y]");
+    if (argc == 2)
+        return SHELL_POWEROFF_NOW;
+    say(o, SHELL_POWEROFF_QUESTION, SHELL_TEXT);
+    return SHELL_POWEROFF;
+}
+
 bool shell_reboot_confirmed(const char *answer)
 {
     while (*answer == ' ' || *answer == '\t')
@@ -1038,9 +1053,52 @@ static enum shell_result cmd_mkdir(int argc, char **argv, const struct shell_con
     return fs_simple(argc, argv, c, o, "mkdir <path>", c->files->mkdir);
 }
 
+static void l_quoted(struct line *l, const char *s, uint32_t max);   /* below */
+
+/* 1.5 stage 15d (the owner's bug report): "<cmd>: '<path>' is a system
+ * folder and can't be <verb>." for a protected folder (shell.h).
+ * After run 47546695642 (the owner's decision, 2026-12-05): a path whose
+ * last part is "." or ".." (trailing slashes ignored) is never answered
+ * here, so the filesystem's own refusal comes first, as before 15d
+ * ("rmdir ." in /home: "the path ends in '.'"). */
+static bool ends_in_dot(const char *path)
+{
+    uint32_t n = 0;
+    while (path[n])
+        n++;
+    while (n > 0 && path[n - 1] == '/')
+        n--;
+    uint32_t s = n;
+    while (s > 0 && path[s - 1] != '/')
+        s--;
+    return (n - s == 1 && path[s] == '.') || (n - s == 2 && path[s] == '.' && path[s + 1] == '.');
+}
+
+static bool fs_protected(const struct shell_context *c, const char *path)
+{
+    return c->files->is_protected && !ends_in_dot(path) && c->files->is_protected(c->files->ctx, path);
+}
+
+static enum shell_result protected_error(const struct shell_output *o, const char *cmd, const char *path,
+                                         const char *verb)
+{
+    struct line l;
+    l_reset(&l);
+    l_str(&l, cmd);
+    l_str(&l, ": ");
+    l_quoted(&l, path, FS_PATH_SHOWN);
+    l_str(&l, " is a system folder and can't be ");
+    l_str(&l, verb);
+    l_char(&l, '.');
+    emit(o, &l, SHELL_ERROR);
+    return SHELL_BAD_ARGS;
+}
+
 static enum shell_result cmd_rmdir(int argc, char **argv, const struct shell_context *c,
                                    const struct shell_output *o)
 {
+    if (argc == 2 && fs_protected(c, argv[1]))      /* 1.5 stage 15d */
+        return protected_error(o, "rmdir", argv[1], "deleted");
     return fs_simple(argc, argv, c, o, "rmdir <path>", c->files->rmdir);
 }
 
@@ -1369,6 +1427,8 @@ static enum shell_result cmd_rm(int argc, char **argv, const struct shell_contex
     int r = c->files->stat(c->files->ctx, argv[1], f);
     if (r < 0)
         return fs_error(o, c, "rm", argv[1], r);
+    if (f->type == SHELL_FT_DIR && fs_protected(c, argv[1]))
+        return protected_error(o, "rm", argv[1], "deleted");    /* 1.5 stage 15d */
     if (f->type == SHELL_FT_DIR)
         return rm_folder(o, argv[1]);
     return yes ? do_rm(argv[1], c, o) : ask(o, ASK_RM, argv[1], 0);
@@ -1442,6 +1502,14 @@ static enum shell_result do_mv(const char *from, const char *to, const struct sh
                                const struct shell_output *o)
 {
     struct line l;
+    /* 1.5 stage 15d: never a protected folder moved, or replaced by a
+     * folder (an empty folder over an empty folder; a file over a folder
+     * keeps its own error); checked when it runs, also after a question. */
+    struct shell_finfo *pf = &ls_rows[0];
+    if (fs_protected(c, from))
+        return protected_error(o, "mv", from, "moved");
+    if (fs_protected(c, to) && c->files->stat(c->files->ctx, from, pf) == 0 && pf->type == SHELL_FT_DIR)
+        return protected_error(o, "mv", to, "replaced");
     int r = c->storage->rename(c->storage->ctx, from, to);
     if (r == 0)
         return SHELL_OK;
@@ -1927,6 +1995,10 @@ static const struct command storage_commands[] = {
 
 #define STORAGE_COUNT (sizeof(storage_commands) / sizeof(storage_commands[0]))
 
+/* 1.5 stage 6: offered only when the context has power (see shell.h). */
+static const struct command poweroff_command =
+    { "poweroff", "poweroff [-y]", "Power off the computer (asks first)",   1, cmd_poweroff, SECTION_SYSTEM };
+
 /* 1.2 stage 10b: offered only when the context has a display (see shell.h). */
 static const struct command display_command =
     { "display", "display",      "Show the screen's mode and scale",        0, cmd_display, SECTION_SYSTEM };
@@ -2052,7 +2124,7 @@ static const struct command *kill_of(const struct shell_context *c)
 
 /* Every command the context offers, in "help" order. Returns the count. */
 #define OFFERED_MAX (COMMAND_COUNT + 1 + EXTRA_COUNT + 2 + STATE_COUNT + SESSION_COUNT + FILES_COUNT + \
-                     STORAGE_COUNT + 1 + 2)
+                     STORAGE_COUNT + 1 + 1 + 2)     /* 1.5 stage 6: + 1, poweroff */
 
 static uint32_t offered(const struct shell_context *c, const struct command **list)
 {
@@ -2080,7 +2152,9 @@ static uint32_t offered(const struct shell_context *c, const struct command **li
     if (c->files && c->storage)
         for (uint32_t i = 0; i < STORAGE_COUNT; i++)
             list[n++] = &storage_commands[i];
-    if (c->display)                         /* 1.2 stage 10b: "help" puts it after "reboot" */
+    if (c->power)                           /* 1.5 stage 6: "help" puts it after "reboot" */
+        list[n++] = &poweroff_command;
+    if (c->display)                         /* 1.2 stage 10b: "help" puts it after "reboot" (1.5: "poweroff") */
         list[n++] = &display_command;
     if (c->disk && c->disk->info) {         /* 1.4 stage 12 (G2): files, after "du" */
         list[n++] = &sync_command;
@@ -2104,6 +2178,8 @@ static bool builtin_name(const char *name, const struct shell_context *c)
             if (str_eq(name, storage_commands[i].name))
                 return true;
     if (c->display && str_eq(name, display_command.name))   /* 1.2 stage 10b, likewise */
+        return true;
+    if (c->power && str_eq(name, poweroff_command.name))    /* 1.5 stage 6, likewise */
         return true;
     if (c->disk && str_eq(name, sync_command.name))         /* 1.4 stage 10, likewise */
         return true;
@@ -2160,6 +2236,8 @@ static const struct command *find_command(const char *name, const struct shell_c
                 return &storage_commands[i];
     if (c->display && str_eq(name, display_command.name))
         return &display_command;
+    if (c->power && str_eq(name, poweroff_command.name))     /* 1.5 stage 6 */
+        return &poweroff_command;
     if (c->disk && str_eq(name, sync_command.name))     /* 1.4 stage 10; in offered() with info (stage 12) */
         return &sync_command;
     if (c->disk && c->disk->info && str_eq(name, disk_command.name))    /* 1.4 stage 12 */

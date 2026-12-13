@@ -8,17 +8,21 @@
 #include "drivers/vga/vga_text.h"
 #include "kernel/arch/x86/cmos.h"
 #include "kernel/arch/x86/reset.h"
+#include "kernel/console/console.h"     /* 1.5 stage 15d: the Console window's Paste */
 #include "kernel/display/compositor.h"
 #include "kernel/display/desktop_core.h"
+#include "kernel/display/deskkeys_core.h"
 #include "kernel/display/display.h"
 #include "kernel/display/fbcon.h"
 #include "kernel/display/fbcon_core.h"
+#include "kernel/display/files_app.h"
 #include "kernel/display/pointer.h"
 #include "kernel/display/splash.h"
 #include "kernel/display/ui_about.h"
 #include "kernel/display/ui_console.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_menus.h"
+#include "kernel/display/ui_textclip.h"   /* 1.5 stage 15d: the text clipboard (Files' memory) */
 #include "kernel/display/ui_window.h"
 #include "kernel/fs/ext2_disk.h"
 #include "kernel/kernel.h"
@@ -29,6 +33,7 @@
 #include "kernel/memory/pte.h"
 #include "kernel/memory/vm_layout.h"
 #include "kernel/panic.h"
+#include "kernel/power/power.h"
 #include "kernel/proc/diagwait.h"
 #include "kernel/proc/fd.h"
 #include "kernel/proc/thread.h"
@@ -56,7 +61,16 @@ struct desk_window {
     struct surface surf;
     bool has_surface;
     bool painted;               /* the surface painted whole once */
+    int32_t painted_w, painted_h;   /* 1.5 stage 9: the size it was painted whole at */
 };
+
+/* 1.5 stage 9: d is drawn from its surface: it has one and the window's
+ * rectangle fits in it (a resizable window's surface is the largest it can
+ * be, desktop_surface_size); otherwise it is drawn on exposure. */
+static bool desk_from_surface(const struct desk_window *d)
+{
+    return d->has_surface && (uint32_t)d->w.r.w <= d->surf.width && (uint32_t)d->w.r.h <= d->surf.height;
+}
 
 static bool nosurface, about_at_start;
 static bool desk_panic;                 /* 1.3 stage 4b: the test option desktoppanic */
@@ -93,6 +107,32 @@ static struct ui_menus desk_menus;
 static uint16_t desk_menu_scratch[UI_ABOUT_SCRATCH];
 static bool desk_console_wanted;
 
+/* 1.5 stage 7 (C8): the wheel's notches over the Console window, kept for
+ * the idle loop (desktop_take_wheel); the boot's first notch logged once. */
+static int32_t desk_wheel_kept;
+static bool desk_wheel_seen;
+
+/* 1.5 stage 9b: the Super key and the window shortcuts (deskkeys_core.h). */
+static struct deskkeys desk_keys;
+
+/* 1.5 stage 12 (C5): the Files window and the Text Viewer (files_app.h;
+ * drawn on exposure, no surface), whether each was open after the last
+ * window event (their close gives their memory back), the test options,
+ * the Shift and Ctrl keys held (for a click in the list) and files_app's
+ * view of the desktop. */
+static struct desk_window files_win, viewer_win;
+static bool desk_files_was_open, desk_viewer_was_open;
+static bool desk_livehome, desk_files_nomem, desk_files_fill;
+static uint8_t desk_mods;
+static struct files_app_env desk_files_env;
+
+/* 1.5 stage 14b (notes (11), (12)(b), (14), (15)): the pointer's last
+ * position (the loop chooses its kind there too) and, while the busy
+ * pointer shows, since when and how many of its frames were drawn. */
+static int32_t desk_px = -1, desk_py = -1;
+static uint64_t desk_busy_since;
+static uint32_t desk_busy_frames;
+
 /* 1.3 stage 7b (report only, desktoplog): during a drag, the damage before
  * and after ui_damage_merge_overlaps (rectangles and pixels), and for each
  * key press passed to the console, the TSC cycles from its being taken out
@@ -120,6 +160,13 @@ void desktop_options(bool w, bool default_path, bool l, bool n, bool ns, bool ab
     nosurface = ns;
     about_at_start = about_opt;
     desk_panic = panic_opt;
+}
+
+void desktop_files_options(bool livehome, bool nomem, bool fill)
+{
+    desk_livehome = livehome;
+    desk_files_nomem = nomem;
+    desk_files_fill = fill;
 }
 
 void desktop_about_info(const char *loader, uint32_t mb)
@@ -152,6 +199,32 @@ static void background_layer(void *ctx, struct surface *b, struct rect r)
         desktop_draw_background(b, &lay, &wp, r);
 }
 
+/* 1.5 stage 15b (C7): the desktop's icons, between the wallpaper and the
+ * windows (files_app_desk_paint; never cached with the wallpaper). */
+static void icons_layer(void *ctx, struct surface *b, struct rect r)
+{
+    (void)ctx;
+    struct ui_canvas c;
+    ui_canvas_init(&c, b);
+    ui_canvas_clip(&c, r);
+    if (!ui_rect_empty(c.clip))
+        files_app_desk_paint(&c);
+}
+
+/* 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): the Console window's
+ * selection (in Files' memory: files_app_console_sel), drawn above its
+ * cells in reversed colours (ui_console.h). */
+static void desk_console_sel_paint(const struct ui_canvas *c)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    if (!cs || !cs->on || cs->anchor == cs->end)
+        return;
+    uint32_t a = cs->anchor < cs->end ? cs->anchor : cs->end, b = cs->anchor < cs->end ? cs->end : cs->anchor;
+    const struct vga_shadow *v = vga_text_shadow();
+    struct ui_console_grid g = { v->cells, v->palette, false, 0, 0 };
+    ui_console_paint_sel(c, console_win.w.r, scale, fonts.regular, &g, a, b);
+}
+
 /* 1.3 stage 4a: the open windows, back to front: each one's surface through
  * its rounded shape, or, without a surface, the window painted here,
  * clipped to the damaged rectangle (docs/plans/1.3.md, C4, A1). */
@@ -160,13 +233,20 @@ static void windows_layer(void *ctx, struct surface *b, struct rect r)
     (void)ctx;
     for (uint32_t i = 0; i < wm.n; i++) {
         struct desk_window *d = (struct desk_window *)wm.z[i];
+        if (d->w.minimised)                 /* 1.5 stage 8: a minimised window is not drawn */
+            continue;
         struct ui_canvas c = { b, ui_rect_intersect(r, d->w.r) };
         if (ui_rect_empty(c.clip))
             continue;
-        if (d->has_surface)
+        /* 1.5 stage 9: from its surface whenever it fits there (a
+         * resizable window's surface is screen-wide, so maximised and
+         * resized windows too; stage 8 drew a maximised one on exposure). */
+        if (desk_from_surface(d))
             ui_blit_round(&c, d->w.r, &d->surf, ui_window_radius(scale), UI_CORNERS_ALL);
         else
             ui_window_draw(&c, &d->w, d->w.r, wm.focus == &d->w, d->w.close, scale, &fonts);
+        if (d == &console_win)
+            desk_console_sel_paint(&c);     /* 1.5 stage 15d: its selection, reversed */
     }
 }
 
@@ -174,6 +254,11 @@ static void taskbar_layer(void *ctx, struct surface *b, struct rect r)
 {
     (void)ctx;
     desktop_draw_taskbar_m(b, &lay, r, clock, desk_menus.m_state);    /* 1.3 stage 5: the M button's state */
+    struct ui_canvas c;                 /* 1.5 stage 8: the window buttons */
+    ui_canvas_init(&c, b);
+    ui_canvas_clip(&c, r);
+    if (!ui_rect_empty(c.clip))
+        ui_wm_draw_taskbar(&c, &wm, &fonts);
 }
 
 /* 1.3 stage 5: an open menu and the Restart dialog, above everything else,
@@ -186,10 +271,17 @@ static void desk_overlay_layer(void *ctx, struct surface *b, struct rect r)
     ui_canvas_clip(&c, r);
     if (ui_rect_empty(c.clip))
         return;
-    if (desk_menus.menu_open)
-        ui_menu_draw(&c, &desk_menus.menu, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH);
+    files_app_badge_paint(&c);          /* 1.5 stage 14b: a drag's badge, above the windows */
+    ui_wm_draw_tip(&c, &wm, &fonts);    /* 1.5 stage 15f: the taskbar's tooltip, under the menus */
+    if (desk_menus.menu_open && desk_menus.panel_under)     /* 1.5 stage 15e: the panel under a tile's menu */
+        ui_menu_draw_tiles(&c, &desk_menus.panel, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
+                           files_app_panel_tiles());
+    if (desk_menus.menu_open)           /* 1.5 stage 15e: the M panel's pins from files_app */
+        ui_menu_draw_tiles(&c, &desk_menus.menu, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
+                           desk_menus.menu.kind == UI_MENU_M ? files_app_panel_tiles() : 0);
     if (desk_menus.dlg_open)
         ui_dialog_draw(&c, &desk_menus.dlg);
+    files_app_dialog_paint(&c);         /* 1.5 stage 15b: the desktop's dialog (D3) */
 }
 
 /* The only copy to the framebuffer while the desktop shows; the pointer
@@ -205,7 +297,9 @@ static void present(void *ctx, struct rect r)
 
 /* 1.3 stage 4a: a window's surface painted again where its look changed:
  * whole the first time, then its title bar and edges (with the corners'
- * squares). Each pixel gets the same value whatever the clip. */
+ * squares). Each pixel gets the same value whatever the clip. 1.5 stage 9:
+ * at the window's present size (its rectangle's), whole again whenever that
+ * size changed (maximise, restore, a resize). */
 static void refresh_surfaces(void)
 {
     for (uint32_t i = 0; i < wm.n; i++) {
@@ -213,9 +307,11 @@ static void refresh_surfaces(void)
         if (!d->w.dirty)
             continue;
         d->w.dirty = false;
-        if (!d->has_surface)
+        if (!desk_from_surface(d))
             continue;
-        int32_t w = d->w.w, h = d->w.h, R = ui_window_radius(scale), tb = ui_window_title_h(scale);
+        int32_t w = d->w.r.w, h = d->w.r.h, R = ui_window_radius(scale), tb = ui_window_title_h(scale);
+        if (w != d->painted_w || h != d->painted_h)
+            d->painted = false;
         struct rect whole = { 0, 0, w, h };
         struct rect parts[4] = {
             { 0, 0, w, tb > R ? tb : R }, { 0, 0, R, h }, { w - R, 0, R, h }, { 0, h - R, w, R },
@@ -228,6 +324,8 @@ static void refresh_surfaces(void)
             ui_window_draw(&c, &d->w, whole, wm.focus == &d->w, d->w.close, scale, &fonts);
         }
         d->painted = true;
+        d->painted_w = w;
+        d->painted_h = h;
     }
 }
 
@@ -398,31 +496,102 @@ static const char *const close_states[UI_BUTTON_STATES] = { "normal", "hover", "
 
 /* 1.3 stage 5: the menus' events (ui_menus.h), as "desktop: menu ...",
  * "desktop: M button: ..." and "desktop: dialog ..." lines. */
-static const char *const desk_menu_names[2] = { "M", "desktop" };
-static const char *const desk_whys[] = { "the mouse", "the Windows key", "Esc", "a click outside", "the Windows key",
-                                         "the M button", "a row chosen", "Cancel", "the close button" };
+/* 1.5 stage 15e: the M menu is the M panel ("M panel"). */
+static const char *const desk_menu_names[UI_MENU_KINDS] = { "M panel", "desktop", "Files item", "Files space",
+                                                            "Trash item", "Trash space",       /* 1.5 stage 13 */
+                                                            "Desktop item", "Trash icon",      /* 1.5 stage 15b */
+                                                            /* 1.5 stage 15c (note (17)) */
+                                                            "Window", "Window maximised", "Window min only",
+                                                            "Window close only", "Taskbar button minimised",
+                                                            "Taskbar button minimised no maximise", "taskbar",
+                                                            "This PC card", "This PC space", "location",
+                                                            "location open only", "location properties only",
+                                                            "Trash place",
+                                                            /* 1.5 stage 15d (note (17)(c)) */
+                                                            "path bar part", "path bar folder shown", "text field",
+                                                            "Console window", "Text Viewer", "About window",
+                                                            /* 1.5 stage 15e (note (17)(d)) */
+                                                            "M app tile", "M pinned tile",
+                                                            /* 1.5 stage 15f (note (17)(e)) */
+                                                            "Taskbar button", "Taskbar button maximised",
+                                                            "Taskbar button min only", "Taskbar button close only",
+                                                            "Taskbar pin" };
+static const char *const desk_whys[] = { "the mouse", "the Super key", "Esc", "a click outside", "the Super key",
+                                         "the M button", "a row chosen", "Cancel", "the close button",
+                                         "the keyboard",       /* 1.5 stage 13: UI_WHY_KEYBOARD */
+                                         "a tile's menu" };    /* 1.5 stage 15e: UI_WHY_TILE_MENU (unused) */
+
+/* 1.5 stage 13: a Files menu's rows as one '0' or '1' each (row k bit k). */
+static void desk_row_flags(uint16_t bits, int rows, char out[UI_MENU_ROWS_MAX + 1])
+{
+    int k = 0;
+    for (; k < rows && k < UI_MENU_ROWS_MAX; k++)
+        out[k] = (bits >> k) & 1u ? '1' : '0';
+    out[k] = '\0';
+}
 static const char *const desk_m_states[4] = { "normal", "hover", "pressed", "open" };
-static const char *const desk_dlg_parts[3] = { "Cancel", "Restart", "the close button" };
+/* 1.5 stage 6: the power dialog's parts in the events' order (ui_menus.h). */
+static const char *const desk_dlg_parts[4] = { "Cancel", "Restart", "Shut down", "the close button" };
+
+/* 1.5 stage 15e: row `row` of a menu of kind k for the log (the M panel's
+ * tiles: the apps', the pins' from files_app, Power... after the last). */
+static const char *desk_row_label(enum ui_menu_kind k, int row, uint16_t alt, uint32_t tiles)
+{
+    if (k != UI_MENU_M)
+        return ui_menu_label_alt(k, row, alt);
+    if (row == (int)tiles)
+        return ui_menu_label(UI_MENU_M, UI_MENU_APPS);
+    if (row >= 0 && row < UI_MENU_APPS)
+        return ui_menu_label(UI_MENU_M, row);
+    const struct ui_menu_tile *t = files_app_panel_tiles();
+    return t && row >= 0 && row < (int)tiles && t[row].label ? t[row].label : "?";
+}
 
 static void desk_log_menus(void)
 {
     for (uint32_t i = 0; logging && i < desk_menus.n_ev; i++) {
         const struct ui_menus_event *e = &desk_menus.ev[i];
-        const char *menu = desk_menu_names[e->menu == UI_MENU_DESKTOP];
+        const char *menu = desk_menu_names[(uint32_t)e->menu < UI_MENU_KINDS ? (uint32_t)e->menu : 0u];
         switch (e->kind) {
         case UI_MEV_MENU_OPEN:
-            kserialf("desktop: menu %s opened by %s at (%d, %d) %dx%d%s\n", menu, desk_whys[e->why], e->r.x, e->r.y,
-                     e->r.w, e->r.h, e->why == UI_WHY_KEY ? ", About selected" : "");
+            /* 1.5 stage 13: with its greyed and ticked rows (1.5 stage 15b: the desktop menu too) */
+            if (e->menu >= UI_MENU_FILES_ITEM || e->menu == UI_MENU_DESKTOP) {
+                char grey[UI_MENU_ROWS_MAX + 1], tick[UI_MENU_ROWS_MAX + 1];
+                char alt[UI_MENU_ROWS_MAX + 1];
+                int rows = ui_menu_rows(e->menu);
+                desk_row_flags(e->greyed, rows, grey);
+                desk_row_flags(e->ticked, rows, tick);
+                desk_row_flags(e->alt, rows, alt);  /* 1.5 stage 15e: " alt <bits>" only when a row shows Unpin */
+                kserialf("desktop: menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s%s%s%s%s\n", menu,
+                         desk_whys[e->why], e->r.x, e->r.y, e->r.w, e->r.h, grey, tick, e->alt ? " alt " : "",
+                         e->alt ? alt : "",
+                         e->why != UI_WHY_KEYBOARD ? "" : e->row >= 0 ? ", " : ", no row selected",
+                         e->why == UI_WHY_KEYBOARD && e->row >= 0 ? ui_menu_label_alt(e->menu, e->row, e->alt) : "",
+                         e->why == UI_WHY_KEYBOARD && e->row >= 0 ? " selected" : "");
+                break;
+            }
+            /* 1.5 stage 15e: the M panel shown again after a tile's menu (Esc, a press on the panel, Unpin) */
+            if (e->why == UI_WHY_TILE_MENU) {
+                kserialf("desktop: menu %s shown again at (%d, %d) %dx%d, %u tiles, %s selected\n", menu, e->r.x,
+                         e->r.y, e->r.w, e->r.h, (uint32_t)e->tiles,
+                         e->row >= 0 ? desk_row_label(e->menu, e->row, e->alt, e->tiles) : "nothing");
+                break;
+            }
+            /* 1.5 stage 15e: the M panel with its tiles; by the Super key its first tile selected */
+            kserialf("desktop: menu %s opened by %s at (%d, %d) %dx%d, %u tiles%s%s%s\n", menu, desk_whys[e->why],
+                     e->r.x, e->r.y, e->r.w, e->r.h, (uint32_t)e->tiles, e->why == UI_WHY_KEY ? ", " : "",
+                     e->why == UI_WHY_KEY ? desk_row_label(e->menu, e->row, e->alt, e->tiles) : "",
+                     e->why == UI_WHY_KEY ? " selected" : "");
             break;
         case UI_MEV_MENU_SELECT:
             if (e->row < 0)
                 kserialf("desktop: menu %s: no row selected\n", menu);
             else
-                kserialf("desktop: menu %s: %s selected (%s)\n", menu, ui_menu_label(e->menu, e->row),
-                         e->ring ? "the keyboard" : "the pointer");
+                kserialf("desktop: menu %s: %s selected (%s)\n", menu,
+                         desk_row_label(e->menu, e->row, e->alt, e->tiles), e->ring ? "the keyboard" : "the pointer");
             break;
         case UI_MEV_MENU_CHOSEN:
-            kserialf("desktop: menu %s: %s chosen\n", menu, ui_menu_label(e->menu, e->row));
+            kserialf("desktop: menu %s: %s chosen\n", menu, desk_row_label(e->menu, e->row, e->alt, e->tiles));
             break;
         case UI_MEV_MENU_CLOSE:
             kserialf("desktop: menu %s closed (%s)\n", menu, desk_whys[e->why]);
@@ -431,21 +600,27 @@ static void desk_log_menus(void)
             kserialf("desktop: M button: %s\n", desk_m_states[e->state & 3]);
             break;
         case UI_MEV_DLG_OPEN:
-            kserialf("desktop: dialog Restart opened at (%d, %d) %dx%d, Cancel focused%s\n", e->r.x, e->r.y, e->r.w,
+            kserialf("desktop: dialog Power opened at (%d, %d) %dx%d, Cancel focused%s\n", e->r.x, e->r.y, e->r.w,
                      e->r.h, e->ring ? " (the focus ring on)" : "");
             break;
         case UI_MEV_DLG_FOCUS:
-            kserialf("desktop: dialog Restart: %s focused\n", desk_dlg_parts[e->row == 1]);
+            kserialf("desktop: dialog Power: %s focused\n", desk_dlg_parts[e->row < 0 || e->row > 2 ? 0 : e->row]);
             break;
         case UI_MEV_DLG_STATE:
-            kserialf("desktop: dialog Restart: %s %s\n", desk_dlg_parts[e->row < 0 || e->row > 2 ? 2 : e->row],
+            kserialf("desktop: dialog Power: %s %s\n", desk_dlg_parts[e->row < 0 || e->row > 3 ? 3 : e->row],
                      close_states[e->state < 0 || e->state > 2 ? 0 : e->state]);
             break;
         case UI_MEV_DLG_CLOSE:
-            kserialf("desktop: dialog Restart closed (%s)\n", desk_whys[e->why]);
+            kserialf("desktop: dialog Power closed (%s)\n", desk_whys[e->why]);
             break;
         case UI_MEV_RESTART:
-            kserialf("desktop: dialog Restart: Restart chosen\n");
+            kserialf("desktop: dialog Power: Restart chosen\n");
+            break;
+        case UI_MEV_SHUTDOWN:
+            kserialf("desktop: dialog Power: Shut down chosen\n");
+            break;
+        case UI_MEV_MENU_PAGE:          /* 1.5 stage 15e: the M panel's pages */
+            kserialf("desktop: menu %s page %d of %u\n", menu, e->state + 1, (uint32_t)e->pages);
             break;
         }
     }
@@ -456,11 +631,66 @@ static void desk_log_menus(void)
     ui_menus_clear_events(&desk_menus);
 }
 
+/* 1.5 stage 9b: a shortcut's line (ui_wm_shortcut's event). */
+static void desk_log_shortcut(const struct ui_wm_event *e)
+{
+    static const char *const names[] = {
+        [UI_SC_UP] = "Super+Up", [UI_SC_DOWN] = "Super+Down", [UI_SC_LEFT] = "Super+Left",
+        [UI_SC_RIGHT] = "Super+Right", [UI_SC_SHOW_DESKTOP] = "Super+D", [UI_SC_MINIMISE_ALL] = "Super+M",
+        [UI_SC_RESTORE_ALL] = "Super+Shift+M", [UI_SC_ABOUT] = "Super+Pause", [UI_SC_CLOSE] = "Alt+F4",
+    };
+    const char *n = (uint32_t)e->sc < sizeof(names) / sizeof(names[0]) && names[e->sc] ? names[e->sc] : "?";
+    const char *wins = e->count == 1 ? "window" : "windows";
+    if (e->sc == UI_SC_SHOW_DESKTOP)
+        kserialf("desktop: shortcut %s: %u %s %s\n", n, e->count, wins, e->restored ? "restored" : "minimised");
+    else if (e->sc == UI_SC_MINIMISE_ALL)
+        kserialf("desktop: shortcut %s: %u %s minimised\n", n, e->count, wins);
+    else if (e->sc == UI_SC_RESTORE_ALL)
+        kserialf("desktop: shortcut %s: %u %s restored\n", n, e->count, wins);
+    else if (e->sc == UI_SC_ABOUT || e->count)
+        kserialf("desktop: shortcut %s\n", n);
+    else
+        kserialf("desktop: shortcut %s: nothing to do\n", n);
+}
+
+/* 1.5 stage 12: a Files or Text Viewer window the window manager closed
+ * (its close button, Esc, Alt+F4, a middle click) gives its memory back. */
+static void desk_files_check(void)
+{
+    if (desk_files_was_open && !files_win.w.open)
+        files_app_closed(&files_win.w);
+    if (desk_viewer_was_open && !viewer_win.w.open)
+        files_app_closed(&viewer_win.w);
+    desk_files_was_open = files_win.w.open;
+    desk_viewer_was_open = viewer_win.w.open;
+}
+
+/* 1.5 stage 15f: the taskbar laid out again (files_app_taskbar_layout)
+ * after a window opened or closed. */
+static bool desk_relayout;
+
 static void log_events(void)
 {
+    desk_files_check();
+    for (uint32_t i = 0; i < wm.n_ev; i++) {
+        enum ui_wm_event_kind k = wm.ev[i].kind;
+        if (k == UI_EV_OPEN || k == UI_EV_CLOSE_BUTTON || k == UI_EV_CLOSE_ESC || k == UI_EV_CLOSE_MIDDLE ||
+            k == UI_EV_CLOSE_KEY || k == UI_EV_CLOSE_MENU)
+            desk_relayout = true;
+    }
+    /* 1.5 stage 15b (C7): the desktop gained the focus (no window focused
+     * any more): its icons read again. */
+    for (uint32_t i = 0; i < wm.n_ev; i++)
+        if (wm.ev[i].kind == UI_EV_UNFOCUS)
+            files_app_desk_focus();
     desk_log_menus();
     if (!logging) {
         ui_wm_clear_events(&wm);
+        if (desk_relayout) {
+            desk_relayout = false;
+            files_app_taskbar_layout();     /* 1.5 stage 15f */
+            ui_wm_clear_events(&wm);
+        }
         return;
     }
     for (uint32_t i = 0; i < wm.n_ev; i++) {
@@ -491,6 +721,80 @@ static void log_events(void)
         case UI_EV_CLOSE_STATE:
             kserialf("desktop: close button of %s: %s\n", name, close_states[e->state]);
             break;
+        /* 1.5 stage 8 (C4) */
+        case UI_EV_MINIMISE:
+            kserialf("desktop: minimise %s\n", name);
+            break;
+        case UI_EV_RESTORE:
+            kserialf("desktop: restore %s\n", name);
+            break;
+        case UI_EV_MAXIMISE:
+            kserialf("desktop: maximise %s to (%d, %d) %dx%d\n", name, e->r.x, e->r.y, e->r.w, e->r.h);
+            break;
+        case UI_EV_UNMAXIMISE:
+            kserialf("desktop: unmaximise %s to (%d, %d) %dx%d\n", name, e->r.x, e->r.y, e->r.w, e->r.h);
+            break;
+        case UI_EV_CLOSE_MIDDLE:
+            kserialf("desktop: close %s (middle click)\n", name);
+            break;
+        case UI_EV_MIN_STATE:
+            kserialf("desktop: minimise button of %s: %s\n", name, close_states[e->state]);
+            break;
+        case UI_EV_MAX_STATE:
+            kserialf("desktop: maximise button of %s: %s\n", name, close_states[e->state]);
+            break;
+        case UI_EV_TASK_STATE:
+            kserialf("desktop: taskbar button %s: %s\n", name, close_states[e->state]);
+            break;
+        case UI_EV_SWITCH_SELECT:
+            kserialf("desktop: switch: %s marked (Alt+Tab)\n", name);
+            break;
+        case UI_EV_SWITCH_CHOSEN:
+            kserialf("desktop: switch: %s chosen (Alt released)\n", name);
+            break;
+        case UI_EV_SWITCH_CANCEL:
+            kserialf("desktop: switch: cancelled (Esc)\n");
+            break;
+        case UI_EV_RESIZE:                  /* 1.5 stage 9 */
+            kserialf("desktop: resize %s to (%d, %d) %dx%d\n", name, e->r.x, e->r.y, e->r.w, e->r.h);
+            break;
+        /* 1.5 stage 9b */
+        case UI_EV_SNAP:
+            kserialf("desktop: snap %s to the %s half (%d, %d) %dx%d\n", name,
+                     e->count == UI_SNAP_LEFT ? "left" : "right", e->r.x, e->r.y, e->r.w, e->r.h);
+            break;
+        case UI_EV_UNSNAP:
+            kserialf("desktop: unsnap %s to (%d, %d) %dx%d\n", name, e->r.x, e->r.y, e->r.w, e->r.h);
+            break;
+        case UI_EV_CLOSE_KEY:
+            kserialf("desktop: close %s (Alt+F4)\n", name);
+            break;
+        case UI_EV_CLOSE_MENU:              /* 1.5 stage 15c */
+            kserialf("desktop: close %s (its menu)\n", name);
+            break;
+        case UI_EV_SHORTCUT:
+            desk_log_shortcut(e);
+            break;
+        /* 1.5 stage 15f (note (17)(e)) */
+        case UI_EV_PIN_STATE:
+            kserialf("desktop: taskbar pin %s: %s\n", e->text ? e->text : "?", close_states[e->state]);
+            break;
+        case UI_EV_PIN_OPEN:
+            kserialf("desktop: taskbar pin %s clicked\n", e->text ? e->text : "?");
+            break;
+        case UI_EV_TIP_SHOW:
+            kserialf("desktop: tooltip '%s' shown at (%d, %d) %dx%d\n", e->text ? e->text : "", e->r.x, e->r.y, e->r.w,
+                     e->r.h);
+            break;
+        case UI_EV_TIP_HIDE:
+            kserialf("desktop: tooltip hidden\n");
+            break;
+        case UI_EV_TASK_FOCUS:
+            kserialf("desktop: taskbar focus %u '%s'\n", e->count, e->text ? e->text : "");
+            break;
+        case UI_EV_TASK_UNFOCUS:
+            kserialf("desktop: taskbar focus left\n");
+            break;
         }
     }
     if (wm.lost_ev) {
@@ -498,6 +802,18 @@ static void log_events(void)
         wm.lost_ev = 0;
     }
     ui_wm_clear_events(&wm);
+    if (desk_relayout) {                    /* 1.5 stage 15f: its own lines on the next call */
+        desk_relayout = false;
+        files_app_taskbar_layout();
+    }
+}
+
+/* 1.5 stage 15f: the taskbar's pins from files_app (ui_wm_set_pins). */
+static void desk_taskbar_pins(uint32_t n, const struct ui_task_pin *pins)
+{
+    ui_wm_set_pins(&wm, n, pins);
+    if (logging)
+        kserialf("desktop: taskbar pins %u\n", wm.npins);
 }
 
 /* ---- The background cache (slot 506's third area) ---- */
@@ -576,8 +892,11 @@ static void plan_cache(uint32_t free_pages)
 static void plan_surface(struct desktop_area *area, struct desk_window *d)
 {
     const struct fb_info *fi = display_info();
-    uint32_t pitch = (uint32_t)d->w.w * fi->bytes_per_pixel;
-    uint32_t pages = desktop_surface_pages((uint32_t)d->w.w, (uint32_t)d->w.h, fi->bytes_per_pixel);
+    uint32_t sw, sh;                    /* 1.5 stage 9: a resizable window's is screen-wide */
+    desktop_surface_size(d->w.resizable, (uint32_t)d->w.w, (uint32_t)d->w.h, fi->width, (uint32_t)lay.bar.y, &sw,
+                         &sh);
+    uint32_t pitch = sw * fi->bytes_per_pixel;
+    uint32_t pages = desktop_surface_pages(sw, sh, fi->bytes_per_pixel);
     if (nosurface) {
         klogf("Desktop: window %s drawn on exposure (test option desktopnosurface)\n", d->w.name);
         return;
@@ -597,10 +916,9 @@ static void plan_surface(struct desktop_area *area, struct desk_window *d)
     }
     desktop_area_take(area, &it);
     uint64_t va = VM_DESKTOP_BASE + (uint64_t)it.first * VM_PAGE_SIZE;
-    d->has_surface = surface_init(&d->surf, (void *)(uintptr_t)va, (uint32_t)d->w.w, (uint32_t)d->w.h, pitch,
-                                  fi->bytes_per_pixel);
-    klogf("Desktop: slot 506: window surface %s at 0x%016llx (%u pages of free RAM, %dx%d, pitch %u), %u page "
-          "tables; the display's pages %u of a share of %u\n", d->w.name, (ull)va, pages, d->w.w, d->w.h, pitch,
+    d->has_surface = surface_init(&d->surf, (void *)(uintptr_t)va, sw, sh, pitch, fi->bytes_per_pixel);
+    klogf("Desktop: slot 506: window surface %s at 0x%016llx (%u pages of free RAM, %ux%u, pitch %u), %u page "
+          "tables; the display's pages %u of a share of %u\n", d->w.name, (ull)va, pages, sw, sh, pitch,
           tables, it.display, area->share);
 }
 
@@ -660,6 +978,8 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     console_win.w.w = w;
     console_win.w.h = h;
     console_win.w.paint = desk_console_paint;   /* 1.3 stage 4b */
+    console_win.w.buttons = UI_WIN_MINIMISE;    /* 1.5 stage 8: 80x25 stays: minimise only (C4) */
+    console_win.w.pin_key = "Console";          /* 1.5 stage 15f: the app's taskbar pin */
     ksnprintf(about_display, sizeof(about_display), "%ux%ux%u", fi->width, fi->height, fi->bpp);
     ksnprintf(about_memory, sizeof(about_memory), "%u MB", usable_mb);
     ui_about_setup(&about, scale, &fonts, MADIRE_OS_VERSION, loader_name, about_display, about_memory,
@@ -679,6 +999,11 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     about_win.w.w = w;
     about_win.w.h = h;
     about_win.w.esc_closes = true;
+    about_win.w.pin_key = "About";              /* 1.5 stage 15f */
+    about_win.w.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;   /* 1.5 stage 8 (C4) */
+    about_win.w.resizable = true;       /* 1.5 stage 9 (C4): it grows; its own size is the smallest */
+    about_win.w.min_w = w;
+    about_win.w.min_h = h;
     about_win.w.paint = ui_about_paint;
     about_win.w.ctx = &about;
     size_t need = ui_about_scratch(scale, fi->width, fi->height);
@@ -706,19 +1031,348 @@ static void open_about(void)
     log_events();
 }
 
+/* ---- 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): the Console
+ * window's selection, Copy, Paste and Select all; the About window's Copy.
+ * The text clipboard is Files' (files_app.h); the log never holds the
+ * text. ---- */
+
+/* The selection changed: its cells drawn again; desktoplog "desktop:
+ * console sel <a> <b>" (the cells [a, b) reversed; 0 0 for none), the
+ * line tests/qmp_desktop.py draws the window's selection from. */
+static void desk_console_sel_damage(void)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    if (logging && cs) {
+        uint32_t a = cs->on ? (cs->anchor < cs->end ? cs->anchor : cs->end) : 0u;
+        uint32_t b = cs->on ? (cs->anchor < cs->end ? cs->end : cs->anchor) : 0u;
+        kserialf("desktop: console sel %u %u\n", a, b);
+    }
+    if (console_win.w.open && !console_win.w.minimised)
+        comp_damage(&comp, ui_console_client(console_win.w.r, scale, fonts.regular));
+}
+
+/* The left button in the Console window (`on`: its body under the
+ * pointer): a press in the grid clears the selection and starts a drag; a
+ * drag moves its end; the release ends it. */
+static void desk_console_pointer(bool on, int32_t x, int32_t y, bool down, bool up)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    if (!cs)
+        return;
+    struct rect cl = ui_console_client(console_win.w.r, scale, fonts.regular);
+    if (down && on && ui_rect_contains(cl, x, y)) {
+        bool was = cs->on;
+        cs->anchor = cs->end = (uint16_t)ui_console_boundary(console_win.w.r, scale, fonts.regular, x, y);
+        cs->on = false;
+        cs->drag = true;
+        if (was)
+            desk_console_sel_damage();
+        return;
+    }
+    if (!cs->drag || down)
+        return;
+    uint16_t e = (uint16_t)ui_console_boundary(console_win.w.r, scale, fonts.regular, x, y);
+    if (e != cs->end) {
+        cs->end = e;
+        cs->on = cs->end != cs->anchor;
+        desk_console_sel_damage();
+    }
+    if (up) {
+        cs->drag = false;
+        if (cs->on)
+            klogf("Desktop: Console window: %u cells selected\n",
+                  (uint32_t)(cs->anchor < cs->end ? cs->end - cs->anchor : cs->anchor - cs->end));
+    }
+}
+
+static void desk_console_copy(void)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    struct ui_textclip *clip = files_app_textclip();
+    if (!cs || !clip) {
+        (void)files_app_text_copied("", 0, "the Console window");     /* logs: no text clipboard */
+        return;
+    }
+    if (!cs->on || cs->anchor == cs->end) {
+        klogf("Desktop: Console window: Copy: nothing selected\n");
+        return;
+    }
+    uint32_t a = cs->anchor < cs->end ? cs->anchor : cs->end, b = cs->anchor < cs->end ? cs->end : cs->anchor;
+    const struct vga_shadow *v = vga_text_shadow();
+    struct ui_console_grid g = { v->cells, v->palette, false, 0, 0 };
+    uint32_t n = ui_console_text(&g, a, b, clip->buf, UI_TEXTCLIP_MAX);
+    (void)files_app_text_copied(clip->buf, n, "the Console window");
+}
+
+static void desk_console_select_all(void)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    if (!cs)
+        return;
+    cs->anchor = 0;
+    cs->end = UI_CONSOLE_COLS * UI_CONSOLE_ROWS;
+    cs->on = true;
+    cs->drag = false;
+    desk_console_sel_damage();
+    klogf("Desktop: Console window: all %u cells selected\n", (uint32_t)(UI_CONSOLE_COLS * UI_CONSOLE_ROWS));
+}
+
+/* Paste: the clipboard's first line (printable characters) typed into the
+ * line being edited (console_paste), never Enter, never logged. */
+static void desk_console_paste(void)
+{
+    char line[96];
+    uint32_t n = files_app_text_line(line, sizeof(line));
+    if (n == 0) {
+        klogf("Desktop: Console window: Paste: nothing to paste\n");
+        return;
+    }
+    uint32_t typed = console_paste(line, n);
+    klogf("Desktop: Console window: Paste: %u characters typed (not logged)\n", typed);
+}
+
+/* The Console window's menu at (x, y): Copy greyed with nothing selected,
+ * Paste with nothing to paste. */
+static void desk_console_menu(int32_t x, int32_t y, bool by_key)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    char one;
+    uint8_t g = 0;
+    if (!cs || !cs->on || cs->anchor == cs->end)
+        g |= 1u << 0;
+    if (files_app_text_line(&one, 1) == 0)
+        g |= 1u << 1;
+    if (!cs)
+        g |= 1u << 2;
+    ui_menus_open_at(&desk_menus, UI_MENU_CONSOLE_WIN, x, y, by_key, g, 0);
+}
+
+/* The About window's Copy: its values in full, one "<label>: <value>" a line. */
+static void desk_about_copy(void)
+{
+    struct ui_textclip *clip = files_app_textclip();
+    if (!clip) {
+        (void)files_app_text_copied("", 0, "the About window");
+        return;
+    }
+    const char *full[UI_ABOUT_ROWS] = { MADIRE_OS_VERSION, loader_name, about_display, about_memory, about_mode };
+    uint32_t k = 0;
+    for (int i = 0; i < UI_ABOUT_ROWS; i++) {
+        const char *parts[3] = { ui_about_labels[i], ": ", full[i] };
+        if (i > 0 && k < UI_TEXTCLIP_MAX)
+            clip->buf[k++] = '\n';
+        for (int p = 0; p < 3; p++)
+            for (const char *s = parts[p]; *s && k < UI_TEXTCLIP_MAX; s++)
+                clip->buf[k++] = *s;
+    }
+    (void)files_app_text_copied(clip->buf, k, "the About window");
+}
+
+static void desk_about_menu(int32_t x, int32_t y, bool by_key)
+{
+    ui_menus_open_at(&desk_menus, UI_MENU_ABOUT_WIN, x, y, by_key, files_app_textclip() ? 0u : 1u, 0);
+}
+
+/* The keys of the focused Console or About window that are the desktop's:
+ * Ctrl+Shift+C and Ctrl+Shift+V (the Console's; pressed and released:
+ * never typed), the Menu key and Shift+F10 (the window's menu below its
+ * title bar's left end). True if taken. */
+static bool desk_text_key(struct ui_window *w, uint8_t keycode, char ascii, bool pressed, uint8_t flags)
+{
+    bool ctrl_shift = (flags & KEY_CTRL) && (flags & KEY_SHIFT) && !(flags & KEY_ALT);
+    bool menu = (keycode == KEY_MENU && !(flags & (KEY_CTRL | KEY_ALT))) ||
+                (keycode == KEY_F10 && (flags & KEY_SHIFT) && !(flags & (KEY_CTRL | KEY_ALT)));
+    char c = ascii;
+    if (c >= 1 && c <= 26)
+        c = (char)(c + 'a' - 1);        /* a control code, as conskeys.c reads it */
+    if (c >= 'A' && c <= 'Z')
+        c = (char)(c + 'a' - 'A');
+    int32_t mx = w->r.x + ui_px(8, scale), my = w->r.y + ui_window_title_h(scale);
+    if (w == &console_win.w && ctrl_shift && keycode == KEY_CHAR && (c == 'c' || c == 'v')) {
+        if (pressed && c == 'c')
+            desk_console_copy();
+        else if (pressed)
+            desk_console_paste();
+        return true;
+    }
+    if (!menu)
+        return false;
+    if (pressed) {
+        if (w == &console_win.w)
+            desk_console_menu(mx, my, true);
+        else
+            desk_about_menu(mx, my, true);
+    }
+    return true;
+}
+
+/* 1.5 stage 12: files_app's calls into the desktop. */
+static void desk_files_damage(struct rect r)
+{
+    comp_damage(&comp, r);
+}
+
+static bool desk_files_open(struct ui_window *w)
+{
+    bool ok = ui_wm_open(&wm, w);
+    log_events();
+    return ok;
+}
+
+/* 1.5 stage 13: a Files menu asked for by files_app (ui_menus_open_at). */
+static void desk_files_menu(enum ui_menu_kind k, int32_t x, int32_t y, bool by_key, uint16_t greyed, uint16_t ticked,
+                            uint16_t alt)
+{
+    ui_menus_open_alt(&desk_menus, k, x, y, by_key, greyed, ticked, alt);   /* 1.5 stage 15e: alt (the Pin row) */
+    log_events();
+}
+
+/* Super+E: Files opened, or activated if it is open (one Files window). */
+static void desk_open_files(void)
+{
+    if (files_win.w.open)
+        ui_wm_activate(&wm, &files_win.w);
+    else
+        files_app_open();
+    log_events();
+}
+
 /* 1.3 stage 5: after the menus had a packet or a key: the About values when
  * a row opened the About window, a line when one opened the Console window
  * (returned: the caller starts the console), and the restart when the
- * dialog's Restart was pressed (kernel/arch/x86/reset.c, as "reboot"). */
+ * dialog's Restart was pressed (kernel/arch/x86/reset.c, as "reboot").
+ * 1.5 stage 6: the power dialog's Shut down: the save before power-off in
+ * Disk mode, then the power-off (power.h; as "poweroff -y"; it does not
+ * return). Restart's path is 1.4's. */
+/* 1.5 stage 14b: the pointer's kind at (x, y) now (pointer_core.h's
+ * pointer_choose over the window manager, the menus and Files); the busy
+ * pointer's frame follows the clock. True if what is shown changed; with
+ * `redraw` it is drawn at once (the loop; a packet's draw comes after it),
+ * then logged (desktoplog): "desktop: pointer <kind> at (<x>, <y>)" when
+ * the kind changes, and when the busy pointer ends "desktop: busy pointer:
+ * <n> ticks, <f> frames drawn". */
+static bool desk_pointer_kind(int32_t x, int32_t y, uint64_t now, bool redraw)
+{
+    if (x < 0 || y < 0)
+        return false;
+    struct ui_window *top = 0;
+    enum ui_hit h = ui_wm_hit(&wm, x, y, &top);
+    struct pointer_wants pw = { false, wm.drag != 0, wm.resize ? wm.resize_edges : 0u,
+                                desk_menus.menu_open || desk_menus.dlg_open, 0u, -1 };
+    if (h == UI_HIT_RESIZE && top)
+        pw.band = ui_window_edges(top, top->r, wm.scale, x, y);
+    pw.files = files_app_pointer_kind(h == UI_HIT_BODY ? top : 0, x, y, now, &pw.files_drag);
+    enum pointer_kind before = pointer_kind_shown(), k = pointer_choose(&pw);
+    if (!pointer_set_kind(k, k == POINTER_BUSY ? pointer_busy_frame(now) : 0u))
+        return false;
+    if (redraw)
+        pointer_redraw();
+    if (k == before) {
+        desk_busy_frames++;             /* the busy pointer's next frame */
+        return true;
+    }
+    if (before == POINTER_BUSY && logging)
+        kserialf("desktop: busy pointer: %llu ticks, %u frames drawn\n", (unsigned long long)(now - desk_busy_since),
+                 desk_busy_frames);
+    desk_busy_since = now;
+    desk_busy_frames = 1;
+    if (logging)
+        kserialf("desktop: pointer %s at (%d, %d)\n", pointer_defs[k].name, x, y);
+    return true;
+}
+
+/* 1.5 stage 14b (Q5): Shut down or Restart chosen: the busy pointer drawn
+ * once (the loop does not run again, so it is not animated). */
+static void desk_pointer_busy_once(const char *why)
+{
+    if (pointer_set_kind(POINTER_BUSY, 0))
+        pointer_redraw();
+    if (logging)
+        kserialf("desktop: pointer busy (%s)\n", why);
+}
+
+/* 1.5 stage 15f: taskbar pin p opened (its button clicked, Enter on it,
+ * its menu's Open): an app opened here (the Console window: true, the
+ * caller starts the console), a path by files_app. */
+static bool desk_pin_open(int p)
+{
+    int app = files_app_tpin_open(p);
+    if (app == 0) {
+        desk_open_files();
+    } else if (app == 1) {
+        if (ui_wm_open(&wm, &console_win.w)) {
+            klogf("Desktop: a taskbar pin opened the Console window\n");
+            log_events();
+            return true;
+        }
+    } else if (app == 2) {
+        if (ui_wm_open(&wm, &about_win.w))
+            desk_about_values();
+    }
+    log_events();
+    return false;
+}
+
 static enum ui_menu_action desk_menu_done(void)
 {
     enum ui_menu_action a = ui_menus_take_done(&desk_menus);
-    if (a == UI_MENU_ABOUT)
+    int pin = ui_menus_take_pin(&desk_menus);           /* 1.5 stage 15f: a taskbar button's menu */
+    struct ui_window *pw = ui_menus_take_win(&desk_menus);
+    if (pin >= 0 && (a == UI_MENU_F_OPEN || a == UI_MENU_TUNPIN)) {
+        log_events();
+        if (a == UI_MENU_TUNPIN) {
+            files_app_tpin_remove(pin);
+            log_events();
+        } else if (desk_pin_open(pin)) {
+            a = UI_MENU_CONSOLE;
+        }
+    } else if (pw && (a == UI_MENU_TPIN || a == UI_MENU_TUNPIN)) {
+        log_events();
+        files_app_tpin_key(pw->pin_key, a == UI_MENU_TUNPIN);
+        log_events();
+    } else if (a == UI_MENU_ABOUT)
         desk_about_values();
     else if (a == UI_MENU_CONSOLE)
         klogf("Desktop: a menu opened the Console window\n");
+    else if (a == UI_MENU_FILES) {      /* 1.5 stage 15b (D9): the M menu's Files row, as Super+E */
+        klogf("Desktop: the M menu opened Files\n");
+        desk_open_files();
+    } else if (a >= UI_MENU_E_CUT && a <= UI_MENU_E_SELECT_ALL &&
+               (desk_menus.menu.kind == UI_MENU_CONSOLE_WIN || desk_menus.menu.kind == UI_MENU_ABOUT_WIN)) {
+        /* 1.5 stage 15d: the Console window's and the About window's rows */
+        if (desk_menus.menu.kind == UI_MENU_ABOUT_WIN)
+            desk_about_copy();
+        else if (a == UI_MENU_E_COPY)
+            desk_console_copy();
+        else if (a == UI_MENU_E_PASTE)
+            desk_console_paste();
+        else if (a == UI_MENU_E_SELECT_ALL)
+            desk_console_select_all();
+        log_events();
+    } else if (desk_menus.done_tile >= 0 && (a == UI_MENU_M_TILE || a == UI_MENU_F_COPY_PATH || a == UI_MENU_UNPIN ||
+                                             a == UI_MENU_TPIN || a == UI_MENU_TUNPIN)) {
+        int tile = ui_menus_take_tile(&desk_menus);
+        log_events();                       /* the panel's lines name its tiles before the action changes them */
+        files_app_panel_action(a, tile);    /* 1.5 stage 15e: a pinned tile */
+        if (a == UI_MENU_UNPIN)
+            ui_menus_panel_refresh(&desk_menus, tile);     /* the panel stays open, the selection moved */
+        log_events();
+    } else if (a >= UI_MENU_F_OPEN) {
+        files_app_menu(a);              /* 1.5 stage 13: a Files menu's row */
+        log_events();
+    }
+    if (desk_menus.shutdown) {
+        uint64_t clicked = timer_ticks();
+        klogf("Desktop: Shut down chosen in the power dialog: shutting down\n");
+        desk_pointer_busy_once("Shut down");    /* 1.5 stage 14b */
+        files_app_stop("shutting down");    /* 1.5 stage 13: no partial copy is saved */
+        (void)power_save(clicked);
+        power_off();                        /* does not return */
+    }
     if (desk_menus.restart) {
-        klogf("Desktop: Restart chosen in the Restart dialog: restarting\n");
+        klogf("Desktop: Restart chosen in the power dialog: restarting\n");
+        desk_pointer_busy_once("Restart");  /* 1.5 stage 14b */
+        files_app_stop("restarting");       /* 1.5 stage 13 */
         /* 1.4 stage 10: in Disk mode /home is saved first (at most 10 s;
          * a failure is logged and the restart goes on, D9). */
         if (ext2_disk_rw())
@@ -814,15 +1468,45 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     desk_tick0 = timer_ticks();
     comp_init(&comp, back, present, 0);
     comp_add_layer(&comp, background_layer, 0);
+    comp_add_layer(&comp, icons_layer, 0);                       /* 1.5 stage 15b */
     comp_add_layer(&comp, windows_layer, 0);
     comp_add_layer(&comp, taskbar_layer, 0);
     comp_add_layer(&comp, desk_overlay_layer, 0);                /* 1.3 stage 5 */
     ui_wm_init(&wm, (int32_t)fi->width, (int32_t)fi->height, lay.bar.y, scale, &comp.damage);
+    /* 1.5 stage 8: the window buttons from 4 dp after the M cell to 16 dp
+     * before the clock. */
+    ui_wm_set_taskbar(&wm, lay.m_cell.x + lay.m_cell.w + ui_px(4, scale), lay.clock_box.x - ui_px(16, scale));
+    ui_wm_set_font(&wm, fonts.regular);     /* 1.5 stage 15f: the tooltip's */
     ui_menus_init(&desk_menus, &wm, &about_win.w, &console_win.w, lay.m_cell, &fonts);
+    desk_menus.clock = lay.clock_box;   /* 1.5 stage 15c: no menu on the clock */
+    desk_menus.panel_tiles = files_app_panel_count;     /* 1.5 stage 15e: the M panel's tiles, its pins checked */
+    desk_menus.tile_key = files_app_tile_key;           /* 1.5 stage 15f: a pinned tile's path */
+    deskkeys_init(&desk_keys, keyboard_dropped());     /* 1.5 stage 9b */
     size_t menu_need = ui_menu_scratch(scale, fi->width, fi->height);
     if (menu_need > UI_ABOUT_SCRATCH)
         klogf("Desktop: the M menu's wordmark needs %u coverage entries (%u kept): not drawn whole\n",
               (uint32_t)menu_need, (uint32_t)UI_ABOUT_SCRATCH);
+    /* 1.5 stage 12 (C5): Files and the Text Viewer; Live mode's home
+     * folders on the default path and with livehome (decision 6). Field by
+     * field (no struct copy the compiler could turn into a library call). */
+    files_app_options(desk_files_nomem, desk_files_fill);
+    desk_files_env.files = &files_win.w;
+    desk_files_env.viewer = &viewer_win.w;
+    desk_files_env.scale = scale;
+    desk_files_env.fonts = &fonts;
+    desk_files_env.area_w = (int32_t)fi->width;
+    desk_files_env.area_h = lay.bar.y;
+    desk_files_env.damage = desk_files_damage;
+    desk_files_env.open = desk_files_open;
+    desk_files_env.logging = logging;
+    desk_files_env.menu = desk_files_menu;      /* 1.5 stage 13 */
+    desk_files_env.taskbar = desk_taskbar_pins; /* 1.5 stage 15f */
+    files_app_setup(&desk_files_env);
+    /* 1.5 stage 15b (D1): Files' memory and the desktop icons', mapped
+     * once now (after the slot-506 plans above, so their figures stay). */
+    files_app_start();
+    if (!ext2_disk_mounted() && (desk_default || desk_livehome))
+        files_app_live_home();
     pointer_desktop();                  /* 1.3 stage 8: the default path's pointer (on already otherwise) */
     showing = true;
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)fi->width, (int32_t)fi->height });
@@ -858,17 +1542,147 @@ void desktop_poll(void)
             comp_damage(&comp, lay.clock_box);
         }
     }
+    files_app_poll(timer_ticks());      /* 1.5 stage 12: one hold of a folder or file read */
+    /* 1.5 stage 14b: Ctrl during a drag; the pointer's kind (busy starts
+     * and ends, its frames; keys changed what is under it). */
+    files_app_mods(desk_mods);
+    desk_pointer_kind(desk_px, desk_py, timer_ticks(), true);
+    /* 1.5 stage 15f: the taskbar's tooltip after the pointer rested (none while a menu or a dialog is open) */
+    ui_wm_tip_poll(&wm, timer_ticks(), !desk_menus.menu_open && !desk_menus.dlg_open && !files_app_dialog_open());
+    if (wm.n_ev)
+        log_events();
     compose();
 }
 
-void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool right_down)
+void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool right_down, bool middle_down)
 {
     if (!showing)
         return;
-    ui_menus_pointer(&desk_menus, x, y, left_down, left_up, right_down);   /* 1.3 stage 5 */
+    if (left_down || right_down || middle_down)
+        deskkeys_pointer(&desk_keys);   /* 1.5 stage 9b: with Super held, the menu stays shut */
+    ui_wm_set_now(&wm, timer_ticks());  /* 1.5 stage 8: the double click's clock */
+    /* 1.5 stage 15b (D3): the desktop's dialog keeps every packet while open. */
+    if (files_app_dialog_open()) {
+        files_app_dialog_pointer(x, y, left_down, left_up);
+        log_events();
+        desk_px = x;
+        desk_py = y;
+        desk_pointer_kind(x, y, timer_ticks(), false);
+        return;
+    }
+    bool modal = desk_menus.menu_open || desk_menus.dlg_open;      /* 1.5 stage 13: before this packet */
+    /* 1.5 stage 15b (C7): over the desktop itself (no window there, above
+     * the taskbar); a right press on an icon opens the icon's menu (after
+     * Files has seen the packet), not the desktop menu; the desktop menu
+     * opens with the rows the Desktop folder and the clipboard allow. */
+    struct ui_window *under = 0;
+    bool over_desk = !modal && ui_wm_hit(&wm, x, y, &under) == UI_HIT_DESKTOP;
+    bool icon_right = right_down && over_desk && !desk_menus.left && !wm.left && files_app_desk_icon_at(x, y);
+    /* 1.5 stage 17 (note (19)(a)): a right press on the desktop or an icon
+     * takes the focus from the windows first, as a left press there does,
+     * so the names typed after New File, New Folder or Rename reach the
+     * desktop's field, never the Console or Files. */
+    if (right_down)
+        (void)ui_wm_desk_right(&wm, over_desk, desk_menus.left);    /* 1.5 stage 17: unit-tested */
+    desk_menus.desk_greyed = files_app_desk_greyed();
+    ui_menus_pointer(&desk_menus, x, y, left_down, left_up, right_down && !icon_right);   /* 1.3 stage 5 */
+    if (right_down && !modal && !icon_right && desk_menus.menu_open && desk_menus.menu.kind == UI_MENU_DESKTOP)
+        files_app_desk_space();
+    /* 1.5 stage 8: a middle press on a taskbar button closes its window
+     * (nothing while a menu or the dialog is open). */
+    if (middle_down && !desk_menus.menu_open && !desk_menus.dlg_open)
+        ui_wm_middle(&wm, x, y);
+    if (right_down || middle_down)
+        ui_wm_tip_press(&wm);           /* 1.5 stage 15f: the tooltip hidden, the taskbar's focus left */
     log_events();
+    int pin = ui_wm_take_pin_open(&wm); /* 1.5 stage 15f: a pin's button clicked */
+    if (pin >= 0 && desk_pin_open(pin))
+        desk_console_wanted = true;
+    /* 1.5 stage 12: Files and the Text Viewer see the pointer after the
+     * window manager (a press on a window's body raised and focused it);
+     * `top` the window whose body is under it, none over a title bar, a
+     * grab band, the taskbar or while a menu or the dialog is open. */
+    if (!desk_menus.menu_open && !desk_menus.dlg_open) {
+        struct ui_window *top = 0;
+        enum ui_hit h = ui_wm_hit(&wm, x, y, &top);
+        if (h != UI_HIT_BODY)
+            top = 0;
+        files_app_desk_over(h == UI_HIT_DESKTOP);   /* 1.5 stage 15b: a drag's desktop targets */
+        files_app_pointer(top, x, y, left_down, left_up, desk_mods, timer_ticks());
+        log_events();
+        /* 1.5 stage 15d: the Console window's selection by a drag; its
+         * and the About window's menus on a right press in their body. */
+        desk_console_pointer(top == &console_win.w, x, y, left_down && top == &console_win.w, left_up);
+        if (right_down && !modal && top == &console_win.w &&
+            ui_rect_contains(ui_console_client(console_win.w.r, scale, fonts.regular), x, y))
+            desk_console_menu(x, y, false);
+        else if (right_down && !modal && top == &about_win.w)
+            desk_about_menu(x, y, false);
+        /* 1.5 stage 15b: the desktop's icons (clicks, box selection, drags). */
+        files_app_desk_pointer(x, y, left_down && h == UI_HIT_DESKTOP, left_up, desk_mods, timer_ticks());
+        log_events();
+        /* 1.5 stage 13: a right press in the Files window opens its menu
+         * (not the press that closed a menu: that does nothing else). */
+        if (right_down && !modal)
+            files_app_right(top, x, y);
+        if (icon_right)
+            files_app_desk_right(x, y);     /* 1.5 stage 15b: the icon's menu */
+    } else if (icon_right) {
+        files_app_desk_right(x, y);
+    }
     if (desk_menu_done() == UI_MENU_CONSOLE)
         desk_console_wanted = true;
+    /* 1.5 stage 14b: the pointer's kind for this packet (pointer_poll
+     * draws it after this). */
+    desk_px = x;
+    desk_py = y;
+    desk_pointer_kind(x, y, timer_ticks(), false);
+}
+
+void desktop_wheel(int32_t x, int32_t y, int32_t notches)
+{
+    if (!showing || notches == 0)
+        return;
+    struct ui_window *w = 0;
+    const char *why = 0;
+    if (ui_menus_wheel(&desk_menus, x, y, notches)) {   /* 1.5 stage 15e: over the open M panel, a page */
+        if (logging)
+            kserialf("desktop: wheel %c%u over the M panel\n", notches < 0 ? '-' : '+',
+                     (uint32_t)(notches < 0 ? -notches : notches));
+        log_events();
+        return;
+    }
+    if (desk_menus.menu_open || desk_menus.dlg_open)
+        why = "a menu or dialog is open";
+    else if (ui_wm_hit(&wm, x, y, &w) == UI_HIT_BODY && (w == &files_win.w || w == &viewer_win.w)) {
+        files_app_wheel(w, x, y, notches);  /* 1.5 stage 12 */
+        if (logging)
+            kserialf("desktop: wheel %c%u over %s\n", notches < 0 ? '-' : '+',
+                     (uint32_t)(notches < 0 ? -notches : notches), w->name);
+        return;
+    } else if (ui_wm_hit(&wm, x, y, &w) != UI_HIT_BODY || w != &console_win.w)
+        why = "not over the Console window";
+    char n[16];
+    ksnprintf(n, sizeof(n), "%c%u", notches < 0 ? '-' : '+', (uint32_t)(notches < 0 ? -notches : notches));
+    if (!desk_wheel_seen) {
+        desk_wheel_seen = true;
+        klogf("Desktop: the wheel's first notch: %s at (%d, %d), %s\n", n, x, y, why ? why : "over the Console window");
+    }
+    if (logging) {
+        if (why)
+            kserialf("desktop: wheel %s ignored (%s)\n", n, why);
+        else
+            kserialf("desktop: wheel %s over the Console window\n", n);
+    }
+    if (!why)
+        desk_wheel_kept += notches;
+}
+
+int32_t desktop_take_wheel(void)
+{
+    int32_t n = desk_wheel_kept;
+    desk_wheel_kept = 0;
+    return n;
 }
 
 bool desktop_take_console(void)
@@ -879,13 +1693,25 @@ bool desktop_take_console(void)
 }
 
 /* 1.3 stage 5: the keys the menus and the dialog read. */
-static enum ui_menus_key desk_key_of(uint8_t keycode)
+static enum ui_menus_key desk_key_of(uint8_t keycode, uint8_t flags)
 {
     switch (keycode) {
     case KEY_UP:
         return UI_MKEY_UP;
     case KEY_DOWN:
         return UI_MKEY_DOWN;
+    case KEY_LEFT:                      /* 1.5 stage 15e: the M panel's grid and its tiles' menus */
+        return UI_MKEY_LEFT;
+    case KEY_RIGHT:
+        return UI_MKEY_RIGHT;
+    case KEY_MENU:
+        return flags & (KEY_CTRL | KEY_ALT) ? UI_MKEY_OTHER : UI_MKEY_MENU;
+    case KEY_F10:
+        return (flags & KEY_SHIFT) && !(flags & (KEY_CTRL | KEY_ALT)) ? UI_MKEY_MENU : UI_MKEY_OTHER;
+    case KEY_PGUP:                      /* 1.5 stage 15e: the M panel's pages */
+        return UI_MKEY_PGUP;
+    case KEY_PGDN:
+        return UI_MKEY_PGDN;
     case KEY_ENTER:
     case KEY_KP_ENTER:
         return UI_MKEY_ENTER;
@@ -901,18 +1727,174 @@ static enum ui_menus_key desk_key_of(uint8_t keycode)
     }
 }
 
-enum desktop_key_route desktop_key(uint8_t keycode, bool pressed)
+/* 1.5 stage 9b: the window manager's shortcut for each action (deskkeys_core.h). */
+static enum ui_wm_shortcut desk_shortcut_of(enum deskkeys_action a)
+{
+    switch (a) {
+    case DK_UP:
+        return UI_SC_UP;
+    case DK_DOWN:
+        return UI_SC_DOWN;
+    case DK_LEFT:
+        return UI_SC_LEFT;
+    case DK_RIGHT:
+        return UI_SC_RIGHT;
+    case DK_SHOW_DESKTOP:
+        return UI_SC_SHOW_DESKTOP;
+    case DK_MINIMISE_ALL:
+        return UI_SC_MINIMISE_ALL;
+    case DK_RESTORE_ALL:
+        return UI_SC_RESTORE_ALL;
+    case DK_CLOSE:
+        return UI_SC_CLOSE;
+    default:
+        return UI_SC_ABOUT;
+    }
+}
+
+/* 1.5 stage 9b: the Super key and the window shortcuts, before Alt+Tab and
+ * the menus (desktop.h). True if the key was taken here. */
+static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t flags)
+{
+    struct deskkeys_ctx kc = { desk_menus.menu_open, desk_menus.dlg_open, wm.switching, wm.focus != 0 };
+    enum deskkeys_action a = deskkeys_key(&desk_keys, keycode, ascii, pressed, flags, &kc, keyboard_dropped());
+    if (deskkeys_take_reset(&desk_keys))
+        klogf("Desktop: a key event was lost: the Super key state cleared\n");
+    if (a == DK_PASS)
+        return false;
+    if (a != DK_TAKEN && a != DK_TASKBAR)
+        ui_wm_task_unfocus(&wm);        /* 1.5 stage 15f: another shortcut leaves the taskbar's focus */
+    if (a == DK_MENU) {
+        ui_menus_key(&desk_menus, UI_MKEY_WINDOWS, true);   /* as the Super key's press did before */
+    } else if (a == DK_FILES) {
+        if (desk_menus.menu_open)
+            ui_menus_close(&desk_menus);
+        if (logging)
+            kserialf("desktop: shortcut Super+E\n");     /* 1.5 stage 12 */
+        desk_open_files();
+    } else if (a == DK_TASKBAR) {       /* 1.5 stage 15f: the taskbar's keyboard focus */
+        if (desk_menus.menu_open)
+            ui_menus_close(&desk_menus);
+        if (wm.switching)
+            ui_wm_switch_cancel(&wm);
+        bool any = ui_wm_task_focus(&wm);
+        if (logging)
+            kserialf("desktop: shortcut Super+T%s\n", any ? "" : ": no taskbar button");
+    } else if (a != DK_TAKEN) {
+        if (desk_menus.menu_open)
+            ui_menus_close(&desk_menus);
+        ui_wm_shortcut(&wm, desk_shortcut_of(a));
+        if (a == DK_ABOUT && ui_wm_open(&wm, &about_win.w))
+            desk_about_values();
+    }
+    log_events();
+    return true;
+}
+
+enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, uint8_t flags)
 {
     if (!showing)
         return DESKTOP_KEY_TAKEN;
+    desk_mods = flags & (KEY_SHIFT | KEY_CTRL);     /* 1.5 stage 12: for a click in Files' list */
+    files_app_mods(desk_mods);          /* 1.5 stage 14b: Ctrl pressed or released during a drag */
+    /* 1.5 stage 15b (D3): the desktop's dialog keeps every key while open. */
+    if (files_app_dialog_key(keycode, pressed)) {
+        log_events();
+        return DESKTOP_KEY_TAKEN;
+    }
+    if (desk_keys_first(keycode, ascii, pressed, flags))
+        return DESKTOP_KEY_TAKEN;
     enum desktop_key_route out = DESKTOP_KEY_TAKEN;
-    /* 1.3 stage 5: the dialog, the Windows key and an open menu first. */
-    if (ui_menus_key(&desk_menus, desk_key_of(keycode), pressed) == UI_MENUS_TO_WM) {
-        enum ui_key_route r = ui_wm_key(&wm, &console_win.w, pressed, keycode == KEY_ESC);
-        if (r == UI_KEY_OPENED)
-            klogf("Desktop: a key opened the Console window (the key is not typed)\n");
-        out = r == UI_KEY_OPENED ? DESKTOP_KEY_OPENED : r == UI_KEY_TO_CONSOLE ? DESKTOP_KEY_CONSOLE
-                                                                               : DESKTOP_KEY_TAKEN;
+    /* 1.5 stage 15f: the taskbar's keyboard focus (Super+T) keeps every key:
+     * Left and Right move it, Enter clicks the button, the Menu key or
+     * Shift+F10 opens its menu, Esc and Tab leave; the rest does nothing. */
+    if (wm.kfocus >= 0 && !desk_menus.menu_open && !desk_menus.dlg_open) {
+        if (pressed) {
+            enum ui_menus_key mk = desk_key_of(keycode, flags);
+            int k = wm.kfocus;
+            if (mk == UI_MKEY_LEFT || mk == UI_MKEY_RIGHT) {
+                ui_wm_task_move(&wm, mk == UI_MKEY_LEFT ? -1 : 1);
+            } else if (mk == UI_MKEY_ENTER) {
+                ui_wm_task_enter(&wm);
+                log_events();
+                int pin = ui_wm_take_pin_open(&wm);
+                if (pin >= 0 && desk_pin_open(pin))
+                    out = DESKTOP_KEY_OPENED;
+            } else if (mk == UI_MKEY_MENU) {
+                struct rect b = ui_wm_task_rect(&wm, (uint32_t)k);
+                ui_wm_task_unfocus(&wm);
+                ui_menus_task_menu(&desk_menus, k, b.x + b.w / 2, b.y, true);
+            } else if (mk == UI_MKEY_ESC || mk == UI_MKEY_TAB) {
+                ui_wm_task_unfocus(&wm);
+            }
+        }
+        log_events();
+        return out;
+    }
+    /* 1.5 stage 8: Alt+Tab and Shift+Alt+Tab, before the menus and the
+     * Console window see the key (desktop.h); with no menu and no dialog
+     * open. Plain Tab goes on as before. */
+    if (!desk_menus.menu_open && !desk_menus.dlg_open) {
+        bool tab = keycode == KEY_TAB, alt = (flags & KEY_ALT) && !(flags & KEY_CTRL);
+        if (tab && pressed && alt) {
+            ui_wm_switch_step(&wm, (flags & KEY_SHIFT) != 0);
+            log_events();
+            return DESKTOP_KEY_TAKEN;
+        }
+        /* 1.5 stage 15c (note (17)): Alt+Space opens the focused window's
+         * window menu by the keyboard, below its title bar's left end. */
+        if (keycode == KEY_SPACE && alt && !wm.switching && wm.focus) {
+            if (pressed) {
+                ui_menus_window_menu(&desk_menus, wm.focus, wm.focus->r.x + ui_px(8, scale),
+                                     wm.focus->r.y + ui_window_title_h(scale), true, false);
+                log_events();
+            }
+            return DESKTOP_KEY_TAKEN;
+        }
+        if (wm.switching) {
+            if (tab)
+                return DESKTOP_KEY_TAKEN;           /* the Tab's release */
+            if ((keycode == KEY_LALT || keycode == KEY_RALT) && !pressed) {
+                ui_wm_switch_commit(&wm);
+                log_events();
+                return DESKTOP_KEY_TAKEN;
+            }
+            if (keycode == KEY_ESC && pressed) {
+                ui_wm_switch_cancel(&wm);
+                log_events();
+                return DESKTOP_KEY_TAKEN;
+            }
+        }
+    }
+    /* 1.3 stage 5: the dialog, the Super key and an open menu first. */
+    if (ui_menus_key(&desk_menus, desk_key_of(keycode, flags), pressed) == UI_MENUS_TO_WM) {
+        if (wm.focus == &files_win.w || wm.focus == &viewer_win.w) {
+            /* 1.5 stage 12: the focused Files or Text Viewer window takes
+             * the key; Esc that nothing in it took closes it (in Files a
+             * text field or the info panel takes Esc first). */
+            struct key_event e = { keycode, ascii, (uint8_t)(flags | (pressed ? KEY_PRESSED : 0)), 0 };
+            struct ui_window *w = wm.focus;
+            if (!files_app_key(w, &e) && keycode == KEY_ESC && pressed) {
+                bool keep = w->esc_closes;
+                w->esc_closes = true;
+                ui_wm_esc(&wm);
+                w->esc_closes = keep;
+            }
+        } else if ((wm.focus == &console_win.w || wm.focus == &about_win.w) && !wm.switching &&
+                   desk_text_key(wm.focus, keycode, ascii, pressed, flags)) {
+            /* 1.5 stage 15d: Ctrl+Shift+C, Ctrl+Shift+V, the Menu key, Shift+F10 */
+        } else if (!wm.focus && !wm.switching &&
+                   files_app_desk_key(&(struct key_event){ keycode, ascii,
+                                                           (uint8_t)(flags | (pressed ? KEY_PRESSED : 0)), 0 })) {
+            /* 1.5 stage 15b (D6): the desktop's keys with no window focused;
+             * Shift, Ctrl and Alt alone never open the Console window. */
+        } else {
+            enum ui_key_route r = ui_wm_key(&wm, &console_win.w, pressed, keycode == KEY_ESC);
+            if (r == UI_KEY_OPENED)
+                klogf("Desktop: a key opened the Console window (the key is not typed)\n");
+            out = r == UI_KEY_OPENED ? DESKTOP_KEY_OPENED : r == UI_KEY_TO_CONSOLE ? DESKTOP_KEY_CONSOLE
+                                                                                   : DESKTOP_KEY_TAKEN;
+        }
     }
     log_events();
     if (desk_menu_done() == UI_MENU_CONSOLE)
