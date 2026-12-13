@@ -762,6 +762,12 @@ Still open from 1.2 after 1.3: real hardware (the framebuffer write-combining, U
 - **References not verified in stage 18a** (realmd, adcli, iwd, ConnMan: no licence file could be read); the OpenLDAP Public License is not on AGENTS.md section 11's list (a library candidate only with the owner's decision); `stb_image_write` proposed as the Screenshot app's PNG writer, for the owner's approval.
 - **Branch clean-up:** `wip/1.0`–`wip/1.5` kept; deleting them is the owner's decision.
 
+### Approved deviations in 1.6
+
+Each was raised and approved by the owner in its stage; the protected plan ([plans/1.6.md](plans/1.6.md)) records the decisions at its top.
+
+- **Stage 1 (decision 11; plan sections C1 and C1b):** the workflow-only commit `8d95f0d` on `main` ("Workflow: parts 8 and 9, skipped on commits without them; the stress job's ISO hash (1.6 stage 1 tooling)"), a fast-forward of `main` from `3bf495b`, pushed without force, before the milestone commit (AGENTS.md section 7: `main` otherwise receives only the milestone commit), as in 1.5 stages 2, 14a and 15a (`da23f64`, `af05664`, `74c5255`): the workflow runs from `main`. `wip/1.6`'s copy of `.github/workflows/regression.yml` was made byte-identical to `main`'s by a normal commit in stage 1b (no merge, no rebase, no force push). The shard matrix has parts 8 and 9 (part 9's job is skipped until stage 4b adds `tests/qemu-part-9.sh`), and the stress job's checks list the ISO's SHA-256.
+
 ## 4. Roadmap
 
 | Milestone | Goal | Status |

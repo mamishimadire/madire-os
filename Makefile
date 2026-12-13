@@ -536,7 +536,7 @@ test: unit user elfcheck splashdump desktopdump pointerdump toolkit ext2core $(I
 # static, so it needs the ext2 host tools (ext2core) too.
 SHARD ?= static
 test-shard: user elfcheck $(ISO) $(BUILD)/limine.conf $(BUILD)/wallpaper.png $(if $(filter static,$(SHARD)),unit repro isorepro splashdump desktopdump pointerdump toolkit ext2core) \
-            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter 7,$(SHARD)),ext2core) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
+            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter 7,$(SHARD)),ext2core) $(if $(filter 8,$(SHARD)),splashdump desktopdump) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
 	bash tests/qemu-tests.sh $(KERNEL) $(ISO) --shard $(SHARD)
 
 run: $(ISO)

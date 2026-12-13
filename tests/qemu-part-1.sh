@@ -39,6 +39,9 @@
 # each; the two mouselog sessions get `verbose` (1.2's full-screen console);
 # the Esc case presses Esc during the splash, and its ready-state check
 # moved to part 2's handover section.
+# 1.6 stage 1b: the CPUs that cannot run Madire OS ([0.7] No 64-bit CPU,
+# five boots) moved, unchanged, to part 8 (tests/qemu-part-8.sh;
+# docs/plans/1.6.md section C1b).
 
 section "Normal boot (ISO through the boot menu)"
 fixture_normal_boot     # 0.12: tests/qemu-lib.sh
@@ -714,37 +717,6 @@ if grep -q "^madire> mem$" "$OUT/serial-console.log" && [ "$w" -le 79 ]; then
 else
     fail "[0.7] console mem: a line of $w characters (limit 79)"
 fi
-
-# ---- 0.7: CPUs that cannot run Madire OS ----
-
-# no_lm_test <label> <expected message> <qemu binary> <args...>: the stub
-# prints the message and halts before any mode switch. QEMU must still be
-# running at the timeout (exit 124): with -no-reboot a triple fault would
-# have ended the run early.
-no_lm_test() {
-    local label=$1 message=$2 bin=$3 rc
-    shift 3
-    section "[0.7] No 64-bit CPU: $label"
-    local log=$OUT/serial-nolm-${label//[^a-z0-9]/-}.log
-    rm -f "$log"
-    timeout 6 "$bin" -display none -no-reboot -serial file:"$log" -m 32M -kernel "$KERNEL" \
-        "$@" >/dev/null 2>&1
-    rc=$?
-    [ -f "$log" ] || : > "$log"
-    expect_in_order "$log" "[0.7] $label: stub started, then refused the CPU" \
-        "^boot32: start$" "^$message$"
-    reject "$log" "boot32: CPUID ok|boot64|PANIC|System ready" \
-                                                      "[0.7] $label: no mode switch attempted"
-    if [ "$rc" -eq 124 ]; then pass "[0.7] $label: halted, still running at the timeout (no reset)"
-    else fail "[0.7] $label: QEMU exited with $rc before the timeout (reset or crash)"; fi
-}
-NO_LM="Madire OS needs a 64-bit \(x86-64\) CPU: long mode not supported\. Halted\."
-NO_PAE="Madire OS needs a 64-bit \(x86-64\) CPU: PAE not supported\. Halted\."
-no_lm_test "qemu32"         "$NO_LM"  qemu-system-x86_64 -cpu qemu32
-no_lm_test "i386"           "$NO_LM"  qemu-system-i386
-no_lm_test "486"            "$NO_LM"  qemu-system-x86_64 -cpu 486
-no_lm_test "qemu64 no lm"   "$NO_LM"  qemu-system-x86_64 -cpu qemu64,-lm
-no_lm_test "qemu64 no pae"  "$NO_PAE" qemu-system-x86_64 -cpu qemu64,-pae
 
 # ---- 0.8: higher-half kernel, empty lower half, physical view ----
 

@@ -32,7 +32,9 @@ main() {
     # 1.5 stage 2: the workflow's part-5 job skips a commit that has no
     # tests/qemu-part-5.sh (its artifact holds only skipped.txt, no build);
     # since 1.5 stage 14a part 6's job the same with tests/qemu-part-6.sh,
-    # and since 1.5 stage 15a part 7's job with tests/qemu-part-7.sh.
+    # since 1.5 stage 15a part 7's job with tests/qemu-part-7.sh, and since
+    # 1.6 stage 1 parts 8 and 9 with tests/qemu-part-8.sh and
+    # tests/qemu-part-9.sh.
     # A skip is accepted only when this commit has no such part file.
     for f in "$dir"/shard-*/skipped.txt; do
         [ -f "$f" ] || continue
@@ -66,7 +68,9 @@ main() {
             # 1.5 stage 2: n counts the jobs that built an ISO (a skipped
             # job builds nothing and has no hashes.txt); every part of this
             # commit must have built one (6 with part 5; 7 with part 6,
-            # since 1.5 stage 14a; 8 with part 7, since 1.5 stage 15a).
+            # since 1.5 stage 14a; 8 with part 7, since 1.5 stage 15a; 9
+            # with part 8, since 1.6 stage 1b; 10 with part 9, from 1.6
+            # stage 4b).
             if [ "$n" -eq "$(wc -w <<< "$shards")" ] && [ "$(wc -l <<< "$sums")" -eq 1 ]; then echo "ISO_IDENTICAL_IN_ALL_JOBS=yes ($n builds, $sums)"
             else
                 echo "ISO_IDENTICAL_IN_ALL_JOBS=no ($(wc -l <<< "$sums") different in $n builds; required since 1.5)"
