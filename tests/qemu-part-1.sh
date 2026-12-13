@@ -90,7 +90,7 @@ expect "$LOG" "Console & shell: +OK"                  "[0.5] console status OK"
 expect "$LOG" "System ready\. Press any key to open the console\." \
                                                       "[0.5] console offered after System ready"
 LOG=$KLOG                                             # 0.9.2: the keylog test ISO
-expect_in_order "$LOG" "[0.5] the typed key opened the console" \
+expect_in_order "$LOG" "[0.5] Ctrl+Alt+T after the typed key opened the console" \
     "System ready\. Press any key" "key: press sc=0x2d" "console: started"
 LOG=$OUT/serial-boot.log                              # 0.9.2: back to the real ISO
 
@@ -1068,7 +1068,7 @@ NOTLOGGED="^Key events: not logged \(boot option 'keylog' logs them; for tests o
 LOG=$OUT/serial-boot.log
 expect "$LOG" "$NOTLOGGED"                            "[0.9.2] normal boot (real ISO): 'Key events: not logged'"
 reject "$LOG" "^key: "                                "[0.9.2] normal boot: a key was typed, but no key event is logged"
-expect_in_order "$LOG" "[0.9.2] normal boot: the typed key still opened the console" \
+expect_in_order "$LOG" "[0.9.2] normal boot: Ctrl+Alt+T after the typed key opened the console" \
     "System ready\. Press any key" "^console: started$"
 expect "$KLOG" "^Key events: logged \(boot option 'keylog'\)$" \
                                                       "[0.9.2] keylog test ISO: 'Key events: logged (boot option 'keylog')'"
@@ -1365,11 +1365,12 @@ section "[1.3] The real ISO's default path: the desktop at System ready (stage 8
 # idle loop's first pass after System ready the splash hands the screen to
 # the desktop (kernel/display/desktop.h); the key typed after System ready
 # ("x") then opens the Console window and is not typed, and the console
-# starts in it. tests/pagetables.py models slot 506 with the background
-# cache and the window surfaces from the desktop's own lines.
+# starts in it (1.6 stage 2: x opens nothing; Ctrl+Alt+T, sent after it,
+# opens the Console window). tests/pagetables.py models slot 506 with the
+# background cache and the window surfaces from the desktop's own lines.
 LOG=$OUT/serial-boot.log
-DP_SHOWN="^Desktop: shown on 1024x768x32 \(scale 100 %\): the wallpaper with the M, the taskbar, the clock [0-9]{2}:[0-9]{2}; a key opens the Console window \(the default path, 1\.3 stage 8\)$"
-DP_KEY="Desktop: a key opened the Console window (the key is not typed)"
+DP_SHOWN="^Desktop: shown on 1024x768x32 \(scale 100 %\): the wallpaper with the M, the taskbar, the clock [0-9]{2}:[0-9]{2}; Ctrl\+Alt\+T opens the Console window \(the default path, 1\.3 stage 8\)$"
+DP_KEY="Desktop: Ctrl+Alt+T opened the Console window"
 grep -E "^Desktop" "$LOG" | sed 's/^/      /'
 if grep -qE "$DP_SHOWN" "$LOG" &&
    grep -qE "^Desktop: slot 506: background cache at 0xfffffd0080000000 \([0-9]+ pages of free RAM, pitch 4096\), [0-9]+ page tables; " "$LOG" &&
@@ -1394,15 +1395,18 @@ DP_SHOWN_AT=$(grep -nE "$DP_SHOWN" "$LOG" | head -n 1 | cut -d: -f1)
 DP_KEY_AT=$(grep -nxF "$DP_KEY" "$LOG" | head -n 1 | cut -d: -f1)
 DP_CON_AT=$(grep -nxF "console: started" "$LOG" | head -n 1 | cut -d: -f1)
 if [ -n "$DP_SHOWN_AT" ] && [ -n "$DP_KEY_AT" ] && [ -n "$DP_CON_AT" ] && [ "$DP_SHOWN_AT" -lt "$DP_KEY_AT" ] &&
-   [ "$DP_KEY_AT" -lt "$DP_CON_AT" ] && [ "$(grep -cxF "$DP_KEY" "$LOG")" -eq 1 ]; then
-    pass "[1.3] real ISO: the key typed after System ready opened the Console window (once, after the desktop showed), where the console started; the key not typed"
+   [ "$DP_KEY_AT" -lt "$DP_CON_AT" ] && [ "$(grep -cxF "$DP_KEY" "$LOG")" -eq 1 ] &&
+   [ "$(grep -cE "^Desktop: (Ctrl\+Alt\+T|a key) (opened|showed) the Console window" "$LOG")" -eq 1 ] &&
+   ! grep -qE "^madire> (x|t)" "$LOG"; then
+    pass "[1.3] real ISO: x typed after System ready opened nothing; Ctrl+Alt+T then opened the Console window (once, after the desktop showed), where the console started; neither key typed"
 else
     fail "[1.3] real ISO: the key did not open the Console window once, after the desktop and before console: started (see $LOG)"
 fi
 LOG=$KLOG
 grep -E "^Desktop|^key: press" "$LOG" | sed 's/^/      /'
-expect_in_order "$LOG" "[1.3] keylog test ISO: the default path shows the desktop; the key typed after System ready is logged, opens the Console window (not typed), and the console starts" \
-    "$DP_SHOWN" "^key: press sc=0x2d key=CHAR ascii='x' flags=0x01$" "^Desktop: a key opened the Console window \(the key is not typed\)$" "^console: started$"
+expect_in_order "$LOG" "[1.3] keylog test ISO: the default path shows the desktop; x typed after System ready is logged and opens nothing; Ctrl+Alt+T is logged, opens the Console window (not typed), and the console starts" \
+    "$DP_SHOWN" "^key: press sc=0x2d key=CHAR ascii='x' flags=0x01$" "^key: press sc=0x14 key=CHAR ascii='t' flags=0x0d$" \
+    "^Desktop: Ctrl\+Alt\+T opened the Console window$" "^console: started$"
 
 section "[1.2] Framebuffer boots: slot 506 and test=fbpattern (two test ISOs, tests/qmp_fb.py)"
 # Two test ISOs with one entry each and no "textmode" line (in stage 5b the
@@ -2029,13 +2033,13 @@ splash_case() {
     done
     # 1.2 stage 10: screen 5, at System ready (drawn before that line).
     if grep -qE "^SCREEN 5 size=${w}x${h} held=yes differ=0 \(" <<< "$SPL_OUT" && grep -qxF "$READY_LINE" "$log"; then
-        pass "[1.2] $label: screen 5 (at System ready the ready state: the dots stopped, \"Press any key to open the console\") equals make-wallpaper.py's rendering pixel for pixel"
+        pass "[1.2] $label: screen 5 (at System ready the ready state: the dots stopped, \"Press Ctrl+Alt+T to open the Console\") equals make-wallpaper.py's rendering pixel for pixel"
     else
         fail "[1.2] $label: screen 5 differs from make-wallpaper.py's ready state, or no '$READY_LINE' line ($(grep -E "^(MARKER 5|SCREEN 5|qmp_splash)" <<< "$SPL_OUT" | tr '\n' ' '))"
     fi
     splash_done "$log" "$label"
 }
-READY_LINE="Splash: ready: the dots stopped, \"Press any key to open the console\" shown"
+READY_LINE="Splash: ready: the dots stopped, \"Press Ctrl+Alt+T to open the Console\" shown"
 splash_case 1024 1024x768x32 100 "splash at 1024x768x32 (the header's mode)"
 splash_case 1280 1280x1024x32 125 "splash at 1280x1024x32" "resolution: 1280x1024x32"
 

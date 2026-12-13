@@ -36,7 +36,8 @@
  * `surface.active`. The block (logo, 28 dp, the wordmark's cap height,
  * 40 dp, the text line) is centred on the screen. The ready state (1.2
  * stage 10): the text line and the dots' box drawn over with the wallpaper,
- * then "Press any key to open the console" in the console's font in
+ * then "Press Ctrl+Alt+T to open the Console" (1.6 stage 2; before it
+ * "Press any key to open the console") in the console's font in
  * `text.muted`, centred on the same row, no dots. Every shape is painted
  * by coverage: the pixel's bytes mixed towards the shape's colour, then
  * rounded back (a wordmark glyph's coverage is the largest over its
@@ -64,7 +65,7 @@
 #define WP_CURVES   3
 #define SPLASH_DOTS 3
 #define SPLASH_TEXT "Booting Madire OS"
-#define SPLASH_READY_TEXT "Press any key to open the console"
+#define SPLASH_READY_TEXT "Press Ctrl+Alt+T to open the Console"     /* 1.6 stage 2 (decision 14) */
 
 /* The generated data's types (splash_data.h, scripts/make-wallpaper.py
  * --emit-c). */

@@ -409,13 +409,13 @@ fi
 # path): the first key opens the Console window instead, not typed, and
 # "display" in it gives the same two lines (the window's grid has the
 # screen's scale and cells).
-python3 "$QMPKEYS" "$SOCK" "$LOG" "System ready." --text "x{wait:1}display{ret}" --gap 0.05 \
+python3 "$QMPKEYS" "$SOCK" "$LOG" "System ready." --text "x{ctrl+alt+t}{wait:1}display{ret}" --gap 0.05 \
     --done "Scale:   100 % (console: 80x25 cells of 8x16 pixels)" --done-timeout 20 >/dev/null 2>&1
-expect_lines "$LOG" "[1.2] display on the real ISO (graphics): 'display' typed whole after the key that opens the Console window shows Screen:  framebuffer 1024x768, 32 bits per pixel and Scale:   100 % (console: 80x25 cells of 8x16 pixels)" \
+expect_lines "$LOG" "[1.2] display on the real ISO (graphics): 'display' typed whole after Ctrl+Alt+T opens the Console window shows Screen:  framebuffer 1024x768, 32 bits per pixel and Scale:   100 % (console: 80x25 cells of 8x16 pixels)" \
     "^madire> display$" "^Screen:  framebuffer 1024x768, 32 bits per pixel$" \
     "^Scale:   100 % \(console: 80x25 cells of 8x16 pixels\)$"
-reject "$LOG" "^madire> x|PANIC|events dropped" \
-    "[1.2] real ISO (graphics): the key that opened the Console window was not typed; no panic, no dropped key"
+reject "$LOG" "^madire> (x|t)|PANIC|events dropped" \
+    "[1.2] real ISO (graphics): x and Ctrl+Alt+T were not typed (no madire> x, no t); no panic, no dropped key"
 # The console's screen right after "clear" against tests/screen_ref.py's
 # reference for it, the one the VirtualBox graphics group compares its
 # screenshot with (scripts/vbox-acceptance.ps1): proven here on the
@@ -930,7 +930,7 @@ CK_SHP=$(printf '0x%x' $(( 0x${CK_SHV:-0} - 0xffffffff80000000 )))
 desktop_iso "conskeys-800" "test=desktop desktoplog" "resolution: 800x600x24"
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$CK_LOG" "$DT_ISO" 800x600 ready windowed "type:x" wshot \
+    DT_UNTIL="" desktop_boot "$CK_LOG" "$DT_ISO" 800x600 ready windowed "type:{ctrl+alt+t}" wshot \
         "type:$CK_LINE" "wait:$CK_CLEARED" wshot "type:{ret}" "wait:be-ta" \
         "type:$CK_SB" "wait:sbkx" wshot --shadow "$CK_SHP"
 else : > "$CK_LOG"; fi
@@ -945,10 +945,10 @@ else
 fi
 ck_lines "$CK_LOG" "the Console window"
 if grep -qE "^WSCREEN 1 size=800x600 differ=0 " <<< "$DT_OUT" && grep -qE "^WSCREEN 3 size=800x600 differ=0 " <<< "$DT_OUT" &&
-   grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$CK_LOG" &&
+   grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$CK_LOG" &&
    grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$DT_OUT" &&
    ! grep -qE "^key: " "$CK_LOG" && ! grep -qE "PANIC|FAILED|events dropped|bytes dropped" "$CK_LOG"; then
-    pass "[1.3] console keys, the Console window: the window opened by a key and the screen after the scrollback key equal the reference pixel for pixel; every window line as predicted; no key logged, no panic, FAILED line or drop"
+    pass "[1.3] console keys, the Console window: the window opened by Ctrl+Alt+T and the screen after the scrollback key equal the reference pixel for pixel; every window line as predicted; no key logged, no panic, FAILED line or drop"
 else
     fail "[1.3] console keys, the Console window: $(grep -E '^(WSCREEN 1|WSCREEN 3|EVENTS|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
 fi

@@ -107,7 +107,8 @@ def trash_info(date):
 # Each boot's events (tests/screen_ref.py's step names; each boot starts
 # with a fresh pointer at the screen's centre): the desktop at System
 # ready; the pointer parked and moved; the M panel's About (the Mode row
-# says Disk mode); closed; a key opens the Console window; SESSION (the
+# says Disk mode); closed; Ctrl+Alt+T opens the Console window (a key
+# did before 1.6 stage 2); SESSION (the
 # group types its commands); clear; then (1.5 stage 16a):
 #   boot 1: a click on the desktop (it gains the focus and reads its
 #   folder again: the session's mv put p-moved.txt there), Delete on
@@ -124,7 +125,7 @@ DESK_READ = "Files: desktop: /home/user/Desktop read: "
 BEGIN = [
     "shot:ready", "park", "rel:127,100",
     "to:m", "click", "to:row@About", "click", "shot:about", "to:close", "click",
-    "to:desktop", "key:spc", "shot:session", "type:clear", "key:ret", "shot:console-cleared",
+    "to:desktop", "key:ctrl+alt+t", "shot:session", "type:clear", "key:ret", "shot:console-cleared",
 ]
 STEPS = {
     1: BEGIN + [

@@ -2216,21 +2216,30 @@ class WM:
         self.states()
         return True
 
+    def open_console(self, console_size):
+        """1.6 stage 2 (desktop.c's desk_console_key: ui_wm_open): the
+        Console window opened, or shown again (raised and focused). Returns
+        "opened" if the window was not open, else "showed" (the kernel's
+        "Desktop:" line says "showed" also when the console's session ran
+        before: checked from the serial log, not modelled)."""
+        con = next((w for w in self.z if w["name"] == "Console"), None)
+        if con is None:
+            self.open("Console", console_size[0], console_size[1], False, WINDOW_BUTTONS["Console"])
+            return "opened"
+        self.activate(con)
+        return "showed"
+
     def key(self, console_size, pressed=True, esc=False):
         """1.3 stage 4b (ui_wm_key): one key event; "opened" (no window
         focused, a press: the Console window opened, or raised, and focused;
         not typed), "console" (the Console window focused: the console's) or
         "taken" (nothing more; Esc pressed closes a focused window that
-        closes on Esc)."""
+        closes on Esc). 1.6 stage 2: desktop.c calls it only with a window
+        focused (deskkeys_route); with none, a key reaches the desktop's
+        icons and opens nothing ("taken"); Ctrl+Alt+T opens the Console
+        window (open_console)."""
         if self.focus is None:
-            if not pressed:
-                return "taken"
-            con = next((w for w in self.z if w["name"] == "Console"), None)
-            if con is None:
-                self.open("Console", console_size[0], console_size[1], False, WINDOW_BUTTONS["Console"])
-            else:
-                self.activate(con)
-            return "opened"
+            return "taken"
         if self.focus["name"] == "Console":
             return "console"
         if pressed and esc:
@@ -4383,9 +4392,33 @@ class DeskKeys:
         """A key event dropped (the kernel's keyboard_dropped() moved)."""
         self.held, self.other = 0, False
 
-    def key(self, qcode, pressed, mods, menu_open, dlg_open, switching, focused):
+    @staticmethod
+    def console_chord(qcode, pressed, mods):
+        """1.6 stage 2 (deskkeys_console_chord): T pressed with Ctrl and Alt
+        held and Shift not (proposal (c): the exact chord)."""
+        return pressed and qcode == "t" and bool(mods & {"ctrl", "ctrl_r"}) and \
+            bool(mods & {"alt", "alt_r"}) and not mods & {"shift", "shift_r"}
+
+    @staticmethod
+    def console_refusal(dlg_open, switching, console_focused, gesture):
+        """1.6 stage 2 (deskkeys_console_refusal): why Ctrl+Alt+T does
+        nothing now, or None."""
+        if dlg_open:
+            return "the power dialog is open"
+        if switching:
+            return "Alt+Tab is switching"
+        if console_focused:
+            return "the Console window is focused"
+        if gesture:
+            return "a drag is in progress"
+        return None
+
+    def key(self, qcode, pressed, mods, menu_open, dlg_open, switching, focused, console_focused=False,
+            gesture=False):
         """"pass", "taken", "none" (no kernel event: Pause's release),
-        "menu" or a shortcut name for WM.shortcut."""
+        "menu" or a shortcut name for WM.shortcut; 1.6 stage 2: "console"
+        (Ctrl+Alt+T) or "console_refused" (taken: deskkeys_console_refusal
+        gives the reason)."""
         if qcode == "pause" and not pressed:
             return "none"
         bit = self.SUPER.get(qcode)
@@ -4417,6 +4450,10 @@ class DeskKeys:
             if switching or menu_open or dlg_open or not focused:
                 return "taken"
             return "close"
+        if self.console_chord(qcode, pressed, mods):     # 1.6 stage 2
+            if self.console_refusal(dlg_open, switching, console_focused, gesture):
+                return "console_refused"
+            return "console"
         return "pass"
 
 

@@ -23,7 +23,10 @@
  * whenever thread 0 calls splash_tick(); after three, none again. The test
  * option `still` freezes them. At System ready (1.2 stage 10) the splash
  * goes to its ready state: the dots stop and "Booting Madire OS" gives way
- * to "Press any key to open the console" (wallpaper_core.h).
+ * to "Press Ctrl+Alt+T to open the Console" (wallpaper_core.h; 1.6 stage
+ * 2, decision 14: a key on the default path no longer opens the Console
+ * window, the chord does; on the test=splash paths any key still closes
+ * the splash and the console opens).
  *
  * The serial log of a boot without `still` or a test=splash option is the
  * same as without the splash (nothing is logged). With them, the splash

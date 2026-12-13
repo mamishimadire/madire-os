@@ -298,6 +298,9 @@ What each milestone left open when it was committed, and where it was resolved.
   - **The mouse wheel** scrolls the Console window's scrollback, Files' views and the M panel's pages only; there is no horizontal wheel and no pointer acceleration.
   - **Speech, the screen reader and other accessibility features** are later items ([roadmap.md](roadmap.md)).
   - Still open from before: the items of 1.4's list, except the VFS lock held across disk commands (the disk lock since 1.5 stage 4) and the 139 KiB of `.bss` (pages at the mount since stage 5).
+- **1.6** (kept stage by stage until the release notes; AGENTS.md section 13):
+  - **Ctrl+Alt+T leaves an open desktop rename field open** (stage 2; the owner's decision, 13 Dec 2026): the Console window opens over it, and the field stays open until Enter or Esc; fixed with the audit's item 1 in v1.6c.
+  - **Type-to-select takes one key at a time** (stage 2; plan section C2 item 1): a letter or a digit selects the next icon starting with it; typing the first letters of a name quickly does not search by prefix; Files has no type-to-select (decision 12).
 
 ### Incidents and corrections in 0.10
 

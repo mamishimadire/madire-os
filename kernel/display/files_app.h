@@ -184,8 +184,17 @@ void files_app_viewer_paint(const struct ui_canvas *c, struct rect r, void *ctx)
  *     open): true if the desktop took it (D6: arrows, Home, End, Enter on
  *     a selected icon, F2, Delete, Shift+Delete, Ctrl+A, C, X, V,
  *     Alt+Enter, the Menu key, Shift+F10, F5, and Shift, Ctrl and Alt
- *     alone, which never open the Console window any more); every other key
- *     opens the Console window as before.
+ *     alone, which never open the Console window any more). 1.6 stage 2
+ *     (docs/plans/1.6.md, C2 items 1 and 2): a letter or a digit with no
+ *     Ctrl and no Alt selects by name (type-to-select, ui_deskicons.h),
+ *     after the gesture and the rename field; Enter with nothing selected
+ *     and every other pressed key are taken too and do nothing (desktop.c
+ *     no longer passes a key with no window focused to the window
+ *     manager: deskkeys_route); a release is not taken, except a
+ *     modifier's and one during a gesture or a rename (above).
+ *   - files_app_gesture (1.6 stage 2, proposal (b)): true while a drag, a
+ *     box selection or a press that may become one is in progress, in
+ *     Files or on the desktop (Ctrl+Alt+T then does nothing).
  *   - the desktop's dialog (D3; ui_deskdraw.h): modal while open: the
  *     pointer (files_app_dialog_pointer) and the keys
  *     (files_app_dialog_key: Tab, Enter, Esc) go to it alone;
@@ -200,6 +209,7 @@ bool files_app_desk_right(int32_t x, int32_t y);
 void files_app_desk_space(void);
 uint8_t files_app_desk_greyed(void);
 bool files_app_desk_key(const struct key_event *e);
+bool files_app_gesture(void);
 void files_app_desk_focus(void);
 bool files_app_dialog_open(void);
 void files_app_dialog_pointer(int32_t x, int32_t y, bool down, bool up);

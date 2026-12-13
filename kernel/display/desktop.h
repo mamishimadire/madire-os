@@ -53,7 +53,10 @@
  * "Console". With no window focused any key opens it (or shows it again)
  * and focuses it, and is not typed (decision 7, as amended in 3b); the
  * first such key starts the console, as at System ready in 1.2 ("Desktop:
- * a key opened the Console window (the key is not typed)" each time). With
+ * a key opened the Console window (the key is not typed)" each time; since
+ * 1.6 stage 2 only Ctrl+Alt+T does, logged "Desktop: Ctrl+Alt+T opened
+ * the Console window" or "... showed the Console window": a key with no
+ * window focused goes to the desktop's icons, deskkeys_route). With
  * it focused every key goes to the console unchanged, Esc included. Its
  * close button hides it: the shell session goes on, its surface keeps the
  * grid, and opening it again shows the same content and cursor (the window
@@ -97,7 +100,9 @@
  * the idle loop after System ready (desktop_start_default). A key queued
  * by then decides first: Esc keeps 1.2's path (the splash closes and the
  * text boot screen shows, nothing opens); any other key starts the desktop
- * and then opens the Console window (not typed). `verbose`, a FAILED status
+ * and then opens the Console window (not typed; since 1.6 stage 2 the
+ * desktop takes that key as any other: type-to-select or nothing, and
+ * Ctrl+Alt+T opens the Console window). `verbose`, a FAILED status
  * line, a console not offered and every boot without the splash keep 1.2's
  * full-screen console, with no "Desktop:" line (the refusals are logged on
  * test=desktop boots only). The splash hands the screen over (splash.h):
@@ -181,8 +186,8 @@ bool desktop_take_console(void);
  * released (1.3 stage 5: its key code, read by the menus and the dialog
  * first, ui_menus.h; then ui_wm_key): DESKTOP_KEY_OPENED: the Console window
  * opened or shown (start the console if it is not running; the key is not
- * typed); DESKTOP_KEY_CONSOLE: the console takes the key; DESKTOP_KEY_TAKEN:
- * nothing more to do. */
+ * typed; since 1.6 stage 2 only by Ctrl+Alt+T); DESKTOP_KEY_CONSOLE: the
+ * console takes the key; DESKTOP_KEY_TAKEN: nothing more to do. */
 enum desktop_key_route { DESKTOP_KEY_TAKEN, DESKTOP_KEY_OPENED, DESKTOP_KEY_CONSOLE };
 /* 1.5 stage 8: `flags`, the event's KEY_SHIFT / KEY_CTRL / KEY_ALT
  * (drivers/keyboard/scancode.h): with no menu or dialog open, Tab pressed

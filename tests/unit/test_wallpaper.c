@@ -194,7 +194,9 @@ static void test_layout(void)
         CHECK(splash_scratch_entries(&l, w, h) > 0);
         /* 1.2 stage 10: the ready line centred; its box covers the text
          * line, the dots' box and the ready line, below the wordmark. */
-        int32_t rw = (int32_t)(33 * modes[i][3]), cw17 = (int32_t)(17 * modes[i][3]);
+        /* 1.6 stage 2 (plan C2 row s6, T4 by hand): the ready line
+         * "Press Ctrl+Alt+T to open the Console" is 36 characters (was 33). */
+        int32_t rw = (int32_t)(36 * modes[i][3]), cw17 = (int32_t)(17 * modes[i][3]);
         struct rect r = l.ready_box;
         CHECK_EQ(l.ready_x, ((int32_t)w - rw) / 2);
         CHECK(r.x <= l.text_x && r.x <= l.ready_x && r.x + r.w >= b.x + b.w && r.x + r.w >= l.ready_x + rw);
@@ -265,7 +267,7 @@ static void test_draw(void)
     int same = 1;
     for (int32_t y = rb.y; y < rb.y + rb.h; y++)
         for (int32_t x = rb.x; x < rb.x + rb.w; x++) {
-            int glyph = y == l.text_y && x >= l.ready_x && x < l.ready_x + 33 * 8 && (x - l.ready_x) % 8 == 0;
+            int glyph = y == l.text_y && x >= l.ready_x && x < l.ready_x + 36 * 8 && (x - l.ready_x) % 8 == 0;    /* 36 characters (1.6 S2) */
             if (surface_get(&s, (uint32_t)x, (uint32_t)y) !=
                 (glyph ? WP_TEXT_MUTED : surface_get(&wall, (uint32_t)x, (uint32_t)y)))
                 same = 0;

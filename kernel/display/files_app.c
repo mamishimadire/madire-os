@@ -5940,6 +5940,17 @@ static bool fa_desk_gesture_cancel(const char *why)
     return any;
 }
 
+/* 1.6 stage 2: icon i's shown name for type-to-select (icon 0 the Trash). */
+static const char *fa_desk_name(void *ctx, uint32_t i)
+{
+    (void)ctx;
+    if (i == 0)
+        return "Trash";
+    if (!fa_d || i > FA_DESK_ITEMS || i > fa_di.items)
+        return 0;
+    return fa_d->ditems[i - 1u].name;
+}
+
 bool files_app_desk_key(const struct key_event *e)
 {
     uint8_t k = e->keycode;
@@ -5977,6 +5988,14 @@ bool files_app_desk_key(const struct key_event *e)
     }
     if (!pressed)
         return false;
+    /* 1.6 stage 2 (C2 item 1): type-to-select, a letter or a digit with no
+     * Ctrl and no Alt (after the gesture and the rename field above). */
+    char tc = desk_icons_type_key(k, e->ascii, e->flags);
+    if (tc) {
+        if (fa_d && desk_icons_type(&fa_di, tc, fa_desk_name, 0))
+            fa_desk_changed();
+        return true;                    /* no match: nothing changes */
+    }
     if (k == KEY_F5 && plain) {
         fa_desk_refresh();
         return true;
@@ -5992,7 +6011,7 @@ bool files_app_desk_key(const struct key_event *e)
     }
     if ((k == KEY_ENTER || k == KEY_KP_ENTER) && plain) {
         if (desk_icons_key(&fa_di, k, e->flags) != DESK_KEY_OPEN)
-            return false;               /* nothing selected: the Console window opens, as before */
+            return true;                /* 1.6 stage 2 (audit item 14): nothing selected: nothing opens */
         fa_desk_open(fa_di.cursor);
         return true;
     }
@@ -6021,7 +6040,7 @@ bool files_app_desk_key(const struct key_event *e)
         else if (c == 'a')
             desk_icons_select_all(&fa_di);
         else
-            return false;
+            return true;                /* 1.6 stage 2: another Ctrl+letter: nothing */
         fa_desk_changed();
         return true;
     }
@@ -6038,7 +6057,12 @@ bool files_app_desk_key(const struct key_event *e)
         }
         return true;
     }
-    return false;
+    return true;                        /* 1.6 stage 2 (audit item 5): every other key: nothing */
+}
+
+bool files_app_gesture(void)
+{
+    return fa_drag || fa_band || fa_press != FA_PRESS_NONE || fa_dpress != FA_PRESS_NONE || fa_dband;
 }
 
 /* ---- the desktop's pointer (D6, note (14)) ---- */

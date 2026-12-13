@@ -27,7 +27,9 @@
  *   - with no Super key held: Alt+F4 pressed (Alt held, Ctrl not) is
  *     DK_CLOSE when a window is focused, no menu or dialog is open and
  *     Alt+Tab is not switching; otherwise it is taken and does nothing.
- *     Every other event passes (DK_PASS);
+ *     1.6 stage 2: Ctrl+Alt+T (deskkeys_console_chord) is DK_CONSOLE, or
+ *     taken when deskkeys_console_refusal gives a reason. Every other
+ *     event passes (DK_PASS);
  *   - safety: each call gives the key queue's dropped-event count
  *     (keyboard_dropped(): kernel/input/keyqueue.c counts an event lost to
  *     a full queue); when it differs from the last one seen, the Super
@@ -48,7 +50,8 @@ enum deskkeys_action {
     DK_ABOUT,           /* Super+Pause */
     DK_CLOSE,           /* Alt+F4 */
     DK_FILES,           /* 1.5 stage 12: Super+E */
-    DK_TASKBAR          /* 1.5 stage 15f: Super+T */
+    DK_TASKBAR,         /* 1.5 stage 15f: Super+T */
+    DK_CONSOLE          /* 1.6 stage 2: Ctrl+Alt+T opens (or shows) the Console window */
 };
 
 #define DESKKEYS_SUPER_LEFT  0x1u
@@ -61,9 +64,12 @@ struct deskkeys {
     bool reset;                 /* the state was cleared for a drop (deskkeys_take_reset) */
 };
 
-/* What the desktop shows when the key comes. */
+/* What the desktop shows when the key comes. 1.6 stage 2: the Console
+ * window focused, and a drag or box selection in progress (Files or the
+ * desktop: files_app_gesture). */
 struct deskkeys_ctx {
     bool menu_open, dlg_open, switching, focused;
+    bool console_focused, gesture;
 };
 
 /* An empty state; `dropped` the key queue's count now. */
@@ -80,5 +86,32 @@ void deskkeys_pointer(struct deskkeys *k);
 
 /* True once after the state was cleared for a dropped key event. */
 bool deskkeys_take_reset(struct deskkeys *k);
+
+/* 1.6 stage 2 (docs/plans/1.6.md, C2 item 3; proposals (b), (c)):
+ * Ctrl+Alt+T, with no Super key held, is DK_CONSOLE, or taken and refused
+ * (DK_TAKEN) for deskkeys_console_refusal's reason. The chord is exact: a
+ * press of the T key (KEY_CHAR 't', Caps Lock's 'T' or the control code
+ * 0x14) with Ctrl and Alt held and Shift not; anything else passes as
+ * before. It works with no window focused, a window focused, a menu or the
+ * M panel open (desktop.c closes them first) and from the taskbar's
+ * keyboard focus (which it leaves). */
+bool deskkeys_console_chord(uint8_t keycode, char ascii, bool pressed, uint8_t flags);
+
+/* Why Ctrl+Alt+T does nothing now (NULL: it opens the Console window):
+ * "the power dialog is open", "Alt+Tab is switching", "the Console window
+ * is focused" or "a drag is in progress" (in that order). The desktop's
+ * question dialog keeps every key before this (files_app_dialog_key). */
+const char *deskkeys_console_refusal(const struct deskkeys_ctx *c);
+
+/* 1.6 stage 2 (P8; audit items 5 and 14): the last step of desktop_key,
+ * after the shortcuts, Alt+Tab and the menus: a focused window gets the
+ * key (DR_WINDOW: Files, the Text Viewer, the Console window, About);
+ * with no window focused it goes to the desktop's icons (DR_ICONS:
+ * files_app_desk_key), or to nothing while Alt+Tab switches (DR_NONE).
+ * A key with no window focused never reaches the window manager, so it
+ * never opens the Console window (only Ctrl+Alt+T, the M panel's tile and
+ * the desktop's Open Console row do). */
+enum deskkeys_route { DR_WINDOW, DR_ICONS, DR_NONE };
+enum deskkeys_route deskkeys_route(bool focused, bool switching);
 
 #endif

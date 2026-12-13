@@ -1256,15 +1256,15 @@ LOG=$OUT/serial-desktop-panic.log
 desktop_iso "panic" "test=desktop desktoppanic desktoplog mouselog"
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$LOG" "$DT_ISO" "1024x768" ready rel:-1000,-1000 rel:300,200 "type:x" \
+    DT_UNTIL="" desktop_boot "$LOG" "$DT_ISO" "1024x768" ready rel:-1000,-1000 rel:300,200 "type:{ctrl+alt+t}" \
         "crash:System halted. Power off the machine." --shadow "$DP_SHP"
 else : > "$LOG"; fi
 grep -E "^Desktop|^desktop: (open|focus)|KERNEL PANIC|Desktop test:|System halted" "$LOG" | sed 's/^/      /'
-if grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$LOG" &&
+if grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$LOG" &&
    grep -qxF "Desktop fault test: a panic with the Console window open (test option desktoppanic)" "$LOG" &&
    grep -q "KERNEL PANIC" "$LOG" && grep -qxF " Desktop test: a panic with the Console window open (on purpose)." "$LOG" &&
    grep -qxF " System halted. Power off the machine." "$LOG"; then
-    pass "[1.3] test=desktop desktoppanic: a key opened the Console window, then the panic: Desktop test: a panic with the Console window open (on purpose); System halted"
+    pass "[1.3] test=desktop desktoppanic: Ctrl+Alt+T opened the Console window, then the panic: Desktop test: a panic with the Console window open (on purpose); System halted"
 else
     fail "[1.3] test=desktop desktoppanic: no Console window, no fault test line, or no panic lines (see $LOG)"
 fi

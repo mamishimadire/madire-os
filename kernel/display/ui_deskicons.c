@@ -211,3 +211,40 @@ enum desk_key_result desk_icons_key(struct desk_icons *d, uint8_t keycode, uint8
     d->ring = true;
     return DESK_KEY_MOVED;
 }
+
+/* ---- 1.6 stage 2: type-to-select ---- */
+
+static char di_lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+}
+
+char desk_icons_type_key(uint8_t keycode, char ascii, uint8_t flags)
+{
+    if (keycode != KEY_CHAR || (flags & (KEY_CTRL | KEY_ALT)))
+        return 0;
+    char c = di_lower(ascii);
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+        return c;                       /* proposal (a): letters and digits only */
+    return 0;
+}
+
+bool desk_icons_type(struct desk_icons *d, char c, const char *(*name)(void *ctx, uint32_t i), void *ctx)
+{
+    if (c == 0 || d->n == 0 || !name)
+        return false;
+    c = di_lower(c);
+    bool none = d->cursor < 0 || (uint32_t)d->cursor >= d->n;
+    uint32_t start = none ? 0u : (uint32_t)d->cursor + 1u;
+    for (uint32_t k = 0; k < d->n; k++) {
+        uint32_t i = (start + k) % d->n;
+        const char *nm = name(ctx, i);
+        if (!nm || di_lower(nm[0]) != c)
+            continue;                   /* no name: skipped */
+        di_range(d, i, i);
+        d->anchor = d->cursor = (int32_t)i;
+        d->ring = true;
+        return true;
+    }
+    return false;                       /* no match: nothing changes */
+}

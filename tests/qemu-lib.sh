@@ -44,7 +44,12 @@ fixture_normal_boot() {
 FIXTURE_NORMAL_BOOT=done
 LOG=$OUT/serial-boot.log
 # 0.4: also type one key after boot, to prove input works in normal mode.
-boot_keys "$LOG" 15 "System ready." "x" 0.15 -cdrom "$ISO"
+# 1.6 stage 2: x (it starts the desktop and opens nothing), then Ctrl+Alt+T,
+# which opens the Console window, where the console starts. The guard below
+# prints only when that fails (a fail-only line, as boot_keys' "[0.4] key
+# injection" line), so a full and a sharded run count the same passes.
+boot_keys "$LOG" 15 "System ready." "x,ctrl+alt+t" 0.15 -cdrom "$ISO"
+fixture_console_guard "$LOG"
 # 0.9.2: key events are logged only with the boot option "keylog" (off by
 # default). The checks below that read key lines use a test-only ISO: the
 # same kernel and boot menu, with "keylog" added to the default entry only
@@ -57,7 +62,15 @@ cp -r "$OUT/isodir/boot/prog" "$OUT/isokeylog/boot/prog"   # 0.11: the modules t
 sed '0,/^\( *\)path: boot():\/boot\/madire\.kernel$/s//&\n\1cmdline: keylog/' \
     "$OUT/limine.conf" > "$OUT/isokeylog/boot/limine/limine.conf"
 limine_iso "$OUT/isokeylog" "$KISO" || : > "$KISO"
-boot_keys "$KLOG" 15 "System ready." "x" 0.15 -cdrom "$KISO"
+boot_keys "$KLOG" 15 "System ready." "x,ctrl+alt+t" 0.15 -cdrom "$KISO"
+fixture_console_guard "$KLOG"
+}
+
+# fixture_console_guard <log> (1.6 stage 2): a fail-only line when the
+# fixture's keys did not start the console (nothing on success).
+fixture_console_guard() {
+    grep -qxF "console: started" "$1" ||
+        fail "[1.6] fixture_normal_boot: x then Ctrl+Alt+T did not start the console in $1"
 }
 
 # fixture_log <log> <seconds> <qemu args...>: a boot whose log a part reads
@@ -379,7 +392,8 @@ wheel_boot() {
 # its clock drawn from the logged "desktop: clock HH:MM" (no mask); then
 # the pointer after relative moves (parked at 0, 0 first), and a key that
 # hands the screen back to the console without being typed (since stage
-# 4b: that opens the Console window without being typed). A second boot
+# 4b: that opens the Console window without being typed; since 1.6 stage
+# 2: x, which opens nothing, then Ctrl+Alt+T). A second boot
 # with desktopnocache must give the same screen. tests/pagetables.py
 # models slot 506 with and without the background cache.
 QMPDESKTOP=$(dirname "$0")/qmp_desktop.py
@@ -453,11 +467,11 @@ desktop_case() {
         DT_UNTIL="desktop-key-ok" desktop_boot "$log" "$DT_ISO" "${w}x${h}" screen \
             $(desktop_moves -635 -635) $(desktop_moves 127 100) pointer \
             $(desktop_moves $((px - 127)) $((py - 100))) pointer \
-            "type:x{wait:1}echo desktop-key-ok{ret}"
+            "type:x{wait:1}{ctrl+alt+t}{wait:1}echo desktop-key-ok{ret}"
     else : > "$log"; fi
     grep -E "^Desktop|^Mouse: pointer|^display: frame |^desktop: clock " "$log" | head -n 12 | sed 's/^/      /'
     first=$(sed -nE 's/^desktop: clock (.*)$/\1/p' "$log" | head -n 1)
-    if grep -qxF "Desktop: shown on $mode (scale $pct %): the wallpaper with the M, the taskbar, the clock $first; a key opens the Console window (test=desktop, 1.3 stage 4b)" "$log" &&
+    if grep -qxF "Desktop: shown on $mode (scale $pct %): the wallpaper with the M, the taskbar, the clock $first; Ctrl+Alt+T opens the Console window (test=desktop, 1.3 stage 4b)" "$log" &&
        grep -qE "^Desktop: slot 506: background cache at 0xfffffd0080000000 \([0-9]+ pages of free RAM, pitch $((w * ${mode##*x} / 8))\), [0-9]+ page tables; " "$log" &&
        grep -qE "^Desktop: slot 506 now: [0-9]+ page tables, [0-9]+ pages mapped \(walked\)$" "$log"; then
         pass "[1.3] $label: Desktop: shown on $mode (scale $pct %) with its first clock; the background cached in slot 506 at 0xfffffd0080000000; slot 506 walked"
@@ -480,10 +494,15 @@ desktop_case() {
     else
         fail "[1.3] $label: the pointer's screen at ($px, $py) differs ($(grep -E '^(SCREEN 3|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
     fi
-    if grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$log" &&
+    # 1.6 stage 2 (CHANGED): x first (it opens nothing), then Ctrl+Alt+T: one
+    # opened line, the window opened only after the shortcut's line.
+    if [ "$(grep -cE "^Desktop: (Ctrl\+Alt\+T|a key) opened the Console window" "$log")" -eq 1 ] &&
+       grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$log" &&
+       awk '$0 == "desktop: shortcut Ctrl+Alt+T" { s = 1 } /^desktop: open Console at / { o = 1; if (!s) bad = 1 }
+            END { exit !(s && o && !bad) }' "$log" &&
        grep -qxF "madire> echo desktop-key-ok" "$log" && grep -qxF "desktop-key-ok" "$log" &&
-       ! grep -qE "^madire> x|PANIC|events dropped|FAILED|MISMATCH" "$log"; then
-        pass "[1.3] $label: a key opens the Console window, where the console opens; the key not typed (madire> echo desktop-key-ok, no x); no FAILED line, panic or dropped key"
+       ! grep -qE "^madire> (x|t)|PANIC|events dropped|FAILED|MISMATCH" "$log"; then
+        pass "[1.3] $label: x opens nothing and is not typed; Ctrl+Alt+T opens the Console window, where the console opens (madire> echo desktop-key-ok, no x, no t); no FAILED line, panic or dropped key"
     else
         fail "[1.3] $label: the key did not open the Console window, was typed, or a FAILED line, panic or dropped key (see $log)"
     fi
@@ -538,7 +557,7 @@ desktop_case() {
 # first frame, a drag, a click on the desktop (no window focused) and on
 # the window (focused again), a key that does nothing, Esc, then a key
 # back to the console (since stage 4b: a key that opens the Console
-# window; tests/qmp_desktop.py's model follows it, so the EVENTS line
+# window; since 1.6 stage 2: Ctrl+Alt+T; tests/qmp_desktop.py's model follows it, so the EVENTS line
 # includes its lines).
 desktop_about_case() {
     local name=$1 mode=$2 pct=$3 label=$4 extra=${5:-} log w h s mb ok d1 d2 pt
@@ -625,7 +644,7 @@ desktop_about_case() {
     if [ -n "$DT_ISO" ]; then
         DT_UNTIL="desktop-about-ok" desktop_boot "$log" "$DT_ISO" "${w}x${h}" wshot rel:-1000,-1000 to:title \
             drag:-100,-50 wshot to:desktop press release wshot to:body press release wshot key:a esc wshot \
-            "type:x{wait:1}echo desktop-about-ok{ret}" --about
+            "type:{ctrl+alt+t}{wait:1}echo desktop-about-ok{ret}" --about
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (open|drag|close|focus)" "$log" | head -n 20 | sed 's/^/      /'
     pt=$(python3 "$(dirname "$0")/pagetables.py" "$log" --label "desktop-about-$name-nosurface")
@@ -651,17 +670,17 @@ desktop_about_case() {
         fail "[1.3] $label, desktopnosurface: focus by clicks: $(grep -E '^(WSCREEN 3|WSCREEN 4|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
     if grep -qxF "desktop: close About (Esc)" "$log" &&
-       ! sed -n '1,/^desktop: close About (Esc)$/p' "$log" | grep -qE "^Desktop: a key opened the Console window" &&
+       ! sed -n '1,/^desktop: close About (Esc)$/p' "$log" | grep -qE "^Desktop: (Ctrl\+Alt\+T|a key) opened the Console window" &&
        grep -qE "^WSCREEN 5 size=${w}x${h} differ=0 " <<< "$DT_OUT" && grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$DT_OUT"; then
         pass "[1.3] $label, desktopnosurface: with the About window focused a key (a) does nothing and Esc closes it (logged); the screen back to the plain desktop, pixel for pixel; every window line as the model predicts"
     else
         fail "[1.3] $label, desktopnosurface: the keys with the window focused: $(grep -E '^(WSCREEN 5|EVENTS|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
-    if grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$log" &&
+    if grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$log" &&
        grep -qxF "madire> echo desktop-about-ok" "$log" && grep -qxF "desktop-about-ok" "$log" &&
-       ! grep -qE "^madire> (a|x)|PANIC|FAILED|events dropped|bytes dropped|MISMATCH" "$log" &&
+       ! grep -qE "^madire> (a|x|t)|PANIC|FAILED|events dropped|bytes dropped|MISMATCH" "$log" &&
        grep -qE "^PACKETS sent=([0-9]+) exact=\1$" <<< "$DT_OUT"; then
-        pass "[1.3] $label, desktopnosurface: with no window focused a key opens the Console window, not typed (stage 4b); no panic, FAILED line or drop; every packet exact"
+        pass "[1.3] $label, desktopnosurface: with no window focused Ctrl+Alt+T opens the Console window, not typed (stage 4b; Ctrl+Alt+T since 1.6 stage 2); no panic, FAILED line or drop; every packet exact"
     else
         fail "[1.3] $label, desktopnosurface: the key that opens the Console window, or a panic, FAILED line or drop (see $log)"
     fi
@@ -673,7 +692,8 @@ desktop_about_case() {
 # line]: the Console window's 7 checks in one mode (two boots, both with
 # desktopabout, desktoplog and mouselog). tests/qmp_desktop.py's model
 # (tests/desktop_ref.py's WM) follows every packet and key: with no window
-# focused a key opens the Console window and is not typed, with it focused
+# focused Ctrl+Alt+T (a key before 1.6 stage 2) opens the Console window
+# and is not typed, with it focused
 # the console takes the key, with the About window focused keys do
 # nothing. Each WSCREEN compares the screen with the desktop, the model's
 # windows and the pointer, the Console window drawn from the kernel's cell
@@ -681,10 +701,10 @@ desktop_about_case() {
 # line gives the grid's CRC and rows 0 and 24. The commands typed in the
 # window are checked against the same lines as on the full-screen console
 # (version and uname -a as [0.5] and [0.9.1] read them, echo). Boot 1, the
-# window surfaces: a click on the desktop (no window focused), a key opens
+# window surfaces: a click on the desktop (no window focused), Ctrl+Alt+T opens
 # the Console window, three commands, help and Shift+PgUp (scrolled back:
 # row 0 is the logged top line), its close button hides it, a click on the
-# desktop and a key show it again (the same grid), the Console window
+# desktop and Ctrl+Alt+T show it again (the same grid), the Console window
 # dragged aside, a click on the About window's title bar (keys do nothing
 # there), a click on the Console window's body (keys go to the console
 # again). Boot 2, desktopnosurface (both windows painted on exposure): the
@@ -702,21 +722,21 @@ desktop_console_case() {
     desktop_iso "console-$name" "test=desktop desktopabout desktoplog mouselog" "$extra"
     DT_OUT=""
     if [ -n "$DT_ISO" ]; then
-        DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready rel:-1000,-1000 to:desktop press release "type:x" wshot \
+        DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready rel:-1000,-1000 to:desktop press release "type:{ctrl+alt+t}" wshot \
             "type:version{ret}uname -a{ret}echo console-window-ok{ret}" "wait:console-window-ok" wshot \
             "type:help{ret}echo help-done{ret}" "wait:help-done" "type:{shift+pgup}{wait:2}" wshot \
-            to:close press release wshot to:desktop press release "type:y" wshot \
+            to:close press release wshot to:desktop press release "type:{ctrl+alt+t}" wshot \
             to:title drag:400,0 to:title@About press release "type:a{wait:1}" wshot \
             to:body@Console press release "type:echo focus-ok{ret}" "wait:focus-ok" wshot \
             --about --shadow "$shp"
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (open|close|focus|raise)|^console: scrolled" "$log" | head -n 24 | sed 's/^/      /'
     grep -E "^GRID " <<< "$DT_OUT" | sed 's/^/      /'
-    if grep -qE "^Desktop: shown on $mode \(scale $pct %\): .*; a key opens the Console window \(test=desktop, 1\.3 stage 4b\)$" "$log" &&
-       grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$log" &&
+    if grep -qE "^Desktop: shown on $mode \(scale $pct %\): .*; Ctrl\+Alt\+T opens the Console window \(test=desktop, 1\.3 stage 4b\)$" "$log" &&
+       grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$log" &&
        grep -qE "^desktop: open Console at \(-?[0-9]+, -?[0-9]+\) ${ww}x${wh}$" "$log" && grep -qxF "desktop: focus Console" "$log" &&
-       ! grep -qE "^madire> x" "$log" && grep -qE "^WSCREEN 1 size=${w}x${h} differ=0 " <<< "$DT_OUT"; then
-        pass "[1.3] $label: with no window focused a key opens the Console window (${ww}x${wh}: the 80x25 grid at $pct %), focused, the key not typed; its first frame (over the inactive About window) equals the reference drawn from vga_shadow pixel for pixel"
+       ! grep -qE "^madire> (x|t)" "$log" && grep -qE "^WSCREEN 1 size=${w}x${h} differ=0 " <<< "$DT_OUT"; then
+        pass "[1.3] $label: with no window focused Ctrl+Alt+T opens the Console window (${ww}x${wh}: the 80x25 grid at $pct %), focused, the key not typed; its first frame (over the inactive About window) equals the reference drawn from vga_shadow pixel for pixel"
     else
         fail "[1.3] $label: the key did not open the Console window as predicted, was typed, or its first frame differs ($(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
     fi
@@ -740,10 +760,11 @@ desktop_console_case() {
     g4=$(sed -nE 's/^GRID 4 crc=([0-9a-f]+) .*/\1/p' <<< "$DT_OUT")
     g5=$(sed -nE 's/^GRID 5 crc=([0-9a-f]+) .*/\1/p' <<< "$DT_OUT")
     if grep -qxF "desktop: close Console (the close button)" "$log" && grep -qE "^WSCREEN 4 size=${w}x${h} differ=0 " <<< "$DT_OUT" &&
-       [ "$(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$log")" -eq 2 ] &&
-       [ -n "$g5" ] && [ "$g5" = "$g3" ] && [ -z "$g4" ] && ! grep -qE "^madire> .*y$" "$log" &&
+       [ "$(grep -cxF "Desktop: Ctrl+Alt+T opened the Console window" "$log")" -eq 1 ] &&
+       [ "$(grep -cxF "Desktop: Ctrl+Alt+T showed the Console window" "$log")" -eq 1 ] &&
+       [ -n "$g5" ] && [ "$g5" = "$g3" ] && [ -z "$g4" ] && ! grep -qE "^madire> (t|.*y$)" "$log" &&
        grep -qE "^WSCREEN 5 size=${w}x${h} differ=0 " <<< "$DT_OUT"; then
-        pass "[1.3] $label: the close button hides the Console window (the About window alone, pixel for pixel); after a click on the desktop a key shows it again, not typed, with the same grid and cursor (CRC $g5), pixel for pixel"
+        pass "[1.3] $label: the close button hides the Console window (the About window alone, pixel for pixel); after a click on the desktop Ctrl+Alt+T shows it again, not typed, with the same grid and cursor (CRC $g5), pixel for pixel"
     else
         fail "[1.3] $label: hiding and showing the Console window again: $(grep -E '^(WSCREEN 4|WSCREEN 5|GRID 5|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
@@ -760,9 +781,9 @@ desktop_console_case() {
     desktop_iso "console-$name-nosurface" "test=desktop desktopabout desktopnosurface desktoplog mouselog" "$extra"
     DT_OUT=""
     if [ -n "$DT_ISO" ]; then
-        DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready rel:-1000,-1000 to:desktop press release "type:x" wshot \
+        DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready rel:-1000,-1000 to:desktop press release "type:{ctrl+alt+t}" wshot \
             "type:version{ret}echo console-window-ok{ret}" "wait:console-window-ok" wshot \
-            to:close press release wshot to:desktop press release "type:y" wshot \
+            to:close press release wshot to:desktop press release "type:{ctrl+alt+t}" wshot \
             to:title drag:400,0 to:title@About press release "type:a{wait:1}" wshot \
             to:body@Console press release "type:echo focus-ok{ret}" "wait:focus-ok" wshot \
             --about --shadow "$shp"
@@ -770,11 +791,11 @@ desktop_console_case() {
     grep -E "^Desktop|^desktop: (open|close|focus|raise)" "$log" | head -n 20 | sed 's/^/      /'
     grep -E "^GRID " <<< "$DT_OUT" | sed 's/^/      /'
     if grep -qxF "Desktop: window Console drawn on exposure (test option desktopnosurface)" "$log" &&
-       grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$log" && ! grep -qE "^madire> x" "$log" &&
+       grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$log" && ! grep -qE "^madire> (x|t)" "$log" &&
        grep -A1 -xF "madire> version" "$log" | grep -qE "^Madire OS v$VRE \(64-bit x86-64, Multiboot 1\)$" &&
        grep -A1 -xF "madire> echo console-window-ok" "$log" | grep -qxF "console-window-ok" &&
        grep -qE "^WSCREEN 1 size=${w}x${h} differ=0 " <<< "$DT_OUT" && grep -qE "^WSCREEN 2 size=${w}x${h} differ=0 " <<< "$DT_OUT"; then
-        pass "[1.3] $label, desktopnosurface: the Console window without a surface (painted from vga_shadow on exposure): a key opens it, not typed; version and echo as on the full-screen console; both screens equal the reference pixel for pixel (as with its surface)"
+        pass "[1.3] $label, desktopnosurface: the Console window without a surface (painted from vga_shadow on exposure): Ctrl+Alt+T opens it, not typed; version and echo as on the full-screen console; both screens equal the reference pixel for pixel (as with its surface)"
     else
         fail "[1.3] $label, desktopnosurface: no 'drawn on exposure' line, the key or a command not as expected, or a screen differs ($(grep -E '^(WSCREEN 1|WSCREEN 2|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
     fi
@@ -1001,7 +1022,7 @@ desktop_menu_case() {
         DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready windowed \
             "type:{meta_l}" wshot "type:{right}{down}" "type:{left}{left}" wshot "type:{esc}" wshot \
             "type:{meta_l}" "type:{meta_l}" wshot \
-            "type:x" "type:echo hist-a{ret}" "wait:hist-a" "type:ech" "type:{meta_l}" wshot \
+            "type:{ctrl+alt+t}" "type:echo hist-a{ret}" "wait:hist-a" "type:ech" "type:{meta_l}" wshot \
             "type:{esc}" "type:o key-line-ok{ret}" "wait:key-line-ok" "type:history{ret}" "wait:    3  history" \
             "type:{meta_l}{right}{right}{ret}" wshot "type:{meta_l}{right}{ret}" "type:echo enter-console-ok{ret}" \
             "wait:enter-console-ok" wshot \
@@ -1098,7 +1119,8 @@ desktop_menu_case() {
 # identical, every other difference inside the wordmark, the ready line or
 # the taskbar; tests/desktop_ref.py's handover_check); then the pointer
 # after relative moves (parked at 0, 0 first), and a key that opens the
-# Console window without being typed (its frame drawn from vga_shadow). The
+# Console window without being typed (its frame drawn from vga_shadow;
+# since 1.6 stage 2: x, which opens nothing, then Ctrl+Alt+T). The
 # first check is 1.2's ready-state check (moved here from part 1's Esc
 # section in stage 8, where Esc now comes during the splash) in part 2, and
 # its [1.3] twin in the other mode.
@@ -1113,7 +1135,7 @@ desktop_handover_case() {
     if [ -n "$DT_ISO" ]; then
         # shellcheck disable=SC2046
         DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" splash screen handover \
-            $(desktop_moves -635 -635) $(desktop_moves 127 100) pointer windowed "type:x" wshot \
+            $(desktop_moves -635 -635) $(desktop_moves 127 100) pointer windowed "type:x{wait:1}{ctrl+alt+t}" wshot \
             "type:{wait:1}echo handover-ok{ret}" "wait:handover-ok" --shadow "$shp"
     else : > "$log"; fi
     grep -E "^Splash|^System ready|^Desktop|^display: frame |^desktop: (clock|hold) " "$log" | head -n 16 | sed 's/^/      /'
@@ -1121,13 +1143,13 @@ desktop_handover_case() {
     n=$(sed -nE 's/^SPLASHSCREEN size=[0-9]+x[0-9]+ held=[a-z]+ differ=-?[0-9]+ \(frame ([0-9]+): .*/\1/p' <<< "$DT_OUT" | head -n 1)
     if grep -qE "^SPLASHSCREEN size=${w}x${h} held=yes differ=0 \(" <<< "$DT_OUT" &&
        grep -qxF "Splash: shown on $mode (scale $pct %, frame 1); the dots frozen (boot option 'still')" "$log" &&
-       grep -qxF "Splash: ready: the dots stopped, \"Press any key to open the console\" shown" "$log"; then
-        pass "[$tag] still at $mode: at System ready the splash shows its ready state (the dots stopped, \"Press any key to open the console\"), equal to make-wallpaper.py's rendering pixel for pixel (held before the cut to the desktop)"
+       grep -qxF "Splash: ready: the dots stopped, \"Press Ctrl+Alt+T to open the Console\" shown" "$log"; then
+        pass "[$tag] still at $mode: at System ready the splash shows its ready state (the dots stopped, \"Press Ctrl+Alt+T to open the Console\"), equal to make-wallpaper.py's rendering pixel for pixel (held before the cut to the desktop)"
     else
         fail "[$tag] still at $mode: no splash in its ready state at System ready, or it differs from make-wallpaper.py's rendering ($(grep -E '^(SPLASHSCREEN|MARKER|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
     fi
     first=$(sed -nE 's/^desktop: clock (.*)$/\1/p' "$log" | head -n 1)
-    if grep -qxF "Desktop: shown on $mode (scale $pct %): the wallpaper with the M, the taskbar, the clock $first; a key opens the Console window (the default path, 1.3 stage 8)" "$log" &&
+    if grep -qxF "Desktop: shown on $mode (scale $pct %): the wallpaper with the M, the taskbar, the clock $first; Ctrl+Alt+T opens the Console window (the default path, 1.3 stage 8)" "$log" &&
        grep -qE "^SCREEN 1 size=${w}x${h} differ=0 " <<< "$DT_OUT"; then
         pass "[1.3] $label: after the cut the desktop shows on the default path (Desktop: shown on $mode (scale $pct %) ... (the default path, 1.3 stage 8), with its first clock); its first frame equals tests/desktop_ref.py's rendering pixel for pixel"
     else
@@ -1138,7 +1160,7 @@ desktop_handover_case() {
     else
         fail "[1.3] $label: the handover: $(grep -E '^(HANDOVER|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
-    ready_at=$(grep -nxF "Splash: ready: the dots stopped, \"Press any key to open the console\" shown" "$log" | head -n 1 | cut -d: -f1)
+    ready_at=$(grep -nxF "Splash: ready: the dots stopped, \"Press Ctrl+Alt+T to open the Console\" shown" "$log" | head -n 1 | cut -d: -f1)
     hold_at=$(grep -nE "^desktop: hold ${n:-x} over: the splash's ready state held 3 s before the cut \(desktoplog\)$" "$log" | head -n 1 | cut -d: -f1)
     hand_at=$(grep -nxF "Splash: handed over to the desktop: the M kept, the splash's text gone" "$log" | head -n 1 | cut -d: -f1)
     shown_at=$(grep -nE "^Desktop: shown on .*\(the default path, 1\.3 stage 8\)$" "$log" | head -n 1 | cut -d: -f1)
@@ -1156,10 +1178,15 @@ desktop_handover_case() {
     else
         fail "[1.3] $label: a packet not as predicted, not parked at (0, 0), or the pointer's screen at (127, 100) differs ($(grep -E '^(PACKETS|SCREEN 2|MISMATCH|qmp_desktop)' <<< "$DT_OUT" | head -n 3 | tr '\n' ' '))"
     fi
-    if grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$log" &&
-       grep -qxF "madire> echo handover-ok" "$log" && grep -qxF "handover-ok" "$log" && ! grep -qE "^madire> x" "$log" &&
+    # 1.6 stage 2 (CHANGED): x first (it starts the desktop and opens
+    # nothing), then Ctrl+Alt+T: one opened line, after the shortcut's line.
+    if [ "$(grep -cE "^Desktop: (Ctrl\+Alt\+T|a key) (opened|showed) the Console window" "$log")" -eq 1 ] &&
+       grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$log" &&
+       awk '$0 == "desktop: shortcut Ctrl+Alt+T" { s = 1 } /^desktop: open Console at / { o = 1; if (!s) bad = 1 }
+            END { exit !(s && o && !bad) }' "$log" &&
+       grep -qxF "madire> echo handover-ok" "$log" && grep -qxF "handover-ok" "$log" && ! grep -qE "^madire> (x|t)" "$log" &&
        grep -qE "^WSCREEN 1 size=${w}x${h} differ=0 " <<< "$DT_OUT" && grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$DT_OUT"; then
-        pass "[1.3] $label: a key opens the Console window, not typed (madire> echo handover-ok, no x); its first frame equals the reference drawn from vga_shadow pixel for pixel; every window line as the model predicts"
+        pass "[1.3] $label: x opens nothing; Ctrl+Alt+T opens the Console window, not typed (madire> echo handover-ok, no x, no t); its first frame equals the reference drawn from vga_shadow pixel for pixel; every window line as the model predicts"
     else
         fail "[1.3] $label: the key that opens the Console window: $(grep -E '^(WSCREEN 1|EVENTS|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi

@@ -1,6 +1,6 @@
 # The Madire Keyboard Shortcuts Standard
 
-**Version:** v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
+**Version:** v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
 
 ## 1. Rules
 
@@ -24,6 +24,7 @@
 | Super+E | opens Files | 1.5 S12 |
 | Super+T | gives the taskbar the keyboard focus: Left and Right move it along the buttons, Enter clicks, the Menu key or Shift+F10 opens the button's menu, Esc and Tab leave | 1.5 S15f |
 | Super+Pause | opens About | 1.5 S9b |
+| Ctrl+Alt+T | opens the Console window, or shows it again (raised and focused); not typed; it closes a menu or the M panel first and leaves the taskbar's focus; nothing with the dialog open, while Alt+Tab is switching, with the Console window focused, or during a drag or a box selection; Shift must not be held | 1.6 S2 |
 | Alt+F4 | closes the focused window (the Console window hides); nothing with no window focused, while Alt+Tab is switching, or with a menu or the dialog open | 1.5 S9b |
 | Alt+Tab, Shift+Alt+Tab | switches windows: the taskbar is the switcher (a ring moves over the window buttons in the order they were last focused, minimised ones included); releasing Alt chooses; Esc (Alt still held) cancels | 1.5 S8 |
 | Alt+Space | opens the focused window's menu (Restore or Maximise, Minimise, Close) below its title bar's left end | 1.5 S15c |
@@ -47,7 +48,8 @@ With a menu open, a Super shortcut closes the menu first; with the dialog open, 
 |---|---|---|
 | Up, Down, Home, End, Page Up, Page Down (and Left, Right in the grid) | Files: move the focus and select the focused item; with Shift, select the range | 1.5 S12 |
 | The arrows, Home, End | the desktop's icons: move the focus and the selection (with nothing focused, the first press focuses the first icon) | 1.5 S15b |
-| Enter | opens the selected item (on the desktop: with an icon selected) | 1.5 S12, S15b |
+| Enter | opens the selected item (on the desktop: with an icon selected; with nothing selected it does nothing, 1.6 S2) | 1.5 S12, S15b |
+| A letter or a digit (no Ctrl, no Alt) | the desktop's icons, with no window focused: selects the next icon whose name starts with it (case ignored; the Trash as "Trash"), wrapping round; the same key again selects the next one; no match changes nothing; in a rename field the key is typed there | 1.6 S2 |
 | Ctrl+A | selects every item | 1.5 S13 |
 | Ctrl+X, Ctrl+C, Ctrl+V | cut, copy, paste | 1.5 S13 |
 | Ctrl+Shift+C | Copy as path (the selected items' paths to the text clipboard; not in the Trash) | 1.5 S15d |
@@ -60,7 +62,7 @@ With a menu open, a Super shortcut closes the menu first; with the dialog open, 
 | Backspace | Up (Files) | 1.5 S12 |
 | Esc | in Files: cancels the rename, else closes the info panel, else closes the window; cancels a drag or a box selection (the selection put back); answers Cancel in the question panel | 1.5 S12, S13 |
 
-On the empty desktop with nothing selected, any other key opens the Console window (1.5; **this changes in v1.6a**: a letter selects an icon, and the Console opens with Ctrl+Alt+T; section 7).
+With no window focused, any other key on the desktop does nothing (since 1.6 S2; in 1.5 it opened the Console window, which now opens with Ctrl+Alt+T, section 2).
 
 ## 5. Text fields, the Text Viewer and the Console window (1.5)
 
@@ -86,9 +88,6 @@ On the empty desktop with nothing selected, any other key opens the Console wind
 |---|---|---|
 | Ctrl+Z | undoes the last move, rename, new item (New Folder, New File) or Move to Trash; Delete permanently cannot be undone (1.5's audit, item 6; the owner, 2026-12-13) | v1.6a (first items) |
 | Ctrl+Y | redoes what Ctrl+Z undid | v1.6a (first items) |
-| A letter on the desktop | selects the next icon starting with it; the same letter again selects the next one, cycling (today a key on the empty desktop opens the Console window, which stops in v1.6a; 1.5's audit, item 5) | v1.6a (first items) |
-| Ctrl+Alt+T | opens the Console window (as the M panel's tile and the desktop's right-click row Open Console do) | v1.6a (first items) |
-| Enter with nothing selected on the desktop | does nothing (today it opens the Console window; 1.5's audit, item 14) | v1.6a (first items) |
 | Tab in the Console | also completes file and folder names | v1.6 |
 | Super+I | opens Madire Settings | v1.6a |
 | Print Screen | Screenshot: the whole screen, one window or an area | v1.6b |

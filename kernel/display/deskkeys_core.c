@@ -107,5 +107,36 @@ enum deskkeys_action deskkeys_key(struct deskkeys *k, uint8_t keycode, char asci
             return DK_TAKEN;
         return DK_CLOSE;
     }
+    if (deskkeys_console_chord(keycode, ascii, pressed, flags))     /* 1.6 stage 2 */
+        return deskkeys_console_refusal(c) ? DK_TAKEN : DK_CONSOLE;
     return DK_PASS;
+}
+
+bool deskkeys_console_chord(uint8_t keycode, char ascii, bool pressed, uint8_t flags)
+{
+    if (!pressed || keycode != KEY_CHAR)
+        return false;
+    if ((flags & (KEY_CTRL | KEY_ALT | KEY_SHIFT)) != (KEY_CTRL | KEY_ALT))
+        return false;                   /* proposal (c): the exact chord, Shift not held */
+    return ascii == 't' || ascii == 'T' || ascii == 0x14;
+}
+
+const char *deskkeys_console_refusal(const struct deskkeys_ctx *c)
+{
+    if (c->dlg_open)
+        return "the power dialog is open";
+    if (c->switching)
+        return "Alt+Tab is switching";
+    if (c->console_focused)
+        return "the Console window is focused";
+    if (c->gesture)
+        return "a drag is in progress";     /* proposal (b) */
+    return 0;
+}
+
+enum deskkeys_route deskkeys_route(bool focused, bool switching)
+{
+    if (focused)
+        return DR_WINDOW;
+    return switching ? DR_NONE : DR_ICONS;
 }

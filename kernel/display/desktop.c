@@ -1447,7 +1447,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     read_clock(clock);
     clock_second = timer_uptime_seconds();
     klogf("Desktop: shown on %ux%ux%u (scale %u %%): the wallpaper with the M, the taskbar, the clock %s; "
-          "a key opens the Console window (%s)\n", fi->width, fi->height, fi->bpp, cl->scale * 25, clock,
+          "Ctrl+Alt+T opens the Console window (%s)\n", fi->width, fi->height, fi->bpp, cl->scale * 25, clock,
           wanted ? "test=desktop, 1.3 stage 4b" : "the default path, 1.3 stage 8");
     scale = cl->scale;
     setup_windows(fi, cl);
@@ -1752,16 +1752,41 @@ static enum ui_wm_shortcut desk_shortcut_of(enum deskkeys_action a)
     }
 }
 
-/* 1.5 stage 9b: the Super key and the window shortcuts, before Alt+Tab and
- * the menus (desktop.h). True if the key was taken here. */
-static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t flags)
+/* 1.6 stage 2 (docs/plans/1.6.md, C2 item 3): Ctrl+Alt+T opens the Console
+ * window, or shows it again (raised and focused); the key is not typed.
+ * "opened" the first time (the console's session starts then), "showed"
+ * once the session runs (the window hidden, minimised or behind another,
+ * or closed and opened again: the same grid). True: the caller starts the
+ * console if it is not running (DESKTOP_KEY_OPENED). */
+static bool desk_console_key(void)
 {
-    struct deskkeys_ctx kc = { desk_menus.menu_open, desk_menus.dlg_open, wm.switching, wm.focus != 0 };
+    if (desk_menus.menu_open)
+        ui_menus_close(&desk_menus);    /* a menu or the M panel closes first */
+    bool was_open = console_win.w.open || console_active();
+    if (logging)
+        kserialf("desktop: shortcut Ctrl+Alt+T\n");
+    if (!ui_wm_open(&wm, &console_win.w))
+        return false;
+    klogf("Desktop: Ctrl+Alt+T %s the Console window\n", was_open ? "showed" : "opened");
+    return true;
+}
+
+/* 1.5 stage 9b: the Super key and the window shortcuts, before Alt+Tab and
+ * the menus (desktop.h). True if the key was taken here; 1.6 stage 2:
+ * *opened set when Ctrl+Alt+T opened or showed the Console window. */
+static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t flags, bool *opened)
+{
+    struct deskkeys_ctx kc = { desk_menus.menu_open, desk_menus.dlg_open, wm.switching, wm.focus != 0,
+                               wm.focus == &console_win.w, files_app_gesture() };
     enum deskkeys_action a = deskkeys_key(&desk_keys, keycode, ascii, pressed, flags, &kc, keyboard_dropped());
     if (deskkeys_take_reset(&desk_keys))
         klogf("Desktop: a key event was lost: the Super key state cleared\n");
     if (a == DK_PASS)
         return false;
+    if (a == DK_TAKEN && !desk_keys.held && logging && deskkeys_console_chord(keycode, ascii, pressed, flags)) {
+        const char *why = deskkeys_console_refusal(&kc);
+        kserialf("desktop: shortcut Ctrl+Alt+T ignored (%s)\n", why ? why : "?");
+    }
     if (a != DK_TAKEN && a != DK_TASKBAR)
         ui_wm_task_unfocus(&wm);        /* 1.5 stage 15f: another shortcut leaves the taskbar's focus */
     if (a == DK_MENU) {
@@ -1780,6 +1805,8 @@ static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t f
         bool any = ui_wm_task_focus(&wm);
         if (logging)
             kserialf("desktop: shortcut Super+T%s\n", any ? "" : ": no taskbar button");
+    } else if (a == DK_CONSOLE) {       /* 1.6 stage 2: Ctrl+Alt+T */
+        *opened = desk_console_key();
     } else if (a != DK_TAKEN) {
         if (desk_menus.menu_open)
             ui_menus_close(&desk_menus);
@@ -1802,8 +1829,9 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
         log_events();
         return DESKTOP_KEY_TAKEN;
     }
-    if (desk_keys_first(keycode, ascii, pressed, flags))
-        return DESKTOP_KEY_TAKEN;
+    bool opened = false;
+    if (desk_keys_first(keycode, ascii, pressed, flags, &opened))
+        return opened ? DESKTOP_KEY_OPENED : DESKTOP_KEY_TAKEN;
     enum desktop_key_route out = DESKTOP_KEY_TAKEN;
     /* 1.5 stage 15f: the taskbar's keyboard focus (Super+T) keeps every key:
      * Left and Right move it, Enter clicks the button, the Menu key or
@@ -1866,9 +1894,19 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
             }
         }
     }
-    /* 1.3 stage 5: the dialog, the Super key and an open menu first. */
+    /* 1.3 stage 5: the dialog, the Super key and an open menu first.
+     * 1.6 stage 2 (P8): then deskkeys_route: a focused window, the
+     * desktop's icons, or nothing; with no window focused a key never
+     * reaches ui_wm_key (it opened the Console window before). */
     if (ui_menus_key(&desk_menus, desk_key_of(keycode, flags), pressed) == UI_MENUS_TO_WM) {
-        if (wm.focus == &files_win.w || wm.focus == &viewer_win.w) {
+        enum deskkeys_route route = deskkeys_route(wm.focus != 0, wm.switching);
+        if (route == DR_ICONS) {
+            /* 1.5 stage 15b (D6): the desktop's keys with no window focused;
+             * 1.6 stage 2: type-to-select; any other key does nothing. */
+            files_app_desk_key(&(struct key_event){ keycode, ascii, (uint8_t)(flags | (pressed ? KEY_PRESSED : 0)), 0 });
+        } else if (route == DR_NONE) {
+            /* Alt+Tab switching with no window focused: nothing. */
+        } else if (wm.focus == &files_win.w || wm.focus == &viewer_win.w) {
             /* 1.5 stage 12: the focused Files or Text Viewer window takes
              * the key; Esc that nothing in it took closes it (in Files a
              * text field or the info panel takes Esc first). */
@@ -1883,17 +1921,10 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
         } else if ((wm.focus == &console_win.w || wm.focus == &about_win.w) && !wm.switching &&
                    desk_text_key(wm.focus, keycode, ascii, pressed, flags)) {
             /* 1.5 stage 15d: Ctrl+Shift+C, Ctrl+Shift+V, the Menu key, Shift+F10 */
-        } else if (!wm.focus && !wm.switching &&
-                   files_app_desk_key(&(struct key_event){ keycode, ascii,
-                                                           (uint8_t)(flags | (pressed ? KEY_PRESSED : 0)), 0 })) {
-            /* 1.5 stage 15b (D6): the desktop's keys with no window focused;
-             * Shift, Ctrl and Alt alone never open the Console window. */
         } else {
+            /* A focused window (the Console window: the console's key; About: Esc). */
             enum ui_key_route r = ui_wm_key(&wm, &console_win.w, pressed, keycode == KEY_ESC);
-            if (r == UI_KEY_OPENED)
-                klogf("Desktop: a key opened the Console window (the key is not typed)\n");
-            out = r == UI_KEY_OPENED ? DESKTOP_KEY_OPENED : r == UI_KEY_TO_CONSOLE ? DESKTOP_KEY_CONSOLE
-                                                                                   : DESKTOP_KEY_TAKEN;
+            out = r == UI_KEY_TO_CONSOLE ? DESKTOP_KEY_CONSOLE : DESKTOP_KEY_TAKEN;
         }
     }
     log_events();

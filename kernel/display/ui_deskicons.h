@@ -35,7 +35,8 @@
  * icons from the anchor to it), the ring on. With no icon focused yet, an
  * arrow, Home or End focuses icon 0. Enter opens the focused icon if it
  * is selected (DESK_KEY_OPEN; with nothing selected the key is not the
- * icons': DESK_KEY_NONE, desktop.c opens the Console window as before).
+ * icons': DESK_KEY_NONE; since 1.6 stage 2 files_app.c takes it and opens
+ * nothing, where before desktop.c opened the Console window).
  */
 
 #include <stdbool.h>
@@ -101,5 +102,19 @@ enum desk_key_result { DESK_KEY_NONE, DESK_KEY_MOVED, DESK_KEY_OPEN };
 /* A key pressed (keycode, flags: KEY_SHIFT, KEY_CTRL, KEY_ALT) for the
  * icons (the rules above). */
 enum desk_key_result desk_icons_key(struct desk_icons *d, uint8_t keycode, uint8_t flags);
+
+/* 1.6 stage 2: type-to-select (docs/plans/1.6.md, C2 item 1, decision 12,
+ * proposal (a)). desk_icons_type_key: the character a pressed key selects
+ * by, lower case: a letter or a digit (KEY_CHAR) with no Ctrl and no Alt
+ * (Shift and Caps Lock allowed); 0 for any other key (space, punctuation,
+ * Ctrl+letter, Alt+letter). desk_icons_type: the first icon after the
+ * focused one (from icon 0 when none is focused), in icon order, wrapping
+ * round once, whose shown name (name(ctx, i): the Trash's is "Trash"; NULL
+ * is skipped) starts with c, either case, is selected alone, focused, with
+ * the ring, and becomes the anchor (as an arrow key does); true then. No
+ * match (or c 0): nothing changes, false. One key at a time: the same key
+ * again finds the next one. Names are ASCII (1.5 plan, section N). */
+char desk_icons_type_key(uint8_t keycode, char ascii, uint8_t flags);
+bool desk_icons_type(struct desk_icons *d, char c, const char *(*name)(void *ctx, uint32_t i), void *ctx);
 
 #endif

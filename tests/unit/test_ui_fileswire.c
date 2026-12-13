@@ -1017,9 +1017,11 @@ static void test_desktop_wired(void)
     fw_opened(UI_MENU_DESKTOP, true);
     CHECK_EQ(fw_greyed, files_app_desk_greyed());
     fw_close();
-    /* Shift, Ctrl and Alt alone are the desktop's; any other key goes on (the Console window). */
+    /* Shift, Ctrl and Alt alone are the desktop's; 1.6 stage 2: so is any
+     * other key (q: type-to-select, no icon starts with q: nothing changes). */
     CHECK(fw_desk_key(KEY_LSHIFT, 0, 0) && fw_desk_key(KEY_LCTRL, 0, 0) && fw_desk_key(KEY_RALT, 0, 0));
-    CHECK(!fw_desk_key(KEY_CHAR, 'q', 0));
+    CHECK(fw_desk_key(KEY_CHAR, 'q', 0));
+    CHECK_EQ(desk_icons_nsel(&fa_di), 0);
     /* Ctrl+C on notes.txt; the Files window closed; Ctrl+V on the desktop. */
     fw_desk_click(2);
     CHECK(fa_di.sel[2] && desk_icons_nsel(&fa_di) == 1);
@@ -1786,6 +1788,126 @@ static void test_one_action_more(void)
     fw_clear();
 }
 
+/* 1.6 stage 2 (docs/plans/1.6.md, C2 items 1 and 2; audit items 5 and
+ * 14): the desktop's keys wired as desktop.c calls them with no window
+ * focused. Self-contained: it reads the Desktop folder again and works
+ * from the names it finds there. */
+static void fw_desk_fresh(void)
+{
+    files_app_desk_focus();
+    fw_desk_settle();
+    files_app_desk_space();                     /* nothing selected */
+    fa_di.cursor = -1;                          /* no icon focused */
+    fa_di.ring = false;
+}
+
+/* The icons whose shown name starts with c (either case), in icon order. */
+static uint32_t fw_desk_starting(char c, int32_t *out, uint32_t max)
+{
+    uint32_t n = 0;
+    char lc = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+    for (uint32_t i = 0; i < fa_di.n && n < max; i++) {
+        const char *nm = i == 0 ? "Trash" : fa_d->ditems[i - 1].name;
+        char f = nm[0] >= 'A' && nm[0] <= 'Z' ? (char)(nm[0] - 'A' + 'a') : nm[0];
+        if (f == lc)
+            out[n++] = (int32_t)i;
+    }
+    return n;
+}
+
+/* Exactly icon i selected, focused, with the ring. */
+static bool fw_desk_only(int32_t i)
+{
+    return i >= 0 && fa_di.cursor == i && fa_di.sel[i] && desk_icons_nsel(&fa_di) == 1 && fa_di.ring;
+}
+
+/* Enter with nothing selected is taken and opens nothing (today it was
+ * not taken, so the Console window opened); so are Space, Esc, Tab, F1,
+ * punctuation, Ctrl+B and Alt+A: the window manager is never reached. */
+static void test_desk_enter_nothing(void)
+{
+    fw_desk_fresh();
+    bool files_open = fw_files_win.open;
+    CHECK(fw_desk_key(KEY_ENTER, 0, 0));
+    CHECK(fw_desk_key(KEY_KP_ENTER, 0, 0));
+    CHECK_EQ(desk_icons_nsel(&fa_di), 0);
+    CHECK_EQ(fw_files_win.open, files_open);    /* nothing opened */
+    CHECK(fw_desk_key(KEY_SPACE, ' ', 0));
+    CHECK(fw_desk_key(KEY_ESC, 0, 0));
+    CHECK(fw_desk_key(KEY_TAB, '\t', 0));
+    CHECK(fw_desk_key(KEY_F1, 0, 0));
+    CHECK(fw_desk_key(KEY_CHAR, ';', 0));
+    CHECK(fw_desk_key(KEY_CHAR, 'b', KEY_CTRL));
+    CHECK(fw_desk_key(KEY_CHAR, 'a', KEY_ALT));
+    CHECK_EQ(desk_icons_nsel(&fa_di), 0);
+    CHECK_EQ(fa_di.cursor, -1);
+    CHECK_EQ(fw_files_win.open, files_open);
+}
+
+/* A letter with no window focused selects the first icon whose name
+ * starts with it, in icon order from the one after the focused icon; the
+ * same letter again the next, wrapping round; Shift and Caps change
+ * nothing; a key with no match changes nothing; Ctrl+letter and
+ * Alt+letter select nothing by name; a rename field keeps its letters. */
+static void test_desk_letter_selects(void)
+{
+    struct vnode *n = NULL;
+    if (vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/Alpha", &n) != 0)
+        fw_dir("/home/user/Desktop/Alpha");
+    if (vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/apple", &n) != 0)
+        fw_dir("/home/user/Desktop/apple");
+    fw_desk_fresh();
+    int32_t a[DESK_ICONS_MAX];
+    uint32_t na = fw_desk_starting('a', a, DESK_ICONS_MAX);
+    CHECK(na >= 2);
+    if (na < 2)
+        return;
+    CHECK(fw_desk_key(KEY_CHAR, 'a', 0));
+    CHECK(fw_desk_only(a[0]));
+    CHECK(fw_desk_key(KEY_CHAR, 'a', 0));
+    CHECK(fw_desk_only(a[1]));
+    for (uint32_t k = 2; k < na; k++)
+        CHECK(fw_desk_key(KEY_CHAR, 'a', 0));
+    CHECK(fw_desk_key(KEY_CHAR, 'A', KEY_SHIFT));   /* wraps round; Shift: the same letter */
+    CHECK(fw_desk_only(a[0]));
+    CHECK_EQ(fa_di.anchor, a[0]);
+    /* No match: nothing changes. */
+    int32_t none[DESK_ICONS_MAX];
+    CHECK_EQ(fw_desk_starting('7', none, DESK_ICONS_MAX), 0);
+    CHECK(fw_desk_key(KEY_CHAR, '7', 0));
+    CHECK(fw_desk_only(a[0]));
+    /* 't' with no icon focused: the Trash (icon 0) first, then each t in turn. */
+    int32_t t[DESK_ICONS_MAX];
+    uint32_t nt = fw_desk_starting('t', t, DESK_ICONS_MAX);
+    CHECK(nt >= 1 && t[0] == 0);
+    fa_di.cursor = -1;
+    CHECK(fw_desk_key(KEY_CHAR, 't', 0));
+    CHECK(fw_desk_only(0));
+    fa_di.cursor = -1;
+    for (uint32_t k = 0; k < nt; k++)
+        CHECK(fw_desk_key(KEY_CHAR, 't', 0));
+    CHECK(fw_desk_only(t[nt - 1]));
+    /* Alt+letter and punctuation select nothing by name. */
+    CHECK(fw_desk_key(KEY_CHAR, 'a', KEY_ALT));
+    CHECK(fw_desk_key(KEY_CHAR, '.', 0));
+    CHECK(fw_desk_only(t[nt - 1]));
+    /* The next a after the Trash. */
+    CHECK(fw_desk_key(KEY_CHAR, 'a', 0));
+    int32_t sel = fa_di.cursor;
+    CHECK(fw_desk_only(sel));
+    /* A rename field open: the letters go into the field, not to type-to-select. */
+    CHECK(fw_desk_key(KEY_F2, 0, 0));
+    CHECK(fa_drenaming);
+    if (!fa_drenaming)
+        return;
+    CHECK(fw_desk_key(KEY_CHAR, 'q', 0));
+    CHECK(strcmp(fa_d->field.buf, "q") == 0);   /* the whole name was selected: replaced */
+    CHECK_EQ(fa_di.cursor, sel);
+    CHECK(fw_desk_key(KEY_ESC, 0, 0));
+    CHECK(!fa_drenaming);
+    fw_desk_settle();
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -1802,5 +1924,7 @@ int main(void)
     RUN(test_one_action);               /* 1.5 stage 17 (note (20)): D1, D2 */
     RUN(test_close_cancels);            /* 1.5 stage 17 (note (20) (f)) */
     RUN(test_one_action_more);          /* 1.5 stage 17 (note (20) (f)) */
+    RUN(test_desk_enter_nothing);       /* 1.6 stage 2 */
+    RUN(test_desk_letter_selects);      /* 1.6 stage 2 */
     return unit_report("test_ui_fileswire");
 }

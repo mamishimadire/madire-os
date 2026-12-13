@@ -111,14 +111,14 @@ def clock_mask(w, h):
 
 
 def console_window_desktop(w, h, clock, pointer_at=None):
-    """The desktop with the Console window opened by a key from no focus
-    (tests/desktop_ref.py's WM), focused, holding the console's grid right
-    after "clear"; the pointer drawn at pointer_at if given."""
+    """The desktop with the Console window opened from no focus (since 1.6
+    stage 2 by Ctrl+Alt+T: tests/desktop_ref.py's WM.open_console), focused,
+    holding the console's grid right after "clear"; the pointer drawn at
+    pointer_at if given."""
     D = desktop_mod()
     s = D.scale_of(w, h)
     wm = D.WM(w, h, s)
-    wm.key(D.console_size(s), True, False)
-    wm.key(D.console_size(s), False, False)
+    wm.open_console(D.console_size(s))
     # 1.5 stage 8: the minimise button and the taskbar's Console button.
     shown = D.wm_shown(wm, None, D.shadow_grid(console_cleared()))
     pix = D.desktop_windows(w, h, clock, shown, {"m": "normal", "menu": None, "dialog": None,
@@ -200,7 +200,7 @@ VBOX_DESKTOP = [
     "to:min@About", "click", "to:task@About", "click",
     "to:title", "drag:-120,-60", "shot:about-dragged", "to:close", "click", "shot:about-closed",
     "key:meta_l", "shot:winkey-menu", "key:esc", "shot:winkey-closed",
-    "to:desktop", "key:spc", "type:clear", "key:ret", "shot:console-cleared",
+    "to:desktop", "key:ctrl+alt+t", "type:clear", "key:ret", "shot:console-cleared",
     "type:version", "key:ret", "type:clear", "key:ret",
     "to:desktop", "rpress", "rrelease", "shot:rightclick-menu", "key:esc",
     "to:body@Console", "click", "key:meta_l", "shot:winkey-console", "key:esc",
@@ -240,7 +240,8 @@ def desktop_desks(w, h):
             "trash": D.desk_view(w, h, [], trash=True),
             "empty": D.desk_view(w, h)}
 SCANCODES = {"meta_l": "e0 5b e0 db", "esc": "01 81", "spc": "39 b9", "ret": "1c 9c",
-             "delete": "e0 53 e0 d3"}          # 1.5 stage 16a: the storage group's Delete
+             "delete": "e0 53 e0 d3",          # 1.5 stage 16a: the storage group's Delete
+             "ctrl+alt+t": "1d 38 14 94 b8 9d"}    # 1.6 stage 2: Ctrl+Alt+T opens the Console window
 # 1.5 stage 16a: a chord's keys (press, release), for "chord:a+b" (Super+E).
 CHORD_CODES = {"meta_l": ("e0 5b", "e0 db"), "e": ("12", "92")}
 
@@ -295,7 +296,7 @@ def vbox_session(w, h, about=None, on_shot=None, desks=None, files_bar=None):
     def keys(qcodes):
         for k in qcodes:
             win.key(k, True)
-        for k in qcodes:
+        for k in reversed(qcodes):          # released in reverse, as the scancodes 1d 38 14 94 b8 9d
             win.key(k, False)
 
     def render():
@@ -336,7 +337,7 @@ def vbox_session(w, h, about=None, on_shot=None, desks=None, files_bar=None):
             ev(0, 0, up=True)
         elif step.startswith("key:"):
             plan.append("KEYS " + SCANCODES[step[4:]])
-            keys([step[4:]])
+            keys(step[4:].split("+"))           # 1.6 stage 2: ctrl+alt+t, pressed in order, released in reverse
         elif step.startswith("type:"):
             plan.append("TYPE " + step[5:])
             for kind, value in text_to_actions(step[5:]):

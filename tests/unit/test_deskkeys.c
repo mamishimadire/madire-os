@@ -9,10 +9,11 @@
  * a dropped key event clears the Super state, so a lost Super release never
  * leaves every key taken. The module is included directly. */
 #include <stdint.h>
+#include <string.h>
 #include "tests/unit/unit.h"
 #include "kernel/display/deskkeys_core.c"
 
-static const struct deskkeys_ctx plain = { false, false, false, true };
+static const struct deskkeys_ctx plain = { false, false, false, true, false, false };
 
 static enum deskkeys_action key(struct deskkeys *k, uint8_t code, char ascii, bool pressed, uint8_t flags,
                                 const struct deskkeys_ctx *c, uint32_t dropped)
@@ -48,7 +49,7 @@ static void test_super_alone(void)
     /* A release with no press seen: nothing. */
     CHECK_EQ(key(&k, KEY_RGUI, 0, false, 0, &plain, 0), DK_TAKEN);
     /* With a menu open, a tap still toggles it (DK_MENU: the menus close it). */
-    struct deskkeys_ctx menu = { true, false, false, true };
+    struct deskkeys_ctx menu = { true, false, false, true, false, false };
     CHECK_EQ(super_tap(&k, KEY_LGUI, &menu), DK_MENU);
 }
 
@@ -119,7 +120,7 @@ static void test_shortcuts(void)
 static void test_dialog(void)
 {
     struct deskkeys k;
-    struct deskkeys_ctx dlg = { false, true, false, false };
+    struct deskkeys_ctx dlg = { false, true, false, false, false, false };
     deskkeys_init(&k, 0);
     CHECK_EQ(super_tap(&k, KEY_LGUI, &dlg), DK_TAKEN);              /* no menu over the dialog */
     key(&k, KEY_LGUI, 0, true, 0, &dlg, 0);
@@ -142,8 +143,8 @@ static void test_alt_f4(void)
     CHECK_EQ(key(&k, KEY_F4, 0, true, KEY_ALT | KEY_SHIFT, &plain, 0), DK_CLOSE);
     CHECK_EQ(key(&k, KEY_F4, 0, true, KEY_ALT | KEY_CTRL, &plain, 0), DK_PASS);
     CHECK_EQ(key(&k, KEY_F4, 0, true, 0, &plain, 0), DK_PASS);
-    struct deskkeys_ctx sw = { false, false, true, true }, menu = { true, false, false, true };
-    struct deskkeys_ctx dlg = { false, true, false, true }, none = { false, false, false, false };
+    struct deskkeys_ctx sw = { false, false, true, true, false, false }, menu = { true, false, false, true, false, false };
+    struct deskkeys_ctx dlg = { false, true, false, true, false, false }, none = { false, false, false, false, false, false };
     CHECK_EQ(key(&k, KEY_F4, 0, true, KEY_ALT, &sw, 0), DK_TAKEN);     /* Alt+Tab switching: ignored */
     CHECK_EQ(key(&k, KEY_F4, 0, true, KEY_ALT, &menu, 0), DK_TAKEN);
     CHECK_EQ(key(&k, KEY_F4, 0, true, KEY_ALT, &dlg, 0), DK_TAKEN);
@@ -157,8 +158,8 @@ static void test_alt_f4(void)
 static void test_alt_space(void)
 {
     struct deskkeys k;
-    struct deskkeys_ctx sw = { false, false, true, true }, menu = { true, false, false, true };
-    struct deskkeys_ctx none = { false, false, false, false };
+    struct deskkeys_ctx sw = { false, false, true, true, false, false }, menu = { true, false, false, true, false, false };
+    struct deskkeys_ctx none = { false, false, false, false, false, false };
     deskkeys_init(&k, 0);
     CHECK_EQ(key(&k, KEY_SPACE, ' ', true, KEY_ALT, &plain, 0), DK_PASS);
     CHECK_EQ(key(&k, KEY_SPACE, ' ', false, KEY_ALT, &plain, 0), DK_PASS);
@@ -206,6 +207,74 @@ static void test_dropped_event_resets(void)
     CHECK(deskkeys_take_reset(&k));
 }
 
+/* 1.6 stage 2 (docs/plans/1.6.md, C2 item 3; proposals (b) and (c)):
+ * Ctrl+Alt+T opens the Console window (DK_CONSOLE) from no window, a
+ * focused window, a menu or the M panel open (desktop.c closes them
+ * first); it is refused (taken, nothing done) with the power dialog open,
+ * while Alt+Tab switches, with the Console window focused and during a
+ * drag or box selection, each with its reason; only the exact chord
+ * counts (no Shift; Ctrl+T, Alt+T and the release pass). Caps Lock's 'T'
+ * and the control code 0x14 are the same key. */
+static bool why_is(const char *why, const char *want)
+{
+    return why && strcmp(why, want) == 0;      /* a NULL reason never crashes the suite (a mutation) */
+}
+
+static void test_ctrl_alt_t(void)
+{
+    struct deskkeys k;
+    deskkeys_init(&k, 0);
+    const uint8_t ca = KEY_CTRL | KEY_ALT;
+    struct deskkeys_ctx none = { false, false, false, false, false, false };
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca, &none, 0), DK_CONSOLE);
+    CHECK_EQ(key(&k, KEY_CHAR, 'T', true, ca, &none, 0), DK_CONSOLE);
+    CHECK_EQ(key(&k, KEY_CHAR, 0x14, true, ca, &none, 0), DK_CONSOLE);
+    CHECK(deskkeys_console_refusal(&none) == 0);
+    struct deskkeys_ctx files = { false, false, false, true, false, false };
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca, &files, 0), DK_CONSOLE);
+    struct deskkeys_ctx menu = { true, false, false, false, false, false };
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca, &menu, 0), DK_CONSOLE);
+    /* Refused: taken, with its reason. */
+    struct deskkeys_ctx dlg = { false, true, false, false, false, false };
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca, &dlg, 0), DK_TAKEN);
+    CHECK(why_is(deskkeys_console_refusal(&dlg), "the power dialog is open"));
+    struct deskkeys_ctx sw = { false, false, true, false, false, false };
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca, &sw, 0), DK_TAKEN);
+    CHECK(why_is(deskkeys_console_refusal(&sw), "Alt+Tab is switching"));
+    struct deskkeys_ctx con = { false, false, false, true, true, false };
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca, &con, 0), DK_TAKEN);
+    CHECK(why_is(deskkeys_console_refusal(&con), "the Console window is focused"));
+    struct deskkeys_ctx drag = { false, false, false, false, false, true };
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca, &drag, 0), DK_TAKEN);
+    CHECK(why_is(deskkeys_console_refusal(&drag), "a drag is in progress"));
+    CHECK(deskkeys_console_chord(KEY_CHAR, 't', true, ca));
+    /* Only the exact chord: Shift held, Ctrl alone, Alt alone, another
+     * letter and the release pass, as before. */
+    CHECK(!deskkeys_console_chord(KEY_CHAR, 't', true, ca | KEY_SHIFT));
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca | KEY_SHIFT, &none, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, KEY_CTRL, &none, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, KEY_ALT, &none, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_CHAR, 'y', true, ca, &none, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_CHAR, 't', false, ca, &none, 0), DK_PASS);
+    CHECK_EQ(key(&k, KEY_F4, 't', true, ca, &none, 0), DK_PASS);
+    /* With Super held, T stays Super+T (the taskbar), as before. */
+    key(&k, KEY_LGUI, 0, true, 0, &none, 0);
+    CHECK_EQ(key(&k, KEY_CHAR, 't', true, ca, &none, 0), DK_TASKBAR);
+    CHECK_EQ(key(&k, KEY_LGUI, 0, false, 0, &none, 0), DK_TAKEN);
+}
+
+/* 1.6 stage 2 (P8): the last step of desktop_key. A key with no window
+ * focused goes to the icons (or, while Alt+Tab switches, to nothing),
+ * never to the window manager, which would open the Console window; a
+ * focused window gets it. */
+static void test_route_no_focus(void)
+{
+    CHECK_EQ(deskkeys_route(false, false), DR_ICONS);
+    CHECK_EQ(deskkeys_route(false, true), DR_NONE);
+    CHECK_EQ(deskkeys_route(true, false), DR_WINDOW);
+    CHECK_EQ(deskkeys_route(true, true), DR_WINDOW);
+}
+
 int main(void)
 {
     printf("test_deskkeys\n");
@@ -216,5 +285,7 @@ int main(void)
     RUN(test_alt_f4);
     RUN(test_alt_space);            /* 1.5 stage 15c */
     RUN(test_dropped_event_resets);
+    RUN(test_ctrl_alt_t);           /* 1.6 stage 2 */
+    RUN(test_route_no_focus);       /* 1.6 stage 2 */
     return unit_report("test_deskkeys");
 }

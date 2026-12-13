@@ -491,7 +491,7 @@ def render(version):
 K = Fixed(8)
 WORDMARK = "MADIRE OS"
 SPLASH_TEXT = "Booting Madire OS"
-READY_TEXT = "Press any key to open the console"     # the ready state (1.2 stage 10)
+READY_TEXT = "Press Ctrl+Alt+T to open the Console"   # the ready state (1.2 stage 10; the words since 1.6 stage 2)
 # The three curves: each a circle through (0, H yl / 1000) and (W, H yr /
 # 1000) with its centre at x = W cx / 1000 (far right, below the screen),
 # so it rises from the lower left and flattens towards the upper right.
@@ -690,7 +690,8 @@ def splash_phases(width, height, phases, fontdir=None, tok=None):
     """{phase: the splash's RGB bytes}: the wallpaper, the logo and the
     wordmark drawn once; then for each phase 0-3 the text line and the
     dots, that many lit; for the phase "ready" the ready line alone (1.2
-    stage 10: the dots stopped, "Press any key to open the console")."""
+    stage 10: the dots stopped, "Press Ctrl+Alt+T to open the Console"
+    since 1.6 stage 2)."""
     tok = tok or read_tokens()
     lay = splash_layout(width, height)
     scr = Screen(width, height, wallpaper(width, height, tok))

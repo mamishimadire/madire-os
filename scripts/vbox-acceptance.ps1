@@ -772,7 +772,7 @@ if (Want "boot") {
     Note ("ps2k (report only): {0}" -f (($ps2k | Where-Object { "$_".Trim() }) -join " | "))
     Note ("{0,-16} {1,-8} /VirtualBox keyboard lights after boot: Num Lock on, Caps Lock and Scroll Lock off/" -f "lights",
           $(if ((Get-Ps2kLeds $ps2k) -eq "02") { "OK" } else { "MISSING" }))
-    Key 39 b9; Start-Sleep -Seconds 1      # opens the console (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 1      # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     # Caps Lock: the kernel sends the lights from its idle loop after the
     # key, so the state is read every 200 ms for at most 2 s until it is 06.
     Key 3a ba
@@ -873,7 +873,7 @@ if (Want "graphics") {
     $d = Get-MaskedDiffer "graphics-ready" "desktop.rgb"
     Note ("{0,-16} {1,-8} /the desktop at System ready equals its reference rendering (tests/screen_ref.py, the clock's box masked): {2} pixels differ outside the clock's box/" -f "graphics",
           $(if ($ready -and $d[0] -eq 0) { "OK" } else { "MISSING" }), $d[0])
-    Key 39 b9; Start-Sleep -Seconds 1      # 1.3 stage 8: opens the Console window (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 1      # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     TypeText "display"; Enter
     Start-Sleep -Seconds 1
     Shot "graphics-display"
@@ -887,7 +887,7 @@ if (Want "graphics") {
         "^Display: console on the framebuffer: 80x25 cells of 8x16 pixels at \(192, 184\), scale 100 %$",
         "^System ready\. Press any key to open the console\.$", "^console: started$",
         "^Desktop: shown on 1024x768x32 \(scale 100 %\): .* \(the default path, 1\.3 stage 8\)$",
-        "^Desktop: a key opened the Console window \(the key is not typed\)$",
+        "^Desktop: Ctrl\+Alt\+T opened the Console window$",
         "^madire> display$", "^Screen:  framebuffer 1024x768, 32 bits per pixel$",
         "^Scale:   100 % \(console: 80x25 cells of 8x16 pixels\)$", "^console: cleared$")
     Absent "graphics" "PANIC|FAILED|events dropped|Unexpected IRQ"
@@ -964,7 +964,7 @@ if (Want "desktop") {
     } finally { $session.UnlockMachine() }
     Stop-Run "desktop" @("^Desktop: shown on 1024x768x32 \(scale 100 %\): .* \(the default path, 1\.3 stage 8\)$",
         "^Desktop: the pointer shown from the first mouse movement: 12x18 pixels \(scale 100 %\), first at \(512, 384\)$",
-        "^Desktop: a key opened the Console window \(the key is not typed\)$", "^console: started$",
+        "^Desktop: Ctrl\+Alt\+T opened the Console window$", "^console: started$",
         "^madire> version$", "^Madire OS v$VRe \(64-bit x86-64, Multiboot 1\)$", "^madire> echo ok$",
         "^Desktop: Restart chosen in the power dialog: restarting$")     # 1.5 stage 16a (CHANGED): the power dialog since stage 6
     $log = Join-Path $OutDir "$Prefix-desktop.serial.log"
@@ -1036,7 +1036,7 @@ if (Want "scrollback") {
     Start-Run
     Wait-Serial "System ready\." 40 | Out-Null
     Start-Sleep -Seconds 1
-    Key 39 b9; Start-Sleep -Seconds 1      # opens the console (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 1      # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     TypeText "dmesg 60"; Enter
     Start-Sleep -Seconds 2
     Shot "scroll-bottom"
@@ -1077,7 +1077,7 @@ if (Want "procs") {
     Start-Run
     Wait-Serial "System ready\." 40 | Out-Null
     Start-Sleep -Seconds 1
-    Key 39 b9; Start-Sleep -Seconds 1      # opens the console (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 1      # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     TypeText "run hello"; Enter; Start-Sleep -Seconds 2
     Shot "procs-run-hello"
     TypeText "run exitcode"; Enter; Start-Sleep -Seconds 2
@@ -1118,7 +1118,7 @@ if (Want "commands") {
     Start-Run
     Wait-Serial "System ready\." 40 | Out-Null
     Start-Sleep -Seconds 1
-    Key 39 b9; Start-Sleep -Seconds 1      # opens the console (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 1      # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     TypeText "help mem"; Enter
     TypeText "uname -a"; Enter
     TypeText "hostname"; Enter
@@ -1170,7 +1170,7 @@ if (Want "reboot") {
     Start-Run
     Wait-Serial "System ready\." 40 | Out-Null
     Start-Sleep -Seconds 1
-    Key 39 b9; Start-Sleep -Seconds 1
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 1      # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     TypeText "reboot"; Enter
     TypeText "yes"; Enter
     Start-Sleep -Seconds 3
@@ -1408,7 +1408,7 @@ if (Want "shell") {
     Wait-Serial "System ready\." 40 | Out-Null
     Start-Sleep -Seconds 1
     Shot "shell-boot"
-    Key 39 b9; Start-Sleep -Seconds 1      # opens the console (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 1      # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     Cmd "dmesg 40"; Start-Sleep -Seconds 1
     Key 2a e0 49 e0 c9 aa; Start-Sleep -Seconds 1      # Shift+PgUp: the calibration line is above
     Shot "shell-calibration"                           # the next key returns to the bottom
@@ -1689,7 +1689,7 @@ if (Want "files") {
     Start-Run
     Wait-Serial "System ready\." 40 | Out-Null
     Start-Sleep -Seconds 1
-    Key 39 b9; Start-Sleep -Seconds 1      # opens the console (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 1      # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     Expect @("^Filesystem: live RAM filesystem, 1024 nodes, 2 MiB per file, budget 8192 pages$",
              "^Filesystem self-test: PASS$", "^System ready\.", "^Live mode: files are kept in memory only\.$",
              "^Nothing is saved: all files are lost when the computer restarts\.$")
@@ -2107,7 +2107,7 @@ if (Want "storageprobe") {
 # 1.5 stage 6: the power group, the owner-run power probe (docs/plans/1.5.md,
 # the S6 row, G and H4; -Only power). Live mode on the resting "empty" disk
 # (nothing is copied or restored; the disk is not written in Live mode).
-# One boot: a key opens the Console window, "poweroff -y" is typed, and the
+# One boot: Ctrl+Alt+T opens the Console window, "poweroff -y" is typed, and the
 # VM must reach the state "poweroff" BY ITSELF within 30 s (its ACPI S5
 # power-off; the script powers it off only if it did not, after the row is
 # noted). Then the serial log's lines: the console's line, "Power: shutting
@@ -2119,7 +2119,7 @@ if (Want "power") {
     Start-Run
     Wait-Serial "^System ready\." 120 | Out-Null
     Start-Sleep -Seconds 2
-    Key 39 b9; Start-Sleep -Seconds 2       # a key opens the Console window (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 2       # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     Shot "power-console"
     TypeText "poweroff -y"; Enter
     $powT0 = Get-Date
@@ -2158,7 +2158,7 @@ if (Want "power") {
 # the S7 row, C8, G, H4 and risk 50; -Only wheel). Live mode on the resting
 # "empty" disk (nothing is copied or restored; the disk is not written in
 # Live mode). One normal boot (the default path: the desktop at System
-# ready): a key opens the Console window (not typed); "help" twice fills the
+# ready): Ctrl+Alt+T opens the Console window (not typed); "help" twice fills the
 # scrollback; one relative move (+1, 0) shows the pointer at (513, 384),
 # inside the Console window's body (tests/qemu-part-5.sh's wheel session
 # makes the same moves and proves that place); then IMouse.PutMouseEvent
@@ -2176,7 +2176,7 @@ if (Want "wheel") {
     Start-Run
     Wait-Serial "^Desktop: shown on " 60 | Out-Null
     Start-Sleep -Seconds 2
-    Key 39 b9; Start-Sleep -Seconds 2       # a key opens the Console window (not typed)
+    Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 2       # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
     TypeText "help"; Enter; Start-Sleep -Seconds 1
     TypeText "help"; Enter; Start-Sleep -Seconds 2
     $whSigns = @(1, 1, -1, -1, 1, 1)
@@ -2455,13 +2455,13 @@ if (Want "storage") {
     if (Test-Path $serial) { Copy-Item $serial $log -Force } else { Note "storage: NO SERIAL LOG" }
 
     # 1.5 stage 16a: boot 3 (its own serial log): the volume found clean after the power
-    # dialog's Shut down; a key opens the Console window; poweroff -y; the VM powers itself off.
+    # dialog's Shut down; Ctrl+Alt+T opens the Console window; poweroff -y; the VM powers itself off.
     $off3 = $false; $state3 = ""; $secs3 = -1
     if ($offBy) {
         Start-Run
         $ready3 = Wait-Serial "^Desktop: shown on " 120
         Start-Sleep -Seconds 2
-        Key 39 b9; Start-Sleep -Seconds 2       # a key opens the Console window (not typed)
+        Key 1d 38 14 94 b8 9d; Start-Sleep -Seconds 2       # Ctrl+Alt+T (1.6 stage 2): opens the Console window (not typed)
         TypeText "poweroff -y"; Enter
         $t0 = Get-Date
         for ($i = 0; $i -lt 60; $i++) {         # 30 s, every 0.5 s
@@ -2500,7 +2500,7 @@ if (Want "storage") {
     if (Test-Path $log) {
         InOrder "storage" $shellSeq
         $lines = @(Get-Content -LiteralPath $log)
-        foreach ($p in @("^Desktop: a key opened the Console window \(the key is not typed\)$", "^console: started$")) {
+        foreach ($p in @("^Desktop: Ctrl\+Alt\+T opened the Console window$", "^console: started$")) {
             $n = @($lines | Where-Object { $_ -cmatch $p }).Count
             Note ("{0,-16} {1,-8} /{2} (once in each boot: {3})/" -f "storage", $(if ($n -eq 2) { "OK" } else { "MISSING" }), $p, $n)
         }

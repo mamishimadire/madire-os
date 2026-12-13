@@ -186,6 +186,105 @@ static void test_resize(void)
     CHECK(d.n == 8 && desk_icons_nsel(&d) == 0);
 }
 
+/* 1.6 stage 2 (docs/plans/1.6.md, C2 item 1, H1; decision 12, proposal
+ * (a)): type-to-select. K1's Desktop folder in Files' order (folders
+ * first, by name): Alpha, apple, Beta, beta 2, Docs, then 9 notes.txt; the
+ * Trash is icon 0. ts_name gives NULL for an index at or past the count in
+ * ctx (a lookup that fails: with 3, icons 3 to 6). */
+static const char *const ts_names[] = { "Trash", "Alpha", "apple", "Beta", "beta 2", "Docs", "9 notes.txt" };
+
+static const char *ts_name(void *ctx, uint32_t i)
+{
+    uint32_t n = *(const uint32_t *)ctx;
+    if (i >= n)
+        return 0;
+    return i < sizeof(ts_names) / sizeof(ts_names[0]) ? ts_names[i] : 0;
+}
+
+static bool ts_only(const struct desk_icons *d, int32_t i)
+{
+    return d->cursor == i && d->anchor == i && d->sel[i] && desk_icons_nsel(d) == 1 && d->ring;
+}
+
+static void test_type_key(void)
+{
+    /* Letters (either case) and digits, with no Ctrl and no Alt; Shift and Caps allowed. */
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, 'a', 0), 'a');
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, 'A', KEY_SHIFT), 'a');
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, 'Z', KEY_CAPS), 'z');
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, '9', 0), '9');
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, '0', KEY_SHIFT), '0');
+    /* m1: Ctrl+A and Alt+A select nothing by name. */
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, 'a', KEY_CTRL), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, 'a', KEY_ALT), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, 'a', KEY_CTRL | KEY_ALT), 0);
+    /* m12: punctuation and other printable keys: nothing (letters and digits only). */
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, '.', 0), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, ';', 0), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, '!', KEY_SHIFT), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, '~', KEY_SHIFT), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, '@', KEY_SHIFT), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_CHAR, '[', 0), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_SPACE, ' ', 0), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_ENTER, '\n', 0), 0);
+    CHECK_EQ(desk_icons_type_key(KEY_F2, 0, 0), 0);
+}
+
+static void test_type_select(void)
+{
+    struct desk_icons d;
+    uint32_t n = 7;
+    desk_icons_init(&d, area, 4, 6);
+    CHECK_EQ(d.n, 7);
+    /* a, a, a: Alpha, apple, Alpha (from icon 0 when none is focused; wrapping). */
+    CHECK(desk_icons_type(&d, 'a', ts_name, &n));
+    CHECK(ts_only(&d, 1));
+    CHECK(desk_icons_type(&d, 'a', ts_name, &n));
+    CHECK(ts_only(&d, 2));
+    CHECK(desk_icons_type(&d, 'a', ts_name, &n));
+    CHECK(ts_only(&d, 1));
+    /* Either case: 'A' from Alpha: apple. */
+    CHECK(desk_icons_type(&d, 'A', ts_name, &n));
+    CHECK(ts_only(&d, 2));
+    /* A digit; t: the Trash, wrapping past the end. */
+    CHECK(desk_icons_type(&d, '9', ts_name, &n));
+    CHECK(ts_only(&d, 6));
+    CHECK(desk_icons_type(&d, 't', ts_name, &n));
+    CHECK(ts_only(&d, 0));
+    /* b, b: Beta, beta 2; d: Docs. */
+    CHECK(desk_icons_type(&d, 'b', ts_name, &n));
+    CHECK(ts_only(&d, 3));
+    CHECK(desk_icons_type(&d, 'b', ts_name, &n));
+    CHECK(ts_only(&d, 4));
+    CHECK(desk_icons_type(&d, 'd', ts_name, &n));
+    CHECK(ts_only(&d, 5));
+    /* m4: no match: nothing changes (selection, cursor, anchor, ring). */
+    desk_icons_click(&d, 3, 0);
+    desk_icons_click(&d, 4, KEY_CTRL);          /* two selected, the ring off */
+    CHECK(!desk_icons_type(&d, 'z', ts_name, &n));
+    CHECK(d.sel[3] && d.sel[4] && desk_icons_nsel(&d) == 2 && d.cursor == 4 && d.anchor == 4 && !d.ring);
+    CHECK(!desk_icons_type(&d, 0, ts_name, &n));
+    CHECK(desk_icons_nsel(&d) == 2 && d.cursor == 4);
+    /* The only match is the focused icon itself: it stays, selected alone. */
+    CHECK(desk_icons_type(&d, 'd', ts_name, &n));
+    CHECK(ts_only(&d, 5));
+    CHECK(desk_icons_type(&d, 'd', ts_name, &n));
+    CHECK(ts_only(&d, 5));
+    /* m13: a name the lookup cannot give (NULL) is skipped, never read. */
+    n = 3;                                      /* icons 3 to 6 give NULL */
+    d.cursor = -1;
+    CHECK(desk_icons_type(&d, 'a', ts_name, &n));
+    CHECK(ts_only(&d, 1));
+    CHECK(!desk_icons_type(&d, 'b', ts_name, &n));
+    CHECK(ts_only(&d, 1));
+    CHECK(!desk_icons_type(&d, 'd', ts_name, &n));
+    /* No icons, no lookup: nothing. */
+    struct desk_icons e;
+    desk_icons_init(&e, area, 4, 0);
+    CHECK(!desk_icons_type(&e, 'a', ts_name, &n));
+    CHECK(!desk_icons_type(&d, 'a', 0, &n));
+}
+
 int main(void)
 {
     printf("test_desktop_icons\n");
@@ -195,5 +294,7 @@ int main(void)
     RUN(test_band);
     RUN(test_keys);
     RUN(test_resize);
+    RUN(test_type_key);             /* 1.6 stage 2 */
+    RUN(test_type_select);          /* 1.6 stage 2 */
     return unit_report("test_desktop_icons");
 }

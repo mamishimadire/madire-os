@@ -1009,7 +1009,7 @@ WH_SHP=$(printf '0x%x' $(( 0x${WH_SHV:-0} - 0xffffffff80000000 )))
 WH_SB='^console: scrolled back: line [0-9]+ of [0-9]+, top '
 if [ -n "$DT_ISO" ]; then
     wheel_boot "$WH_L" 150 -cdrom "$DT_ISO" -- --screen 1024x768 --shadow "$WH_SHP" \
-        "waitre:1:^display: frame [0-9]+$" "type:x" "waitre:1:^console: started$" \
+        "waitre:1:^display: frame [0-9]+$" "type:{ctrl+alt+t}" "waitre:1:^console: started$" \
         "type:help{ret}help{ret}echo wheel-fill{ret}" "wait:wheel-fill" move:1,0 \
         wheel:-1 "waitre:1:$WH_SB" grid:1 wheel:-1 "waitre:2:$WH_SB" wheel:1 "waitre:3:$WH_SB" \
         wheel:1 "waitre:1:^console: back at the bottom$" grid:2 wheel:-2 "waitre:4:$WH_SB" \
@@ -1020,12 +1020,12 @@ grep -E "^Mouse: IntelliMouse|^Desktop: (shown|the wheel)|^desktop: (open Consol
     sed 's/^/      /'
 grep -E "^GRID " <<< "$WB_OUT" | sed 's/^/      /'
 read -r WH_X WH_Y WH_W WH_H <<< "$(sed -nE 's/^desktop: open Console at \((-?[0-9]+), (-?[0-9]+)\) ([0-9]+)x([0-9]+)$/\1 \2 \3 \4/p' "$WH_L" | head -n 1)"
-if grep -qxF "$MOUSE_WHEEL" "$WH_L" && grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$WH_L" &&
+if grep -qxF "$MOUSE_WHEEL" "$WH_L" && grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$WH_L" &&
    [ -n "${WH_H:-}" ] && [ "$WH_X" -lt 513 ] && [ "$((WH_X + WH_W - 1))" -gt 513 ] &&
    [ "$((WH_Y + 32))" -lt 384 ] && [ "$((WH_Y + WH_H - 1))" -gt 384 ] &&
    grep -qxF "Desktop: the wheel's first notch: -1 at (513, 384), over the Console window" "$WH_L" &&
    [ "$(grep -c "^Desktop: the wheel's first notch: " "$WH_L")" -eq 1 ]; then
-    pass "[1.5] wheel: '$MOUSE_WHEEL' on the desktop boot; a key opened the Console window ($WH_X, $WH_Y) ${WH_W}x${WH_H}; the pointer at (513, 384) inside its body; 'Desktop: the wheel's first notch: -1 at (513, 384), over the Console window' logged once"
+    pass "[1.5] wheel: '$MOUSE_WHEEL' on the desktop boot; Ctrl+Alt+T opened the Console window ($WH_X, $WH_Y) ${WH_W}x${WH_H}; the pointer at (513, 384) inside its body; 'Desktop: the wheel's first notch: -1 at (513, 384), over the Console window' logged once"
 else
     fail "[1.5] wheel: no ID 3 line, the Console window not opened by the key, the pointer not inside its body, or the first-notch line missing or repeated (see ${WH_L##*/})"
 fi
@@ -1077,7 +1077,7 @@ section "[1.5] Window management: the taskbar's window buttons, minimise, maximi
 # About window open at the start); tests/qmp_desktop.py follows every packet
 # and key with tests/desktop_ref.py's model (WM, Menus) and compares seven
 # screens with its rendering (the Console window's grid from vga_shadow):
-# (1) a click on the desktop, a key opens the Console window: two windows,
+# (1) a click on the desktop, Ctrl+Alt+T opens the Console window: two windows,
 # two taskbar buttons (the Console window's focused); (2) the focused
 # window's taskbar button minimises it; its button again restores it;
 # About's taskbar button raises and focuses it (it lies under the Console
@@ -1096,16 +1096,21 @@ section "[1.5] Window management: the taskbar's window buttons, minimise, maximi
 # in order; every packet exact.
 W8P_T0=$(date +%s)
 W8P_L=$OUT/serial-window-management.log
+# 1.6 stage 2: Ctrl+Alt+T opens the Console window here as kseq steps (in
+# order through input-send-event): a type: step's send-key releases the
+# chord 20 ms later on QEMU's own timer, after the next kseq's Alt and Tab
+# could already be in (Ctrl still held: Ctrl+Alt+Tab, no switch). The same
+# in R9B's second boot, where Super+D follows at once.
 desktop_iso "winmgmt" "test=desktop desktopabout desktoplog mouselog" ""
 W8P_SHV=$(nm "$OUT/madire.elf" | awk '$3 == "vga_shadow" { print $1 }')
 W8P_SHP=$(printf '0x%x' $(( 0x${W8P_SHV:-0} - 0xffffffff80000000 )))
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$W8P_L" "$DT_ISO" 1024x768 ready rel:-1000,-1000 to:desktop click "type:x" wshot \
+    DT_UNTIL="" desktop_boot "$W8P_L" "$DT_ISO" 1024x768 ready rel:-1000,-1000 to:desktop click "type:{ctrl+alt+t}" wshot \
         to:task@Console click wshot to:task@Console click to:task@About click \
         to:max@About click wshot to:max@About click to:title@About dclick to:title@About dclick wshot \
         to:min@Console click to:task@Console mpress wshot \
-        to:desktop click "type:z" "kseq:alt:down,tab,alt:up" wshot \
+        to:desktop click "kseq:ctrl:down,alt:down,t,alt:up,ctrl:up" "kseq:alt:down,tab,alt:up" wshot \
         to:min@About click "kseq:shift:down,alt:down,tab,alt:up,shift:up" "kseq:alt:down,tab,tab,esc,alt:up" \
         "kseq:alt:down,tab" wshot "kseq:alt:up" "type:ech{tab}tab-ok{ret}" "wait:tab-ok" \
         --about --shadow "$W8P_SHP"
@@ -1113,7 +1118,7 @@ else : > "$W8P_L"; fi
 grep -E "^desktop: (open|close|focus|minimise [A-Z]|restore|maximise [A-Z]|unmaximise|switch)" "$W8P_L" | head -n 40 | sed 's/^/      /'
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$DT_OUT" | sed 's/^/      /'
 w8_ws() { grep -qE "^WSCREEN $1 size=1024x768 differ=0 " <<< "$DT_OUT"; }
-if grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$W8P_L" && w8_ws 1; then
+if grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$W8P_L" && w8_ws 1; then
     pass "[1.5] window management: About and the Console window open, the taskbar shows a button for each (icon-only since 1.5 stage 15f, the title in a tooltip; the Console window's focused: the plate and the accent line); the title bars show minimise and maximise (About) and minimise (the Console window); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window management: two windows and their taskbar buttons: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see ${W8P_L##*/})"
@@ -1182,7 +1187,7 @@ section "[1.5] Resizing by the edges and corners: About's grab band, its minimum
 # out (the pointer stops at the screen's corner): the right edge stops at
 # the screen's, the bottom at the taskbar's top, 668x603; then its top-left
 # corner far out: (0, 0) 1024x728, the whole area above the taskbar, not
-# maximised; (8) About minimised, a key opens the Console window (not
+# maximised; (8) About minimised, Ctrl+Alt+T opens the Console window (not
 # resizable): a press 2 px inside its left edge and a move of 100 px left
 # change nothing. About's surface is the screen's width by the area above
 # the taskbar (desktop_surface_size), modelled by tests/pagetables.py. Boot
@@ -1204,7 +1209,7 @@ if [ -n "$DT_ISO" ]; then
         to:edge-top@About resize:0,-100 wshot to:max@About click wshot to:max@About click to:title drag:100,50 wshot \
         to:edge-right@About resize:-1000,0 to:edge-bottom@About resize:0,-1000 wshot \
         to:edge-bottomright@About resize:2000,2000 to:edge-topleft@About resize:-2000,-2000 wshot \
-        to:min@About click "type:x" to:body@Console rel:-6,0 press rel:-100,0 release wshot \
+        to:min@About click "type:{ctrl+alt+t}" to:body@Console rel:-6,0 press rel:-100,0 release wshot \
         --about --shadow "$R9_SHP"
 else : > "$R9_L"; fi
 R9_OUT=$DT_OUT
@@ -1268,7 +1273,7 @@ if r9_rs "$R9_OUT" 6 10 "(356, 125) 352x377" "(320, 270)" "(356, 125) 668x603" &
 else
     fail "[1.5] window resize: the area's limits: $(grep -E '^(RESIZE [67] |WSCREEN 7 |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ')"
 fi
-if grep -qxF "Desktop: a key opened the Console window (the key is not typed)" "$R9_L" &&
+if grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$R9_L" &&
    grep -qxF "desktop: open Console at (191, 147) 642x433" "$R9_L" &&
    ! grep -qE "^desktop: (resize|drag) Console " "$R9_L" && r9_ws 8 "$R9_OUT"; then
     pass "[1.5] window resize: the Console window (not resizable, 80x25) has no grab band: a press 2 px inside its left edge and a move of 100 px to the left change nothing (no resize or drag line; it stays at (191, 147) 642x433); the screen equals the reference pixel for pixel"
@@ -1343,7 +1348,7 @@ if [ -n "$DT_ISO" ]; then
         "kseq:meta_l:down,right,meta_l:up" "kseq:meta_l:down,right,meta_l:up" wshot "kseq:meta_l:down,left,meta_l:up" \
         "kseq:meta_l:down,up,meta_l:up" "kseq:meta_l:down,down,meta_l:up" "kseq:meta_l:down,down,meta_l:up" wshot \
         "kseq:meta_l:down,pause,meta_l:up" wshot \
-        to:desktop click "type:x" to:title drag:0,-400 to:title drag:-1000,0 \
+        to:desktop click "type:{ctrl+alt+t}" to:title drag:0,-400 to:title drag:-1000,0 \
         "kseq:meta_l:down,up,meta_l:up" "kseq:meta_l:down,down,meta_l:up" wshot \
         --about --shadow "$R9B_SHP"
 else : > "$R9B_A"; fi
@@ -1353,7 +1358,7 @@ if [ -n "$DT_ISO" ]; then
     DT_UNTIL="" desktop_boot "$R9B_B" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
         "kseq:meta_l:down" wshot "kseq:meta_l:up" wshot "type:{esc}" "kseq:meta_l:down" to:desktop click \
         "kseq:meta_l:up" wshot \
-        "type:x" "kseq:meta_l:down,d,meta_l:up" wshot "kseq:meta_l:down,d,meta_l:up" wshot \
+        "kseq:ctrl:down,alt:down,t,alt:up,ctrl:up" "kseq:meta_l:down,d,meta_l:up" wshot "kseq:meta_l:down,d,meta_l:up" wshot \
         "kseq:meta_l:down,d,meta_l:up" "kseq:meta_l:down,pause,meta_l:up" "kseq:meta_l:down,d,meta_l:up" \
         "kseq:meta_l:down,d,meta_l:up" \
         to:task@Console click "kseq:meta_l:down,m,meta_l:up" wshot "kseq:meta_l:down,shift:down,m,shift:up,meta_l:up" wshot \
@@ -1465,7 +1470,7 @@ if r9b_order "$R9B_B" "desktop: shortcut Alt+F4" "desktop: close About (Alt+F4)"
        "desktop: close Console (Alt+F4)" "desktop: focus none" "desktop: shortcut Super+Pause" \
        "desktop: switch: About marked (Alt+Tab)" "desktop: switch: cancelled (Esc)" &&
    [ "$(grep -c "^desktop: shortcut Alt+F4$" "$R9B_B")" -eq 2 ] && [ "$(grep -c "(Alt+F4)$" "$R9B_B")" -eq 2 ] &&
-   [ "$(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$R9B_B")" -eq 1 ] &&
+   [ "$(grep -cxF "Desktop: Ctrl+Alt+T opened the Console window" "$R9B_B")" -eq 1 ] &&
    r9b_ws 8 "$R9B_BOUT"; then
     pass "[1.5] window shortcuts: with Alt held, F4 closes About, F4 hides the Console window, and F4 with no window focused does nothing (two Alt+F4 lines; no window opened; the empty desktop pixel for pixel); F4 while Alt+Tab is switching is ignored and Esc cancels"
 else
@@ -1531,7 +1536,7 @@ desktop_iso "fileslive" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
     # shellcheck disable=SC2086
-    DT_UNTIL="" desktop_boot "$F12_A" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$F12_TYPE" \
+    DT_UNTIL="" desktop_boot "$F12_A" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F12_TYPE" \
         to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:desktop fsync wshot \

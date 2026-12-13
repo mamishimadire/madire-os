@@ -102,7 +102,9 @@ At the end (with --about or any of these steps): the kernel's window lines
 
 1.3 stage 4b: the Console window. The model also follows every key the
 type: step sends (desktop_ref.WM.key: with no window focused a key opens
-the Console window and is not typed; with it focused the console takes
+the Console window and is not typed (1.6 stage 2: only Ctrl+Alt+T does,
+desktop_ref.DeskKeys and WM.open_console; with no window focused any other
+key goes to the desktop's icons); with it focused the console takes
 the key; with the About window focused Esc closes it), and waits for the
 kernel's window lines of what it changed. --shadow PHYS (vga_shadow's
 physical address): each wshot with a Console window also saves the
@@ -599,7 +601,13 @@ class Windows:
         it was sent): a modifier alone; any key during a gesture or a
         rename; pressed: F5, the arrows, Home, End, F2, Delete, Alt+Enter,
         Ctrl+X, C, V and A, the Menu key, Shift+F10, and Enter on a
-        selected focused icon (else Enter opens the Console window)."""
+        selected focused icon (before 1.6 stage 2 Enter otherwise opened the
+        Console window). 1.6 stage 2: type-to-select (a letter or a digit, no Ctrl, no Alt)
+        and every other pressed key are taken too; only a release is not.
+        Whatever it says, desktop.c now does nothing more with the key
+        (deskkeys_route): its answer is no longer used to open the Console
+        window. The selection type-to-select makes is read from the
+        kernel's "files: desk state" lines, as every desktop selection is."""
         if qcode in ("shift", "shift_r", "ctrl", "ctrl_r", "alt", "alt_r"):
             return True
         cut, self.lines_cut = self.lines_cut, self.key_cut
@@ -1082,10 +1090,27 @@ class Windows:
             return "taken"
         # 1.5 stage 9b: the Super key and the window shortcuts first
         # (desktop.c's desk_keys_first, deskkeys_core.h).
+        foc = self.wm.focus
+        chord = desktop_ref.DeskKeys.console_chord(qcode, pressed, mods) and not self.menus.dk.held
         a = self.menus.dk.key(qcode, pressed, mods, bool(self.menus.menu), bool(self.menus.dlg),
-                              self.wm.switching, self.wm.focus is not None)
+                              self.wm.switching, foc is not None,
+                              foc is not None and foc["name"] == "Console", chord and self.gesture_now())
         if a == "none":
             return "taken"
+        if a == "console_refused":                      # 1.6 stage 2: Ctrl+Alt+T refused (desktoplog)
+            why = desktop_ref.DeskKeys.console_refusal(bool(self.menus.dlg), self.wm.switching,
+                                                       foc is not None and foc["name"] == "Console", True)
+            self.wm.ev("shortcut Ctrl+Alt+T ignored (%s)" % why)
+            return "taken"
+        if a == "console":                              # 1.6 stage 2: Ctrl+Alt+T (desk_console_key)
+            # Its line is written at once; the window manager's events
+            # (the taskbar's focus left among them) are logged after it.
+            self.wm.ev("shortcut Ctrl+Alt+T")
+            self.wm.task_unfocus()
+            if self.menus.menu:
+                self.menus.close()
+            self.wm.open_console(self.console_size)
+            return "opened"
         if a not in ("pass", "taken", "taskbar"):
             self.wm.task_unfocus()                      # 1.5 stage 15f: another shortcut leaves the taskbar
         if a == "taskbar":                              # 1.5 stage 15f: Super+T
@@ -1158,10 +1183,32 @@ class Windows:
             foc = self.wm.focus
             if foc is not None and foc["name"] == "Files" and qcode == "esc" and pressed:
                 foc["esc"] = self.files_esc_closes()    # 1.5 stage 12 (desktop.c, files_app.c)
-            if foc is None and not self.wm.switching and self.desk_key(qcode, pressed):
-                return "taken"                          # 1.5 stage 15b (D6): the desktop's icons
+            if foc is None:
+                # 1.6 stage 2 (deskkeys_route): with no window focused the key goes
+                # to the desktop's icons (or, while Alt+Tab switches, to nothing);
+                # it never opens the Console window.
+                if not self.wm.switching:
+                    self.desk_key(qcode, pressed)       # 1.5 stage 15b (D6): the desktop's icons
+                return "taken"
             return self.wm.key(self.console_size, pressed, qcode == "esc")
         return "taken"
+
+    def gesture_now(self):
+        """1.6 stage 2 (files_app_gesture, judged on the lines before the key
+        was sent): a drag (Files or the desktop) or a box selection running.
+        Not modelled: a press that has not moved yet (the kernel's fa_press
+        or fa_dpress), which files_app_gesture also counts; no step sends
+        Ctrl+Alt+T there (the review's LOW 2: EVENTS would differ)."""
+        cut, self.lines_cut = self.lines_cut, self.key_cut
+        try:
+            if not self.serial:
+                return False
+            self.files_lines()                  # sets self.band (Files' band)
+            if self.drag_badge() is not None or getattr(self, "band", None) is not None:
+                return True
+            return self.desk_lines()[0]["band"] is not None
+        finally:
+            self.lines_cut = cut
 
     def values(self, serial):
         serial.poll()

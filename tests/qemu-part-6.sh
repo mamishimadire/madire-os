@@ -80,7 +80,7 @@ F13_SETUP1="type:mkdir $F13_DOC/Sub{ret}{wait:1}echo alpha > $F13_DOC/a.txt{ret}
 desktop_iso "files13" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$F13_E1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$F13_SETUP1" \
+    DT_UNTIL="" desktop_boot "$F13_E1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F13_SETUP1" \
         to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         "kseq:down,ret" "wait:Files: read $F13_DOC: 3 entries in 1 holds of at most 16, 3 shown" fsync \
@@ -177,7 +177,7 @@ F13_ASK_E3="files: state mode=ask view=list bar=live place=2 en=0000000000000000
 F13_ASK_F="files: state mode=ask view=list bar=none place=7 en=0000000000000000000011 chosen=0000100000000000000000 hover=- pressed=- tip=- top=0 cursor=0 ring=0 sb=0 rename=0 reading=0 sel=- trash=1 app=0 job=0 askfocus=0 askring=0 askst=00"
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$F13_E2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$F13_SETUP2" \
+    DT_UNTIL="" desktop_boot "$F13_E2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F13_SETUP2" \
         to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         "kseq:down,ret" "wait:Files: read $F13_DOC: 2 entries in 1 holds of at most 16, 2 shown" fsync \
@@ -281,7 +281,7 @@ fi
 F13_SETUP3="type:mkdir $F13_DOC/Sub{ret}{wait:1}mkdir $F13_DOC/Box{ret}{wait:1}echo alpha > $F13_DOC/a.txt{ret}{wait:1}echo tmp > /tmp/t.txt{ret}{wait:1}"
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$F13_E3" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$F13_SETUP3" \
+    DT_UNTIL="" desktop_boot "$F13_E3" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F13_SETUP3" \
         to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         "kseq:alt:down,up,alt:up" "wait:Files: read /home: 1 entries in 1 holds of at most 16, 1 shown" \
@@ -389,7 +389,7 @@ F13_TI=/home/user/.local/share/Trash/info
 desktop_iso "files13disk" "test=desktop desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ] && [ "$F13_FOK" -eq 1 ]; then
-    DT_DISK="$F13_W/disk.img" DT_UNTIL="" desktop_boot "$F13_F" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" \
+    DT_DISK="$F13_W/disk.img" DT_UNTIL="" desktop_boot "$F13_F" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" \
         to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 8 entries in 1 holds of at most 16, 7 shown" \
         to:fitem@1 dclick "wait:Files: read /home/user/Docs: 4 entries in 1 holds of at most 16, 4 shown" \
@@ -582,7 +582,7 @@ F14_RD3="Files: read $F14_DOC: 3 entries in 1 holds of at most 16, 3 shown"
 desktop_iso "files14" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$F14_G1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$F14_SET" \
+    DT_UNTIL="" desktop_boot "$F14_G1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F14_SET" \
         to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync to:desktop fsync wshot \
@@ -677,7 +677,7 @@ fi
 F14_RD1="Files: read $F14_DOC: 1 entries in 1 holds of at most 16, 1 shown"
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$F14_G2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$F14_SET" \
+    DT_UNTIL="" desktop_boot "$F14_G2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F14_SET" \
         to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@2 click "wait:$F14_RD4" fsync \
@@ -782,7 +782,7 @@ F14_DISO=$DT_ISO
 DT_OUT=""
 if [ -n "$F14_DISO" ] && [ "$F14_HOK" -eq 1 ]; then
     DT_DISK="$F14_W/disk.img" DT_CD=1 DT_UNTIL="" desktop_boot "$F14_H" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
-        "type:x" "type:echo tdata > /tmp/t.txt{ret}{wait:1}" to:min@Console click \
+        "type:{ctrl+alt+t}" "type:echo tdata > /tmp/t.txt{ret}{wait:1}" to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@8 click "wait:Files: This PC: 3 storage areas" fsync to:desktop fsync wshot \
         to:fcard@1 dclick "wait:Files: This PC: '$F14_DISK' opened at /home" \
@@ -960,7 +960,7 @@ D15_SET1="${D15_SET1}echo beta > $D15_D/b.txt{ret}{wait:1}"
 desktop_iso "desk15" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$D15_J1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$D15_SET1" \
+    DT_UNTIL="" desktop_boot "$D15_J1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$D15_SET1" \
         to:min@Console click "wait:$(d15_read 3 empty)" fsync to:dspace fsync wshot \
         to:dicon@2 click "kseq:ctrl:down" to:dicon@3 click "kseq:ctrl:up" fsync wshot \
         to:dspace press to:dicon@1 fsync wshot release "wait:Files: desktop: box selection done: 3 icons selected" fsync \
@@ -1010,13 +1010,13 @@ if f14_rorder "$D15_J1" '^files: desk state n=4 sel=0 cursor=0 ring=1 ' '^files:
 else
     fail "[1.5] Desktop: the keys: $(grep -E '^files: desk state .* ring=1 ' "$D15_J1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
-if [ "$(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$D15_J1")" -eq 1 ] &&
+if [ "$(grep -cxF "Desktop: Ctrl+Alt+T opened the Console window" "$D15_J1")" -eq 1 ] &&
    grep -qxF "desktop: minimise Console" "$D15_J1" &&
    awk '$0 == "desktop: minimise Console" { m = 1; next } m && /^desktop: (restore|focus) Console/ { bad = 1 }
         END { exit !(m && !bad) }' "$D15_J1" && grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$D15_O1"; then
-    pass "[1.5] Desktop (D6): Shift, Ctrl and Alt alone, pressed and released with no window focused, open nothing (the minimised Console window stays minimised; the only key that opened it is the boot's first)"
+    pass "[1.5] Desktop (D6): Shift, Ctrl and Alt alone, pressed and released with no window focused, open nothing (the minimised Console window stays minimised; the only opening is the boot's Ctrl+Alt+T)"
 else
-    fail "[1.5] Desktop: modifiers alone: $(grep -cxF "Desktop: a key opened the Console window (the key is not typed)" "$D15_J1") opened lines; after the minimise: $(awk '$0 == "desktop: minimise Console" { m = 1; next } m && /^desktop: (restore|focus) Console/' "$D15_J1" | head -n 2 | tr '\n' ' ')"
+    fail "[1.5] Desktop: modifiers alone: $(grep -cxF "Desktop: Ctrl+Alt+T opened the Console window" "$D15_J1") opened lines; after the minimise: $(awk '$0 == "desktop: minimise Console" { m = 1; next } m && /^desktop: (restore|focus) Console/' "$D15_J1" | head -n 2 | tr '\n' ' ')"
 fi
 if f14_order "$D15_J1" "files: desk field 5 0 1 b.txt" "Files: desktop: 'b.txt' renamed to 'c.txt'" "files: desk item 2 F c.txt" &&
    f14_rorder "$D15_J1" '^files: desk field 5 0 1 b\.txt$' "^desktop: pointer ibeam at $D15_XY\$" && f14_ws 5 "$D15_O1"; then
@@ -1065,7 +1065,7 @@ D15_SET2="${D15_SET2}echo beta > $D15_D/b.txt{ret}{wait:1}echo delta > $D15_DOC/
 D15_TF=/home/user/.local/share/Trash/files
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$D15_J2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$D15_SET2" \
+    DT_UNTIL="" desktop_boot "$D15_J2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$D15_SET2" \
         to:min@Console click "wait:$(d15_read 3 empty)" fsync \
         to:m click "to:row@Files" click "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@2 click "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync to:dspace fsync wshot \
@@ -1152,7 +1152,7 @@ D15_SET3="type:mkdir $D15_D/Box{ret}{wait:1}echo alpha > $D15_D/a.txt{ret}{wait:
 D15_SET3="${D15_SET3}echo beta > $D15_D/b.txt{ret}{wait:1}echo gamma > $D15_D/c.txt{ret}{wait:1}"
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$D15_J3" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$D15_SET3" \
+    DT_UNTIL="" desktop_boot "$D15_J3" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$D15_SET3" \
         to:min@Console click "wait:$(d15_read 4 empty)" fsync \
         to:dicon@2 click "kseq:shift:down" to:dicon@4 click "kseq:shift:up" fsync \
         "kseq:ctrl:down,a,ctrl:up" fsync to:dspace fsync wshot \
@@ -1428,7 +1428,7 @@ d17_last() { RE="$2" AT="$3" awk '$0 == ENVIRON["AT"] { exit } $0 ~ ENVIRON["RE"
 desktop_iso "desk17" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$D17_N" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$D17_SET" \
+    DT_UNTIL="" desktop_boot "$D17_N" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$D17_SET" \
         to:min@Console click "wait:$(d15_read 5 empty)" fsync to:task@Console click fsync \
         to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
         "wait:files: desk field 12 4 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
@@ -1733,7 +1733,7 @@ C15_SZ='[0-9]+x[0-9]+'
 desktop_iso "rmenu15c" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$C15_M1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" \
+    DT_UNTIL="" desktop_boot "$C15_M1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" \
         "type:echo tdata > $D15_D/t.txt{ret}{wait:1}" to:min@Console click "wait:$(d15_read 1 empty)" fsync \
         to:dicon@1 click "kseq:delete" "wait:Files: 't.txt' moved to the Trash as 't.txt' (info file first)" \
         "wait:$(d15_read 0 full)" fsync to:m rpress rrelease fsync "kseq:esc" fsync \
@@ -1865,7 +1865,7 @@ disk_mkfs "$C15_W/fs.img" 24576 1024 256 256 "$C15_W/tree" > "$C15_W/mkfs.txt" 2
 DT_OUT=""
 if [ -n "${F14_DISO:-}" ] && [ "$C15_OK" -eq 1 ]; then
     DT_DISK="$C15_W/disk.img" DT_CD=1 DT_UNTIL="" desktop_boot "$C15_M2" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
-        "type:x" to:min@Console click \
+        "type:{ctrl+alt+t}" to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
         to:ftree click "wait:Files: This PC tree unfolded (3 storage areas)" fsync to:desktop fsync wshot \
         to:ftrow@2 click fsync to:ftrow@2 rpress rrelease fsync \
@@ -2059,7 +2059,7 @@ fi
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
     DT_UNTIL="" desktop_boot "$T15_D2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
-        "type:x" "type:echo hello world > $T15_DOC/n.txt{ret}{wait:1}" to:min@Console click \
+        "type:{ctrl+alt+t}" "type:echo hello world > $T15_DOC/n.txt{ret}{wait:1}" to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
         to:fitem@1 dclick "wait:Files: read $T15_DOC: 1 entries in 1 holds of at most 16, 1 shown" fsync \
         to:fitem@0 dclick vopen:n.txt fsync \
@@ -2182,7 +2182,7 @@ E15_SET1="type:mkdir $E15_D/Work{ret}{wait:1}echo hello > $E15_D/note.txt{ret}{w
 desktop_iso "panel15e" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$E15_P1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$E15_SET1" \
+    DT_UNTIL="" desktop_boot "$E15_P1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$E15_SET1" \
         to:min@Console click "wait:$(e15_read 2)" fsync \
         to:m click fsync wshot "kseq:esc" fsync \
         to:dicon@1 rpress rrelease fmenu:mouse "to:row@Pin to M panel" click "wait:$E15_SAVED (pinned): 1 pins, 24 bytes" \
@@ -2280,7 +2280,7 @@ fi
 E15_SET2="type:echo data > $E15_D/data.bin{ret}{wait:1}echo old > $E15_D/old.txt{ret}{wait:1}"
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$E15_P2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$E15_SET2" \
+    DT_UNTIL="" desktop_boot "$E15_P2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$E15_SET2" \
         to:min@Console click "wait:$(e15_read 2)" fsync \
         to:dicon@1 rpress rrelease fmenu:mouse "to:row@Pin to M panel" click "wait:$E15_SAVED (pinned): 1 pins, 28 bytes" \
         to:dicon@2 rpress rrelease fmenu:mouse "to:row@Pin to M panel" click "wait:$E15_SAVED (pinned): 2 pins, 55 bytes" \
@@ -2456,7 +2456,7 @@ F15_SET1="type:mkdir $F15_D/Work{ret}{wait:1}echo hello > $F15_D/note.txt{ret}{w
 desktop_iso "taskbar15f" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
-    DT_UNTIL="" desktop_boot "$F15_T1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:x" "$F15_SET1" \
+    DT_UNTIL="" desktop_boot "$F15_T1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F15_SET1" \
         to:min@Console click "wait:$(f15_read 2)" fsync \
         to:m click "to:row@Files" rpress rrelease fsync "to:row@Pin to taskbar" click \
         "wait:$F15_SAVED (pinned): 1 pins, 6 bytes" tpins \
