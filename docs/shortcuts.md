@@ -60,7 +60,7 @@ With a menu open, a Super shortcut closes the menu first; with the dialog open, 
 | Backspace | Up (Files) | 1.5 S12 |
 | Esc | in Files: cancels the rename, else closes the info panel, else closes the window; cancels a drag or a box selection (the selection put back); answers Cancel in the question panel | 1.5 S12, S13 |
 
-On the empty desktop with nothing selected, any other key opens the Console window (1.5; v1.6 changes this, section 7).
+On the empty desktop with nothing selected, any other key opens the Console window (1.5; **this changes in v1.6a**: a letter selects an icon, and the Console opens with Ctrl+Alt+T; section 7).
 
 ## 5. Text fields, the Text Viewer and the Console window (1.5)
 
@@ -84,12 +84,34 @@ On the empty desktop with nothing selected, any other key opens the Console wind
 
 | Keys | What they will do | Milestone |
 |---|---|---|
-| Ctrl+Z | undoes a move, a rename or a delete (1.5's audit, item 6) | v1.6 |
-| A letter on the desktop | selects the next icon starting with it (today it opens the Console window; 1.5's audit, item 5) | v1.6 |
-| Enter with nothing selected on the desktop | does nothing (today it opens the Console window; 1.5's audit, item 14) | v1.6 |
+| Ctrl+Z | undoes the last move, rename, new item (New Folder, New File) or Move to Trash; Delete permanently cannot be undone (1.5's audit, item 6; the owner, 2026-12-13) | v1.6a (first items) |
+| Ctrl+Y | redoes what Ctrl+Z undid | v1.6a (first items) |
+| A letter on the desktop | selects the next icon starting with it; the same letter again selects the next one, cycling (today a key on the empty desktop opens the Console window, which stops in v1.6a; 1.5's audit, item 5) | v1.6a (first items) |
+| Ctrl+Alt+T | opens the Console window (as the M panel's tile and the desktop's right-click row Open Console do) | v1.6a (first items) |
+| Enter with nothing selected on the desktop | does nothing (today it opens the Console window; 1.5's audit, item 14) | v1.6a (first items) |
 | Tab in the Console | also completes file and folder names | v1.6 |
+| Super+I | opens Madire Settings | v1.6a |
 | Print Screen | Screenshot: the whole screen, one window or an area | v1.6b |
+| Super+Shift+S | Screenshot of an area | v1.6b |
+| Super+L | locks the screen (with users and login) | v2.0 |
 | Typing on the desktop | opens the M panel with a search box; the Console gets a shortcut of its own (its keys to be chosen) | with the full start menu (after v1.6) |
 | Ctrl+D on an empty Console line | leaves the shell, as `exit` | when the shell runs as a process |
+
+**The usual shortcuts of other desktops, with Madire names** (the owner, 2026-12-12; each gets its milestone when its feature is planned):
+
+| Keys | What they will do | Milestone |
+|---|---|---|
+| Super+1 to Super+9 | opens or switches to the taskbar's pin at that place | later |
+| Super+Tab | an overview of the open windows | later |
+| Super+S | the M panel with its search box | later (with the full start menu) |
+| Super+R | a Run box for a command or a path | later |
+| Super+X | the M button's own menu (Settings, Files, the Console, Power...) | later |
+| Super+V | the clipboard history | later |
+| Super+N | the notifications | later |
+| Super+Home | minimises every window except the focused one | later |
+| Super+P | the display choices (with more than one screen) | later |
+| Super+Period | the emoji and symbol picker | later |
+| Ctrl+Shift+Esc | the Madire System Monitor | later |
+| Ctrl+Alt+Delete | the secure screen (Lock, Sign out, the System Monitor) | later (after v2.0) |
 
 **The owner's own list of shortcuts** (given in 1.5's stage 9, note (6)) is not in the repository; its other shortcuts are added here, each with its milestone, when the owner gives the list again. No AI, assistant or voice shortcut is ever added.
