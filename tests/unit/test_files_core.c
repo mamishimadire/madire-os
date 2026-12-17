@@ -557,6 +557,51 @@ static void files_walk_failed_copy_removed(void)
     CHECK_EQ(node("/src/d/f"), FFS_ENOENT);
 }
 
+/* 1.6 stage 3 (the owner's decision A, 2026-12-13; S3-m20): a copy's
+ * create that fails because the name exists (another program made it
+ * after the name was chosen) is never this walk's: that file is left as
+ * it is, never removed as "the partial copy"; a file the walk made is
+ * still removed when a later chunk fails. */
+static void files_walk_eexist_not_ours(void)
+{
+    ffs_reset();
+    ffs_make("/src/a.bin", FILES_K_FILE, 10000, 9);
+    ffs_make("/dst/a.bin", FILES_K_FILE, 7, 3);           /* the other writer's file */
+    CHECK_EQ(run_walk(FILES_WALK_COPY, "/src/a.bin", "/dst/a.bin"), FILES_WALK_ERROR);
+    CHECK_EQ(walk.err, FFS_EEXIST);
+    int n = node("/dst/a.bin");
+    CHECK(n > 0 && ffs_node[n].size == 7 && ffs_node[n].seed == 3);
+    CHECK(!walk.made);
+    /* Inside a folder the walk made: the other writer's file appears
+     * after the folder was made, before its file is copied. */
+    ffs_make("/src/t/e.txt", FILES_K_FILE, 5000, 4);
+    files_walk_start(&walk, &ffs_fs, FILES_WALK_COPY, "/src/t", "/dst/t3");
+    CHECK_EQ(files_walk_step(&walk), FILES_WALK_MORE);     /* the start: /dst/t3 made */
+    CHECK(node("/dst/t3") > 0);
+    ffs_make("/dst/t3/e.txt", FILES_K_FILE, 11, 8);
+    enum files_walk_result r = FILES_WALK_MORE;
+    for (int k = 0; k < 100 && r == FILES_WALK_MORE; k++)
+        r = files_walk_step(&walk);
+    CHECK_EQ(r, FILES_WALK_ERROR);
+    CHECK_EQ(walk.err, FFS_EEXIST);
+    n = node("/dst/t3/e.txt");
+    CHECK(n > 0 && ffs_node[n].size == 11 && ffs_node[n].seed == 8);
+    /* The walk's own file: made by its first chunk, removed when the
+     * second fails (the existing rule, kept). */
+    ffs_reset();
+    ffs_make("/src/a.bin", FILES_K_FILE, 10000, 9);
+    ffs_make("/dst/x", FILES_K_DIR, 0, 0);
+    ffs_fail_at = 2;                    /* the second chunk fails */
+    files_walk_start(&walk, &ffs_fs, FILES_WALK_COPY, "/src/a.bin", "/dst/a.bin");
+    CHECK_EQ(files_walk_step(&walk), FILES_WALK_MORE);     /* the start */
+    CHECK(!walk.made);
+    CHECK_EQ(files_walk_step(&walk), FILES_WALK_MORE);     /* the first chunk: the file made */
+    CHECK(walk.made);
+    CHECK_EQ(files_walk_step(&walk), FILES_WALK_ERROR);
+    CHECK_EQ(walk.err, FFS_ENOMEM);
+    CHECK_EQ(node("/dst/a.bin"), FFS_ENOENT);
+}
+
 static void files_walk_depth_64(void)
 {
     char p[FILES_PATH_MAX + 1];
@@ -861,6 +906,7 @@ int main(void)
     RUN(files_names_for_paste_and_restore);
     RUN(files_walk_copy_file_chunks);
     RUN(files_walk_failed_copy_removed);
+    RUN(files_walk_eexist_not_ours);    /* 1.6 stage 3 (S3-m20) */
     RUN(files_walk_depth_64);
     RUN(files_walk_too_long);
     RUN(files_copy_symlink_not_followed);

@@ -237,6 +237,12 @@ enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILE
                      * with no window */
                     UI_MENU_TASK_WIN, UI_MENU_TASK_WIN_MAX, UI_MENU_TASK_WIN_MIN, UI_MENU_TASK_WIN_CLOSE,
                     UI_MENU_TASK_PIN,
+                    /* 1.6 stage 3 (docs/plans/1.6.md C3): the desktop's and Files' empty-space menus with
+                     * "Undo <action>", "Redo <action>" or both at the top (each row only while its list is
+                     * not empty; with both lists empty the menus are UI_MENU_DESKTOP and
+                     * UI_MENU_FILES_SPACE, unchanged) */
+                    UI_MENU_DESKTOP_UNDO, UI_MENU_DESKTOP_REDO, UI_MENU_DESKTOP_UNDO_REDO,
+                    UI_MENU_FILES_SPACE_UNDO, UI_MENU_FILES_SPACE_REDO, UI_MENU_FILES_SPACE_UNDO_REDO,
                     UI_MENU_KINDS };
 enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
                       /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
@@ -259,7 +265,9 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                        * tile's menu), and a pinned tile chosen in the M panel (ui_menus_take_tile) */
                       UI_MENU_PIN, UI_MENU_UNPIN, UI_MENU_M_TILE,
                       /* 1.5 stage 15f: Pin to taskbar and Unpin from taskbar */
-                      UI_MENU_TPIN, UI_MENU_TUNPIN };
+                      UI_MENU_TPIN, UI_MENU_TUNPIN,
+                      /* 1.6 stage 3: Undo and Redo (files_app_menu) */
+                      UI_MENU_F_UNDO, UI_MENU_F_REDO };
 
 /* 1.5 stage 15e: an M panel tile as drawn: its label and its icon (an app's
  * stroke icon, drawn in `accent`, or a colour icon). */
@@ -281,7 +289,27 @@ struct ui_menu {
     uint16_t alt;               /* 1.5 stage 15e: row k shows its alternative (Unpin from M panel) */
     uint8_t tiles;              /* 1.5 stage 15e: the M panel's tiles (UI_MENU_APPS when initialised) */
     uint8_t page;               /* 1.5 stage 15e: the M panel's page shown (0 when initialised) */
+    /* 1.6 stage 3: the actions the Undo and Redo rows name (undo_core.h's
+     * enum undo_action: 1 Move ... 5 Move to Trash; 0 none), for the
+     * kinds with those rows (0 when initialised). */
+    uint8_t undo_act, redo_act;
 };
+
+/* 1.6 stage 3: row `row`'s label in a menu of kind k as shown, with the
+ * alt bits `alt` and the actions the Undo and Redo rows name: "Undo
+ * <action>" ("Undo Move", "Undo Rename", "Undo New Folder", "Undo New
+ * File", "Undo Move to Trash"; "Redo ..." the same) for those rows, else
+ * ui_menu_label_alt's. ui_menu_row_label: menu m's row as shown. */
+const char *ui_menu_label_top(enum ui_menu_kind k, int row, uint16_t alt, uint8_t undo_act, uint8_t redo_act);
+const char *ui_menu_row_label(const struct ui_menu *m, int row);
+/* 1.6 stage 3: the empty-space menu of base kind k (UI_MENU_DESKTOP or
+ * UI_MENU_FILES_SPACE) with an Undo row (undo), a Redo row (redo), both or
+ * none (k itself), and the base kind's greyed (or ticked) rows moved down
+ * past the rows added; the rows added: *extra. */
+enum ui_menu_kind ui_menu_undo_kind(enum ui_menu_kind k, bool undo, bool redo, int *extra);
+/* 1.6 stage 3: k is the desktop menu, with or without Undo and Redo rows. */
+bool ui_menu_is_desktop(enum ui_menu_kind k);
+uint16_t ui_menu_shift_rows(uint16_t bits, int extra);
 
 /* The menu's rows, and each row's label, icon and action. */
 int ui_menu_rows(enum ui_menu_kind k);

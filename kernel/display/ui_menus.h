@@ -209,6 +209,7 @@ struct ui_menus_event {
     uint16_t alt;               /* 1.5 stage 15e: the rows showing their alternative */
     uint8_t tiles;              /* 1.5 stage 15e: the M panel's tiles */
     uint8_t pages;              /* 1.5 stage 15e: the M panel's pages (UI_MEV_MENU_PAGE) */
+    uint8_t undo_act, redo_act; /* 1.6 stage 3: the menu's (its Undo and Redo rows' labels) */
 };
 
 struct ui_menus {
@@ -242,6 +243,11 @@ struct ui_menus {
      * pin whose Taskbar pin menu is open (-1), and the window or the pin a
      * Pin, Unpin or Open row left in done is about (ui_menus_take_*). */
     const char *(*tile_key)(int tile);
+    /* 1.6 stage 3: the newest undo and redo actions (enum undo_action, 0
+     * for an empty list; the caller's: files_app_undo_acts, null for none):
+     * the desktop menu and the Files space menu open with an Undo row, a
+     * Redo row or both on top while they are not 0 (ui_menu_undo_kind). */
+    void (*undo_acts)(uint8_t *undo, uint8_t *redo);
     int16_t menu_pin, done_pin;
     struct ui_window *done_win;
     struct ui_menus_event ev[UI_MENUS_EVENTS];

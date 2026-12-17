@@ -255,6 +255,8 @@ uint32_t files_unique_name(const char *name, uint32_t len, bool folder, enum fil
 
 /* ---- The recursive steps (rule SL) ---- */
 
+struct undo_ident;                  /* kernel/files/undo_core.h (1.6 stage 3) */
+
 struct files_fs {
     void *ctx;
     /* The kind of path itself (a link is FILES_K_LINK, never its target). */
@@ -268,8 +270,19 @@ struct files_fs {
     int (*rmdir)(void *ctx, const char *path);
     /* Copies the next chunk of file src at offset into dst (made, empty and
      * exclusively, when offset is 0): the bytes copied (more than 0), 0 when
-     * src ends at offset (dst complete), negative on an error. */
+     * src ends at offset (dst complete), negative on an error. 1.6 stage 3
+     * (the owner's decision A): at offset 0, -FS_EEXIST when dst exists (never
+     * made by this call: the walk leaves it as it is), and a call that made
+     * dst and then fails removes it itself, so a failed call at offset 0
+     * leaves no file of its own. */
     int64_t (*copy_chunk)(void *ctx, const char *src, const char *dst, uint64_t offset);
+    /* 1.6 stage 3 (undo's identity, docs/plans/1.6.md C3): path itself
+     * (a link is a link, never followed): its kind (FILES_K_NONE if
+     * nothing is there, FILES_K_ERROR on an error), its filesystem's
+     * number, its node number, its inode generation (ext2; 0 on the RAM
+     * filesystem, which never reuses a number), its size and modification
+     * time; one hold. Not used by the walks above. */
+    void (*ident)(void *ctx, const char *path, struct undo_ident *out);
 };
 
 enum files_walk_op { FILES_WALK_DELETE, FILES_WALK_COPY };
@@ -298,6 +311,7 @@ struct files_walk {
     struct files_walk_level lv[FILES_DEPTH_MAX + 1];
     uint32_t depth;                 /* folders open: 1 for the start */
     bool started, copying, finished;
+    bool made;                      /* 1.6 stage 3: the file being copied made by this walk (its first chunk done) */
     uint64_t offset;
     uint32_t done, links_skipped;
     int64_t err;

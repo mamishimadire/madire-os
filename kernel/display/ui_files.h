@@ -264,6 +264,12 @@ struct ui_files_view {
     int ask_focus;                          /* 0 Cancel, 1 the action */
     bool ask_ring;
     enum ui_button_state ask_state[2];      /* Cancel's and the action's */
+    /* 1.6 stage 3: a message in the question panel (undo's partial or
+     * stopped result): a third line at c.y + d(64) (null or empty: none),
+     * and only the action's button (ask_label "OK"; Cancel neither drawn
+     * nor hit). */
+    const char *ask_line3;
+    bool ask_ok_only;
     /* 1.5 stage 14b */
     bool thispc;                            /* the This PC view: its cards, its command row */
     const struct ui_files_card *cards;

@@ -38,6 +38,7 @@ void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about
     m->panel_under = false;
     ui_menu_init(&m->panel, UI_MENU_M, wm->scale, (struct rect){ 0, 0, 0, 0 });
     m->tile_key = 0;                    /* 1.5 stage 15f */
+    m->undo_acts = 0;                   /* 1.6 stage 3 */
     m->menu_pin = -1;
     m->done_pin = -1;
     m->done_win = 0;
@@ -110,6 +111,8 @@ static struct ui_menus_event *menus_event(struct ui_menus *m, enum ui_menus_ev_k
     e->alt = m->menu.alt;               /* 1.5 stage 15e */
     e->tiles = m->menu.tiles;
     e->pages = 0;                       /* 1.5 stage 15e: set for UI_MEV_MENU_PAGE */
+    e->undo_act = m->menu.undo_act;     /* 1.6 stage 3 */
+    e->redo_act = m->menu.redo_act;
     return e;
 }
 
@@ -124,8 +127,30 @@ static bool menus_over_m(const struct ui_menus *m)
     return ui_rect_contains(m->m_cell, m->x, m->y);
 }
 
+/* 1.6 stage 3: the desktop menu or the Files space menu (k) with its Undo
+ * and Redo rows on top while the caller's lists have them: the kind to
+ * open, the greyed and ticked rows moved below them, the rows' actions in
+ * undo and redo (0 for none). Any other kind is returned as it is. */
+static enum ui_menu_kind menus_undo_kind(const struct ui_menus *m, enum ui_menu_kind k, uint16_t *greyed,
+                                         uint16_t *ticked, uint8_t *undo, uint8_t *redo)
+{
+    *undo = *redo = 0;
+    if ((k != UI_MENU_DESKTOP && k != UI_MENU_FILES_SPACE) || !m->undo_acts)
+        return k;
+    m->undo_acts(undo, redo);
+    int extra = 0;
+    enum ui_menu_kind u = ui_menu_undo_kind(k, *undo != 0, *redo != 0, &extra);
+    *greyed = ui_menu_shift_rows(*greyed, extra);
+    *ticked = ui_menu_shift_rows(*ticked, extra);
+    return u;
+}
+
 static void menus_open(struct ui_menus *m, enum ui_menu_kind k, bool by_key)
 {
+    uint8_t undo = 0, redo = 0;
+    uint16_t greyed = m->desk_greyed, ticked = 0;
+    if (k == UI_MENU_DESKTOP)
+        k = menus_undo_kind(m, k, &greyed, &ticked, &undo, &redo);     /* 1.6 stage 3 */
     uint32_t s = m->wm->scale;
     /* 1.5 stage 15e: the M panel with the caller's tiles (its pins checked first). */
     uint32_t tiles = k == UI_MENU_M && m->panel_tiles ? m->panel_tiles() : UI_MENU_APPS;
@@ -134,11 +159,14 @@ static void menus_open(struct ui_menus *m, enum ui_menu_kind k, bool by_key)
     if (tiles > UI_MENU_TILES_MAX)
         tiles = UI_MENU_TILES_MAX;
     struct rect r = k == UI_MENU_M ? ui_menu_place_panel(s, m->wm->bar_y)
-                                   : ui_menu_place_at(s, m->wm->width, m->wm->bar_y, m->x, m->y);
+                                   : ui_menu_place_kind(k, s, m->wm->width, m->wm->bar_y, m->x, m->y);
     ui_menu_init(&m->menu, k, s, r);
     m->menu.tiles = (uint8_t)tiles;
-    if (k == UI_MENU_DESKTOP)
-        m->menu.greyed = m->desk_greyed;    /* 1.5 stage 15b: the caller's greyed rows */
+    if (k != UI_MENU_M) {
+        m->menu.greyed = greyed;        /* 1.5 stage 15b: the caller's greyed rows (1.6 stage 3: moved) */
+        m->menu.undo_act = undo;
+        m->menu.redo_act = redo;
+    }
     if (by_key) {
         m->menu.sel = 0;
         m->menu.ring = true;
@@ -170,6 +198,8 @@ static void menus_copy_menu(struct ui_menu *dst, const struct ui_menu *src)
     dst->alt = src->alt;
     dst->tiles = src->tiles;
     dst->page = src->page;
+    dst->undo_act = src->undo_act;      /* 1.6 stage 3 */
+    dst->redo_act = src->redo_act;
 }
 
 /* The open menu closed; 1.5 stage 15e: a tile's menu over the panel
@@ -383,9 +413,13 @@ static void menus_open_kind(struct ui_menus *m, enum ui_menu_kind k, int32_t x, 
 {
     m->menu_win = 0;                    /* 1.5 stage 15c: ui_menus_window_menu sets it after */
     m->menu_pin = -1;                   /* 1.5 stage 15f: ui_menus_task_menu sets it after */
+    uint8_t undo = 0, redo = 0;
+    k = menus_undo_kind(m, k, &greyed, &ticked, &undo, &redo);     /* 1.6 stage 3: Undo and Redo on top */
     uint32_t s = m->wm->scale;
     struct rect r = ui_menu_place_kind(k, s, m->wm->width, m->wm->bar_y, x, y);
     ui_menu_init(&m->menu, k, s, r);
+    m->menu.undo_act = undo;
+    m->menu.redo_act = redo;
     m->menu.greyed = greyed;
     m->menu.ticked = ticked;
     m->menu.alt = alt;                  /* 1.5 stage 15e */

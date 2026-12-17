@@ -728,6 +728,7 @@ bool files_walk_start(struct files_walk *w, const struct files_fs *fs, enum file
     w->depth = 0;
     w->started = false;
     w->copying = false;
+    w->made = false;
     w->finished = false;
     w->offset = 0;
     w->done = 0;
@@ -797,22 +798,30 @@ enum files_walk_result files_walk_step(struct files_walk *w)
             return FILES_WALK_MORE;
         }
         w->copying = true;
+        w->made = false;
         w->offset = 0;
         return FILES_WALK_MORE;
     }
     if (w->copying) {                   /* one chunk of a file */
         r = fs->copy_chunk(fs->ctx, w->src, w->dst, w->offset);
         if (r < 0) {
-            fs->unlink(fs->ctx, w->dst);            /* no partial copy left */
+            /* No partial copy left; 1.6 stage 3 (S3-m20): only a file this
+             * walk made (a failed first chunk left none of its own, and an
+             * existing name, -FS_EEXIST, was never ours). */
+            if (w->made)
+                fs->unlink(fs->ctx, w->dst);
+            w->made = false;
             if (w->depth)
                 fc_back(w);
             return fc_fail(w, r);
         }
+        w->made = true;
         if (r > 0) {
             w->offset += (uint64_t)r;
             return FILES_WALK_MORE;
         }
         w->copying = false;
+        w->made = false;
         w->done++;
         if (w->depth == 0)
             return fc_finish(w, FILES_WALK_DONE);
@@ -882,6 +891,7 @@ enum files_walk_result files_walk_step(struct files_walk *w)
         return FILES_WALK_MORE;
     }
     w->copying = true;
+    w->made = false;
     w->offset = 0;
     return FILES_WALK_MORE;
 }

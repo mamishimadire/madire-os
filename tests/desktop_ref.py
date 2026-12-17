@@ -3785,6 +3785,30 @@ MENU_DEFS = {
                     "icons": ["new_folder", "new_file", "paste", None, None],
                     "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "f_hidden"],
                     "hints": [None, None, b"Ctrl+V", b"F5", None]},
+    # 1.6 stage 3 (ui_menu.c's six kinds): the desktop menu and Files' empty-space menu with Undo, Redo or both
+    # at the top (36 dp rows; the menu's own rows 45 dp lower for one, 81 dp for two); the rows' labels are the
+    # menu's "top" (undo_menu_kind), "Undo"/"Redo" alone if none.
+    **{k: {"w": 264, "h": h, "header": False, "rows": rows, "dividers": dv,
+           "labels": top + base["labels"], "icons": [None] * len(top) + base["icons"],
+           "actions": acts + base["actions"], "hints": hints + base["hints"]}
+       for base in ({"labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Open Console", b"About Madire OS"],
+                     "icons": ["new_folder", "new_file", "paste", None, "console", "about"],
+                     "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "console", "about"],
+                     "hints": [None, None, b"Ctrl+V", b"F5", None, None], "name": "desktop"},
+                    {"labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Show hidden files"],
+                     "icons": ["new_folder", "new_file", "paste", None, None],
+                     "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "f_hidden"],
+                     "hints": [None, None, b"Ctrl+V", b"F5", None], "name": "Files space"})
+       for k, h, rows, dv, top, acts, hints in (
+           (base["name"] + " undo", 287 if base["name"] == "desktop" else 251,
+            [4, 49, 85, 130, 166, 211, 247][:len(base["labels"]) + 1], [44, 125, 206], [b"Undo"], ["f_undo"],
+            [b"Ctrl+Z"]),
+           (base["name"] + " redo", 287 if base["name"] == "desktop" else 251,
+            [4, 49, 85, 130, 166, 211, 247][:len(base["labels"]) + 1], [44, 125, 206], [b"Redo"], ["f_redo"],
+            [b"Ctrl+Y"]),
+           (base["name"] + " undo redo", 323 if base["name"] == "desktop" else 287,
+            [4, 40, 85, 121, 166, 202, 247, 283][:len(base["labels"]) + 2], [80, 161, 242], [b"Undo", b"Redo"],
+            ["f_undo", "f_redo"], [b"Ctrl+Z", b"Ctrl+Y"]))},
     "Trash item": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94], "dividers": [44, 89],
                    "labels": [b"Restore", b"Delete permanently", b"Properties"],
                    "icons": ["restore", "place_trash", "about"],
@@ -4078,6 +4102,11 @@ def menu_label(m, row):
     a = MENU_ALTS.get((k, row))
     if a and (m.get("alt", 0) >> row) & 1:
         return a[0]
+    act = d["actions"][row] if 0 <= row < len(d["actions"]) else None
+    if act in ("f_undo", "f_redo") and m.get("top"):            # 1.6 stage 3: ui_menu_label_top
+        lab = m["top"][0 if act == "f_undo" else 1]
+        if lab:
+            return lab
     return d["labels"][row] if 0 <= row < len(d["labels"]) else b""
 
 
@@ -4113,7 +4142,7 @@ def files_menu_line(m, by_key):
         tail = ", %s selected" % menu_label(m, m["sel"]).decode() if m["sel"] >= 0 else ", no row selected"
     alt = " alt " + flags(m["alt"]) if m.get("alt") else ""        # 1.5 stage 15e: only when a row shows Unpin
     return "menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s%s" % (
-        (m["kind"], WHY["keyboard" if by_key else "mouse"]) + tuple(m["r"]) + (flags(m["greyed"]), flags(m["ticked"]),
+        (MENU_NAMES.get(m["kind"], m["kind"]), WHY["keyboard" if by_key else "mouse"]) + tuple(m["r"]) + (flags(m["greyed"]), flags(m["ticked"]),
                                                                               alt, tail))
 
 
@@ -4359,7 +4388,18 @@ MENU_NAMES = {"M": "M panel", "desktop": "desktop", "Files item": "Files item", 
                                 "Text Viewer", "About window")},                    # 1.5 stage 15d
               **{k: k for k in ("M app tile", "M pinned tile")},                   # 1.5 stage 15e
               **{k: k for k in ("Taskbar button", "Taskbar button maximised", "Taskbar button min only",
-                                "Taskbar button close only", "Taskbar pin")}}      # 1.5 stage 15f
+                                "Taskbar button close only", "Taskbar pin")},      # 1.5 stage 15f
+              **{b + t: b for b in ("desktop", "Files space")                       # 1.6 stage 3: logged as
+                 for t in (" undo", " redo", " undo redo")}}                       # the menu without the rows
+
+
+def undo_menu_kind(kind, top):
+    """1.6 stage 3 (ui_menu_undo_kind): the desktop menu or Files' empty-
+    space menu with the Undo row, the Redo row or both at the top: top is
+    (undo label, redo label), None for an empty list."""
+    if kind not in ("desktop", "Files space") or not top or (not top[0] and not top[1]):
+        return kind
+    return kind + (" undo redo" if top[0] and top[1] else " undo" if top[0] else " redo")
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
        "mouse": "the mouse", "key": "the Super key", "esc": "Esc", "outside": "a click outside",
        "windows": "the Super key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
@@ -4480,6 +4520,10 @@ class Menus:
         # kernel's Desktop folder and clipboard; desktop.c's desk_greyed).
         self.desk_greyed = lambda: 0
         self.icon_at = lambda x, y: False
+        # 1.6 stage 3: the undo and redo lists' top rows as the session
+        # states them (qmp_desktop.py's utop: step): (undo label, redo
+        # label), None for an empty list; empty at every boot.
+        self.utop = (None, None)
         # 1.5 stage 15c: the window menu's window; the clock's box (no menu there).
         self.menu_win = None
         # 1.5 stage 15e: the M panel's pins when it opens [(name, icon)] (the
@@ -4526,7 +4570,9 @@ class Menus:
             pins = list(self.panel_pins())[:MENU_TILES_MAX - MENU_APPS]
             self.menu = menu_new(kind, s, menu_place_panel(s, self.wm.bar), pins=pins)
         else:
-            self.menu = menu_new(kind, s, menu_place_at(s, self.wm.w, self.wm.bar, self.x, self.y))
+            k = undo_menu_kind(kind, self.utop)         # 1.6 stage 3: the Undo/Redo rows on top
+            self.menu = menu_new(k, s, menu_place_at(s, self.wm.w, self.wm.bar, self.x, self.y, k))
+            self.menu["top"] = self.utop
         r = self.menu["r"]
         if by_key:
             self.menu["sel"], self.menu["ring"] = 0, True
@@ -4552,8 +4598,10 @@ class Menus:
         """ui_menus.c's menus_open_kind (1.5 stage 15e: also over the panel, a tile's menu)."""
         self.menu_win = None                    # 1.5 stage 15c: window_menu sets it after
         s = self.wm.s
+        kind = undo_menu_kind(kind, self.utop)  # 1.6 stage 3: the Undo/Redo rows on top
         r = menu_place_at(s, self.wm.w, self.wm.bar, x, y, kind)
         self.menu = menu_new(kind, s, r, greyed, ticked, alt)
+        self.menu["top"] = self.utop
         if by_key:
             self.menu["sel"], self.menu["ring"] = menu_next(self.menu, 1), True
         self.ev(files_menu_line(self.menu, by_key))

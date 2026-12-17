@@ -967,7 +967,7 @@ if [ -n "$DT_ISO" ]; then
         to:dspace click fsync "kseq:home" "kseq:down" "kseq:down" fsync wshot \
         "kseq:shift" "kseq:ctrl" "kseq:alt" fsync \
         "kseq:f2" fsync to:dfield fsync wshot "type:c.txt{ret}" "wait:Files: desktop: 'b.txt' renamed to 'c.txt'" \
-        "wait:$(d15_read 3 empty)" fsync \
+        "utop:Undo Rename|" "wait:$(d15_read 3 empty)" fsync \
         to:dicon@3 rpress rrelease fmenu:mouse fsync wshot "kseq:esc" fsync \
         to:dicon@0 rpress rrelease fmenu:mouse fsync "kseq:esc" fsync \
         to:dspace rpress rrelease fsync wshot "to:row@New Folder" click \
@@ -1033,11 +1033,11 @@ if grep -qE "^desktop: menu Desktop item opened by the mouse at \(([0-9]+), ([0-
 else
     fail "[1.5] Desktop: the icons' menus: $(grep -E '^desktop: menu (Desktop item|Trash icon) ' "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x242, greyed 001000 ticked 000000$" "$D15_J1" &&
+if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x287, greyed 0001000 ticked 0000000$" "$D15_J1" &&
    f14_order "$D15_J1" "desktop: menu desktop: New Folder chosen" "Files: desktop: folder 'New Folder' made in $D15_D" \
        "files: desk field 10 2 1 New Folder" "Files: desktop: 'New Folder' renamed to 'Work'" "$(d15_read 4 empty)" \
        "files: desk item 2 D Work" && f14_ws 7 "$D15_O1"; then
-    pass "[1.5] Desktop (C6b): a right press on the desktop's space opens the desktop menu (New Folder, New File, Paste, Refresh, Open Console, About Madire OS; Paste greyed with nothing cut or copied: the screen pixel for pixel); New Folder makes 'New Folder' in the Desktop folder with its rename field open; Work and Enter rename it"
+    pass "[1.5] Desktop (C6b): a right press on the desktop's space opens the desktop menu (New Folder, New File, Paste, Refresh, Open Console, About Madire OS; Paste greyed with nothing cut or copied; 1.6 S3: after the rename above, Undo Rename on top: the screen pixel for pixel); New Folder makes 'New Folder' in the Desktop folder with its rename field open; Work and Enter rename it"
 else
     fail "[1.5] Desktop: the desktop menu's New Folder: $(grep -E "^(desktop: menu desktop|Files: desktop: (folder|'New))" "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 7 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
@@ -1164,7 +1164,7 @@ if [ -n "$DT_ISO" ]; then
         to:dicon@3 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: desktop: 1 items cut from $D15_D" \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:fplace@2 click "wait:Files: read $D15_DOC: 0 entries in 1 holds of at most 16, 0 shown" fsync \
-        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into $D15_DOC (move)" \
+        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into $D15_DOC (move)" "utop:Undo Move|" \
         "wait:Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" "wait:$(d15_read 3 empty)" fsync \
         "kseq:f5" "wait:Files: Refresh: $D15_DOC read again" fsync \
         to:dicon@2 click "kseq:alt:down,ret,alt:up" "wait:Files: desktop: Properties of 'a.txt'" fopen \
@@ -1236,9 +1236,9 @@ if f14_order "$D15_J3" "Files: 1 items copied from $D15_DOC" "Files: pasted 1 it
 else
     fail "[1.5] Desktop: Paste with Files closed: $(grep -E '^(Files: 1 items copied|Files: closed|Files: pasted .*Desktop)' "$D15_J3" | tr '\n' ' ')"
 fi
-if grep -qE '^desktop: menu desktop opened by the keyboard at \(8, 8\) 264x242, greyed 000000 ticked 000000, ' "$D15_J3" &&
+if grep -qE '^desktop: menu desktop opened by the keyboard at \(8, 8\) 264x287, greyed 0000000 ticked 0000000, ' "$D15_J3" &&
    grep -qxF "desktop: menu desktop: Refresh chosen" "$D15_J3" && f14_ws 6 "$D15_O3"; then
-    pass "[1.5] Desktop (D6): Shift+F10 with no icon selected opens the desktop menu at the area's top left (8, 8), Paste live with an item copied (the screen pixel for pixel); its Refresh row reads the folder again"
+    pass "[1.5] Desktop (D6): Shift+F10 with no icon selected opens the desktop menu at the area's top left (8, 8), Paste live with an item copied (1.6 S3: after the move into Documents, Undo Move on top, selected first: the screen pixel for pixel); its Refresh row reads the folder again"
 else
     fail "[1.5] Desktop: Shift+F10: $(grep -E '^desktop: menu desktop ' "$D15_J3" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$D15_O3" | tr '\n' ' ')"
 fi
@@ -1300,7 +1300,7 @@ if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
         "wait:$(d15_read 2 empty)" fsync to:dspace fsync wshot \
         to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $D15_D" \
         "wait:files: desk field 10 2 1 New Folder" "type:Kept{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Kept'" \
-        "wait:$(d15_read 3 empty)" fsync \
+        "utop:Undo Rename|" "wait:$(d15_read 3 empty)" fsync \
         to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
         "wait:files: desk field 12 4 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
         "wait:$(d15_read 4 empty)" fsync \

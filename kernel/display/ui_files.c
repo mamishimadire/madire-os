@@ -339,7 +339,7 @@ enum ui_files_part ui_files_hit(const struct ui_files_layout *lay, const struct 
             return ui_rect_contains(v->panel_card ? lay->panel_close_card : lay->panel_close, x, y) ? UF_CLOSE
                                                                                                  : UF_PANEL;
         if (v->mode == UI_FILES_ASK) {      /* 1.5 stage 13: the question panel */
-            if (ui_rect_contains(lay->button[UF_ASK_CANCEL], x, y))
+            if (!v->ask_ok_only && ui_rect_contains(lay->button[UF_ASK_CANCEL], x, y))  /* 1.6 stage 3 */
                 return UF_ASK_CANCEL;
             return ui_rect_contains(lay->button[UF_ASK_OK], x, y) ? UF_ASK_OK : UF_PANEL;
         }
@@ -605,9 +605,12 @@ static void files_ask(const struct ui_canvas *c, const struct ui_files_layout *l
     int32_t room = cr.w - ui_px(48, s);
     files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(24, s), room, v->ask_line1, UI_TEXT);
     files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(44, s), room, v->ask_line2, UI_TEXT);
+    if (v->ask_line3 && v->ask_line3[0])    /* 1.6 stage 3: a message's third line */
+        files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(64, s), room, v->ask_line3, UI_TEXT);
     struct ui_button cancel = { lay->button[UF_ASK_CANCEL], "Cancel", UI_ICON_NONE, 0 };
     struct ui_button ok = { lay->button[UF_ASK_OK], v->ask_label ? v->ask_label : "", UI_ICON_NONE, 0 };
-    ui_button_draw(&in, &cancel, &ui_style_cancel, v->ask_state[0], v->ask_ring && v->ask_focus == 0, s, fs);
+    if (!v->ask_ok_only)                    /* 1.6 stage 3: a message has OK alone */
+        ui_button_draw(&in, &cancel, &ui_style_cancel, v->ask_state[0], v->ask_ring && v->ask_focus == 0, s, fs);
     ui_button_draw(&in, &ok, &ui_style_restart, v->ask_state[1], v->ask_ring && v->ask_focus == 1, s, fs);
 }
 

@@ -422,6 +422,50 @@ static void test_dispatch(void)
     CHECK_EQ(vfs_subdirs(&v, R), 2);                    /* /a and /d */
 }
 
+/* 1.6a S3 (the owner's must-fix, 2026-12-14): vfs_changes. Every create,
+ * unlink, rmdir, rename, write and truncate step counts one on its own
+ * filesystem only; a lookup, a read and a listing count nothing; a call
+ * refused before it reaches the filesystem counts nothing; a number
+ * outside the table reads 0; vfs_mount starts every count at 0. */
+static void test_changes(void)
+{
+    mt_setup();
+    mt_mount_b_c();
+    uint64_t a = vfs_changes(&v, 0), b = vfs_changes(&v, 1), c = vfs_changes(&v, 2);
+    CHECK(a == 5 && b == 2 && c == 1);  /* mt_setup's 5 creates, then bf, bd and cf */
+    struct vnode *cf = mt_get("/a/mnt/bd/cf");
+    uint8_t buf[16];
+    memset(buf, 7, sizeof(buf));
+    CHECK(cf != NULL);
+    CHECK_EQ(vfs_write(&v, cf, 0, buf, sizeof(buf)), sizeof(buf));
+    CHECK(vfs_changes(&v, 2) == c + 1 && vfs_changes(&v, 0) == a && vfs_changes(&v, 1) == b);
+    CHECK_EQ(vfs_write(&v, cf, 0, buf, sizeof(buf)), sizeof(buf));     /* same size, same bytes */
+    CHECK_EQ(vfs_changes(&v, 2), c + 2);
+    CHECK_EQ(vfs_read(&v, cf, 0, buf, sizeof(buf)), sizeof(buf));
+    CHECK(mt_get("/a/mnt/bd/cf") == cf && vfs_entry_from(&v, &C.rfs.root->vn, 0) != NULL);
+    CHECK_EQ(vfs_changes(&v, 2), c + 2);                /* reads and listings: nothing */
+    CHECK_EQ(vfs_truncate_step(&v, cf, 0, FSYS_TRUNC_STEP), 0);
+    CHECK_EQ(vfs_changes(&v, 2), c + 3);
+    CHECK_EQ(vfs_rename(&v, R, "/a/mnt/bd/cf", R, "/a/mnt/bd/cg"), 0);
+    CHECK_EQ(vfs_changes(&v, 2), c + 4);
+    CHECK_EQ(vfs_create(&v, R, "/a/mnt/bd/sub", VNODE_DIR, 0755, NULL), 0);
+    CHECK_EQ(vfs_changes(&v, 2), c + 5);
+    CHECK_EQ(vfs_rmdir(&v, R, "/a/mnt/bd/sub"), 0);
+    CHECK_EQ(vfs_changes(&v, 2), c + 6);
+    CHECK_EQ(vfs_unlink(&v, R, "/a/mnt/bd/cg"), 0);
+    CHECK_EQ(vfs_changes(&v, 2), c + 7);
+    CHECK(vfs_changes(&v, 0) == a && vfs_changes(&v, 1) == b);
+    CHECK_EQ(vfs_create(&v, R, "/f", VNODE_FILE, 0644, NULL), -FS_EEXIST);   /* refused first */
+    CHECK_EQ(vfs_unlink(&v, R, "/nothing"), -FS_ENOENT);
+    CHECK_EQ(vfs_changes(&v, 0), a);
+    CHECK_EQ(vfs_write(&v, mt_get("/a/mnt/bf"), 0, buf, 4), 4);
+    CHECK(vfs_changes(&v, 1) == b + 1 && vfs_changes(&v, 0) == a && vfs_changes(&v, 2) == c + 7);
+    CHECK_EQ(vfs_changes(&v, MOUNT_MAX), 0);
+    CHECK_EQ(vfs_changes(&v, 0xffff), 0);
+    vfs_mount(&v, &mt_ops, &D, &D.rfs.root->vn, NULL);
+    CHECK(vfs_changes(&v, 0) == 0 && vfs_changes(&v, 1) == 0 && vfs_changes(&v, 2) == 0);
+}
+
 /* getdents64's records and getcwd's path across mounts (fsys_core.c). */
 static uint64_t mt_get64(const uint8_t *p)
 {
@@ -503,6 +547,7 @@ int main(void)
     RUN(test_busy);
     RUN(test_mount_refusals);
     RUN(test_dispatch);
+    RUN(test_changes);
     RUN(test_dir_list_and_cwd);
     RUN(test_cleanup);
     return unit_report("mount_core");

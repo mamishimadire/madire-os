@@ -49,6 +49,7 @@
 #include "kernel/files/files_core.c"
 #include "kernel/files/trash_core.c"
 #include "kernel/files/pins_core.c"         /* 1.5 stage 15e: the M panel's pins */
+#include "kernel/files/undo_core.c"         /* 1.6 stage 3: undo and redo */
 #include "kernel/files/files_ops.c"
 #include "kernel/fs/path_core.c"
 #include "kernel/fs/mount_core.c"
@@ -65,6 +66,10 @@ static uint8_t fw_area[VM_FILES_PAGES * 4096u] __attribute__((aligned(4096)));
 static uint8_t fw_darea[VM_DESKF_PAGES * 4096u] __attribute__((aligned(4096)));
 #undef VM_DESKF_BASE
 #define VM_DESKF_BASE ((uint64_t)(uintptr_t)fw_darea)
+/* 1.6 stage 3: the undo history's area (VM_UNDO_BASE), likewise. */
+static uint8_t fw_uarea[VM_UNDO_PAGES * 4096u] __attribute__((aligned(4096)));
+#undef VM_UNDO_BASE
+#define VM_UNDO_BASE ((uint64_t)(uintptr_t)fw_uarea)
 
 #include "kernel/display/files_app.c"
 #include "kernel/display/pointer_core.c"   /* 1.5 stage 14b: pointer_choose, as desktop.c weighs Files' kind */
@@ -99,9 +104,16 @@ int vfs_live_home(uint32_t *made)
     return 0;
 }
 
+/* 1.6a S3 (F1, the owner's decision of 2026-12-17): run at the start of
+ * every hold, before the kernel's code in it: another program's change
+ * between two of the undo's holds (test_undo_xfs_foreign). */
+static void (*fw_hold_hook)(void);
+
 uint32_t fd_vfs_acquire(void)
 {
     fw_holds++;
+    if (fw_hold_hook)
+        fw_hold_hook();
     return 0;
 }
 
@@ -122,15 +134,29 @@ bool ext2_disk_mounted(void)
     return fw_disk;
 }
 
+static bool fw_disk_ro;                 /* 1.6 stage 3: Disk mode with /home read-only */
+
 bool ext2_disk_rw(void)
 {
-    return fw_disk;
+    return fw_disk && !fw_disk_ro;
 }
 
 bool ext2_disk_df(struct ext2_disk_dfinfo *out)
 {
     (void)out;
     return false;
+}
+
+/* 1.6 stage 3: ext2's operations (no node here has them: the RAM
+ * filesystem's identity has generation 0) and its generation. */
+const struct vfs_ops ext2_vfs_ops;
+static uint32_t fw_gen_calls;
+
+uint32_t ext2_vfs_generation(const struct vnode *n)
+{
+    (void)n;
+    fw_gen_calls++;
+    return 7u;
 }
 
 static bool fw_atapi;                   /* 1.5 stage 14b: This PC's CD drive */
@@ -140,9 +166,37 @@ bool ahci_has_atapi(void)
     return fw_atapi;
 }
 
+/* 1.6a S3: the log lines kept (the newest last, the oldest dropped when
+ * full), so a test can check a reason the log gives. */
+static char fw_klog[8192];
+static size_t fw_klog_len;
+
 void klogf(const char *fmt, ...)
 {
-    (void)fmt;
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    size_t k = strlen(line);
+    if (fw_klog_len + k >= sizeof(fw_klog))
+        fw_klog_len = 0;
+    memcpy(fw_klog + fw_klog_len, line, k + 1);
+    fw_klog_len += k;
+}
+
+/* The log since the last fw_klog_clear has a line containing text. */
+static bool fw_klog_has(const char *text)
+{
+    return strstr(fw_klog, text) != NULL;
+}
+
+static void fw_klog_clear(void)
+{
+    fw_klog_len = 0;
+    fw_klog[0] = '\0';
 }
 
 void kserialf(const char *fmt, ...)
@@ -371,6 +425,12 @@ static void fw_clear(void)
     ui_damage_clear(&fw_dmg);
 }
 
+/* 1.6 stage 3: the undo history emptied (as files_app_start leaves it). */
+static void fw_undo_empty(void)
+{
+    undo_init(&fa_u->hist, fa_u_arena, FA_UNDO_ARENA);
+}
+
 /* Every read or action Files started finished (one hold per pass). */
 static void fw_settle(void)
 {
@@ -415,6 +475,7 @@ static void fw_setup(void)
     fw_console = (struct ui_window){ .name = "Console", .title = "Console", .icon = UI_ICON_CONSOLE, .w = 642,
                                      .h = 433 };
     ui_menus_init(&fw_mn, &fw_wm, &fw_about, &fw_console, (struct rect){ 0, 728, 40, 40 }, &fw_fonts);
+    fw_mn.undo_acts = files_app_undo_acts;  /* 1.6 stage 3: as desktop.c connects it */
     /* Files, field by field as desktop.c sets it up. */
     files_app_options(false, false);
     fw_env.files = &fw_files_win;
@@ -1008,7 +1069,11 @@ static void test_desktop_wired(void)
     /* No icon there: not the icons' press. */
     CHECK(!files_app_desk_icon_at(600, 400));
     CHECK(!files_app_desk_right(600, 400));
-    /* The Menu key with nothing selected: the desktop menu by the keyboard. */
+    /* The Menu key with nothing selected: the desktop menu by the keyboard.
+     * 1.6 stage 3: with an empty undo history (as at every start; the
+     * tests before recorded renames and new items, and the menu with Undo
+     * and Redo rows is test_undo_menu_row_desk's). */
+    fw_undo_empty();
     files_app_desk_space();
     CHECK_EQ(desk_icons_nsel(&fa_di), 0);
     fw_menu_calls = 0;
@@ -1908,6 +1973,1224 @@ static void test_desk_letter_selects(void)
     fw_desk_settle();
 }
 
+/* ---- 1.6 stage 3: undo and redo (docs/plans/1.6.md C3; the S3 pre-code
+ * report, section 1: these five cases were written first and run on the
+ * kernel before S3's code, where they fail) ---- */
+
+static bool fw_exists(const char *path)
+{
+    struct vnode *n = NULL;
+    return vfs_lookup(&fw_vfs, fw_vfs.root, path, &n) == 0;
+}
+
+/* Files open at Home, read again (F5), settled. */
+static void fw_files_home(void)
+{
+    if (!fw_files_win.open)
+        files_app_open();
+    fw_settle();
+    fw_place(0);
+    fw_key(KEY_F5, 0, 0);
+    fw_settle();
+}
+
+/* Files' item `name` selected alone (a click on it). */
+static bool fw_select(const char *name)
+{
+    int32_t i = fw_index(name);
+    if (i < 0)
+        return false;
+    struct rect ir = ui_list_item_rect(&fa_m->list, (uint32_t)i);
+    fw_now += 100;
+    fw_click(ir.x + 40, ir.y + ir.h / 2);
+    return fa_m->list.items[i].selected && fa_nsel() == 1;
+}
+
+/* F2 in Files, the name typed over the whole name, Enter. */
+static void fw_rename_files(const char *name)
+{
+    fw_key(KEY_F2, 0, 0);
+    CHECK(fa_m->view.renaming);
+    for (const char *p = name; *p; p++)
+        fw_key(KEY_CHAR, *p, 0);
+    fw_key(KEY_ENTER, 0, 0);
+    fw_settle();
+}
+
+/* Ctrl+Z in Files (focused): the rename undone. */
+static void test_undo_rename_files_ctrl_z(void)
+{
+    fw_file("/home/user/u1.txt", "");
+    fw_files_home();
+    CHECK(fw_select("u1.txt"));
+    fw_rename_files("u2.txt");
+    CHECK(fw_exists("/home/user/u2.txt") && !fw_exists("/home/user/u1.txt"));
+    fw_ctrl('z');
+    fw_settle();
+    CHECK(fw_exists("/home/user/u1.txt") && !fw_exists("/home/user/u2.txt"));
+}
+
+/* Ctrl+Y in Files: the rename made again (after the undo above). */
+static void test_redo_ctrl_y(void)
+{
+    CHECK(fw_exists("/home/user/u1.txt") && !fw_exists("/home/user/u2.txt"));
+    fw_ctrl('y');
+    fw_settle();
+    CHECK(fw_exists("/home/user/u2.txt") && !fw_exists("/home/user/u1.txt"));
+}
+
+/* Files' empty-space menu after a recorded action: an Undo row at the top. */
+static void test_undo_menu_row_files(void)
+{
+    fw_files_home();
+    struct ui_files_layout lay = fw_layout();
+    fw_now += 100;
+    fw_click(lay.content.x + 60, lay.content.y + lay.content.h - 12);  /* the empty space: nothing selected */
+    CHECK_EQ(fa_nsel(), 0);
+    fw_clear();
+    fw_menu_calls = 0;
+    fw_key(KEY_MENU, 0, 0);
+    CHECK_EQ(fw_menu_calls, 1);
+    CHECK(fw_mn.menu_open);
+    CHECK(ui_menu_count(&fw_mn.menu) > ui_menu_rows(UI_MENU_FILES_SPACE));
+    CHECK(ui_menu_row_action(&fw_mn.menu, 0) != UI_MENU_F_NEW_FOLDER);
+    if (fw_mn.menu_open)
+        fw_close();
+}
+
+/* Ctrl+Z on the desktop (no window focused): the desktop's rename undone. */
+static void test_undo_rename_desk_ctrl_z(void)
+{
+    fw_file("/home/user/Desktop/d1.txt", "");
+    fa_desk_refresh();
+    fw_desk_fresh();
+    int32_t i = fw_desk_icon("d1.txt");
+    CHECK(i > 0);
+    if (i <= 0)
+        return;
+    fw_desk_click(i);
+    CHECK(fw_desk_key(KEY_F2, 0, 0) && fa_drenaming);
+    CHECK(fw_desk_key(KEY_CHAR, 'd', 0) && fw_desk_key(KEY_CHAR, '2', 0));
+    CHECK(fw_desk_key(KEY_ENTER, 0, 0));
+    fw_desk_settle();
+    CHECK(fw_exists("/home/user/Desktop/d2") && !fw_exists("/home/user/Desktop/d1.txt"));
+    CHECK(fw_desk_key(KEY_CHAR, 'z', KEY_CTRL));
+    fw_desk_settle();
+    CHECK(fw_exists("/home/user/Desktop/d1.txt") && !fw_exists("/home/user/Desktop/d2"));
+}
+
+/* The owner's must-fix (2026-12-14, decision 13): the desktop's partial
+ * undo message says where the full list is, whole in its dialog's three
+ * lines: an item renamed on the desktop, removed, then Ctrl+Z there; and
+ * twelve long names: fewer shown ("and N more"), the end never cut. */
+static void test_undo_desk_full_list(void)
+{
+    fw_file("/home/user/Desktop/d3.txt", "");
+    fa_desk_refresh();
+    fw_desk_fresh();
+    int32_t i = fw_desk_icon("d3.txt");
+    CHECK(i > 0);
+    if (i <= 0)
+        return;
+    fw_desk_click(i);
+    CHECK(fw_desk_key(KEY_F2, 0, 0) && fa_drenaming);
+    CHECK(fw_desk_key(KEY_CHAR, 'd', 0) && fw_desk_key(KEY_CHAR, '4', 0));
+    CHECK(fw_desk_key(KEY_ENTER, 0, 0));
+    fw_desk_settle();
+    CHECK(fw_exists("/home/user/Desktop/d4"));
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d4"), 0);
+    fa_desk_refresh();
+    fw_desk_fresh();
+    CHECK(fw_desk_key(KEY_CHAR, 'z', KEY_CTRL));
+    for (int k = 0; k < 4000 && fa_job != FA_JOB_NONE; k++)
+        files_app_poll(++fw_now);
+    CHECK(fw_dlg_says("Can't undo Rename. Left as they are: 'd4'. Full list: dmesg in the Console."));
+    CHECK(strcmp(fa_dlg_l1, "Can't undo Rename. Left as they are:") == 0);
+    CHECK(strcmp(fa_dlg_l2, "'d4'. Full list: dmesg in the Console.") == 0);
+    CHECK(fa_dlg_l3[0] == '\0');
+    CHECK(files_app_dialog_key(KEY_ESC, true));
+    CHECK(fa_dlg == FA_DLG_NONE);
+    fw_desk_settle();
+    CHECK(!fw_exists("/home/user/Desktop/d3.txt"));
+
+    static char big[12][31];
+    const char *bn[12];
+    uint32_t bl[12];
+    for (int k = 0; k < 12; k++) {
+        memset(big[k], (char)('a' + k), 6);
+        big[k][6] = '\0';
+        bn[k] = big[k];
+        bl[k] = 6;
+    }
+    char out[3 * FILES_OPS_LINE_MAX];
+    int32_t max = ui_px(312, fa_env.scale);
+    fa_undo_desk_text(out, sizeof(out), bn, bl, 12, 12, 3, 15, false, "Move");
+    CHECK(strcmp(out, "Undid Move: 3 of 15 items. Left as they are: 'aaaaaa', 'bbbbbb' and 10 more. "
+                      "Full list: dmesg in the Console.") == 0);   /* a third name would not fit */
+    CHECK(ui_desk_fits3(fa_env.fonts->regular, out, max, FILES_OPS_LINE_MAX));
+    fa_dlg_message(out);
+    CHECK(fw_dlg_says(out));            /* shown whole: nothing cut */
+    files_app_dialog_key(KEY_ESC, true);
+    for (int k = 0; k < 12; k++) {      /* 20 characters each: one fits */
+        memset(big[k], (char)('a' + k), 20);
+        big[k][20] = '\0';
+        bl[k] = 20;
+    }
+    fa_undo_desk_text(out, sizeof(out), bn, bl, 12, 12, 0, 12, false, "Move");
+    CHECK(strcmp(out, "Can't undo Move. Left as they are: 'aaaaaaaaaaaaaaaaaaaa' and 11 more. "
+                      "Full list: dmesg in the Console.") == 0);
+    CHECK(ui_desk_fits3(fa_env.fonts->regular, out, max, FILES_OPS_LINE_MAX));
+    fa_dlg_message(out);
+    CHECK(fw_dlg_says(out));
+    files_app_dialog_key(KEY_ESC, true);
+    for (int k = 0; k < 12; k++) {      /* 30 characters each: none fits ("<k> items.") */
+        memset(big[k], (char)('a' + k), 30);
+        big[k][30] = '\0';
+        bl[k] = 30;
+    }
+    fa_undo_desk_text(out, sizeof(out), bn, bl, 12, 12, 0, 12, false, "Move");
+    CHECK(strcmp(out, "Can't undo Move. Left as they are: 12 items. Full list: dmesg in the Console.") == 0);
+    CHECK(ui_desk_fits3(fa_env.fonts->regular, out, max, FILES_OPS_LINE_MAX));
+    /* More names than the dialog holds even alone: "<k> items." */
+    static char huge[12][121];
+    for (int k = 0; k < 12; k++) {
+        memset(huge[k], 'h', 120);
+        huge[k][120] = '\0';
+        bn[k] = huge[k];
+        bl[k] = 120;
+    }
+    fa_undo_desk_text(out, sizeof(out), bn, bl, 12, 14, 2, 16, true, "Move to Trash");
+    CHECK(strcmp(out, "Redid Move to Trash: 2 of 16 items. Left as they are: 14 items. Full list: dmesg in the Console.") ==
+          0);
+    CHECK(ui_desk_fits3(fa_env.fonts->regular, out, max, FILES_OPS_LINE_MAX));
+    fa_undo_desk_text(out, sizeof(out), bn, bl, 12, 14, 0, 14, false, "Move to Trash");
+    CHECK(strcmp(out, "Can't undo Move to Trash. Left as they are: 14 items. Full list: dmesg in the Console.") == 0);
+    CHECK(ui_desk_fits3(fa_env.fonts->regular, out, max, FILES_OPS_LINE_MAX));
+    /* A dialog too narrow for even "<k> items.": the names line left out. */
+    uint32_t scale0 = fa_env.scale;
+    fa_env.scale = 1;                   /* 78 px a line: 9 characters */
+    fa_undo_desk_text(out, sizeof(out), bn, bl, 12, 14, 0, 14, false, "Move");
+    CHECK(strcmp(out, "Can't undo Move. Full list: dmesg in the Console.") == 0);
+    fa_env.scale = scale0;
+    /* ui_desk_fits3 says no when the third line would be cut. */
+    memset(huge[0], 'w', 120);
+    CHECK(!ui_desk_fits3(fa_env.fonts->regular, huge[0], max / 4, FILES_OPS_LINE_MAX));
+}
+
+/* The desktop's menu (the Menu key, nothing selected) after a recorded
+ * action: an Undo or Redo row at the top. */
+static void test_undo_menu_row_desk(void)
+{
+    fw_desk_fresh();
+    fw_clear();
+    fw_menu_calls = 0;
+    CHECK(fw_desk_key(KEY_MENU, 0, 0));
+    CHECK_EQ(fw_menu_calls, 1);
+    CHECK(fw_mn.menu_open);
+    CHECK(ui_menu_count(&fw_mn.menu) > ui_menu_rows(UI_MENU_DESKTOP));
+    CHECK(ui_menu_row_action(&fw_mn.menu, 0) != UI_MENU_F_NEW_FOLDER);
+    if (fw_mn.menu_open)
+        fw_close();
+}
+
+/* ---- 1.6 stage 3: the guards' cases (the S3 pre-code report, section 8:
+ * each names the mutation check whose removed guard it catches) ---- */
+
+/* Two more RAM filesystems with pages of their own (the first one's pool
+ * is nearly full by now), mounted on /home/user/x1 and /home/user/x2:
+ * moves across filesystems, as Disk mode's /tmp and /home. */
+#define FW_POOL2 48u
+static unsigned char fw_pool2[FW_POOL2][RAMFS_PAGE] __attribute__((aligned(4096)));
+static unsigned char fw_used2[FW_POOL2];
+
+static uint64_t fw_palloc2(void)
+{
+    for (unsigned i = 0; i < FW_POOL2; i++) {
+        if (!fw_used2[i]) {
+            fw_used2[i] = 1;
+            return (uint64_t)(i + 1) * RAMFS_PAGE;
+        }
+    }
+    return 0;
+}
+
+static void fw_pfree2(uint64_t frame)
+{
+    fw_used2[frame / RAMFS_PAGE - 1] = 0;
+}
+
+static volatile void *fw_pmap2(uint64_t frame)
+{
+    return fw_pool2[frame / RAMFS_PAGE - 1];
+}
+
+static const struct ramfs_pages fw_source2 = { fw_palloc2, fw_pfree2, fw_pmap2, fw_punmap };
+static struct ramfs fw_xfs[2];
+static bool fw_xfs_on;
+
+static void fw_xfs_mount(void)
+{
+    static const char *const at[2] = { "/home/user/x1", "/home/user/x2" };
+    if (fw_xfs_on)
+        return;
+    fw_xfs_on = true;
+    for (int k = 0; k < 2; k++) {
+        struct vnode *on = NULL;
+        fw_dir(at[k]);
+        CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, at[k], &on), 0);
+        CHECK_EQ(ramfs_init(&fw_xfs[k], &fw_mem, RAMFS_MAX_NODES), 0);
+        ramfs_set_pages(&fw_xfs[k], &fw_source2, FW_POOL2);
+        CHECK_EQ(mount_add(&fw_vfs.mounts, &fw_ops, &fw_xfs[k], &fw_xfs[k].root->vn, on), k + 1);
+    }
+}
+
+/* A file of n bytes ('b'). */
+static void fw_bigfile(const char *path, uint32_t n)
+{
+    static char text[16384];
+    CHECK(n < sizeof(text));
+    memset(text, 'b', n);
+    text[n] = '\0';
+    fw_file(path, text);
+}
+
+/* Files shows folder path (read, settled). */
+static void fw_go(const char *path)
+{
+    fa_go(FILES_VIEW_FOLDER, path);
+    fw_settle();
+}
+
+/* Files open (placed, settled) showing /home/user: fw_files_home only
+ * reads its current folder again (F5). */
+static void fw_home(void)
+{
+    fw_files_home();
+    fw_go("/home/user");
+}
+
+/* The items of /home/user/x1 selected (all), cut, pasted into x2: a move
+ * across filesystems (its undo record: from x1 to x2). */
+static void fw_xmove_all(void)
+{
+    fw_go("/home/user/x1");
+    fw_ctrl('a');
+    fw_ctrl('x');
+    fw_go("/home/user/x2");
+    fw_paste();
+}
+
+/* Polls (one step each) until the copy back has bytes in it (at most k passes). */
+static bool fw_poll_copying(int k)
+{
+    for (int i = 0; i < k; i++) {
+        if (fa_job == FA_JOB_UNDO && fa_step == FA_ST_UCOPY && fa_m->walk.offset > 0)
+            return true;
+        files_app_poll(++fw_now);
+    }
+    return fa_job == FA_JOB_UNDO && fa_step == FA_ST_UCOPY && fa_m->walk.offset > 0;
+}
+
+/* S3-m18: the identity hook is connected as the kernel connects it
+ * (fa_fs.ident, the RAM filesystem's node number, no generation asked;
+ * a mounted filesystem's number), and the records use it. */
+static void test_undo_ident_hook(void)
+{
+    struct undo_ident id;
+    struct vnode *n = NULL;
+    fw_xfs_mount();
+    fw_undo_empty();
+    CHECK(fa_fs.ident == fa_fs_ident);
+    fw_file("/home/user/id18.txt", "");
+    CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/id18.txt", &n), 0);
+    uint32_t g = fw_gen_calls;
+    fa_fs.ident(0, "/home/user/id18.txt", &id);
+    CHECK(n && id.kind == FILES_K_FILE && id.ino == n->ino && id.fs_id == 0 && id.gen == 0 && id.size == 0);
+    CHECK_EQ(fw_gen_calls, g);          /* the RAM filesystem: no ext2 generation */
+    fa_fs.ident(0, "/home/user/none18", &id);
+    CHECK_EQ(id.kind, FILES_K_NONE);
+    fw_file("/home/user/x1/id18x.txt", "");
+    fa_fs.ident(0, "/home/user/x1/id18x.txt", &id);
+    CHECK(id.kind == FILES_K_FILE && id.fs_id == 1);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/id18x.txt"), 0);
+    /* A rename's record holds the item's identity where it is now. */
+    fw_home();
+    CHECK(fw_select("id18.txt"));
+    fw_rename_files("id18b.txt");
+    const struct undo_rec *r = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_UNDO));
+    CHECK(r && r->action == UNDO_A_RENAME && r->n == 1);
+    CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/id18b.txt", &n), 0);
+    if (r && n)
+        CHECK(undo_item_at(r, 0)->id.ino == n->ino && undo_item_at(r, 0)->id.kind == FILES_K_FILE);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/id18b.txt"), 0);
+}
+
+/* S3-m6: one action at a time: Ctrl+Z on the desktop while Files' question
+ * waits, and while a copy runs (desktop and Files): refused, the reason
+ * said, nothing undone, the lists unchanged; after the copy Ctrl+Z
+ * undoes the action before it (a copy is not recorded). */
+static void test_undo_busy(void)
+{
+    fw_undo_empty();
+    fw_files_home();
+    fw_file("/home/user/b6.txt", "");
+    fw_home();
+    CHECK(fw_select("b6.txt"));
+    fw_rename_files("b6b.txt");
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    CHECK(fw_select("b6b.txt"));
+    fw_key(KEY_DELETE, 0, KEY_SHIFT);
+    CHECK(fa_ask == FA_ASK_DELETE);
+    CHECK(fw_desk_key(KEY_CHAR, 'z', KEY_CTRL));
+    fw_refused(FW_ASKING);
+    CHECK(fw_exists("/home/user/b6b.txt") && !fw_exists("/home/user/b6.txt"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    fw_key(KEY_ENTER, 0, 0);            /* Cancel (focused) */
+    CHECK(fa_ask == FA_ASK_NONE);
+    fw_xfs_mount();
+    fw_bigfile("/home/user/x1/c6.txt", 9000);
+    fw_go("/home/user/x1");
+    CHECK(fw_select("c6.txt"));
+    fw_ctrl('c');
+    fw_go("/home/user/x2");
+    fw_ctrl('v');
+    CHECK(fa_job == FA_JOB_PASTE);
+    CHECK(fw_desk_key(KEY_CHAR, 'z', KEY_CTRL));
+    fw_refused(FW_BUSY);
+    fw_ctrl('z');
+    CHECK(strcmp(fa_m->status, FW_BUSY) == 0);
+    CHECK(fw_exists("/home/user/b6b.txt") && !fw_exists("/home/user/b6.txt"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    fw_settle();
+    CHECK(fw_exists("/home/user/x2/c6.txt") && fw_exists("/home/user/x1/c6.txt"));
+    fw_ctrl('z');
+    fw_settle();
+    CHECK(fw_exists("/home/user/b6.txt") && !fw_exists("/home/user/b6b.txt"));
+    CHECK(fw_exists("/home/user/x2/c6.txt"));   /* the copy stays */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/c6.txt"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/c6.txt"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/b6.txt"), 0);
+}
+
+/* S3-m7: /home read-only (Disk mode): the undo refused whole, said, the
+ * lists unchanged (Files and the desktop). */
+static void test_undo_readonly(void)
+{
+    fw_undo_empty();
+    fw_dir("/home/user/w7");
+    fw_file("/home/user/w7/r7.txt", "");
+    fw_home();
+    fw_go("/home/user/w7");
+    CHECK(fw_select("r7.txt"));
+    fw_rename_files("r7b.txt");
+    fw_disk = fw_disk_ro = true;
+    fw_ctrl('z');
+    fw_settle();
+    CHECK(fw_exists("/home/user/w7/r7b.txt") && !fw_exists("/home/user/w7/r7.txt"));
+    CHECK(strcmp(fa_m->status, "Can't undo Rename: /home is read-only.") == 0 && fa_m->view.status_error);
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_desk_key(KEY_CHAR, 'z', KEY_CTRL));
+    fw_refused("Can't undo Rename: /home is read-only.");
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_REDO), 0);
+    fw_disk = fw_disk_ro = false;
+    fw_go("/home/user");
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/w7/r7b.txt"), 0);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/w7"), 0);
+}
+
+/* S3-m9: a rename field keeps Ctrl+Z and Ctrl+Y (nothing happens to any
+ * file), Files' and the desktop's; Ctrl+Shift+Z does nothing. */
+static void test_undo_in_field(void)
+{
+    fw_undo_empty();
+    fw_dir("/home/user/w9");
+    fw_file("/home/user/w9/f9.txt", "");
+    fw_home();
+    fw_go("/home/user/w9");
+    CHECK(fw_select("f9.txt"));
+    fw_rename_files("f9b.txt");
+    CHECK(fw_select("f9b.txt"));
+    fw_key(KEY_F2, 0, 0);
+    CHECK(fa_m->view.renaming);
+    fw_ctrl('z');
+    fw_ctrl('y');
+    CHECK(fa_m->view.renaming);
+    CHECK(fw_exists("/home/user/w9/f9b.txt") && !fw_exists("/home/user/w9/f9.txt"));
+    fw_key(KEY_ESC, 0, 0);
+    CHECK(!fa_m->view.renaming);
+    fw_key(KEY_CHAR, 'z', KEY_CTRL | KEY_SHIFT);
+    fw_settle();
+    CHECK(fw_exists("/home/user/w9/f9b.txt") && !fw_exists("/home/user/w9/f9.txt"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    fw_file("/home/user/Desktop/f9d.txt", "");
+    fa_desk_refresh();
+    fw_desk_fresh();
+    int32_t i = fw_desk_icon("f9d.txt");
+    CHECK(i > 0);
+    if (i <= 0)
+        return;
+    fw_desk_click(i);
+    CHECK(fw_desk_key(KEY_F2, 0, 0) && fa_drenaming);
+    CHECK(fw_desk_key(KEY_CHAR, 'z', KEY_CTRL) && fw_desk_key(KEY_CHAR, 'y', KEY_CTRL));
+    CHECK(fa_drenaming);
+    CHECK(fw_desk_key(KEY_ESC, 0, 0) && !fa_drenaming);
+    fw_desk_settle();
+    CHECK(fw_exists("/home/user/w9/f9b.txt") && !fw_exists("/home/user/w9/f9.txt"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_REDO), 0);
+    fw_go("/home/user");
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/w9/f9b.txt"), 0);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/w9"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/f9d.txt"), 0);
+    fa_desk_refresh();
+    fw_desk_settle();
+}
+
+/* S3-m14: the copy back across filesystems fails (every write an I/O
+ * error): the moved item untouched, no file under its name, no temporary
+ * copy, the action still to undo, the stop said. */
+static void test_undo_xfs_copy_fails(void)
+{
+    char buf[32];
+    fw_xfs_mount();
+    fw_undo_empty();
+    fw_files_home();
+    fw_file("/home/user/x1/m14.txt", "fourteen\n");
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/m14.txt") && !fw_exists("/home/user/x1/m14.txt"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    fw_weio = true;
+    fw_ctrl('z');
+    fw_settle();
+    fw_weio = false;
+    CHECK(fw_cat("/home/user/x2/m14.txt", buf, sizeof(buf)) == 9 && strcmp(buf, "fourteen\n") == 0);
+    CHECK(!fw_exists("/home/user/x1/m14.txt") && !fw_exists("/home/user/x1/.madire-undo-1"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    CHECK(fa_ask == FA_ASK_MESSAGE && strncmp(fa_m->ask1, "Undo stopped after 0 of 1 items: ", 33) == 0);
+    CHECK(strcmp(fa_m->ask2, "The other items were not touched; Ctrl+Z tries them again.") == 0);
+    if (fa_ask == FA_ASK_MESSAGE)       /* Enter only on the message (else it would open the selection) */
+        fw_key(KEY_ENTER, 0, 0);
+    CHECK(fa_ask == FA_ASK_NONE && fa_m->view.mode == UI_FILES_LIST);
+    /* Writes work again: Ctrl+Z moves it back. */
+    fw_ctrl('z');
+    fw_settle();
+    CHECK(fw_cat("/home/user/x1/m14.txt", buf, sizeof(buf)) == 9 && !fw_exists("/home/user/x2/m14.txt"));
+    CHECK(!fw_exists("/home/user/x1/.madire-undo-1"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_REDO), 1);
+    CHECK(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/m14.txt") == 0);
+}
+
+/* S3-m15: the moved item is replaced while it is copied back (another
+ * file of the same size under its name: the copy's size matches, only
+ * the item's identity tells): the copy back removed, the new file left
+ * as it is, skipped; W4. */
+static void test_undo_xfs_changed(void)
+{
+    static char other[9001];
+    char head[4];
+    fw_undo_empty();
+    fw_files_home();
+    fw_bigfile("/home/user/x1/m15.txt", 9000);
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/m15.txt"));
+    fw_ctrl('z');
+    CHECK(fw_poll_copying(40));
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/m15.txt"), 0);
+    memset(other, 'c', 9000);
+    other[9000] = '\0';
+    fw_file("/home/user/x2/m15.txt", other);
+    fw_settle();
+    CHECK_EQ(fw_size("/home/user/x2/m15.txt"), 9000);
+    CHECK(fw_cat("/home/user/x2/m15.txt", head, sizeof(head)) == 3 && head[0] == 'c');
+    CHECK(!fw_exists("/home/user/x1/m15.txt") && !fw_exists("/home/user/x1/.madire-undo-1"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);  /* its one item skipped: the record gone */
+    CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask1, "Can't undo Move: every item was changed or removed since.") == 0);
+    CHECK(strcmp(fa_m->ask2, "Left as they are (changed or removed since): 'm15.txt'.") == 0);
+    CHECK(strcmp(fa_m->ask3, "The full list is in the system log: type dmesg in the Console.") == 0);
+    fw_key(KEY_ESC, 0, 0);
+    CHECK(fa_ask == FA_ASK_NONE);
+    CHECK(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/m15.txt") == 0);
+}
+
+/* Writes len bytes of c over the start of the file at path, in place
+ * (same node, same size, the same second: fw_clock never moves). */
+static void fw_overwrite(const char *path, char c, uint32_t len)
+{
+    static char buf[16384];
+    struct vnode *n = NULL;
+    CHECK(len <= sizeof(buf));
+    memset(buf, c, len);
+    CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, path, &n), 0);
+    CHECK(n != NULL);
+    if (n)
+        CHECK_EQ(vfs_write(&fw_vfs, n, 0, buf, len), (int64_t)len);
+}
+
+/* S3-m21 (the owner's must-fix, 2026-12-14): during the copy back across
+ * filesystems the moved item is written in place, the same size within
+ * the same second (its identity unchanged): the item is skipped, its
+ * temporary copy removed, the moved item untouched (its new bytes kept),
+ * the log's reason "changed during the undo". Then the same for a file
+ * inside a moved folder. */
+static void test_undo_xfs_same_size(void)
+{
+    char head[4];
+    fw_undo_empty();
+    fw_files_home();
+    fw_bigfile("/home/user/x1/m21.txt", 9000);
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/m21.txt"));
+    fw_klog_clear();
+    fw_ctrl('z');
+    CHECK(fw_poll_copying(40));
+    fw_overwrite("/home/user/x2/m21.txt", 'c', 9000);
+    fw_settle();
+    CHECK_EQ(fw_size("/home/user/x2/m21.txt"), 9000);
+    CHECK(fw_cat("/home/user/x2/m21.txt", head, sizeof(head)) == 3 && head[0] == 'c' && head[2] == 'c');
+    CHECK(!fw_exists("/home/user/x1/m21.txt") && !fw_exists("/home/user/x1/.madire-undo-1"));
+    CHECK(fw_klog_has("changed during the undo"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);
+    CHECK(fa_ask == FA_ASK_MESSAGE);
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    CHECK(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/m21.txt") == 0);
+
+    /* A folder: a file in it written in place while the folder is copied. */
+    fw_undo_empty();
+    fw_dir("/home/user/x1/Box21");
+    fw_bigfile("/home/user/x1/Box21/in.txt", 9000);
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/Box21/in.txt"));
+    fw_klog_clear();
+    fw_ctrl('z');
+    CHECK(fw_poll_copying(40));
+    fw_overwrite("/home/user/x2/Box21/in.txt", 'd', 9000);
+    fw_settle();
+    CHECK_EQ(fw_size("/home/user/x2/Box21/in.txt"), 9000);
+    CHECK(fw_cat("/home/user/x2/Box21/in.txt", head, sizeof(head)) == 3 && head[0] == 'd');
+    CHECK(!fw_exists("/home/user/x1/Box21") && !fw_exists("/home/user/x1/.madire-undo-1"));
+    CHECK(fw_klog_has("changed during the undo"));
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    CHECK(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/Box21/in.txt") == 0);
+    CHECK(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x2/Box21") == 0);
+}
+
+/* S3-m12 and S3-m19: Files closed while its undo copies the second item
+ * back: the first stays undone (in the redo list), the second stays to
+ * undo (Q3); NOTHING under the second's name (never written there before
+ * its copy is checked), the moved item intact, no temporary copy; Ctrl+Z
+ * then moves it back. */
+static void test_undo_xfs_stopped(void)
+{
+    fw_undo_empty();
+    fw_files_home();
+    fw_file("/home/user/x1/s1.txt", "one\n");
+    fw_bigfile("/home/user/x1/s2.txt", 9000);
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/s1.txt") && fw_exists("/home/user/x2/s2.txt"));
+    const struct undo_rec *r = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_UNDO));
+    CHECK(r && r->n == 2);
+    fw_ctrl('z');
+    bool second = false;
+    for (int i = 0; i < 80 && !second; i++) {
+        files_app_poll(++fw_now);
+        second = fa_job == FA_JOB_UNDO && fa_step == FA_ST_UCOPY && fa_m->walk.offset > 0 && fa_jnext == 1;
+    }
+    CHECK(second);
+    fw_files_win.open = false;          /* as desktop.c: the window manager closed it */
+    files_app_closed(&fw_files_win);
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_exists("/home/user/x1/s1.txt") && !fw_exists("/home/user/x2/s1.txt"));
+    CHECK(!fw_exists("/home/user/x1/s2.txt"));  /* S3-m19 */
+    CHECK_EQ(fw_size("/home/user/x2/s2.txt"), 9000);
+    CHECK(!fw_exists("/home/user/x1/.madire-undo-1"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_REDO), 1);
+    r = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_UNDO));
+    CHECK(r && r->n == 1);
+    const struct undo_rec *rd = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_REDO));
+    CHECK(rd && rd->n == 1);
+    files_app_open();
+    fw_settle();
+    fw_ctrl('z');
+    fw_settle();
+    CHECK(fw_size("/home/user/x1/s2.txt") == 9000 && !fw_exists("/home/user/x2/s2.txt"));
+    CHECK(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/s1.txt") == 0);
+    CHECK(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/s2.txt") == 0);
+}
+
+/* S3-m17: Move to Trash undone after its folder was removed: skipped, the
+ * folder never made again (Restore makes parents; undo never), the item
+ * left in the Trash. */
+static void test_undo_trash_no_parents(void)
+{
+    /* The first filesystem's 64 pages are all in use by now (the earlier
+     * cases' 20,480-byte copies): two of those copies removed. */
+    static const char *const big[] = { "/home/user/Desktop/big17 2.bin", "/home/user/Desktop/Box17/big17.bin" };
+    for (int k = 0; k < 2; k++)
+        if (fw_exists(big[k]))
+            CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, big[k]), 0);
+    CHECK(fw_fs.data_pages + 8 <= FW_POOL);
+    fa_desk_refresh();
+    fw_desk_settle();
+    fw_undo_empty();
+    fw_dir("/home/user/tp17");
+    fw_file("/home/user/tp17/t17.txt", "");
+    fw_files_home();
+    fw_go("/home/user/tp17");
+    CHECK(fw_select("t17.txt"));
+    fw_key(KEY_DELETE, 0, 0);
+    fw_settle();
+    CHECK(!fw_exists("/home/user/tp17/t17.txt") && fw_exists(TRASH_DIR "/files/t17.txt"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    fw_go("/home/user");
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/tp17"), 0);
+    fw_ctrl('z');
+    fw_settle();
+    CHECK(!fw_exists("/home/user/tp17"));
+    CHECK(fw_exists(TRASH_DIR "/files/t17.txt") && fw_exists(TRASH_DIR "/info/t17.txt.trashinfo"));
+    CHECK(fa_ask == FA_ASK_MESSAGE &&
+          strcmp(fa_m->ask1, "Can't undo Move to Trash: every item was changed or removed since.") == 0);
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ENTER, 0, 0);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);
+}
+
+/* S3-m16 (Files' side): Move to Trash's undo reads the item's info file
+ * and needs its Path= to be the original place: two items trashed as one
+ * action, one info file's Path= changed (to a path of the same length):
+ * that item left in the Trash, the other back. */
+static void test_undo_trash_path(void)
+{
+    char buf[16];
+    fw_undo_empty();
+    fw_dir("/home/user/tq16");
+    fw_file("/home/user/tq16/p16a.txt", "a");
+    fw_file("/home/user/tq16/p16b.txt", "b");
+    fw_home();
+    fw_go("/home/user/tq16");
+    fw_ctrl('a');
+    CHECK_EQ(fa_nsel(), 2);
+    fw_key(KEY_DELETE, 0, 0);
+    fw_settle();
+    CHECK(fw_exists(TRASH_DIR "/files/p16a.txt") && fw_exists(TRASH_DIR "/files/p16b.txt"));
+    const struct undo_rec *r = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_UNDO));
+    CHECK(r && r->action == UNDO_A_TRASH && r->n == 2);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, TRASH_DIR "/info/p16a.txt.trashinfo"), 0);
+    fw_file(TRASH_DIR "/info/p16a.txt.trashinfo",
+            "[Trash Info]\nPath=/home/user/tq16/zz16.txt\nDeletionDate=2026-12-13T10:00:00\n");
+    fw_ctrl('z');
+    fw_settle();
+    CHECK(fw_cat("/home/user/tq16/p16b.txt", buf, sizeof(buf)) == 1 && !fw_exists(TRASH_DIR "/files/p16b.txt"));
+    CHECK(!fw_exists(TRASH_DIR "/info/p16b.txt.trashinfo"));
+    CHECK(!fw_exists("/home/user/tq16/p16a.txt") && !fw_exists("/home/user/tq16/zz16.txt"));
+    CHECK(fw_exists(TRASH_DIR "/files/p16a.txt") && fw_exists(TRASH_DIR "/info/p16a.txt.trashinfo"));
+    CHECK(fa_ask == FA_ASK_MESSAGE && strstr(fa_m->ask2, "'p16a.txt'") != 0);
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ENTER, 0, 0);
+    CHECK(fa_ask == FA_ASK_NONE);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_REDO), 1);
+}
+
+/* Polls (one step each) until the paste's walk is copying a file whose
+ * first chunk is not done yet (the name not made yet); false if not seen. */
+static bool fw_poll_copy_unmade(int k)
+{
+    for (int i = 0; i < k; i++) {
+        if (fa_job == FA_JOB_PASTE && fa_step == FA_ST_WALK && fa_m->walk.copying && !fa_m->walk.made)
+            return true;
+        files_app_poll(++fw_now);
+    }
+    return false;
+}
+
+/* The owner's decision A (S3-m20, Files' side): another program makes the
+ * name a paste's copy is about to make (after the name was chosen, before
+ * the copy's first chunk): that file is left as it is, the item skipped
+ * and said, the next item copied; and Files closed at that moment removes
+ * nothing that is not its own (fa_job_clean). */
+static void test_paste_name_taken_meanwhile(void)
+{
+    char buf[16];
+    fw_xfs_mount();
+    fw_undo_empty();
+    fw_file("/home/user/x1/q1.txt", "one\n");
+    fw_file("/home/user/x1/q2.txt", "two\n");
+    fw_home();
+    fw_go("/home/user/x1");
+    fw_ctrl('a');
+    CHECK_EQ(fa_nsel(), 2);
+    fw_ctrl('c');
+    fw_go("/home/user/x2");
+    fw_ctrl('v');
+    CHECK(fw_poll_copy_unmade(20));
+    CHECK(strcmp(fa_m->walk.dst, "/home/user/x2/q1.txt") == 0);
+    fw_file("/home/user/x2/q1.txt", "other\n");             /* the other program's file */
+    fw_settle();
+    CHECK(fw_cat("/home/user/x2/q1.txt", buf, sizeof(buf)) == 6 && strcmp(buf, "other\n") == 0);
+    CHECK(fw_cat("/home/user/x2/q2.txt", buf, sizeof(buf)) == 4 && strcmp(buf, "two\n") == 0);
+    CHECK(fw_exists("/home/user/x1/q1.txt") && fw_exists("/home/user/x1/q2.txt"));
+    CHECK(strcmp(fa_m->status, "1 item skipped: an item with the same name appeared during the copy.") == 0);
+    CHECK(fa_m->view.status_error);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/q1.txt"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/q2.txt"), 0);
+    /* Files closed while the walk is about to make q1.txt, which another
+     * program has just made: it stays. */
+    fw_go("/home/user/x1");
+    CHECK(fw_select("q1.txt"));
+    fw_ctrl('c');
+    fw_go("/home/user/x2");
+    fw_ctrl('v');
+    CHECK(fw_poll_copy_unmade(20));
+    fw_file("/home/user/x2/q1.txt", "other\n");
+    fw_files_win.open = false;
+    files_app_closed(&fw_files_win);
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_cat("/home/user/x2/q1.txt", buf, sizeof(buf)) == 6 && strcmp(buf, "other\n") == 0);
+    files_app_open();
+    fw_settle();
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/q1.txt"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/q1.txt"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/q2.txt"), 0);
+}
+
+/* The owner's decision A in the copy back: another program makes the
+ * temporary name just before the copy's first chunk: that file left as it
+ * is, nothing under the original name, the moved item intact, the item
+ * skipped (W4), its record dropped. */
+static void test_undo_xfs_tmp_taken(void)
+{
+    char buf[16];
+    fw_undo_empty();
+    fw_file("/home/user/x1/t20.txt", "twenty\n");
+    fw_home();
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/t20.txt") && !fw_exists("/home/user/x1/t20.txt"));
+    fw_ctrl('z');
+    bool seen = false;
+    for (int i = 0; i < 20 && !seen; i++) {
+        seen = fa_job == FA_JOB_UNDO && fa_step == FA_ST_UCOPY && fa_m->walk.copying && !fa_m->walk.made;
+        if (!seen)
+            files_app_poll(++fw_now);
+    }
+    CHECK(seen);
+    CHECK(strcmp(fa_u->tmp, "/home/user/x1/.madire-undo-1") == 0);
+    fw_file("/home/user/x1/.madire-undo-1", "other\n");
+    fw_settle();
+    CHECK(fw_cat("/home/user/x1/.madire-undo-1", buf, sizeof(buf)) == 6 && strcmp(buf, "other\n") == 0);
+    CHECK(!fw_exists("/home/user/x1/t20.txt"));
+    CHECK(fw_cat("/home/user/x2/t20.txt", buf, sizeof(buf)) == 7 && strcmp(buf, "twenty\n") == 0);
+    CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask1, "Can't undo Move: every item was changed or removed since.") == 0);
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ENTER, 0, 0);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/.madire-undo-1"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/t20.txt"), 0);
+}
+
+/* The filesystem number of the node at path (UINT16_MAX if none). */
+static uint16_t fw_fs_of(const char *path)
+{
+    struct vnode *n = NULL;
+    if (vfs_lookup(&fw_vfs, fw_vfs.root, path, &n) != 0 || !n)
+        return UINT16_MAX;
+    return n->fs_id;
+}
+
+/* The owner's decision 2 (17 Dec 2026): the copy back's own steps never
+ * change the count it compares. A folder with a subfolder, a 9,000-byte
+ * file (several chunks) and a small one, moved from x1 to x2, then undone
+ * and redone with no other writer: at every step of each copy back the
+ * moved item's filesystem keeps the count read when the copy began, while
+ * the filesystem the copy writes counts its writes (the counter is live);
+ * both succeed (nothing skipped, "changed during the undo" never logged). */
+static void test_undo_xfs_quiet(void)
+{
+    static const char *const box[2] = { "/home/user/x1/Quiet Box", "/home/user/x2/Quiet Box" };
+    char head[4];
+    fw_undo_empty();
+    fw_files_home();
+    fw_dir(box[0]);
+    fw_dir("/home/user/x1/Quiet Box/In Side");
+    fw_bigfile("/home/user/x1/Quiet Box/In Side/q.txt", 9000);
+    fw_file("/home/user/x1/Quiet Box/top.txt", "top\n");
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/Quiet Box/In Side/q.txt") && !fw_exists(box[0]));
+    CHECK(fw_fs_of("/home/user/x1") != fw_fs_of(box[1]) && fw_fs_of(box[1]) != UINT16_MAX);
+    for (int pass = 0; pass < 2; pass++) {
+        bool redo = pass == 1;
+        uint16_t item_fs = fw_fs_of(box[redo ? 0 : 1]);
+        uint16_t copy_fs = fw_fs_of(redo ? "/home/user/x2" : "/home/user/x1");
+        CHECK(item_fs != UINT16_MAX && copy_fs != UINT16_MAX && item_fs != copy_fs);
+        uint64_t copy0 = vfs_changes(&fw_vfs, copy_fs), item0 = 0;
+        uint32_t steps = 0;
+        bool began = false, quiet = true, udel = false;
+        fw_klog_clear();
+        fw_ctrl(redo ? 'y' : 'z');
+        for (int i = 0; i < 2000 && fa_job == FA_JOB_UNDO; i++) {
+            if (fa_step == FA_ST_UDEL && !udel) {
+                /* F1 (S3-m23): the moved item deleted under a hidden name only. */
+                udel = true;
+                CHECK(!fw_exists(box[redo ? 0 : 1]));
+                CHECK(fw_exists(redo ? "/home/user/x1/.madire-undo-del-1" : "/home/user/x2/.madire-undo-del-1"));
+            }
+            if (fa_step == FA_ST_UCOPY) {
+                if (!began) {
+                    began = true;
+                    item0 = vfs_changes(&fw_vfs, item_fs);
+                    CHECK(fa_u->changes == item0);      /* the count read when the copy began */
+                }
+                quiet = quiet && vfs_changes(&fw_vfs, item_fs) == item0;
+                steps++;
+            }
+            files_app_poll(++fw_now);
+        }
+        CHECK(fa_job == FA_JOB_NONE);
+        fw_settle();                    /* Files reads its folder again (keys wait for it) */
+        CHECK(began && quiet && steps > 3 && udel);
+        CHECK(vfs_changes(&fw_vfs, copy_fs) > copy0);   /* the copy's own writes: on the other filesystem */
+        CHECK(fw_klog_has(redo ? "Files: redo: Move of 1 items: 1 redone, 0 skipped"
+                               : "Files: undo: Move of 1 items: 1 undone, 0 skipped"));
+        CHECK(!fw_klog_has("changed during the undo"));
+        CHECK(!fw_klog_has("stopped deleting") && !fw_klog_has("kept as"));    /* F1 (a): its own deletes never stop it */
+        CHECK(fa_ask == FA_ASK_NONE);
+        const char *at = box[redo ? 1 : 0], *gone = box[redo ? 0 : 1];
+        char in[64], top[64];
+        snprintf(in, sizeof(in), "%s/In Side/q.txt", at);
+        snprintf(top, sizeof(top), "%s/top.txt", at);
+        CHECK_EQ(fw_size(in), 9000);
+        CHECK(fw_cat(in, head, sizeof(head)) == 3 && head[0] == 'b');
+        CHECK(fw_cat(top, head, sizeof(head)) == 3 && head[0] == 't');
+        CHECK(!fw_exists(gone));
+        CHECK(!fw_exists("/home/user/x1/.madire-undo-1") && !fw_exists("/home/user/x2/.madire-undo-1"));
+        CHECK(!fw_exists("/home/user/x1/.madire-undo-del-1") && !fw_exists("/home/user/x2/.madire-undo-del-1"));
+    }
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/Quiet Box/In Side/q.txt"), 0);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x2/Quiet Box/In Side"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/Quiet Box/top.txt"), 0);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, box[1]), 0);
+}
+
+/* ---- F1 and F2 (the owner's decisions of 2026-12-17, written first and
+ * run on the kernel before the fix, where they lose the new bytes) ---- */
+
+static int fw_fk_at, fw_fk_n;           /* the hold the write comes at; holds counted */
+static bool fw_fk_wrote, fw_fk_udel;    /* written; count the delete's holds only */
+static int fw_fk_writes, fw_fk_stops;   /* R6: the cases where the write came, where the delete stopped */
+static const char *fw_fk_top, *fw_fk_rest;  /* the moved item's name in x2; the file below it ("" itself) */
+
+/* The holds after the copy back ended: the end's checks and renames, then
+ * the moved item's delete (fw_fk_udel: the delete's only). */
+static bool fw_fk_armed(void)
+{
+    if (!fa_m || fa_job != FA_JOB_UNDO)
+        return false;
+    if (fa_step == FA_ST_UDEL)
+        return true;
+    return !fw_fk_udel && fa_step == FA_ST_UCOPY && fa_m->walk.finished && fa_m->walk.op == FILES_WALK_COPY;
+}
+
+/* Another program (the Console, its file open) writes 'c' over the start
+ * of the moved item's file at the fw_fk_at-th hold: by the file itself,
+ * wherever its name is now (its own, or the undo's hidden one). */
+static void fw_fk_hook(void)
+{
+    static char cs[64];
+    char p[320];
+    if (!fw_fk_armed() || fw_fk_wrote || ++fw_fk_n != fw_fk_at)
+        return;
+    memset(cs, 'c', sizeof(cs));
+    for (int i = 0; i < 2 && !fw_fk_wrote; i++) {
+        struct vnode *n = NULL;
+        snprintf(p, sizeof(p), "/home/user/x2/%s%s", i ? ".madire-undo-del-1" : fw_fk_top, fw_fk_rest);
+        if (vfs_lookup(&fw_vfs, fw_vfs.root, p, &n) == 0 && n && n->type == VNODE_FILE)
+            fw_fk_wrote = vfs_write(&fw_vfs, n, 0, cs, sizeof(cs)) == (int64_t)sizeof(cs);
+    }
+}
+
+/* The file at x2/<top><rest> or x2/<top> (kept by undo[ k])<rest> starts
+ * with 'c' (the new bytes kept). */
+static bool fw_fk_kept(const char *kept)
+{
+    char p[640], head[4];
+    snprintf(p, sizeof(p), "/home/user/x2/%s%s", fw_fk_top, fw_fk_rest);
+    if (fw_cat(p, head, sizeof(head)) == 3 && head[0] == 'c')
+        return true;
+    snprintf(p, sizeof(p), "/home/user/x2/%s%s", kept, fw_fk_rest);
+    return fw_cat(p, head, sizeof(head)) == 3 && head[0] == 'c';
+}
+
+/* Removes what a case may leave below root (a file, or the box). */
+static void fw_fk_rm(const char *root, bool box)
+{
+    char p[320];
+    if (!box) {
+        (void)vfs_unlink(&fw_vfs, fw_vfs.root, root);
+        return;
+    }
+    snprintf(p, sizeof(p), "%s/In/q.txt", root);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, p);
+    snprintf(p, sizeof(p), "%s/In", root);
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, p);
+    snprintf(p, sizeof(p), "%s/top.txt", root);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, p);
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, root);
+}
+
+static void fw_fk_clean(bool box)
+{
+    char p[320];
+    static const char *const rel[5] = { "", " (kept by undo)", " (kept by undo 2)", " (partial copy by undo)",
+                                        " (partial copy by undo 2)" };
+    for (int i = 0; i < 5; i++) {
+        snprintf(p, sizeof(p), "/home/user/x1/%s%s", fw_fk_top, rel[i]);
+        fw_fk_rm(p, box);
+        snprintf(p, sizeof(p), "/home/user/x2/%s%s", fw_fk_top, rel[i]);
+        fw_fk_rm(p, box);
+    }
+    fw_fk_rm("/home/user/x2/.madire-undo-del-1", box);
+    fw_fk_rm("/home/user/x1/.madire-undo-1", box);
+}
+
+/* One case: the item made in x1, moved to x2, undone with the write at
+ * hold `at`; true if the write came and its bytes were lost. */
+static bool fw_fk_case(bool box, int at, bool udel)
+{
+    char p[320];
+    fw_undo_empty();
+    fw_files_home();
+    snprintf(p, sizeof(p), "/home/user/x1/%s", fw_fk_top);
+    if (box) {
+        fw_dir(p);
+        snprintf(p, sizeof(p), "/home/user/x1/%s/In", fw_fk_top);
+        fw_dir(p);
+        snprintf(p, sizeof(p), "/home/user/x1/%s/In/q.txt", fw_fk_top);
+        fw_bigfile(p, 9000);
+        snprintf(p, sizeof(p), "/home/user/x1/%s/top.txt", fw_fk_top);
+        fw_file(p, "top");
+    } else {
+        fw_bigfile(p, 9000);
+    }
+    fw_xmove_all();
+    fw_klog_clear();
+    fw_fk_at = at;
+    fw_fk_n = 0;
+    fw_fk_wrote = false;
+    fw_fk_udel = udel;
+    fw_hold_hook = fw_fk_hook;
+    fw_ctrl('z');
+    for (int i = 0; i < 4000 && fa_job == FA_JOB_UNDO; i++)
+        files_app_poll(++fw_now);
+    fw_hold_hook = NULL;
+    CHECK(fa_job == FA_JOB_NONE);
+    fw_settle();
+    snprintf(p, sizeof(p), "%s (partial copy by undo)", fw_fk_top);
+    bool lost = fw_fk_wrote && !fw_fk_kept(p);
+    fw_fk_writes += fw_fk_wrote;
+    CHECK(!fw_exists("/home/user/x2/.madire-undo-del-1") && !fw_exists("/home/user/x1/.madire-undo-1"));
+    if (fw_fk_wrote && !fw_exists("/home/user/x2/w.txt") && !fw_exists("/home/user/x2/Wbox")) {
+        /* Stopped deleting: L13 names the copy kept (a changed copy: "partial
+         * copy by undo"); the message says where and which kind. */
+        fw_fk_stops++;
+        snprintf(p, sizeof(p), "Files: undo: stopped deleting '%s': it changed (", fw_fk_top);
+        CHECK(fw_klog_has(p));
+        snprintf(p, sizeof(p), "the old copy is kept as '/home/user/x2/%s (partial copy by undo)'", fw_fk_top);
+        CHECK(fw_klog_has(p));
+        CHECK(fa_ask == FA_ASK_MESSAGE);
+        snprintf(p, sizeof(p), "Undid Move: '%s', but a partial copy was kept.", fw_fk_top);
+        CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask1, p) == 0);
+        snprintf(p, sizeof(p), "A partial copy is kept as '%s (partial copy by undo)' in /home/user/x2.", fw_fk_top);
+        CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask2, p) == 0);
+        CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask3, "It changed during the undo, so it was not deleted.") == 0);
+    }
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    if (lost)
+        printf("  F1: %s: the write at hold %d was lost\n", fw_fk_top, at);
+    fw_fk_clean(box);
+    return lost;
+}
+
+/* F1 (S3-m22, S3-m24): another program writes into the moved item at each
+ * hold in turn after its copy back ended (between the end's check and the
+ * rename, and during the moved item's delete): its new bytes are never
+ * lost (left in place before the check; else the delete stops and the old
+ * copy is kept under a visible name). A file, then a folder. */
+static void test_undo_xfs_foreign(void)
+{
+    int lost = 0;
+    fw_fk_top = "w.txt";
+    fw_fk_rest = "";
+    fw_fk_writes = fw_fk_stops = 0;
+    for (int at = 1; at <= 12; at++)
+        lost += fw_fk_case(false, at, false);
+    CHECK(fw_fk_writes >= 3 && fw_fk_stops >= 1);   /* R6: not vacuous */
+    fw_fk_top = "Wbox";
+    fw_fk_rest = "/In/q.txt";
+    fw_fk_writes = fw_fk_stops = 0;
+    for (int at = 1; at <= 24; at++)
+        lost += fw_fk_case(true, at, false);
+    CHECK(fw_fk_writes >= 6 && fw_fk_stops >= 3);
+    CHECK_EQ(lost, 0);
+}
+
+/* F1 (S3-m25): the visible name is never over another item: with
+ * "w.txt (partial copy by undo)" taken, the changed old copy is kept as
+ * "w.txt (partial copy by undo 2)", the other left as it is. */
+static void test_undo_xfs_kept_taken(void)
+{
+    char head[8];
+    fw_fk_top = "w.txt";
+    fw_fk_rest = "";
+    fw_file("/home/user/x2/w.txt (partial copy by undo)", "old");
+    fw_undo_empty();
+    fw_files_home();
+    fw_bigfile("/home/user/x1/w.txt", 9000);
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/w.txt"));
+    fw_klog_clear();
+    fw_fk_at = 2;                       /* the delete's second hold: after it began */
+    fw_fk_n = 0;
+    fw_fk_wrote = false;
+    fw_fk_udel = true;
+    fw_hold_hook = fw_fk_hook;
+    fw_ctrl('z');
+    for (int i = 0; i < 4000 && fa_job == FA_JOB_UNDO; i++)
+        files_app_poll(++fw_now);
+    fw_hold_hook = NULL;
+    fw_settle();
+    CHECK(fw_fk_wrote);
+    CHECK(fw_cat("/home/user/x2/w.txt (partial copy by undo)", head, sizeof(head)) == 3 && strcmp(head, "old") == 0);
+    CHECK(fw_cat("/home/user/x2/w.txt (partial copy by undo 2)", head, 4) == 3 && head[0] == 'c');
+    CHECK(fw_cat("/home/user/x1/w.txt", head, 4) == 3 && head[0] == 'b');     /* the item is back */
+    CHECK(fw_klog_has("the old copy is kept as '/home/user/x2/w.txt (partial copy by undo 2)'"));
+    CHECK(fa_ask == FA_ASK_MESSAGE && strstr(fa_m->ask2, "w.txt (partial copy by undo 2)") != NULL);
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    CHECK(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/w.txt (partial copy by undo)") == 0);
+    fw_fk_clean(false);
+}
+
+/* F2 (S3-m27): another program puts a file into the undo's temporary copy
+ * while it is made, then the item changes (the undo skips it): the
+ * temporary copy is not deleted (the other file in it kept), but given a
+ * visible name, "(partial copy by undo)" (R3), and the message says where. */
+static void test_undo_xfs_tmp_foreign(void)
+{
+    char head[8];
+    fw_undo_empty();
+    fw_files_home();
+    fw_dir("/home/user/x1/Fbox");
+    fw_bigfile("/home/user/x1/Fbox/in.txt", 9000);
+    fw_xmove_all();
+    CHECK(fw_exists("/home/user/x2/Fbox/in.txt"));
+    fw_klog_clear();
+    fw_ctrl('z');
+    CHECK(fw_poll_copying(40));
+    CHECK(fw_exists("/home/user/x1/.madire-undo-1"));
+    fw_file("/home/user/x1/.madire-undo-1/mine.txt", "mine");
+    fw_overwrite("/home/user/x2/Fbox/in.txt", 'c', 9000);     /* the item changes: skipped */
+    fw_settle();
+    CHECK(fw_klog_has("changed during the undo"));
+    bool kept = fw_cat("/home/user/x1/Fbox (partial copy by undo)/mine.txt", head, sizeof(head)) == 4;
+    CHECK(kept && strcmp(head, "mine") == 0);
+    CHECK(!fw_exists("/home/user/x1/.madire-undo-1"));
+    CHECK(fw_klog_has("the temporary copy is kept as '/home/user/x1/Fbox (partial copy by undo)'"));
+    CHECK(fw_cat("/home/user/x2/Fbox/in.txt", head, 4) == 3 && head[0] == 'c');  /* the item untouched */
+    CHECK(fa_ask == FA_ASK_MESSAGE &&
+          strcmp(fa_m->ask2, "A partial copy is kept as 'Fbox (partial copy by undo)' in /home/user/x1.") == 0);  /* R2, R3 */
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    if (!kept)
+        printf("  F2: the other program's file in the temporary copy was lost\n");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/Fbox (partial copy by undo)/mine.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/Fbox (partial copy by undo)/in.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/Fbox (partial copy by undo)");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/.madire-undo-1/mine.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/.madire-undo-1/in.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/.madire-undo-1");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/Fbox/in.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x2/Fbox");
+}
+
+/* The second review's R1 (S3-m30; written first, it failed before the
+ * fix): another program removes a file inside the finished temporary copy
+ * before the end's hold: the item is skipped ("changed during the undo"),
+ * the moved folder stays whole where it was moved, the temporary copy is
+ * kept as "Wbox (partial copy by undo)". */
+static void fw_r1_hook(void)
+{
+    if (!fw_fk_armed() || fw_fk_wrote)
+        return;
+    fw_fk_wrote = vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/.madire-undo-1/In/q.txt") == 0;
+}
+
+static void test_undo_xfs_tmp_changed(void)
+{
+    char head[4];
+    fw_fk_top = "Wbox";
+    fw_undo_empty();
+    fw_files_home();
+    fw_dir("/home/user/x1/Wbox");
+    fw_dir("/home/user/x1/Wbox/In");
+    fw_bigfile("/home/user/x1/Wbox/In/q.txt", 9000);
+    fw_file("/home/user/x1/Wbox/top.txt", "top");
+    fw_xmove_all();
+    fw_fk_wrote = false;
+    fw_fk_udel = false;
+    fw_hold_hook = fw_r1_hook;
+    fw_ctrl('z');
+    for (int i = 0; i < 4000 && fa_job == FA_JOB_UNDO; i++)
+        files_app_poll(++fw_now);
+    fw_hold_hook = NULL;
+    fw_settle();
+    CHECK(fw_fk_wrote);
+    bool kept = fw_cat("/home/user/x2/Wbox/In/q.txt", head, sizeof(head)) == 3 ||
+                fw_cat("/home/user/x2/Wbox (kept by undo)/In/q.txt", head, sizeof(head)) == 3;
+    CHECK(kept);
+    if (!kept)
+        printf("  R1: q.txt removed from the temporary copy: the moved Wbox deleted, q.txt lost\n");
+    CHECK(fw_cat("/home/user/x2/Wbox/In/q.txt", head, sizeof(head)) == 3 && head[0] == 'b');
+    CHECK(fw_exists("/home/user/x1/Wbox (partial copy by undo)/top.txt"));
+    CHECK(!fw_exists("/home/user/x1/Wbox") && !fw_exists("/home/user/x1/.madire-undo-1"));
+    CHECK(fw_klog_has("changed during the undo"));
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    fw_fk_clean(true);
+}
+
+/* The owner's naming decision (2026-12-17): Files closed when the moved
+ * item has been renamed aside but nothing of it deleted yet: the old copy
+ * is whole and unchanged, kept as "w.txt (kept by undo)" (L12 names it);
+ * the item is back. */
+static void test_undo_xfs_kept_whole(void)
+{
+    char head[4];
+    fw_fk_top = "w.txt";
+    fw_undo_empty();
+    fw_files_home();
+    fw_bigfile("/home/user/x1/w.txt", 9000);
+    fw_xmove_all();
+    fw_klog_clear();
+    fw_ctrl('z');
+    for (int i = 0; i < 400 && !(fa_job == FA_JOB_UNDO && fa_step == FA_ST_UDEL); i++)
+        files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_UNDO && fa_step == FA_ST_UDEL && fa_m->walk.done == 0);
+    fw_files_win.open = false;          /* as desktop.c: the window manager closed it */
+    files_app_closed(&fw_files_win);
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_cat("/home/user/x1/w.txt", head, sizeof(head)) == 3 && head[0] == 'b');
+    CHECK(fw_cat("/home/user/x2/w.txt (kept by undo)", head, sizeof(head)) == 3 && head[0] == 'b');
+    CHECK(!fw_exists("/home/user/x2/w.txt") && !fw_exists("/home/user/x2/.madire-undo-del-1"));
+    CHECK(fw_klog_has("it is kept as '/home/user/x2/w.txt (kept by undo)'"));
+    files_app_open();
+    fw_settle();
+    fw_fk_clean(false);
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -1926,5 +3209,29 @@ int main(void)
     RUN(test_one_action_more);          /* 1.5 stage 17 (note (20) (f)) */
     RUN(test_desk_enter_nothing);       /* 1.6 stage 2 */
     RUN(test_desk_letter_selects);      /* 1.6 stage 2 */
+    RUN(test_undo_rename_files_ctrl_z); /* 1.6 stage 3 (written first) */
+    RUN(test_redo_ctrl_y);
+    RUN(test_undo_menu_row_files);
+    RUN(test_undo_rename_desk_ctrl_z);
+    RUN(test_undo_menu_row_desk);
+    RUN(test_undo_desk_full_list);
+    RUN(test_undo_ident_hook);          /* 1.6 stage 3: the guards' cases (S3-m6 ... S3-m19) */
+    RUN(test_undo_busy);
+    RUN(test_undo_readonly);
+    RUN(test_undo_in_field);
+    RUN(test_undo_xfs_copy_fails);
+    RUN(test_undo_xfs_changed);
+    RUN(test_undo_xfs_same_size);
+    RUN(test_undo_xfs_stopped);
+    RUN(test_undo_trash_no_parents);
+    RUN(test_undo_trash_path);
+    RUN(test_paste_name_taken_meanwhile);   /* the owner's decision A (S3-m20) */
+    RUN(test_undo_xfs_tmp_taken);
+    RUN(test_undo_xfs_quiet);           /* the owner's decision 2, 2026-12-17 */
+    RUN(test_undo_xfs_foreign);         /* F1, the owner's decision of 2026-12-17 (written first) */
+    RUN(test_undo_xfs_kept_taken);      /* F1 (b) (written first) */
+    RUN(test_undo_xfs_tmp_foreign);     /* F2 (written first) */
+    RUN(test_undo_xfs_tmp_changed);     /* the second review's R1 (written first) */
+    RUN(test_undo_xfs_kept_whole);      /* the owner's naming decision, 2026-12-17 */
     return unit_report("test_ui_fileswire");
 }

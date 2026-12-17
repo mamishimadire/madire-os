@@ -86,6 +86,28 @@
  * with unmapped pages before it (after the Text Viewer's) and after it. */
 #define VM_DESKF_BASE         0xFFFFFD00C0140000ull /* VM_FILES_BASE + 1.25 MiB */
 #define VM_DESKF_PAGES        32u                   /* 128 KiB at most */
+/* 1.6 stage 3 (docs/plans/1.6.md C3; the S3 pre-code report's Q1, the
+ * owner's approval of 13 Dec 2026): undo and redo's history (one for Files
+ * and the desktop) in its own area, mapped and zeroed with Files' areas
+ * when the desktop starts (all three or none), kept until the power-off,
+ * in the same page table, with unmapped pages before it (after the
+ * desktop icons') and after it. Never written to a disk: empty at every
+ * start. */
+#define VM_UNDO_BASE          0xFFFFFD00C0180000ull /* VM_FILES_BASE + 1.5 MiB */
+#define VM_UNDO_PAGES         16u                   /* 64 KiB */
+/* The owner's build-time check (Q1): the display areas in slot 506's 4th
+ * GiB do not overlap, and the four Files areas share the first 2 MiB (one
+ * page table). */
+#define VM_AREA_END(base, pages) ((base) + (uint64_t)(pages) * 0x1000ull)
+_Static_assert(VM_AREA_END(VM_FILES_BASE, VM_FILES_PAGES) <= VM_VIEWER_BASE, "Files' area ends before the Viewer's");
+_Static_assert(VM_AREA_END(VM_VIEWER_BASE, VM_VIEWER_PAGES) <= VM_DESKF_BASE,
+               "the Viewer's area ends before the desktop icons'");
+_Static_assert(VM_AREA_END(VM_DESKF_BASE, VM_DESKF_PAGES) <= VM_UNDO_BASE,
+               "the desktop icons' area ends before the undo history's");
+_Static_assert(VM_AREA_END(VM_UNDO_BASE, VM_UNDO_PAGES) <= VM_FILES_BASE + 0x200000ull,
+               "the undo history ends inside the Files areas' page table (2 MiB)");
+_Static_assert(VM_DESKTOP_BASE + VM_DISPLAY_AREA <= VM_FILES_BASE, "the desktop's area ends before Files'");
+_Static_assert(VM_FILES_BASE + 0x200000ull <= VM_FB_BASE + 4u * VM_DISPLAY_AREA, "Files' page table in slot 506");
 
 #define VM_KSTACK_INDEX       507u
 #define VM_KSTACK_BASE        0xFFFFFD8000000000ull

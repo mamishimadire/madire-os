@@ -208,6 +208,11 @@ bool files_app_desk_icon_at(int32_t x, int32_t y);
 bool files_app_desk_right(int32_t x, int32_t y);
 void files_app_desk_space(void);
 uint8_t files_app_desk_greyed(void);
+/* 1.6 stage 3: the newest undo and redo actions (undo_core.h's enum
+ * undo_action; 0 for an empty list): ui_menus' undo_acts (desktop.c
+ * connects it), for the Undo and Redo rows of the desktop menu and the
+ * Files space menu (one history for Files and the desktop). */
+void files_app_undo_acts(uint8_t *undo, uint8_t *redo);
 bool files_app_desk_key(const struct key_event *e);
 bool files_app_gesture(void);
 void files_app_desk_focus(void);

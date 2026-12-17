@@ -497,7 +497,7 @@ static const char *const close_states[UI_BUTTON_STATES] = { "normal", "hover", "
 /* 1.3 stage 5: the menus' events (ui_menus.h), as "desktop: menu ...",
  * "desktop: M button: ..." and "desktop: dialog ..." lines. */
 /* 1.5 stage 15e: the M menu is the M panel ("M panel"). */
-static const char *const desk_menu_names[UI_MENU_KINDS] = { "M panel", "desktop", "Files item", "Files space",
+static const char *const desk_menu_names[] = { "M panel", "desktop", "Files item", "Files space",
                                                             "Trash item", "Trash space",       /* 1.5 stage 13 */
                                                             "Desktop item", "Trash icon",      /* 1.5 stage 15b */
                                                             /* 1.5 stage 15c (note (17)) */
@@ -515,7 +515,13 @@ static const char *const desk_menu_names[UI_MENU_KINDS] = { "M panel", "desktop"
                                                             /* 1.5 stage 15f (note (17)(e)) */
                                                             "Taskbar button", "Taskbar button maximised",
                                                             "Taskbar button min only", "Taskbar button close only",
-                                                            "Taskbar pin" };
+                                                            "Taskbar pin",
+                                                            /* 1.6 stage 3: the empty-space menus with Undo and
+                                                             * Redo rows keep their menu's name */
+                                                            "desktop", "desktop", "desktop", "Files space",
+                                                            "Files space", "Files space" };
+_Static_assert(sizeof(desk_menu_names) / sizeof(desk_menu_names[0]) == UI_MENU_KINDS,
+               "desk_menu_names: one name per kind (1.6 stage 3)");
 static const char *const desk_whys[] = { "the mouse", "the Super key", "Esc", "a click outside", "the Super key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard",       /* 1.5 stage 13: UI_WHY_KEYBOARD */
@@ -535,10 +541,13 @@ static const char *const desk_dlg_parts[4] = { "Cancel", "Restart", "Shut down",
 
 /* 1.5 stage 15e: row `row` of a menu of kind k for the log (the M panel's
  * tiles: the apps', the pins' from files_app, Power... after the last). */
-static const char *desk_row_label(enum ui_menu_kind k, int row, uint16_t alt, uint32_t tiles)
+static const char *desk_row_label(const struct ui_menus_event *e)
 {
-    if (k != UI_MENU_M)
-        return ui_menu_label_alt(k, row, alt);
+    enum ui_menu_kind k = e->menu;
+    int row = e->row;
+    uint32_t tiles = e->tiles;
+    if (k != UI_MENU_M)     /* 1.6 stage 3: Undo and Redo rows named by their action */
+        return ui_menu_label_top(k, row, e->alt, e->undo_act, e->redo_act);
     if (row == (int)tiles)
         return ui_menu_label(UI_MENU_M, UI_MENU_APPS);
     if (row >= 0 && row < UI_MENU_APPS)
@@ -566,7 +575,7 @@ static void desk_log_menus(void)
                          desk_whys[e->why], e->r.x, e->r.y, e->r.w, e->r.h, grey, tick, e->alt ? " alt " : "",
                          e->alt ? alt : "",
                          e->why != UI_WHY_KEYBOARD ? "" : e->row >= 0 ? ", " : ", no row selected",
-                         e->why == UI_WHY_KEYBOARD && e->row >= 0 ? ui_menu_label_alt(e->menu, e->row, e->alt) : "",
+                         e->why == UI_WHY_KEYBOARD && e->row >= 0 ? desk_row_label(e) : "",
                          e->why == UI_WHY_KEYBOARD && e->row >= 0 ? " selected" : "");
                 break;
             }
@@ -574,13 +583,13 @@ static void desk_log_menus(void)
             if (e->why == UI_WHY_TILE_MENU) {
                 kserialf("desktop: menu %s shown again at (%d, %d) %dx%d, %u tiles, %s selected\n", menu, e->r.x,
                          e->r.y, e->r.w, e->r.h, (uint32_t)e->tiles,
-                         e->row >= 0 ? desk_row_label(e->menu, e->row, e->alt, e->tiles) : "nothing");
+                         e->row >= 0 ? desk_row_label(e) : "nothing");
                 break;
             }
             /* 1.5 stage 15e: the M panel with its tiles; by the Super key its first tile selected */
             kserialf("desktop: menu %s opened by %s at (%d, %d) %dx%d, %u tiles%s%s%s\n", menu, desk_whys[e->why],
                      e->r.x, e->r.y, e->r.w, e->r.h, (uint32_t)e->tiles, e->why == UI_WHY_KEY ? ", " : "",
-                     e->why == UI_WHY_KEY ? desk_row_label(e->menu, e->row, e->alt, e->tiles) : "",
+                     e->why == UI_WHY_KEY ? desk_row_label(e) : "",
                      e->why == UI_WHY_KEY ? " selected" : "");
             break;
         case UI_MEV_MENU_SELECT:
@@ -588,10 +597,10 @@ static void desk_log_menus(void)
                 kserialf("desktop: menu %s: no row selected\n", menu);
             else
                 kserialf("desktop: menu %s: %s selected (%s)\n", menu,
-                         desk_row_label(e->menu, e->row, e->alt, e->tiles), e->ring ? "the keyboard" : "the pointer");
+                         desk_row_label(e), e->ring ? "the keyboard" : "the pointer");
             break;
         case UI_MEV_MENU_CHOSEN:
-            kserialf("desktop: menu %s: %s chosen\n", menu, desk_row_label(e->menu, e->row, e->alt, e->tiles));
+            kserialf("desktop: menu %s: %s chosen\n", menu, desk_row_label(e));
             break;
         case UI_MEV_MENU_CLOSE:
             kserialf("desktop: menu %s closed (%s)\n", menu, desk_whys[e->why]);
@@ -1481,6 +1490,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     desk_menus.clock = lay.clock_box;   /* 1.5 stage 15c: no menu on the clock */
     desk_menus.panel_tiles = files_app_panel_count;     /* 1.5 stage 15e: the M panel's tiles, its pins checked */
     desk_menus.tile_key = files_app_tile_key;           /* 1.5 stage 15f: a pinned tile's path */
+    desk_menus.undo_acts = files_app_undo_acts;         /* 1.6 stage 3: the Undo and Redo rows */
     deskkeys_init(&desk_keys, keyboard_dropped());     /* 1.5 stage 9b */
     size_t menu_need = ui_menu_scratch(scale, fi->width, fi->height);
     if (menu_need > UI_ABOUT_SCRATCH)
@@ -1586,7 +1596,8 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
         (void)ui_wm_desk_right(&wm, over_desk, desk_menus.left);    /* 1.5 stage 17: unit-tested */
     desk_menus.desk_greyed = files_app_desk_greyed();
     ui_menus_pointer(&desk_menus, x, y, left_down, left_up, right_down && !icon_right);   /* 1.3 stage 5 */
-    if (right_down && !modal && !icon_right && desk_menus.menu_open && desk_menus.menu.kind == UI_MENU_DESKTOP)
+    if (right_down && !modal && !icon_right && desk_menus.menu_open &&
+        ui_menu_is_desktop(desk_menus.menu.kind))   /* 1.6 stage 3: with its Undo and Redo rows too */
         files_app_desk_space();
     /* 1.5 stage 8: a middle press on a taskbar button closes its window
      * (nothing while a menu or the dialog is open). */

@@ -142,6 +142,9 @@ More steps:
     to:m          the M button's centre;
     to:row@LABEL  the centre of the open menu's row LABEL (1.5 stage 15e: the
                   M panel's tile or Power... LABEL);
+    utop:U|R      (1.6 stage 3) the undo and redo lists' top rows the session
+                  expects from now on ("Undo Rename|", "|Redo Move", "|" for
+                  none): the model's desktop and empty-space menus get them;
     to:btn@Cancel, to:btn@Restart, to:btn@Shut down (1.5 stage 6: the
                   power dialog), to:dlgclose  the dialog's buttons' and
                   close button's centres;
@@ -1491,7 +1494,8 @@ WINDOW_STEPS = ("wshot", "press", "release", "esc", "click", "rpress", "rrelease
                 "tpins")                                                                # 1.5 stage 15f
 WINDOW_PREFIXES = ("to", "rel", "drag", "key", "dragburst", "kseq", "resize", "vopen",   # 1.5 stage 12: vopen
                    "fmenu",                                                             # 1.5 stage 13
-                   "wheel")                                                             # 1.5 stage 16b
+                   "wheel",                                                             # 1.5 stage 16b
+                   "utop")                                                              # 1.6 stage 3
 # 1.5 stage 9: to:edge-SIDE@NAME (ui_window.h's UI_EDGE_*; the top-right corner is the close button).
 EDGE_SIDES = {"left": 1, "right": 2, "top": 4, "bottom": 8, "topleft": 5, "bottomleft": 9, "bottomright": 10}
 
@@ -1561,6 +1565,13 @@ def window_step(step, qmp, serial, dump, win, m, shots):
         mbefore = len(win.menus.events)
         win.menus.open_files(g[0], x, y, by_key, flags(g[6]), flags(g[7]), flags(g[8] or ""))   # 15e: alt
         wait_events(serial, win, len(win.wm.events), mbefore)
+    elif step.startswith("utop:"):                              # 1.6 stage 3
+        # The undo and redo lists' top rows as the session expects them after
+        # its last action ("utop:Undo Rename|", "utop:|Redo Move", "utop:|"):
+        # the model's desktop and empty-space menus get those rows, so the
+        # kernel's menu (its size, rows and labels) must match.
+        u, _, r = step[5:].partition("|")
+        win.menus.utop = (u.encode("latin-1") or None, r.encode("latin-1") or None)
     elif step.startswith("to:"):
         x, y = win.target(step[3:])
         rel(m, win, serial, x - m.x, y - m.y)

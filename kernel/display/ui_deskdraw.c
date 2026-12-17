@@ -265,3 +265,20 @@ void ui_desk_wrap3(const struct font *f, const char *text, int32_t max_px, char 
     }
     ui_text_fit(f, dd_wrap_line(f, rest, max_px, line2, size), max_px, line3, size);
 }
+
+bool ui_desk_fits3(const struct font *f, const char *text, int32_t max_px, uint32_t size)
+{
+    char line[256];
+    if (!text)
+        return true;
+    if (size > sizeof(line))
+        size = sizeof(line);
+    if (size < 2)
+        return !text[0];
+    const char *rest = dd_wrap_line(f, text, max_px, line, size);
+    rest = dd_wrap_line(f, rest, max_px, line, size);
+    uint32_t n = 0;
+    while (rest[n])
+        n++;
+    return n < size && ui_text_width(f, rest) <= max_px;     /* the third line, as ui_text_fit takes it */
+}

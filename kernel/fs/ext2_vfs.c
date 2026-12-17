@@ -573,6 +573,11 @@ static uint32_t ext2_vn_subdirs(void *fsp, const struct vnode *dir)
     return links >= 2 ? links - 2u : 0u;
 }
 
+uint32_t ext2_vfs_generation(const struct vnode *n)
+{
+    return ext2_vn_node(n)->in.generation;
+}
+
 const struct vfs_ops ext2_vfs_ops = {
     .lookup = ext2_vn_lookup,
     .create = ext2_vn_create,

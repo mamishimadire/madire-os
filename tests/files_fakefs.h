@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "kernel/files/files_core.h"
+#include "kernel/files/undo_core.h"     /* 1.6 stage 3: the ident hook's identity */
 
 #define FFS_NODES  6000
 #define FFS_CHUNK  4096u
@@ -29,10 +30,12 @@ struct ffs_node {
     char name[FILES_NAME_MAX + 1];
     uint64_t size;
     uint32_t seed;
+    uint32_t gen;                   /* 1.6 stage 3: a new number for every node made (as ext2's generation) */
 };
 
 static struct ffs_node ffs_node[FFS_NODES];
 static int ffs_count;
+static uint32_t ffs_gen;
 static int ffs_fail_at, ffs_calls;
 
 static void ffs_reset(void)
@@ -67,6 +70,7 @@ static int ffs_add(int parent, int kind, const char *name, uint64_t size, uint32
     memcpy(n->name, name, len + 1);     /* at most 255 bytes and the NUL */
     n->size = size;
     n->seed = seed;
+    n->gen = ++ffs_gen;
     return ffs_count++;
 }
 
@@ -218,8 +222,28 @@ static int64_t ffs_copy_chunk(void *ctx, const char *src, const char *dst, uint6
     return (int64_t)n;
 }
 
+/* 1.6 stage 3: the identity of path itself (files_core.h's ident): the
+ * node's index as its number, its generation, its size; no time. */
+static void ffs_ident(void *ctx, const char *path, struct undo_ident *out)
+{
+    (void)ctx;
+    int parent;
+    int n = ffs_lookup(path, &parent);
+    memset(out, 0, sizeof(*out));
+    if (n == FFS_ENOENT)
+        return;
+    if (n < 0) {
+        out->kind = FILES_K_ERROR;
+        return;
+    }
+    out->kind = (uint8_t)ffs_node[n].kind;
+    out->ino = (uint64_t)n;
+    out->gen = ffs_node[n].gen;
+    out->size = ffs_node[n].size;
+}
+
 static const struct files_fs ffs_fs = {
-    0, ffs_lstat, ffs_read_dir, ffs_mkdir, ffs_unlink, ffs_rmdir, ffs_copy_chunk,
+    0, ffs_lstat, ffs_read_dir, ffs_mkdir, ffs_unlink, ffs_rmdir, ffs_copy_chunk, ffs_ident,
 };
 
 /* The node's full path into out (FFS_PATH_TEXT bytes; a longer path, never

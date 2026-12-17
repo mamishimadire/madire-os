@@ -635,5 +635,13 @@
 # (qemu-lib.sh, fixture_console_guard) is fail-only: no count. No unit
 # suite added (new cases in test_deskkeys, test_desktop_icons and
 # test_ui_fileswire). Changed, not added: CHANGED-CHECKs 1-17 (the report).
-1.6 12
-unit-suites 123
+# 1.6 stage 3: undo and redo (U1-U4, part 8). 22 checks, all part 8: U1
+# (Live, desktop and Files) 6, U2 (Live, refusals and limits) 6, U3 (Disk
+# mode: boots A-C, renames, the Trash, New Folder, the move across
+# filesystems undone and redone, the stop when Files closes, the disk
+# afterwards, the read-only refusal by test=blkdebug) 7, U4 (Disk mode: the
+# refusals while a copy runs and while Files asks) 3. One unit suite added
+# (test_undo_core). Changed, not added: test_ui_fileswire's desktop
+# full-list case (the names that fit, the owner's W3 wording).
+1.6 34
+unit-suites 124

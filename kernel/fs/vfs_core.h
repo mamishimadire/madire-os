@@ -140,7 +140,17 @@ struct vfs {
     struct mount_table mounts;          /* 1.4 stage 7: number 0 is the filesystem at "/" */
     struct vnode *root;                 /* "/" (mounts.m[0].root) */
     int64_t (*now)(void);               /* the time for new and changed nodes */
+    /* 1.6a S3 (the owner's must-fix, 2026-12-14): each filesystem's
+     * change count, one up before every create, unlink, rmdir, rename,
+     * write and truncate step on it (tried, even when it then fails):
+     * an equal count before and after means nothing on it changed in
+     * between, whatever the clock says (vfs_changes). In memory only. */
+    uint64_t changes[MOUNT_MAX];
 };
+
+/* Filesystem fs_id's change count (0 for a number outside the table).
+ * The caller holds the VFS lock. */
+uint64_t vfs_changes(const struct vfs *v, uint16_t fs_id);
 
 /* The filesystem at "/" (number 0, the mount table's only entry). */
 void vfs_mount(struct vfs *v, const struct vfs_ops *ops, void *fs, struct vnode *root,

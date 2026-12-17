@@ -1,6 +1,6 @@
 # The Madire Keyboard Shortcuts Standard
 
-**Version:** v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
+**Version:** v0.3 (Madire OS 1.6 stage 3): Ctrl+Z and Ctrl+Y, undo and redo of Files' and the desktop's actions (from section 7 into section 4); a rename field keeps them (nothing happens there). v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
 
 ## 1. Rules
 
@@ -54,6 +54,8 @@ With a menu open, a Super shortcut closes the menu first; with the dialog open, 
 | Ctrl+X, Ctrl+C, Ctrl+V | cut, copy, paste | 1.5 S13 |
 | Ctrl+Shift+C | Copy as path (the selected items' paths to the text clipboard; not in the Trash) | 1.5 S15d |
 | F2 | renames the selected item (the rename field opens with the whole name selected) | 1.5 S13 |
+| Ctrl+Z | undoes the last move, rename, New Folder, New File or Move to Trash (one history for Files and the desktop, in memory only, empty at every start); an item changed, removed or whose place is taken since is skipped and named, never overwritten; Delete permanently and copies are not recorded; refused while another action runs or a question waits, or while /home is read-only; also the Undo row at the top of the desktop's and Files' space menus; in a rename field nothing happens | 1.6 S3 |
+| Ctrl+Y | redoes what Ctrl+Z undid (the same checks); the Redo row of the same menus; Ctrl+Shift+Z does nothing | 1.6 S3 |
 | Delete | moves the selected items to the Trash (in the Trash: Delete permanently, after asking) | 1.5 S13 |
 | Shift+Delete | deletes permanently, after asking | 1.5 S13 |
 | Alt+Enter | Properties (the info panel) | 1.5 S13 |
@@ -86,8 +88,6 @@ With no window focused, any other key on the desktop does nothing (since 1.6 S2;
 
 | Keys | What they will do | Milestone |
 |---|---|---|
-| Ctrl+Z | undoes the last move, rename, new item (New Folder, New File) or Move to Trash; Delete permanently cannot be undone (1.5's audit, item 6; the owner, 2026-12-13) | v1.6a (first items) |
-| Ctrl+Y | redoes what Ctrl+Z undid | v1.6a (first items) |
 | Tab in the Console | also completes file and folder names | v1.6 |
 | Super+I | opens Madire Settings | v1.6a |
 | Print Screen | Screenshot: the whole screen, one window or an area | v1.6b |

@@ -24,6 +24,20 @@ void vfs_mount(struct vfs *v, const struct vfs_ops *ops, void *fs, struct vnode 
     mount_init(&v->mounts, ops, fs, root);
     v->root = root;
     v->now = now;
+    for (uint32_t i = 0; i < MOUNT_MAX; i++)
+        v->changes[i] = 0;
+}
+
+/* 1.6a S3: one more change tried on filesystem fs_id (vfs_core.h). */
+static void vfs_changed(struct vfs *v, uint16_t fs_id)
+{
+    if (fs_id < MOUNT_MAX)
+        v->changes[fs_id]++;
+}
+
+uint64_t vfs_changes(const struct vfs *v, uint16_t fs_id)
+{
+    return fs_id < MOUNT_MAX ? v->changes[fs_id] : 0;
 }
 
 /* The filesystem node n belongs to. */
@@ -157,6 +171,7 @@ int vfs_create(struct vfs *v, struct vnode *start, const char *path, enum vnode_
         return r;
     struct vnode *n;
     const struct mount *m = vfs_mnt(v, l.dir);
+    vfs_changed(v, l.dir->fs_id);
     r = m->ops->create(m->fs, l.dir, l.name, l.len, type, mode, &n);
     if (r < 0)
         return r;
@@ -209,6 +224,7 @@ int vfs_unlink(struct vfs *v, struct vnode *start, const char *path)
     if (l.trailing_slash)
         return -FS_ENOTDIR;
     const struct mount *m = vfs_mnt(v, n);
+    vfs_changed(v, n->fs_id);
     r = take_out(m, l.dir, n);
     if (r < 0)
         return r;
@@ -250,6 +266,7 @@ int vfs_rmdir(struct vfs *v, struct vnode *start, const char *path)
     const struct mount *m = vfs_mnt(v, n);
     if (m->ops->entries(m->fs, n))
         return -FS_ENOTEMPTY;
+    vfs_changed(v, n->fs_id);
     r = take_out(m, l.dir, n);
     if (r < 0)
         return r;
@@ -319,6 +336,7 @@ int vfs_rename(struct vfs *v, struct vnode *ostart, const char *opath,
         return -FS_ENOTEMPTY;
     if (t.dir->nlink == 0)
         return -FS_ENOENT;              /* into a removed folder */
+    vfs_changed(v, n->fs_id);
     r = m->ops->move(m->fs, n, t.dir, t.name, t.len, victim);
     if (r < 0)
         return r;
@@ -355,12 +373,14 @@ int64_t vfs_write(struct vfs *v, struct vnode *file, uint64_t off, const void *b
                   uint64_t len)
 {
     const struct mount *m = vfs_mnt(v, file);
+    vfs_changed(v, file->fs_id);
     return m->ops->write(m->fs, file, off, buf, len);
 }
 
 int vfs_truncate_step(struct vfs *v, struct vnode *file, uint64_t length, uint32_t max_pages)
 {
     const struct mount *m = vfs_mnt(v, file);
+    vfs_changed(v, file->fs_id);
     return m->ops->truncate_step(m->fs, file, length, max_pages);
 }
 

@@ -165,4 +165,11 @@ bool ext2_vfs_again(struct ext2_vfs *x);
  * from the next save on); the count. */
 uint32_t ext2_vfs_forget_orphans(struct ext2_vfs *x);
 
+/* 1.6 stage 3 (undo's identity, docs/plans/1.6.md C3): node n's inode
+ * generation (ext2 gives a removed inode's number to a new file; the
+ * generation tells them apart: ext2_write.c sets a new one for every inode
+ * it makes). n must be a node of an ext2 volume (its mount's ops are
+ * ext2_vfs_ops). */
+uint32_t ext2_vfs_generation(const struct vnode *n);
+
 #endif

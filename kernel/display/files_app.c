@@ -17,7 +17,10 @@
 #include "kernel/files/files_ops.h"
 #include "kernel/files/pins_core.h"         /* 1.5 stage 15e: the M panel's pins */
 #include "kernel/files/trash_core.h"
+#include "kernel/files/undo_core.h"         /* 1.6 stage 3: undo and redo */
 #include "kernel/fs/ext2_disk.h"
+#include "kernel/fs/ext2_vfs.h"             /* 1.6 stage 3: the inode generation (undo's identity) */
+#include "kernel/fs/mount_core.h"
 #include "kernel/fs/fs_errno.h"
 #include "kernel/fs/ramfs_core.h"
 #include "kernel/fs/vfs.h"
@@ -90,6 +93,7 @@ struct fa_mem {
     char jinfo[FILES_PATH_MAX + 1];         /* the item's info file (the Trash) */
     char slot[TRASH_NAME_MAX + 1];
     char ask1[FILES_OPS_LINE_MAX], ask2[FILES_OPS_LINE_MAX], ask_label[FILES_OPS_LABEL_MAX];
+    char ask3[FILES_OPS_LINE_MAX];          /* 1.6 stage 3: a message's third line (empty for a question) */
     char drop_path[FILES_PATH_MAX + 1];
     /* 1.5 stage 15c (after run 47380325769: the owner's decision, out of
      * .bss): a location menu's path, a location's parent and name for its
@@ -165,6 +169,48 @@ struct fa_vmem {
     struct ui_viewer v;
 };
 
+/* 1.6 stage 3 (Q1, Q9): the undo history, one for Files and the desktop,
+ * at VM_UNDO_BASE (16 pages, mapped and zeroed once with Files' areas when
+ * the desktop starts: all three or none; in memory only, empty at every
+ * start): the history and its arena, and the undo or redo running (the
+ * record, its direction, who started it, its counts, the item's names and
+ * identity, the cross-filesystem copy's temporary name). Reached through
+ * fa_u while fa_m is set (no static of its own). */
+#define FA_UNDO_NAMES 12u                   /* names a skip message can show (decision 13) */
+struct fa_ustate {
+    struct undo_hist hist;
+    uint8_t rec_action;                     /* the record being built: its action (L5's) */
+    bool redo, desk, stopped, xfs, tmp_made, ignore;
+    int32_t k;                              /* the record undone or redone */
+    uint8_t action;
+    uint32_t n, done, skipped;
+    struct undo_ident before;               /* cross-filesystem: the item when its copy began (exact) */
+    uint64_t changes;                       /* cross-filesystem: its filesystem's change count then */
+    struct undo_ident want;                 /* the folder it goes into, as recorded */
+    char nb[UNDO_NAME_MAX + 1], na[UNDO_NAME_MAX + 1];  /* the item's names before and after */
+    char tmp[FILES_PATH_MAX + 1];           /* cross-filesystem: the hidden temporary name (the copy's, then the moved item's) */
+    char why[64];                           /* a stop's reason */
+    /* F1 and F2 (the owner's decisions of 2026-12-17): the guard on one
+     * filesystem's change count (fa_ug_may_locked), the moved item renamed
+     * aside, the old copies kept (their count, the first one's line and
+     * whether it changed, for the message). */
+    bool gon, gstrict, gforeign, aside, kept_changed, kept_partial;
+    uint16_t gfs;
+    uint32_t kept_n;
+    uint64_t gexp;
+    char kept_line[FILES_OPS_LINE_MAX];
+};
+#define FA_UNDO_ARENA ((uint32_t)(VM_UNDO_PAGES * VM_PAGE_SIZE - ((sizeof(struct fa_ustate) + 63u) & ~63u)))
+struct fa_umem {
+    struct fa_ustate st;
+    uint8_t arena[FA_UNDO_ARENA] __attribute__((aligned(64)));
+};
+_Static_assert(sizeof(struct fa_umem) <= (uint64_t)VM_UNDO_PAGES * VM_PAGE_SIZE, "undo fits VM_UNDO_BASE's area");
+_Static_assert(FA_UNDO_ARENA >= 56u * 1024u, "the undo arena keeps most of its 64 KiB");
+#define fa_u (&((struct fa_umem *)(uintptr_t)VM_UNDO_BASE)->st)
+#define fa_u_arena (((struct fa_umem *)(uintptr_t)VM_UNDO_BASE)->arena)
+#define FA_UPAGES ((uint32_t)((sizeof(struct fa_umem) + VM_PAGE_SIZE - 1) / VM_PAGE_SIZE))
+
 #define FA_PAGES  ((uint32_t)((sizeof(struct fa_mem) + VM_PAGE_SIZE - 1) / VM_PAGE_SIZE))
 #define FA_VPAGES ((uint32_t)((sizeof(struct fa_vmem) + VM_PAGE_SIZE - 1) / VM_PAGE_SIZE))
 #define FA_DPAGES ((uint32_t)((sizeof(struct fa_dmem) + VM_PAGE_SIZE - 1) / VM_PAGE_SIZE))
@@ -204,13 +250,20 @@ static uint64_t fa_voff, fa_vsize;
 static uint32_t fa_vholds;
 /* 1.5 stage 13: the action running (one step per pass), the question, the
  * Trash view's info files being read. */
-enum fa_job { FA_JOB_NONE, FA_JOB_TRASH, FA_JOB_DELETE, FA_JOB_PASTE, FA_JOB_RESTORE, FA_JOB_EMPTY };
+enum fa_job { FA_JOB_NONE, FA_JOB_TRASH, FA_JOB_DELETE, FA_JOB_PASTE, FA_JOB_RESTORE, FA_JOB_EMPTY,
+              FA_JOB_UNDO };            /* 1.6 stage 3: an undo or a redo (fa_u->redo) */
 enum fa_step { FA_ST_ITEM, FA_ST_DIRS, FA_ST_SLOT, FA_ST_WRITE, FA_ST_MOVE, FA_ST_WALK, FA_ST_WALK2, FA_ST_RENAME, FA_ST_INFO, FA_ST_CHECK,
-               FA_ST_PARENTS, FA_ST_RESTORE, FA_ST_UNINFO, FA_ST_ASKING, FA_ST_EFILES, FA_ST_EINFO };
-enum fa_ask { FA_ASK_NONE, FA_ASK_DELETE, FA_ASK_NOTRASH, FA_ASK_EMPTY, FA_ASK_EXISTS };
+               FA_ST_PARENTS, FA_ST_RESTORE, FA_ST_UNINFO, FA_ST_ASKING, FA_ST_EFILES, FA_ST_EINFO,
+               /* 1.6 stage 3: an undo's item: its Trash info file read, its copy back across
+                * filesystems under the temporary name, the moved item deleted after it, the
+                * temporary copy removed after a skip or a failure */
+               FA_ST_UINFO, FA_ST_UCOPY, FA_ST_UDEL, FA_ST_UCLEAN };
+enum fa_ask { FA_ASK_NONE, FA_ASK_DELETE, FA_ASK_NOTRASH, FA_ASK_EMPTY, FA_ASK_EXISTS,
+              FA_ASK_MESSAGE };         /* 1.6 stage 3: a message (OK alone), until OK, Enter or Esc */
 static enum fa_job fa_job;
 static enum fa_step fa_step;
 static uint32_t fa_jnext, fa_jitem;     /* the next item to look at; the item being worked on */
+static uint32_t fa_jtaken;              /* 1.6 stage 3: a paste's items skipped, their name taken meanwhile */
 static uint32_t fa_jdone, fa_junknown, fa_jk, fa_jdirs_made;
 static uint64_t fa_joff;
 static bool fa_jmove, fa_jall, fa_jinfo_made, fa_keep_status;
@@ -574,10 +627,66 @@ static int fa_fs_read_dir(void *ctx, const char *path, uint64_t *cookie, char *n
     return out;
 }
 
+/* 1.6a S3, F1 and F2 (the owner's decisions of 2026-12-17): while an
+ * undo's copy back is made (counting) or a copy of the undo's own is
+ * deleted (refusing: fa_u->gstrict), each change the walk makes on that
+ * filesystem (fa_u->gfs), in the hold that makes it, first compares the
+ * filesystem's change count with the one the walk's own last change left
+ * (fa_u->gexp): another program's change in between is seen (gforeign)
+ * and, when refusing, the change is not made (-FS_EBUSY: the walk stops);
+ * then takes the count its own change leaves, so the undo's own changes
+ * never count as another's. The lock held; no guard: always true. */
+static bool fa_ug_may_locked(void)
+{
+    if (!fa_m || !fa_u->gon)
+        return true;
+    if (vfs_changes(vfs_root(), fa_u->gfs) != fa_u->gexp) {
+        fa_u->gforeign = true;
+        if (fa_u->gstrict)
+            return false;
+    }
+    return true;
+}
+
+static void fa_ug_did_locked(void)
+{
+    if (fa_m && fa_u->gon)
+        fa_u->gexp = vfs_changes(vfs_root(), fa_u->gfs);
+}
+
+/* The guard on filesystem fs_id from its count now (the lock held). */
+static void fa_ug_on_locked(uint16_t fs_id, bool strict)
+{
+    fa_u->gon = true;
+    fa_u->gstrict = strict;
+    fa_u->gforeign = false;
+    fa_u->gfs = fs_id;
+    fa_u->gexp = vfs_changes(vfs_root(), fs_id);
+}
+
+/* The walks' mkdir and a copied file's making (fa_create), guarded. */
+static int fa_ug_create(const char *path, bool folder)
+{
+    uint32_t tries = 0;
+    int r;
+    do {
+        fd_vfs_acquire();
+        struct vfs *v = vfs_root();
+        if (!fa_ug_may_locked()) {
+            r = -FS_EBUSY;
+        } else {
+            r = vfs_create(v, v->root, path, folder ? VNODE_DIR : VNODE_FILE, folder ? 0755u : 0644u, 0);
+            fa_ug_did_locked();
+        }
+        fd_vfs_release();
+    } while (ext2_disk_retry(&r, &tries));
+    return r;
+}
+
 static int fa_fs_mkdir(void *ctx, const char *path)
 {
     (void)ctx;
-    return fa_create(path, true);
+    return fa_ug_create(path, true);
 }
 
 static int fa_fs_unlink(void *ctx, const char *path)
@@ -588,7 +697,12 @@ static int fa_fs_unlink(void *ctx, const char *path)
     do {
         fd_vfs_acquire();
         struct vfs *v = vfs_root();
-        r = vfs_unlink(v, v->root, path);
+        if (!fa_ug_may_locked()) {
+            r = -FS_EBUSY;
+        } else {
+            r = vfs_unlink(v, v->root, path);
+            fa_ug_did_locked();
+        }
         fd_vfs_release();
     } while (ext2_disk_retry(&r, &tries));
     return r;
@@ -602,7 +716,12 @@ static int fa_fs_rmdir(void *ctx, const char *path)
     do {
         fd_vfs_acquire();
         struct vfs *v = vfs_root();
-        r = vfs_rmdir(v, v->root, path);
+        if (!fa_ug_may_locked()) {
+            r = -FS_EBUSY;
+        } else {
+            r = vfs_rmdir(v, v->root, path);
+            fa_ug_did_locked();
+        }
         fd_vfs_release();
     } while (ext2_disk_retry(&r, &tries));
     return r;
@@ -621,7 +740,7 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
     if (!fa_m)
         return -FS_EINVAL;
     if (offset == 0) {
-        int c = fa_create(dst, false);
+        int c = fa_ug_create(dst, false);
         if (c < 0)
             return c;
     }
@@ -639,6 +758,8 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
             r = fa_lookup_locked(dst, &d);
         if (r == 0 && (d->type != VNODE_FILE || vnode_is_link(d)))
             r = -FS_EINVAL;
+        if (r == 0 && !fa_ug_may_locked())
+            r = -FS_EBUSY;              /* never while counting (F2: only seen) */
         if (r == 0) {
             got = vfs_read(v, s, offset, fa_m->chunk, FA_CHUNK);
             if (got < 0) {
@@ -654,6 +775,7 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
                 else
                     got = put;          /* a short write: the rest from offset + put */
             }
+            fa_ug_did_locked();
         }
         fd_vfs_release();
     } while (ext2_disk_retry(&r, &tries));
@@ -661,17 +783,197 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
      * copied proves the copy runs (part 6's boot O waits on it). */
     if (offset == 0 && r >= 0 && got > 0 && fa_env.logging)
         kserialf("files: copy started %s\n", dst);
+    /* 1.6 stage 3 (files_core.h's copy_chunk): the file this call made
+     * removed again when its first chunk fails (the walk removes only a
+     * file whose first chunk was copied; an existing name returned
+     * -FS_EEXIST above and is never removed). */
+    if (offset == 0 && r < 0)
+        fa_fs_unlink(0, dst);
     return r < 0 ? r : got;
+}
+
+/* 1.6 stage 3: path itself (a link never followed): its identity for
+ * undo (undo_core.h), the lock held; the inode's generation on ext2 (its
+ * node's mount has ext2's operations), 0 on the RAM filesystem. */
+static void fa_ident_locked(const char *path, struct undo_ident *out)
+{
+    out->ino = out->size = 0;
+    out->mtime = 0;
+    out->gen = 0;
+    out->fs_id = 0;
+    out->kind = FILES_K_NONE;
+    out->pad = 0;
+    struct vnode *n = 0;
+    int r = fa_lookup_locked(path, &n);
+    if (r < 0) {
+        out->kind = r == -FS_ENOENT ? FILES_K_NONE : FILES_K_ERROR;
+        return;
+    }
+    out->kind = vnode_is_link(n) ? FILES_K_LINK : n->type == VNODE_DIR ? FILES_K_DIR : FILES_K_FILE;
+    out->ino = n->ino;
+    out->size = n->size;
+    out->mtime = n->mtime;
+    out->fs_id = n->fs_id;
+    const struct mount *m = mount_of(&vfs_root()->mounts, n);
+    out->gen = m && m->ops == &ext2_vfs_ops ? ext2_vfs_generation(n) : 0u;
+}
+
+/* files_fs's ident (1.6 stage 3): one hold. */
+static void fa_fs_ident(void *ctx, const char *path, struct undo_ident *out)
+{
+    (void)ctx;
+    fd_vfs_acquire();
+    fa_ident_locked(path, out);
+    fd_vfs_release();
+}
+
+/* 1.6a S3 (the owner's must-fix, 2026-12-14): filesystem fs_id's change
+ * count (vfs_core.h): unchanged means nothing on it was created, removed,
+ * renamed or written meanwhile, even within the same second. */
+static uint64_t fa_fs_changes(uint16_t fs_id)
+{
+    fd_vfs_acquire();
+    uint64_t c = vfs_changes(vfs_root(), fs_id);
+    fd_vfs_release();
+    return c;
 }
 
 static const struct files_fs fa_fs = {
     0, fa_fs_lstat, fa_fs_read_dir, fa_fs_mkdir, fa_fs_unlink, fa_fs_rmdir, fa_fs_copy_chunk,
+    fa_fs_ident,                        /* 1.6 stage 3 */
 };
 
 /* files_exists_fn for files_unique_name: the name is taken (any kind). */
 static bool fa_exists(void *ctx, const char *path)
 {
     return fa_fs_lstat(ctx, path) != FILES_K_NONE;
+}
+
+/* ---- 1.6 stage 3: recording for undo (undo_core.h; one history, fa_u) ---- */
+
+/* An action's short name on the serial line (desktoplog): one word. */
+static const char *fa_undo_token(uint8_t a)
+{
+    static const char *const t[6] = { "none", "move", "rename", "newfolder", "newfile", "trash" };
+    return t[a <= UNDO_A_TRASH ? a : 0];
+}
+
+/* A record's path or name (len bytes, not NUL-terminated) into out
+ * (FILES_PATH_MAX + 1 bytes), NUL-terminated. */
+static void fa_undo_path(char *out, const char *p, uint32_t len)
+{
+    uint32_t i = 0;
+    for (; i < len && i < FILES_PATH_MAX; i++)
+        out[i] = p[i];
+    out[i] = '\0';
+}
+
+/* L4: the oldest actions dropped to make room. */
+static void fa_undo_dropped(const struct undo_dropped *d)
+{
+    for (uint32_t i = 0; i < d->count; i++)
+        klogf("Files: undo: history full: the oldest action dropped (%s of %u items)\n",
+              undo_action_name((enum undo_action)d->action), (uint32_t)d->n);
+}
+
+/* A record of action a from folder src to folder dst begins (each
+ * folder's identity now); nothing without the undo area. */
+static void fa_undo_begin(enum undo_action a, const char *src, const char *dst)
+{
+    if (!fa_m)
+        return;
+    struct undo_ident si, di;
+    struct undo_dropped d = { 0, 0, 0 };
+    fa_fs_ident(0, src, &si);
+    fa_fs_ident(0, dst, &di);
+    fa_u->rec_action = (uint8_t)a;
+    undo_begin(&fa_u->hist, a, src, fa_len(src), &si, dst, fa_len(dst), &di, &d);
+    fa_undo_dropped(&d);
+}
+
+/* One item of the record being built: its names before and after, its
+ * identity where it is now (path `at`). */
+static void fa_undo_add(const char *before, const char *after, const char *at)
+{
+    if (!fa_m || !fa_u->hist.building)
+        return;
+    struct undo_ident id;
+    struct undo_dropped d = { 0, 0, 0 };
+    fa_fs_ident(0, at, &id);
+    (void)undo_add(&fa_u->hist, before, fa_len(before), after, fa_len(after), &id, &d);
+    fa_undo_dropped(&d);
+}
+
+/* The record being built ends (an action's end, also a partial one, or a
+ * stop): L1, L5, L7; UNDO_C_TOO_LARGE asks the caller for W7. Nothing
+ * being built: UNDO_C_EMPTY. */
+#define FA_MSG_TOO_LARGE "Done. This action can't be undone: too many items to remember."
+static enum undo_commit fa_undo_commit(void)
+{
+    if (!fa_m || !fa_u->hist.building)
+        return UNDO_C_EMPTY;
+    uint32_t cleared = 0, bytes = 0, n = fa_u->hist.b_items;
+    struct undo_dropped d = { 0, 0, 0 };
+    enum undo_commit c = undo_commit(&fa_u->hist, &cleared, &bytes, &d);
+    fa_undo_dropped(&d);
+    const char *an = undo_action_name((enum undo_action)fa_u->rec_action);
+    if (c == UNDO_C_RECORDED) {
+        const struct undo_rec *r = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_UNDO));
+        if (r) {
+            bool one = r->action != UNDO_A_MOVE && r->action != UNDO_A_TRASH;
+            fa_undo_path(fa_u->tmp, undo_rec_src(r), r->src_len);
+            fa_undo_path(fa_m->scratch2, undo_rec_dst(r), r->dst_len);
+            klogf("Files: undo: recorded %s of %u items %s %s%s%s (%u in the history, %u bytes)\n", an, (uint32_t)r->n,
+                  one ? "in" : "from", fa_u->tmp, one ? "" : " to ", one ? "" : fa_m->scratch2,
+                  undo_count(&fa_u->hist, UNDO_L_UNDO), bytes);
+            if (fa_env.logging)
+                kserialf("files: undo recorded %s n=%u\n", fa_undo_token(r->action), (uint32_t)r->n);
+        }
+    } else if (c == UNDO_C_TOO_LARGE) {
+        klogf("Files: undo: not recorded: %s of %u items is too large (%u bytes)\n", an, n, bytes);
+        if (fa_env.logging)
+            kserialf("files: undo too large %s n=%u\n", fa_undo_token(fa_u->rec_action), n);
+    }
+    if (cleared)
+        klogf("Files: redo: %u actions to redo cleared by a new action\n", cleared);
+    return c;
+}
+
+/* A one-item action (a rename, a new item; not jobs, P12) recorded at
+ * once: in folder dir, the item's name before ("" for a new item) and
+ * after. Never while an action's record is being built (the one action
+ * at a time rule keeps them apart; if it ever did not, this one is not
+ * recorded and the action's record is kept). Too large: W7 in Files'
+ * status line or the desktop's dialog (desk). */
+static void fa_dlg_message(const char *text);
+static void fa_status(const char *text, bool error);
+static void fa_undo_record1(enum undo_action a, const char *dir, const char *before, const char *after, bool desk)
+{
+    if (!fa_m || fa_u->hist.building)
+        return;
+    if (!fa_join(fa_m->scratch, dir, after))
+        return;
+    fa_undo_begin(a, dir, dir);
+    fa_undo_add(before, after, fa_m->scratch);
+    if (fa_undo_commit() == UNDO_C_TOO_LARGE) {
+        if (desk)
+            fa_dlg_message(FA_MSG_TOO_LARGE);
+        else
+            fa_status(FA_MSG_TOO_LARGE, false);
+    }
+}
+
+/* 1.6 stage 3: the newest undo and redo actions (0 for an empty list), for
+ * the Undo and Redo rows (ui_menus.h's undo_acts; desktop.c connects it). */
+void files_app_undo_acts(uint8_t *undo, uint8_t *redo)
+{
+    *undo = *redo = 0;
+    if (!fa_m)
+        return;
+    const struct undo_rec *u = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_UNDO));
+    const struct undo_rec *r = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_REDO));
+    *undo = u ? u->action : 0;
+    *redo = r ? r->action : 0;
 }
 
 /* ---- 1.5 stage 15d: the protected folders (files_core.h's rule) and the
@@ -998,6 +1300,8 @@ static void fa_update_view(void)
     v->ask_line1 = fa_m->ask1;
     v->ask_line2 = fa_m->ask2;
     v->ask_label = fa_m->ask_label;
+    v->ask_line3 = fa_m->ask3;          /* 1.6 stage 3: a message's third line, OK alone */
+    v->ask_ok_only = fa_ask == FA_ASK_MESSAGE;
     for (int k = 0; k < 2; k++) {       /* the question's buttons: pressed, on hover, or normal */
         enum ui_files_part bp = k ? UF_ASK_OK : UF_ASK_CANCEL;
         v->ask_state[k] = v->mode != UI_FILES_ASK ? UI_BUTTON_NORMAL : v->pressed == bp ? UI_BUTTON_PRESSED
@@ -1682,6 +1986,7 @@ static void fa_new(bool folder)
         return;
     }
     klogf("Files: %s '%s' made in %s\n", folder ? "folder" : "file", name, fa_m->path);
+    fa_undo_record1(folder ? UNDO_A_NEW_FOLDER : UNDO_A_NEW_FILE, fa_m->path, "", name, false);    /* 1.6 stage 3 */
     fa_copy(fa_m->select_name, sizeof(fa_m->select_name), name);
     fa_rename_after = true;
     fa_copy(fa_m->scratch2, sizeof(fa_m->scratch2), fa_m->path);
@@ -1711,6 +2016,8 @@ static void fa_rename_start(void)
     fa_m->view.renaming = true;
 }
 
+static bool fa_one_action_refused(bool desk);   /* 1.5 stage 17: below */
+
 /* Enter in the rename field: the name checked, then the rename. */
 static void fa_rename_submit(void)
 {
@@ -1725,6 +2032,11 @@ static void fa_rename_submit(void)
         fa_m->view.renaming = false;
         return;
     }
+    /* 1.6 stage 3: a field opened before an action (the desktop's) keeps
+     * its rename until the action ends, as the desktop's field does: the
+     * action's undo record is still being built. */
+    if (fa_one_action_refused(false))
+        return;
     enum ui_name_check c = ui_name_check(name, fa_name_taken, 0);
     if (c == UI_NAME_EMPTY)
         return;
@@ -1742,6 +2054,7 @@ static void fa_rename_submit(void)
         return;
     }
     klogf("Files: '%s' renamed to '%s' in %s\n", old, name, fa_m->path);
+    fa_undo_record1(UNDO_A_RENAME, fa_m->path, old, name, false);  /* 1.6 stage 3 */
     fa_copy(fa_m->select_name, sizeof(fa_m->select_name), name);
     fa_copy(fa_m->scratch2, sizeof(fa_m->scratch2), fa_m->path);
     fa_read(fa_m->scratch2);
@@ -1909,7 +2222,7 @@ static bool fa_action_key(const struct key_event *e)
         c = (char)(c + 'a' - 1);        /* a control code, as conskeys.c reads it */
     if (c >= 'A' && c <= 'Z')
         c = (char)(c + 'a' - 'A');
-    return c == 'x' || c == 'c' || c == 'v';
+    return c == 'x' || c == 'c' || c == 'v' || c == 'z' || c == 'y';    /* 1.6 stage 3: Ctrl+Z, Ctrl+Y */
 }
 
 static void fa_job_begin(enum fa_job j, bool all)
@@ -1918,6 +2231,7 @@ static void fa_job_begin(enum fa_job j, bool all)
     fa_step = FA_ST_ITEM;
     fa_jnext = fa_jitem = 0;
     fa_jdone = fa_junknown = fa_jk = fa_jdirs_made = 0;
+    fa_jtaken = 0;
     fa_joff = 0;
     fa_jall = all;
     fa_jinfo_made = false;
@@ -1935,6 +2249,12 @@ static void fa_dlg_message(const char *text);   /* 1.5 stage 15b: the desktop's 
 static void fa_job_end(bool keep)
 {
     bool desk = fa_jdesk || fa_jdesk_dst;
+    /* 1.6 stage 3: the action's undo record ends (also a partial one); one
+     * too large to remember says so (Q2), unless an error is shown. */
+    if (fa_undo_commit() == UNDO_C_TOO_LARGE && !fa_m->view.status_error) {
+        fa_status(FA_MSG_TOO_LARGE, true);
+        keep = true;
+    }
     fa_job = FA_JOB_NONE;
     fa_step = FA_ST_ITEM;
     fa_jdrag = false;                   /* 1.5 stage 14b */
@@ -1958,9 +2278,11 @@ static void fa_job_end(bool keep)
 static bool fa_job_clean(void)
 {
     bool any = false;
-    if ((fa_step == FA_ST_WALK || fa_step == FA_ST_WALK2) && fa_m->walk.copying) {
+    /* 1.6 stage 3 (S3-m20): only a file this walk made (walk.made: its
+     * first chunk copied), never a name another program made meanwhile. */
+    if ((fa_step == FA_ST_WALK || fa_step == FA_ST_WALK2) && fa_m->walk.copying && fa_m->walk.made) {
         fa_fs_unlink(0, fa_m->walk.dst);
-        fa_m->walk.copying = false;
+        fa_m->walk.copying = fa_m->walk.made = false;
         any = true;
     }
     if (fa_jinfo_made) {
@@ -2178,6 +2500,9 @@ static void fa_step_trash(void)
         }
         fa_jinfo_made = false;
         fa_jdone++;
+        if (!fa_u->hist.building)          /* 1.6 stage 3: recorded, from the folder to the Trash's files */
+            fa_undo_begin(UNDO_A_TRASH, fa_jp, FA_TFILES);
+        fa_undo_add(name, fa_m->slot, fa_m->jdst);
         {
             char shown[FILES_NAME_MAX + 1], slot[FILES_NAME_MAX + 1];
             ui_name_shown(name, shown, sizeof(shown));
@@ -2261,6 +2586,29 @@ static bool fa_taken_in(void *ctx, const char *name)
     return fa_exists(0, fa_m->scratch);
 }
 
+/* 1.6 stage 3: a move's item done (jsrc moved to jdst, named fa_m->slot):
+ * recorded; the record begun at the first item, from the item's folder
+ * to Paste's target (fa_u->tmp keeps that folder: every item of one
+ * move comes from one folder; one that does not is not recorded). */
+static void fa_undo_moved(void)
+{
+    uint32_t sl = fa_len(fa_m->jsrc), parl = files_ops_parent_len(fa_m->jsrc, sl);
+    uint32_t off = files_ops_name_off(fa_m->jsrc, sl);
+    char saved = fa_m->jsrc[parl];
+    fa_m->jsrc[parl] = '\0';
+    const char *s = parl ? fa_m->jsrc : "/";
+    bool ok = true;
+    if (!fa_u->hist.building) {
+        fa_copy(fa_u->tmp, sizeof(fa_u->tmp), s);
+        fa_undo_begin(UNDO_A_MOVE, s, fa_m->jdir);
+    } else {
+        ok = fa_same(fa_u->tmp, s);
+    }
+    fa_m->jsrc[parl] = saved;
+    if (ok)
+        fa_undo_add(fa_m->jsrc + off, fa_m->slot, fa_m->jdst);
+}
+
 static void fa_step_paste(void)
 {
     uint32_t sl = fa_len(fa_m->jsrc), off = files_ops_name_off(fa_m->jsrc, sl);
@@ -2275,6 +2623,13 @@ static void fa_step_paste(void)
                   fa_jmove ? "move" : "copy");
             if (fa_jmove && !fa_jdrag)
                 files_clip_clear(&fa_m->clip);      /* a cut is pasted once */
+            if (fa_jtaken) {            /* 1.6 stage 3 (the owner's decision A): said when the action ends */
+                char msg[FILES_OPS_LINE_MAX];
+                ksnprintf(msg, sizeof(msg), "%u %s skipped: an item with the same name appeared during the copy.",
+                          fa_jtaken, fa_jtaken == 1 ? "item" : "items");
+                fa_status(msg, true);
+                fa_keep_status = true;
+            }
             fa_job_end(fa_keep_status);
             return;
         }
@@ -2366,6 +2721,7 @@ static void fa_step_paste(void)
             return;
         }
         fa_jdone++;
+        fa_undo_moved();                /* 1.6 stage 3 */
         fa_working();
         fa_step = FA_ST_ITEM;
         return;
@@ -2373,6 +2729,18 @@ static void fa_step_paste(void)
     case FA_ST_WALK:
         if (!fa_walk_step(&w))
             return;
+        if (w == FILES_WALK_ERROR && fa_m->walk.err == -FS_EEXIST) {
+            /* 1.6 stage 3 (the owner's decision A): a name the copy was to
+             * make appeared meanwhile (another program made it): that item
+             * left as it is, never removed; this item skipped (a move keeps
+             * its source), the next one goes on. */
+            char shown[FILES_NAME_MAX + 1];
+            ui_name_shown(name, shown, sizeof(shown));
+            klogf("Files: paste: '%s' skipped: an item with its name appeared during the copy; left as it is\n", shown);
+            fa_jtaken++;
+            fa_step = FA_ST_ITEM;
+            return;
+        }
         if (w != FILES_WALK_DONE) {
             fa_walk_failed(w, "Can't paste", name);
             fa_job_fail();
@@ -2408,6 +2776,7 @@ static void fa_step_paste(void)
             return;
         }
         fa_jdone++;
+        fa_undo_moved();                /* 1.6 stage 3: the copy complete, its source deleted */
         fa_working();
         fa_step = FA_ST_ITEM;
         return;
@@ -2628,6 +2997,982 @@ static void fa_step_empty(void)
     }
 }
 
+/* ---- 1.6 stage 3: undo and redo (FA_JOB_UNDO, both directions; the
+ * rules in undo_core.h and docs/plans/1.6.md C3 with P11-P13) ----
+ *
+ * The record undone or redone is fa_u->k; its items one after the other
+ * (fa_jnext). Per item: the paths (fa_m->jsrc where the item is now,
+ * fa_m->jdst where it goes, fa_m->jdir the folder it goes into), then in
+ * ONE hold of the VFS lock what is there is seen, undo_check decides, and
+ * on GO the rename, the removal or the new item is made in the same hold
+ * (nothing can change between the check and the change). A Move whose
+ * item lies on another filesystem than its folder (Disk mode only, P13)
+ * is copied back under a hidden temporary name in that folder, checked,
+ * renamed to its name only if that name is still free, and only then is
+ * the moved item deleted (the owner's rule for Q4: never a delete before
+ * a checked copy under the name; a failed delete leaves two copies). */
+
+#define FA_UNDO_TMP ".madire-undo-"
+#define FA_UNDO_DEL ".madire-undo-del-"     /* F1: the moved item, renamed aside for its delete */
+enum fa_uop { FA_UOP_RENAME, FA_UOP_REMOVE, FA_UOP_MAKE };
+
+/* path is /home or under it. */
+static bool fa_in_home(const char *p)
+{
+    return p[0] == '/' && p[1] == 'h' && p[2] == 'o' && p[3] == 'm' && p[4] == 'e' && (p[5] == '\0' || p[5] == '/');
+}
+
+/* A record's name (len bytes) into out (UNDO_NAME_MAX + 1 bytes). */
+static void fa_undo_name(char *out, const char *p, uint32_t len)
+{
+    uint32_t i = 0;
+    for (; i < len && i < UNDO_NAME_MAX; i++)
+        out[i] = p[i];
+    out[i] = '\0';
+}
+
+/* dst = src, field by field (no struct copy the compiler could turn into a library call). */
+static void fa_ident_copy(struct undo_ident *dst, const struct undo_ident *src)
+{
+    dst->ino = src->ino;
+    dst->size = src->size;
+    dst->mtime = src->mtime;
+    dst->gen = src->gen;
+    dst->fs_id = src->fs_id;
+    dst->kind = src->kind;
+    dst->pad = 0;
+}
+
+static void fa_ident_none(struct undo_ident *id)
+{
+    id->ino = id->size = 0;
+    id->mtime = 0;
+    id->gen = 0;
+    id->fs_id = 0;
+    id->kind = FILES_K_NONE;
+    id->pad = 0;
+}
+
+/* The folder at path (the lock held) holds an entry other than "." and "..". */
+static uint32_t fa_entries_locked(const char *path)
+{
+    struct vfs *v = vfs_root();
+    struct vnode *dir = 0;
+    if (fa_lookup_locked(path, &dir) != 0 || dir->type != VNODE_DIR)
+        return 0;
+    for (struct vnode *e = vfs_entry_from(v, dir, 0); e; e = vfs_entry_next(v, dir, e)) {
+        size_t len = 0;
+        const char *nm = vfs_entry_name(v, e, &len);
+        bool dots = (len == 1 && nm[0] == '.') || (len == 2 && nm[0] == '.' && nm[1] == '.');
+        if (!dots)
+            return 1;
+    }
+    return 0;
+}
+
+/* The item's name as the user knows it (the log's L3, the messages):
+ * Move to Trash's original name, a new item's name, else its name where
+ * it is now. */
+static const char *fa_undo_shown(void)
+{
+    if (fa_u->action == UNDO_A_TRASH)
+        return fa_u->nb;
+    if (fa_u->action == UNDO_A_NEW_FOLDER || fa_u->action == UNDO_A_NEW_FILE)
+        return fa_u->na;
+    return fa_u->redo ? fa_u->nb : fa_u->na;
+}
+
+/* A failed call's reason, the disk's or memory's by where the item goes. */
+static const char *fa_undo_reason(int r, char *buf, uint32_t size)
+{
+    if (r == -FS_ENOSPC)
+        return ext2_disk_mounted() && fa_in_home(fa_m->jdir) ? "the disk is full" : "there is no room left in memory";
+    return fa_reason(r, buf, size);
+}
+
+/*
+ * ONE hold: what is at the item's place (jsrc; for a new item made again,
+ * jdst), the folder it goes into (jdir) and, for a rename, whether jdst is
+ * taken; undo_check's verdict; on GO the change itself, in the same hold:
+ * the rename jsrc -> jdst (not made when the item and the folder are on
+ * two filesystems: fa_u->xfs), the removal of jsrc (a new item's undo) or
+ * the new item jdst (its redo). *item: what was seen at the place; *now:
+ * the item's identity after the change (none after a removal); *res: the
+ * change's result (0 if none was made).
+ */
+static enum undo_skip fa_undo_hold(enum fa_uop op, const struct undo_item *it, bool info_ok, bool prot,
+                                   struct undo_ident *item, struct undo_ident *now, int *res)
+{
+    uint32_t tries = 0;
+    int r;
+    enum undo_skip v;
+    fa_ident_none(now);
+    do {
+        struct undo_seen s;
+        struct vnode *n = 0;
+        struct vfs *vf = vfs_root();
+        r = 0;
+        s.taken = false;
+        s.entries = 0;
+        s.protected_item = prot;
+        s.trash_info_ok = info_ok;
+        fd_vfs_acquire();
+        fa_ident_locked(op == FA_UOP_MAKE ? fa_m->jdst : fa_m->jsrc, &s.item);
+        fa_ident_locked(fa_m->jdir, &s.folder);
+        if (op == FA_UOP_RENAME)
+            s.taken = fa_lookup_locked(fa_m->jdst, &n) != -FS_ENOENT;  /* an error counts as taken */
+        if (op == FA_UOP_REMOVE && s.item.kind == FILES_K_DIR)
+            s.entries = fa_entries_locked(fa_m->jsrc);
+        v = undo_check((enum undo_action)fa_u->action, fa_u->redo, it, &fa_u->want, &s);
+        fa_ident_copy(item, &s.item);
+        fa_u->xfs = v == UNDO_GO && op == FA_UOP_RENAME && s.item.fs_id != s.folder.fs_id;
+        if (v == UNDO_GO && !fa_u->xfs) {
+            bool folder = fa_u->action == UNDO_A_NEW_FOLDER;
+            if (op == FA_UOP_RENAME)
+                r = vfs_rename(vf, vf->root, fa_m->jsrc, vf->root, fa_m->jdst);
+            else if (op == FA_UOP_REMOVE)
+                r = s.item.kind == FILES_K_DIR ? vfs_rmdir(vf, vf->root, fa_m->jsrc)
+                                               : vfs_unlink(vf, vf->root, fa_m->jsrc);
+            else
+                r = vfs_create(vf, vf->root, fa_m->jdst, folder ? VNODE_DIR : VNODE_FILE, folder ? 0755u : 0644u, 0);
+            if (r == 0 && op != FA_UOP_REMOVE)
+                fa_ident_locked(fa_m->jdst, now);
+        }
+        fd_vfs_release();
+    } while (ext2_disk_retry(&r, &tries));
+    *res = r;
+    return v;
+}
+
+static void fa_undo_finish(bool from_stop);
+
+/* The item skipped (L3), the next one. */
+static void fa_undo_skip(enum undo_skip v)
+{
+    char shown[FILES_NAME_MAX + 1];
+    undo_mark(&fa_u->hist, fa_u->k, fa_jnext, false, 0);
+    fa_u->skipped++;
+    ui_name_shown(fa_undo_shown(), shown, sizeof(shown));
+    klogf("Files: %s: skipped '%s' (%s)\n", fa_u->redo ? "redo" : "undo", shown, undo_skip_text(v));
+    fa_jnext++;
+    fa_step = FA_ST_ITEM;
+}
+
+/* The item done (its identity now `now`), the next one. */
+static void fa_undo_done(const struct undo_ident *now)
+{
+    undo_mark(&fa_u->hist, fa_u->k, fa_jnext, true, now);
+    fa_u->done++;
+    fa_jdone++;
+    fa_jnext++;
+    fa_working();
+    fa_step = FA_ST_ITEM;
+}
+
+/* The undo stops at the item (a call failed: disk full, read-only, an I/O
+ * error): the items done stay done, the others stay to undo (Q3). */
+static void fa_undo_stop(const char *why)
+{
+    fa_copy(fa_u->why, sizeof(fa_u->why), why);
+    fa_u->stopped = true;
+    fa_undo_finish(false);
+}
+
+static void fa_undo_stop_err(int r)
+{
+    char rb[24];
+    fa_undo_stop(fa_undo_reason(r, rb, sizeof(rb)));
+}
+
+/* A hold's outcome for the item. */
+static void fa_undo_outcome(enum undo_skip v, int r, const struct undo_ident *now)
+{
+    if (v != UNDO_GO)
+        fa_undo_skip(v);
+    else if (r < 0)
+        fa_undo_stop_err(r);
+    else
+        fa_undo_done(now);
+}
+
+/* F1 (b), the owner's decision of 2026-12-17: from renamed to
+ * "<name> (kept by undo)" in folder dir (its own folder), else
+ * "<name> (kept by undo 2)", "(kept by undo 3)"...: the first name free,
+ * never over anything (fa_rename_free); a name too long for the words is
+ * cut first (whole characters). True: dir is now the path it is kept as;
+ * false: from keeps its name, dir as it was. Never deleted later. words:
+ * "kept by undo", or "partial copy by undo" (R3: a temporary copy). */
+static bool fa_undo_keep(const char *from, char *dir, const char *name, const char *words)
+{
+    uint32_t dl = fa_len(dir), nl = fa_len(name);
+    for (uint32_t k = 1; k <= FILES_VARIANT_MAX; k++) {
+        char sfx[40];
+        if (k == 1)
+            ksnprintf(sfx, sizeof(sfx), " (%s)", words);
+        else
+            ksnprintf(sfx, sizeof(sfx), " (%s %u)", words, k);
+        uint32_t sl = fa_len(sfx), cut = nl;
+        if (cut + sl > FILES_NAME_MAX) {
+            cut = FILES_NAME_MAX - sl;
+            while (cut && ((uint8_t)name[cut] & 0xC0u) == 0x80u)
+                cut--;                  /* never inside a character */
+        }
+        if (dl + 1u + cut + sl > FILES_PATH_MAX)
+            return false;
+        dir[dl] = '/';
+        for (uint32_t i = 0; i < cut; i++)
+            dir[dl + 1u + i] = name[i];
+        for (uint32_t i = 0; i <= sl; i++)
+            dir[dl + 1u + cut + i] = sfx[i];
+        int r = fa_rename_free(from, dir);
+        if (r == 0)
+            return true;
+        dir[dl] = '\0';
+        if (r != -FS_EEXIST)
+            return false;
+    }
+    return false;
+}
+
+/* R2, R3, R5 (the owner's decision of 2026-12-17): a copy kept (an old
+ * copy, or a partial temporary copy) counted for the message; the first
+ * one's line: its name and folder, or, when that line would be cut, its
+ * name and where the full path is. */
+static void fa_undo_kept_note(const char *path, bool partial, bool changed)
+{
+    if (fa_u->kept_n++)
+        return;
+    fa_u->kept_changed = changed;
+    fa_u->kept_partial = partial;
+    uint32_t len = fa_len(path), no = files_ops_name_off(path, len), fl = files_ops_parent_len(path, len);
+    const char *what = partial ? "A partial copy" : "The old copy";
+    char shown[FILES_NAME_MAX + 1], fold[FILES_OPS_LINE_MAX];
+    ui_name_shown(path + no, shown, sizeof(shown));
+    uint32_t need = fa_len(what) + fa_len(" is kept as '' in .") + fa_len(shown) + fl;
+    if (fl && need < sizeof(fa_u->kept_line)) {
+        for (uint32_t i = 0; i < fl; i++)
+            fold[i] = path[i];
+        fold[fl] = '\0';
+        ksnprintf(fa_u->kept_line, sizeof(fa_u->kept_line), "%s is kept as '%s' in %s.", what, shown, fold);
+    } else {
+        ksnprintf(fa_u->kept_line, sizeof(fa_u->kept_line), "%s is kept as '%s' (full path: dmesg).", what, shown);
+    }
+}
+
+/* The temporary copy back removed (a skip, a failure, a stop): it is the
+ * undo's own (made exclusively under a free hidden name; fa_u->tmp_made
+ * only once the walk made it). F2 (the owner's decision of 2026-12-17):
+ * deleted only if nothing else changed its filesystem since the copy
+ * began (the guard counted the copy's own changes; the delete refuses at
+ * the first other change): else it is kept whole, under a visible name in
+ * its folder, "<name> (partial copy by undo)" (R3: it may not be whole;
+ * fa_undo_keep), counted for the message, never deleted with another
+ * program's items. */
+static void fa_undo_rm_tmp(void)
+{
+    if (!fa_m || !fa_u->tmp_made)
+        return;
+    fa_u->tmp_made = false;
+    enum files_walk_result w = FILES_WALK_ERROR;
+    if (!fa_u->gforeign) {
+        fa_u->gstrict = true;
+        if (files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_DELETE, fa_u->tmp, fa_u->tmp))
+            do
+                w = files_walk_step(&fa_m->walk);
+            while (w == FILES_WALK_MORE);
+    }
+    bool foreign = fa_u->gforeign;
+    fa_u->gon = false;
+    if (w == FILES_WALK_DONE)
+        return;
+    const char *verb = fa_u->redo ? "redo" : "undo";
+    if (foreign) {
+        uint32_t dl = fa_len(fa_m->jdst), no = files_ops_name_off(fa_m->jdst, dl);
+        if (fa_undo_keep(fa_u->tmp, fa_m->jdir, fa_m->jdst + no, "partial copy by undo")) {
+            klogf("Files: %s: the temporary copy is kept as '%s' (its filesystem changed meanwhile)\n", verb,
+                  fa_m->jdir);
+            fa_undo_kept_note(fa_m->jdir, true, true);
+            return;
+        }
+        klogf("Files: %s: the temporary copy %s is left as it is (its filesystem changed meanwhile)\n", verb,
+              fa_u->tmp);
+        fa_undo_kept_note(fa_u->tmp, true, true);
+        return;
+    }
+    klogf("Files: %s: the temporary copy %s could not be removed (error %d)\n", verb, fa_u->tmp,
+          (int)(fa_m->walk.err < 0 ? -fa_m->walk.err : fa_m->walk.err));
+}
+
+/* Move to Trash's redo: the info file first (exclusively, as Move to
+ * Trash makes it), then the item into the Trash's slot in one hold; the
+ * info file removed again if the item does not go. */
+static void fa_undo_trash_redo(const struct undo_item *it, bool prot)
+{
+    uint32_t tries = 0;
+    int r;
+    do {
+        struct vfs *v = vfs_root();
+        fd_vfs_acquire();
+        r = vfs_create(v, v->root, fa_m->jinfo, VNODE_FILE, 0600u, 0);     /* exclusively */
+        fd_vfs_release();
+    } while (ext2_disk_retry(&r, &tries));
+    if (r == -FS_EEXIST) {
+        fa_undo_skip(UNDO_SKIP_TAKEN);
+        return;
+    }
+    if (r < 0) {
+        fa_undo_stop_err(r);
+        return;
+    }
+    struct trash_date d;
+    files_ops_date(vfs_now(), &d);
+    uint32_t len = trash_info_build(fa_m->jsrc, fa_len(fa_m->jsrc), &d, (char *)fa_m->info_buf, TRASH_INFO_MAX);
+    r = -FS_EINVAL;
+    tries = 0;
+    if (len) {
+        do {
+            struct vfs *v = vfs_root();
+            struct vnode *n = 0;
+            fd_vfs_acquire();
+            r = fa_lookup_locked(fa_m->jinfo, &n);
+            int64_t put = 0;
+            if (r == 0)
+                put = vfs_write(v, n, 0, fa_m->info_buf, len);
+            fd_vfs_release();
+            if (r == 0 && put != (int64_t)len)
+                r = put < 0 ? (int)put : -FS_EIO;
+        } while (ext2_disk_retry(&r, &tries));
+    }
+    if (r < 0) {
+        fa_fs_unlink(0, fa_m->jinfo);
+        fa_undo_stop_err(r);
+        return;
+    }
+    struct undo_ident item, now;
+    enum undo_skip v = fa_undo_hold(FA_UOP_RENAME, it, true, prot, &item, &now, &r);
+    if (v != UNDO_GO || r < 0 || fa_u->xfs) {
+        fa_fs_unlink(0, fa_m->jinfo);
+        if (v == UNDO_GO && fa_u->xfs)
+            v = UNDO_SKIP_CHANGED;      /* the Trash on another filesystem: never copied */
+    }
+    fa_undo_outcome(v, r, &now);
+}
+
+/* A Move's item on another filesystem than its folder: the copy back
+ * begins, under the first free hidden name ".madire-undo-<k>" there. */
+static void fa_undo_xfs_start(const struct undo_ident *item)
+{
+    fa_ident_copy(&fa_u->before, item);
+    fa_u->changes = fa_fs_changes(item->fs_id);
+    bool found = false;
+    for (uint32_t k = 1; k <= TRASH_SLOT_MAX && !found; k++) {
+        ksnprintf(fa_m->slot, sizeof(fa_m->slot), FA_UNDO_TMP "%u", k);
+        found = fa_join(fa_u->tmp, fa_m->jdir, fa_m->slot) && !fa_exists(0, fa_u->tmp);
+    }
+    fa_u->tmp_made = false;
+    if (!found || !files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_COPY, fa_m->jsrc, fa_u->tmp)) {
+        fa_undo_stop(found ? "the path is too long" : "no temporary name is free");
+        return;
+    }
+    /* F2: the copy's own changes counted on its filesystem (fa_undo_rm_tmp). */
+    struct undo_ident at;
+    fa_fs_ident(0, fa_m->jdir, &at);
+    fd_vfs_acquire();
+    fa_ug_on_locked(at.fs_id, false);
+    fd_vfs_release();
+    fa_step = FA_ST_UCOPY;
+}
+
+static void fa_undo_xfs_kept(const char *why, bool changed);
+
+/* F1: the moved item fa_m->jsrc renamed aside, to the first free hidden
+ * name ".madire-undo-del-<k>" in its folder (the same filesystem), its
+ * path in fa_u->tmp; the lock held; 0, or why not (it keeps its name; R4):
+ * -FS_EEXIST: no hidden name free; -FS_ENAMETOOLONG; the error. */
+static int fa_undo_aside_locked(void)
+{
+    uint32_t sl = fa_len(fa_m->jsrc), pl = files_ops_parent_len(fa_m->jsrc, sl);
+    if (pl == 0 || pl + 1u + sizeof(FA_UNDO_DEL) + 4u > FILES_PATH_MAX)
+        return -FS_ENAMETOOLONG;
+    for (uint32_t i = 0; i < pl; i++)
+        fa_u->tmp[i] = fa_m->jsrc[i];
+    struct vfs *v = vfs_root();
+    for (uint32_t k = 1; k <= TRASH_SLOT_MAX; k++) {
+        ksnprintf(fa_u->tmp + pl, FILES_PATH_MAX + 1u - pl, "/" FA_UNDO_DEL "%u", k);
+        struct vnode *n = 0;
+        int r = fa_lookup_locked(fa_u->tmp, &n);
+        if (r == -FS_ENOENT)
+            return vfs_rename(v, v->root, fa_m->jsrc, v->root, fa_u->tmp);
+        if (r < 0)
+            return r;
+    }
+    return -FS_EEXIST;
+}
+
+/* One step of the copy back. */
+static void fa_undo_xfs_copy(void)
+{
+    enum files_walk_result w;
+    bool end = fa_walk_step(&w);
+    /* The copy is the undo's own once the walk made its top item: a
+     * folder at its first step, a file once it has bytes or ends. */
+    if (fa_m->walk.depth > 0 || fa_m->walk.made || (end && w == FILES_WALK_DONE))
+        fa_u->tmp_made = true;
+    if (!end)
+        return;
+    char rb[24];
+    if (w == FILES_WALK_ERROR && fa_m->walk.err == -FS_EEXIST) {
+        /* The owner's decision A: a name the copy was to make exists (made
+         * by another program meanwhile): nothing removed, not even the
+         * undo's own temporary folder around it; the item skipped. */
+        if (fa_u->tmp_made)
+            klogf("Files: %s: the temporary copy %s is left as it is (another program made an item in it)\n",
+                  fa_u->redo ? "redo" : "undo", fa_u->tmp);
+        fa_u->tmp_made = false;
+        fa_undo_skip(UNDO_SKIP_TAKEN);
+        return;
+    }
+    if (w != FILES_WALK_DONE) {
+        const char *why = w == FILES_WALK_DEEP ? "nested too deeply" : w == FILES_WALK_TOO_LONG ? "the path is too long"
+                          : w == FILES_WALK_LINK ? "a link can't be copied"
+                                                 : fa_undo_reason((int)fa_m->walk.err, rb, sizeof(rb));
+        fa_undo_rm_tmp();
+        fa_undo_stop(why);
+        return;
+    }
+    /* Checked: every entry copied (no link left out), the copy's top of
+     * the item's kind (a file of its size), the item itself unchanged
+     * since the copy began (kind, node, generation, size, time), and
+     * nothing on its filesystem changed meanwhile (the owner's must-fix:
+     * a same-size write within the same second, or any change inside a
+     * moved folder, leaves the identity as it was; the copy only reads
+     * there, so any change is another program's). */
+    /* F1 (the owner's decision of 2026-12-17): the check, the copy renamed
+     * to the item's name (only if still free) and the moved item renamed
+     * aside to a hidden name, in ONE hold: nothing can change between the
+     * check and the renames. From there the guard refuses on the moved
+     * item's filesystem: its delete stops at the first change not its own
+     * (fa_ug_may_locked). */
+    bool links = fa_m->walk.links_skipped != 0, same_copy = false, still = false, copy_ok = false;
+    uint32_t tries = 0;
+    int r, ra = -FS_EINVAL;
+    do {
+        struct vfs *v = vfs_root();
+        struct undo_ident at, copy;
+        struct vnode *n = 0;
+        fd_vfs_acquire();
+        fa_ident_locked(fa_m->jsrc, &at);
+        fa_ident_locked(fa_u->tmp, &copy);
+        same_copy = copy.kind == fa_u->before.kind && (copy.kind != FILES_K_FILE || copy.size == fa_u->before.size);
+        still = undo_same_exact(&at, &fa_u->before) && vfs_changes(v, fa_u->before.fs_id) == fa_u->changes;
+        /* R1 (the owner's decision of 2026-12-17): the temporary copy
+         * itself untouched: its filesystem's count is the one the copy's
+         * own last change left (its start plus its own changes, the guard's
+         * count); else skipped, the copy kept (fa_undo_rm_tmp). */
+        copy_ok = fa_u->gon && !fa_u->gforeign && vfs_changes(v, fa_u->gfs) == fa_u->gexp;
+        if (!copy_ok)
+            fa_u->gforeign = true;
+        r = 0;
+        if (!links && same_copy && still && copy_ok) {
+            r = fa_lookup_locked(fa_m->jdst, &n);
+            if (r == 0)
+                r = -FS_EEXIST;
+            else if (r == -FS_ENOENT)
+                r = vfs_rename(v, v->root, fa_u->tmp, v->root, fa_m->jdst);
+            if (r == 0) {
+                ra = fa_undo_aside_locked();
+                fa_ug_on_locked(fa_u->before.fs_id, true);
+            }
+        }
+        fd_vfs_release();
+    } while (ext2_disk_retry(&r, &tries));
+    if (links || !same_copy || !still || !copy_ok) {
+        fa_undo_rm_tmp();
+        fa_undo_skip(links ? UNDO_SKIP_CHANGED : UNDO_SKIP_CHANGED_DURING);
+        return;
+    }
+    if (r == -FS_EEXIST) {
+        fa_undo_rm_tmp();
+        fa_undo_skip(UNDO_SKIP_TAKEN);
+        return;
+    }
+    if (r < 0) {
+        fa_undo_rm_tmp();
+        fa_undo_stop_err(r);
+        return;
+    }
+    fa_u->tmp_made = false;
+    char shown[FILES_NAME_MAX + 1];
+    ui_name_shown(fa_undo_shown(), shown, sizeof(shown));
+    klogf("Files: %s: copied back '%s' under a temporary name, then renamed\n", fa_u->redo ? "redo" : "undo", shown);
+    if (ra < 0) {
+        char rb[24];
+        fa_undo_xfs_kept(ra == -FS_EEXIST           ? "no temporary name is free"
+                         : ra == -FS_ENAMETOOLONG ? "the path is too long"
+                                                  : fa_undo_reason(ra, rb, sizeof(rb)),
+                         false);
+        return;
+    }
+    /* Only now the moved item is deleted: its hidden name only, each step
+     * guarded (F1). */
+    fa_u->aside = true;
+    if (!files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_DELETE, fa_u->tmp, fa_u->tmp)) {
+        fa_undo_xfs_kept("the path is too long", false);
+        return;
+    }
+    fa_step = FA_ST_UDEL;
+}
+
+/* The item is back under its name, but the moved item could not be
+ * removed, all or part of it: two copies, nothing lost; the item counts
+ * as done. F1 (the owner's decision of 2026-12-17): renamed aside for its
+ * delete, what is left of it gets a visible name in its folder (one
+ * scheme, the owner's decision of 2026-12-17): "<name> (kept by undo)"
+ * if it is whole and unchanged (nothing of it deleted yet), else
+ * "<name> (partial copy by undo)" (fa_undo_keep; never deleted later;
+ * the hidden name only if no visible one could be given). changed: its
+ * delete stopped at another program's change (L13), else it failed (L12);
+ * the message says where it is kept and which kind (fa_undo_finish). */
+static void fa_undo_xfs_kept(const char *why, bool changed)
+{
+    const char *verb = fa_u->redo ? "redo" : "undo";
+    uint32_t sl = fa_len(fa_m->jsrc), pl = files_ops_parent_len(fa_m->jsrc, sl);
+    const char *name = fa_m->jsrc + files_ops_name_off(fa_m->jsrc, sl);
+    const char *kept = fa_m->jsrc;          /* never renamed aside: under its own name */
+    bool partial = changed;
+    fa_u->gon = false;
+    if (fa_u->aside) {
+        partial = partial || (fa_m->walk.op == FILES_WALK_DELETE && fa_m->walk.done > 0);
+        fa_u->aside = false;
+        kept = fa_u->tmp;                   /* no visible name given: the hidden one */
+        for (uint32_t i = 0; i < pl; i++)
+            fa_m->jdir[i] = fa_m->jsrc[i];  /* the copy's folder is no longer needed */
+        fa_m->jdir[pl] = '\0';
+        if (pl && fa_undo_keep(fa_u->tmp, fa_m->jdir, name, partial ? "partial copy by undo" : "kept by undo"))
+            kept = fa_m->jdir;
+    }
+    char shown[FILES_NAME_MAX + 1];
+    if (changed) {
+        ui_name_shown(name, shown, sizeof(shown));
+        klogf("Files: %s: stopped deleting '%s': it changed (%s); the old copy is kept as '%s'\n", verb, shown, why,
+              kept);
+    } else {
+        ui_name_shown(fa_undo_shown(), shown, sizeof(shown));
+        klogf("Files: %s: '%s' is back, but the moved copy could not be removed (%s); it is kept as '%s'\n", verb,
+              shown, why, kept);
+    }
+    fa_undo_kept_note(kept, partial, changed);
+    struct undo_ident now;
+    fa_fs_ident(0, fa_m->jdst, &now);
+    fa_undo_done(&now);
+}
+
+/* The next item: its names and paths, then by its action: one hold
+ * (rename, the removal of a new item, a new item made again), Move to
+ * Trash's info file read first (its undo) or made first (its redo), a
+ * copy back across filesystems. */
+static void fa_undo_item(void)
+{
+    struct undo_rec *r = undo_rec_at(&fa_u->hist, fa_u->k);
+    if (!r || fa_jnext >= r->n) {
+        fa_undo_finish(false);
+        return;
+    }
+    struct undo_item *it = undo_item_at(r, fa_jnext);
+    bool redo = fa_u->redo, ok = true;
+    fa_undo_name(fa_u->nb, undo_item_before(it), it->before_len);
+    fa_undo_name(fa_u->na, undo_item_after(it), it->after_len);
+    fa_undo_path(fa_m->scratch2, undo_rec_src(r), r->src_len);     /* S */
+    fa_undo_path(fa_u->tmp, undo_rec_dst(r), r->dst_len);          /* D */
+    const char *s = fa_m->scratch2, *d = fa_u->tmp;
+    fa_m->jsrc[0] = fa_m->jdst[0] = fa_m->jinfo[0] = '\0';
+    if (fa_u->action == UNDO_A_NEW_FOLDER || fa_u->action == UNDO_A_NEW_FILE) {
+        ok = fa_join(redo ? fa_m->jdst : fa_m->jsrc, s, fa_u->na);
+        fa_copy(fa_m->jdir, sizeof(fa_m->jdir), s);
+        fa_ident_copy(&fa_u->want, &r->src_id);
+    } else {
+        /* undo: D/after -> S/before; redo: S/before -> D/after (a rename: S = D) */
+        ok = fa_join(fa_m->jsrc, redo ? s : d, redo ? fa_u->nb : fa_u->na) &&
+             fa_join(fa_m->jdst, redo ? d : s, redo ? fa_u->na : fa_u->nb);
+        fa_copy(fa_m->jdir, sizeof(fa_m->jdir), redo ? d : s);
+        fa_ident_copy(&fa_u->want, redo ? &r->dst_id : &r->src_id);
+        if (fa_u->action == UNDO_A_TRASH)
+            ok = ok && fa_info_path(fa_m->jinfo, fa_u->na);
+    }
+    if (!ok) {
+        fa_undo_skip(UNDO_SKIP_CHANGED);    /* a path too long now: never acted on */
+        return;
+    }
+    /* Never a protected folder moved or removed (files_core.h's rule; the
+     * lock is not held here, as files_protected takes it). */
+    bool prot = (fa_m->jsrc[0] && files_protected(fa_m->jsrc, fa_len(fa_m->jsrc), fa_is_mount, 0)) ||
+                (fa_m->jdst[0] && files_protected(fa_m->jdst, fa_len(fa_m->jdst), fa_is_mount, 0));
+    fa_u->ignore = prot;
+    struct undo_ident item, now;
+    enum undo_skip v;
+    int res = 0;
+    switch (fa_u->action) {
+    case UNDO_A_TRASH:
+        if (redo) {
+            fa_undo_trash_redo(it, prot);
+        } else {
+            fa_joff = 0;
+            fa_step = FA_ST_UINFO;          /* the info file read (the parser only), then one hold */
+        }
+        return;
+    case UNDO_A_NEW_FOLDER:
+    case UNDO_A_NEW_FILE:
+        v = fa_undo_hold(redo ? FA_UOP_MAKE : FA_UOP_REMOVE, it, false, prot, &item, &now, &res);
+        if (v == UNDO_GO && res == -FS_ENOTEMPTY)
+            v = UNDO_SKIP_NOT_EMPTY;        /* filled between the look and rmdir: never removed */
+        fa_undo_outcome(v, res, &now);
+        return;
+    default:
+        v = fa_undo_hold(FA_UOP_RENAME, it, false, prot, &item, &now, &res);
+        if (v == UNDO_GO && fa_u->xfs) {
+            if (fa_u->action == UNDO_A_MOVE)
+                fa_undo_xfs_start(&item);
+            else
+                fa_undo_skip(UNDO_SKIP_CHANGED);    /* a rename never crosses filesystems */
+            return;
+        }
+        fa_undo_outcome(v, res, &now);
+        return;
+    }
+}
+
+/* Move to Trash's undo: its info file read again (in chunks, through the
+ * parser only, as Restore reads it); its Path= must be the original
+ * place (S/before); then one hold, then the info file removed. */
+static void fa_undo_trash_info(void)
+{
+    struct vfs *v = vfs_root();
+    struct vnode *n = 0;
+    uint64_t size = 0;
+    int64_t got = 0;
+    fd_vfs_acquire();
+    int r = fa_lookup_locked(fa_m->jinfo, &n);
+    if (r == 0 && (n->type != VNODE_FILE || vnode_is_link(n)))
+        r = -FS_EINVAL;
+    if (r == 0) {
+        size = n->size;
+        if (size <= TRASH_INFO_MAX && fa_joff < size) {
+            uint64_t want = size - fa_joff;
+            if (want > FA_CHUNK)
+                want = FA_CHUNK;
+            got = vfs_read(v, n, fa_joff, fa_m->info_buf + fa_joff, want);
+            if (got < 0)
+                r = (int)got;
+        }
+    }
+    fd_vfs_release();
+    if (r == 0 && size <= TRASH_INFO_MAX && got > 0 && fa_joff + (uint64_t)got < size) {
+        fa_joff += (uint64_t)got;
+        return;
+    }
+    uint64_t have = fa_joff + (uint64_t)(got > 0 ? got : 0);
+    bool ok = r == 0 && size <= TRASH_INFO_MAX &&
+              trash_info_parse(fa_m->info_buf, (uint32_t)have, &fa_m->info) == TI_OK &&
+              fa_m->info.path_len == fa_len(fa_m->jdst);
+    for (uint32_t i = 0; ok && i < fa_m->info.path_len; i++)
+        ok = fa_m->info.path[i] == fa_m->jdst[i];
+    struct undo_rec *rec = undo_rec_at(&fa_u->hist, fa_u->k);
+    struct undo_item *it = rec ? undo_item_at(rec, fa_jnext) : 0;
+    if (!it) {
+        fa_undo_finish(false);
+        return;
+    }
+    struct undo_ident item, now;
+    int res = 0;
+    enum undo_skip vd = fa_undo_hold(FA_UOP_RENAME, it, ok, fa_u->ignore, &item, &now, &res);
+    if (vd == UNDO_GO && fa_u->xfs)
+        vd = UNDO_SKIP_CHANGED;         /* the Trash on another filesystem: never copied */
+    if (vd == UNDO_GO && res == 0)
+        fa_fs_unlink(0, fa_m->jinfo);   /* after the item, as Restore */
+    fa_undo_outcome(vd, res, &now);
+}
+
+static void fa_step_undo(void)
+{
+    enum files_walk_result w;
+    switch (fa_step) {
+    case FA_ST_ITEM:
+        fa_undo_item();
+        return;
+    case FA_ST_UINFO:
+        fa_undo_trash_info();
+        return;
+    case FA_ST_UCOPY:
+        fa_undo_xfs_copy();
+        return;
+    case FA_ST_UDEL:                       /* the moved item, after its checked copy is under its name */
+        if (!fa_walk_step(&w))
+            return;
+        if (w != FILES_WALK_DONE) {
+            char rb[24];
+            if (fa_u->gforeign)         /* F1: refused at another program's change */
+                fa_undo_xfs_kept("its filesystem changed meanwhile", true);
+            else
+                fa_undo_xfs_kept(w == FILES_WALK_ERROR ? fa_undo_reason((int)fa_m->walk.err, rb, sizeof(rb))
+                                                       : "it could not be walked",
+                                 false);
+            return;
+        }
+        fa_u->gon = fa_u->aside = false;
+        {
+            struct undo_ident now;
+            fa_fs_ident(0, fa_m->jdst, &now);
+            fa_undo_done(&now);
+        }
+        return;
+    default:
+        fa_undo_stop("an unknown step");
+        return;
+    }
+}
+
+/* The partial message's first line (W2, W3). */
+static void fa_undo_l1_partial(char *l1, uint32_t size, bool redo, const char *an, uint32_t done, uint32_t n)
+{
+    if (done > 0)
+        ksnprintf(l1, size, "%s %s: %u of %u items.", redo ? "Redid" : "Undid", an, done, n);
+    else
+        ksnprintf(l1, size, "Can't %s %s: every item was changed or removed since.", redo ? "redo" : "undo", an);
+}
+
+#define FA_UNDO_FULL_LIST "Full list: dmesg in the Console."
+
+/* The owner's must-fix (2026-12-14, decision 13): the desktop's partial
+ * message, which its dialog shows whole (three lines of 39 characters):
+ * a shorter first line when nothing was done ("Can't undo Move."), the
+ * shorter names line with as many of the given names
+ * as fit (fewer until the dialog holds it; none: "<k> items."), and
+ * where the full list is, never cut (the names line left out if even
+ * "<k> items." does not fit). */
+static void fa_undo_desk_text(char *out, uint32_t size, const char *const *names, const uint32_t *len,
+                              uint32_t given, uint32_t k, uint32_t done, uint32_t n, bool redo, const char *an)
+{
+    char l1[FILES_OPS_LINE_MAX], l2[FILES_OPS_LINE_MAX];
+    if (done > 0)
+        fa_undo_l1_partial(l1, sizeof(l1), redo, an, done, n);
+    else
+        ksnprintf(l1, sizeof(l1), "Can't %s %s.", redo ? "redo" : "undo", an);
+    const struct font *f = fa_env.fonts->regular;
+    int32_t max = ui_px(312, fa_env.scale);
+    for (uint32_t shown = given < k ? given : k;; shown--) {
+        bool ok = undo_names_brief(names, len, k, shown, l2, sizeof(l2));
+        ksnprintf(out, size, "%s %s " FA_UNDO_FULL_LIST, l1, l2);
+        if (ok && ui_desk_fits3(f, out, max, FILES_OPS_LINE_MAX))
+            return;
+        if (shown == 0)
+            break;
+    }
+    ksnprintf(out, size, "%s " FA_UNDO_FULL_LIST, l1);
+}
+
+/* The partial and stopped messages: Files' question panel with OK alone
+ * (FA_ASK_MESSAGE: no other action until OK, Enter or Esc), or the
+ * desktop's dialog (its lines wrapped in three; a partial message there
+ * is fa_undo_desk_text's). */
+static void fa_undo_say(const char *l1, const char *l2, const char *l3)
+{
+    if (fa_u->desk) {
+        char text[3 * FILES_OPS_LINE_MAX];
+        ksnprintf(text, sizeof(text), "%s %s%s%s", l1, l2, l3[0] ? " " : "", l3);   /* R5: l3 too */
+        fa_dlg_message(text);
+        return;
+    }
+    if (!fa_env.files || !fa_env.files->open)
+        return;
+    struct ui_files_view *v = &fa_m->view;
+    fa_copy(fa_m->ask1, sizeof(fa_m->ask1), l1);
+    fa_copy(fa_m->ask2, sizeof(fa_m->ask2), l2);
+    fa_copy(fa_m->ask3, sizeof(fa_m->ask3), l3);
+    fa_copy(fa_m->ask_label, sizeof(fa_m->ask_label), "OK");
+    fa_ask = FA_ASK_MESSAGE;
+    v->mode = UI_FILES_ASK;
+    v->ask_focus = 1;                   /* OK focused */
+    v->ask_ring = false;
+    v->hover = v->pressed = UF_NONE;
+    fa_ask_press = UF_NONE;
+    klogf("Files: message '%s %s%s%s' (OK)\n", l1, l2, l3[0] ? " " : "", l3);
+}
+
+/* The undo or redo ends (every item looked at, or stopped): the items done
+ * to the other list, the rest kept (Q3), the skipped dropped (undo_finish);
+ * L2, L9; the message (W1-W4, W6). from_stop: the window closed or Shut
+ * down (files_app_stop ends the action; no message). */
+static void fa_undo_finish(bool from_stop)
+{
+    struct undo_rec *r = undo_rec_at(&fa_u->hist, fa_u->k);
+    bool redo = fa_u->redo;
+    fa_u->gon = false;                  /* F1, F2: no guard outlives its undo */
+    bool newitem = fa_u->action == UNDO_A_NEW_FOLDER || fa_u->action == UNDO_A_NEW_FILE;
+    const char *an = undo_action_name((enum undo_action)fa_u->action);
+    uint32_t n = r ? r->n : 0;
+    /* The names of the items skipped (as the user knows them: where they
+     * are now), before undo_finish drops them; the first item done's name
+     * as it is after the undo (W1). */
+    const char *names[FA_UNDO_NAMES];
+    uint32_t len[FA_UNDO_NAMES], given = 0, nskip = 0, ndone = 0;   /* ndone: as undo_finish counts */
+    char one[UNDO_NAME_MAX + 1];
+    one[0] = '\0';
+    bool now_before = fa_u->action == UNDO_A_TRASH || (redo && !newitem);
+    bool after_before = fa_u->action == UNDO_A_TRASH || (!redo && !newitem);
+    for (uint32_t i = 0; r && i < r->n; i++) {
+        const struct undo_item *it = undo_item_at(r, i);
+        if (it->state == UNDO_S_DONE)
+            ndone++;
+        if (it->state == UNDO_S_SKIPPED) {
+            if (given < FA_UNDO_NAMES) {
+                names[given] = now_before ? undo_item_before(it) : undo_item_after(it);
+                len[given++] = now_before ? it->before_len : it->after_len;
+            }
+            nskip++;
+        } else if (it->state == UNDO_S_DONE && !one[0]) {
+            fa_undo_name(one, after_before ? undo_item_before(it) : undo_item_after(it),
+                         after_before ? it->before_len : it->after_len);
+        }
+    }
+    char l2[FILES_OPS_LINE_MAX];
+    l2[0] = '\0';
+    if (nskip)
+        undo_names_line(names, len, given, nskip, l2, (uint32_t)sizeof(l2));
+    char dtext[3 * FILES_OPS_LINE_MAX];
+    dtext[0] = '\0';
+    if (nskip && fa_u->desk && !fa_u->stopped)
+        fa_undo_desk_text(dtext, sizeof(dtext), names, len, given, nskip, ndone, n, redo, an);
+    uint32_t done = 0, skipped = 0, left = 0;
+    bool kept = false;
+    struct undo_dropped d = { 0, 0, 0 };
+    if (r)
+        undo_finish(&fa_u->hist, fa_u->k, &done, &skipped, &left, &kept, &d);
+    fa_undo_dropped(&d);
+    const char *verb = redo ? "redo" : "undo";
+    klogf("Files: %s: %s of %u items: %u %s, %u skipped\n", verb, an, n, done, redo ? "redone" : "undone", skipped);
+    if (fa_env.logging)
+        kserialf("files: %s %s n=%u done=%u skipped=%u\n", verb, fa_undo_token(fa_u->action), n, done, skipped);
+    if (fa_u->stopped)
+        klogf("Files: %s: stopped (%s) after %u of %u items; %u left to %s\n", verb, fa_u->why, done, n, left, verb);
+    if (from_stop)
+        return;
+    char l1[FILES_OPS_LINE_MAX], l3[FILES_OPS_LINE_MAX];
+    l3[0] = '\0';
+    char shown[FILES_NAME_MAX + 1];
+    ui_name_shown(one, shown, sizeof(shown));
+    bool desk = fa_u->desk;
+    if (fa_u->stopped) {
+        ksnprintf(l1, sizeof(l1), "%s stopped after %u of %u items: %s.", redo ? "Redo" : "Undo", done, n, fa_u->why);
+        ksnprintf(l2, sizeof(l2), "The other items were not touched; %s tries them again.", redo ? "Ctrl+Y" : "Ctrl+Z");
+        if (fa_u->kept_n)
+            fa_copy(l3, sizeof(l3), fa_u->kept_line);   /* R2: where a copy is kept */
+        fa_job_end(false);
+        fa_undo_say(l1, l2, l3);
+    } else if (skipped == 0 && fa_u->kept_n) {
+        /* F1 (b): an old copy kept: where it is (the log names each). */
+        const char *kind = fa_u->kept_partial ? "a partial copy" : "its old copy";
+        if (done == 1)
+            ksnprintf(l1, sizeof(l1), "%s %s: '%s', but %s was kept.", redo ? "Redid" : "Undid", an, shown, kind);
+        else
+            ksnprintf(l1, sizeof(l1), "%s %s: %u items, but %s was kept.", redo ? "Redid" : "Undid", an, done,
+                      fa_u->kept_partial ? "a partial copy" : "an old copy");
+        if (fa_u->kept_n > 1)
+            ksnprintf(l3, sizeof(l3), "%u copies were kept: each is named in the system log (dmesg).",
+                      fa_u->kept_n);
+        else
+            fa_copy(l3, sizeof(l3), fa_u->kept_changed ? "It changed during the undo, so it was not deleted."
+                                                        : "It could not be removed.");
+        fa_job_end(false);
+        fa_undo_say(l1, fa_u->kept_line, l3);
+    } else if (skipped == 0) {
+        if (done == 1)
+            ksnprintf(l1, sizeof(l1), "%s %s: '%s'.", redo ? "Redid" : "Undid", an, shown);
+        else
+            ksnprintf(l1, sizeof(l1), "%s %s: %u items.", redo ? "Redid" : "Undid", an, done);
+        klogf("Files: %s\n", l1);
+        if (!desk)
+            fa_status(l1, false);
+        fa_job_end(!desk);              /* the desktop: no dialog for a full success (the log only) */
+    } else {
+        fa_undo_l1_partial(l1, sizeof(l1), redo, an, done, n);
+        fa_copy(l3, sizeof(l3), "The full list is in the system log: type dmesg in the Console.");
+        fa_job_end(false);
+        if (fa_u->kept_n)
+            fa_undo_say(l1, fa_u->kept_line, l3);     /* R2: where a copy is kept (the names: dmesg) */
+        else if (dtext[0])
+            fa_dlg_message(dtext);      /* the desktop's (decision 13: where the full list is) */
+        else
+            fa_undo_say(l1, l2, l3);
+    }
+}
+
+/* Files' window closed during its own undo, or Shut down (files_app_stop):
+ * the temporary copy removed; an item whose copy was already under its
+ * name is done (the moved copy kept under a visible name: L12); the items done stay done, the
+ * others stay to undo (Q3); L9. */
+static void fa_undo_stopped(const char *why)
+{
+    fa_undo_rm_tmp();
+    if (fa_step == FA_ST_UDEL)
+        fa_undo_xfs_kept(why, false);
+    fa_u->gon = false;
+    fa_copy(fa_u->why, sizeof(fa_u->why), why);
+    fa_u->stopped = true;
+    fa_undo_finish(true);
+}
+
+/* Ctrl+Z (Ctrl+Y: redo), or the Undo (Redo) row: the newest record of the
+ * list, as one action (one action at a time); refused whole while /home
+ * is read-only and the record touches it (W5, L8); nothing to undo: the
+ * log only (L6). desk: started on the desktop (its messages there). */
+static void fa_undo_start(bool redo, bool desk)
+{
+    if (!fa_m)
+        return;
+    const char *verb = redo ? "redo" : "undo";
+    int32_t k = undo_top(&fa_u->hist, redo ? UNDO_L_REDO : UNDO_L_UNDO);
+    if (k < 0) {
+        klogf("Files: %s: nothing to %s\n", verb, verb);
+        if (fa_env.logging)
+            kserialf("files: %s nothing\n", verb);
+        return;
+    }
+    if (fa_one_action_refused(desk))
+        return;
+    struct undo_rec *r = undo_rec_at(&fa_u->hist, k);
+    const char *an = undo_action_name((enum undo_action)r->action);
+    fa_undo_path(fa_m->scratch2, undo_rec_src(r), r->src_len);
+    fa_undo_path(fa_u->tmp, undo_rec_dst(r), r->dst_len);
+    if (ext2_disk_mounted() && !ext2_disk_rw() && (fa_in_home(fa_m->scratch2) || fa_in_home(fa_u->tmp))) {
+        char msg[FILES_OPS_LINE_MAX];
+        klogf("Files: %s: refused: /home is read-only\n", verb);
+        ksnprintf(msg, sizeof(msg), "Can't %s %s: /home is read-only.", verb, an);
+        if (desk)
+            fa_dlg_message(msg);
+        else
+            fa_status(msg, true);
+        return;
+    }
+    undo_unmark(&fa_u->hist, k);
+    fa_u->k = k;
+    fa_u->redo = redo;
+    fa_u->desk = desk;
+    fa_u->action = r->action;
+    fa_u->n = r->n;
+    fa_u->done = fa_u->skipped = 0;
+    fa_u->stopped = fa_u->tmp_made = fa_u->xfs = fa_u->ignore = false;
+    fa_u->gon = fa_u->gstrict = fa_u->gforeign = fa_u->aside = fa_u->kept_changed = fa_u->kept_partial = false;
+    fa_u->kept_n = 0;
+    fa_u->why[0] = '\0';
+    fa_keep_status = false;
+    if (desk)
+        fa_jdesk = true;                /* its messages in the desktop's dialog; Files' closing leaves it */
+    else
+        fa_src_files();
+    fa_job_begin(FA_JOB_UNDO, false);
+    fa_jnext = 0;
+}
+
 static void fa_job_step(void)
 {
     uint32_t before = fa_jdone;
@@ -2648,6 +3993,9 @@ static void fa_job_step(void)
     case FA_JOB_EMPTY:
         fa_step_empty();
         break;
+    case FA_JOB_UNDO:                   /* 1.6 stage 3 */
+        fa_step_undo();
+        break;
     default:
         return;
     }
@@ -2666,6 +4014,7 @@ static void fa_ask_open(enum fa_ask kind, enum files_question q, const char *nam
 {
     struct ui_files_view *v = &fa_m->view;
     files_ops_question(q, name, n, folder, fa_m->ask1, fa_m->ask2, fa_m->ask_label);
+    fa_m->ask3[0] = '\0';               /* 1.6 stage 3: a question has two lines */
     fa_ask = kind;
     if (fa_ask_desk) {
         klogf("Files: the desktop asks '%s%s%s' (%s, Cancel)\n", fa_m->ask1, fa_m->ask2[0] ? " " : "", fa_m->ask2,
@@ -2691,6 +4040,13 @@ static void fa_ask_answer(bool yes)
     if (!desk) {
         v->mode = UI_FILES_LIST;
         v->hover = v->pressed = UF_NONE;
+    }
+    if (k == FA_ASK_MESSAGE) {          /* 1.6 stage 3: a message closed (OK, Enter or Esc) */
+        fa_m->ask3[0] = '\0';
+        klogf("Files: message closed\n");
+        if (!desk)
+            fa_count_status();
+        return;
     }
     if (yes && k != FA_ASK_EXISTS && fa_job != FA_JOB_NONE) {
         /* 1.5 stage 17 (note (20)): Yes while an action runs is refused
@@ -3299,6 +4655,19 @@ void files_app_start(void)
         fa_desk_changed();
         return;
     }
+    /* 1.6 stage 3 (Q1): the undo history's own area, with the two above
+     * (all three or none; the free pages of the line below are those
+     * after Files' and the desktop's areas, as before). */
+    uint32_t mid = pmm_free_pages(), utables = 0;
+    if (!fa_area(VM_UNDO_BASE, FA_UPAGES, false, &utables, &why)) {
+        fa_unarea(VM_DESKF_BASE, FA_DPAGES);
+        fa_unarea(VM_FILES_BASE, FA_PAGES);
+        fa_nomem_why = why;
+        klogf("Files: not enough memory for Files and the desktop's icons (%s): only the Trash icon on the desktop, "
+              "the Files window shows only its message\n", why);
+        fa_desk_changed();
+        return;
+    }
     fa_pages_mapped = FA_PAGES;
     fa_m = (struct fa_mem *)(uintptr_t)VM_FILES_BASE;
     fa_d = (struct fa_dmem *)(uintptr_t)VM_DESKF_BASE;
@@ -3313,7 +4682,11 @@ void files_app_start(void)
     fa_src_files();
     klogf("Files: memory for Files and the desktop's icons mapped when the desktop starts: %u pages of free RAM at "
           "0x%016llx and %u at 0x%016llx, zeroed once; %u page tables added (free pages %u -> %u)\n", FA_PAGES,
-          (ull)VM_FILES_BASE, FA_DPAGES, (ull)VM_DESKF_BASE, tables + dtables, before, pmm_free_pages());
+          (ull)VM_FILES_BASE, FA_DPAGES, (ull)VM_DESKF_BASE, tables + dtables, before, mid);
+    undo_init(&fa_u->hist, fa_u_arena, FA_UNDO_ARENA);     /* 1.6 stage 3: empty at every start */
+    klogf("Files: undo history: %u pages of free RAM at 0x%016llx, zeroed once; in memory only, empty at every "
+          "start\n", FA_UPAGES, (ull)VM_UNDO_BASE);
+    (void)utables;                      /* inside Files' page table (vm_layout.h): none added */
     fa_pins_load();                     /* 1.5 stage 15e: the M panel's pins (Live mode: none yet) */
     fa_desk_read_start();
 }
@@ -3466,11 +4839,16 @@ void files_app_stop(const char *why)
 {
     if (!fa_m || fa_job == FA_JOB_NONE)
         return;
+    bool undoing = fa_job == FA_JOB_UNDO;
     bool partial = fa_job_clean();
     if (partial)
         klogf("Files: action stopped (%s): the partial copy removed\n", why);
     else
         klogf("Files: action stopped (%s)\n", why);
+    if (undoing)
+        fa_undo_stopped(why);           /* 1.6 stage 3: the items done stay done (Q3), L9 */
+    else
+        (void)fa_undo_commit();         /* 1.6 stage 3: the items done are recorded */
     fa_job = FA_JOB_NONE;
     fa_step = FA_ST_ITEM;
     fa_ask = FA_ASK_NONE;
@@ -3781,6 +5159,10 @@ void files_app_menu(enum ui_menu_action a)
         break;
     case UI_MENU_F_REFRESH:             /* 1.5 stage 15b: the folder read again (no disk writes) */
         fa_refresh();
+        break;
+    case UI_MENU_F_UNDO:                /* 1.6 stage 3: the Files space menu's top rows */
+    case UI_MENU_F_REDO:
+        fa_undo_start(a == UI_MENU_F_REDO, false);
         break;
     case UI_MENU_F_RESTORE:
     case UI_MENU_F_RESTORE_ALL:
@@ -4669,6 +6051,13 @@ static bool fa_files_key(const struct key_event *e)
         }
     }
     if (v->mode == UI_FILES_ASK) {      /* 1.5 stage 13: Tab moves the focus, Enter presses it */
+        if (fa_ask == FA_ASK_MESSAGE) { /* 1.6 stage 3: a message: OK alone, Enter or Esc closes it */
+            if (pressed && (e->keycode == KEY_ENTER || e->keycode == KEY_KP_ENTER || e->keycode == KEY_ESC)) {
+                fa_ask_answer(true);
+                fa_changed();
+            }
+            return true;
+        }
         if (pressed && e->keycode == KEY_TAB) {
             v->ask_focus ^= 1;
             v->ask_ring = true;
@@ -4827,6 +6216,8 @@ static bool fa_files_key(const struct key_event *e)
             fa_paste(-1);
         else if (c == 'a')
             fa_select_all();
+        else if ((c == 'z' || c == 'y') && !shift)
+            fa_undo_start(c == 'y', false);     /* 1.6 stage 3: undo, redo (Ctrl+Shift+Z: nothing) */
         fa_changed();
         return true;
     }
@@ -5550,6 +6941,7 @@ static void fa_desk_new(bool folder)
         return;
     }
     klogf("Files: desktop: %s '%s' made in " FA_DESKTOP "\n", folder ? "folder" : "file", name);
+    fa_undo_record1(folder ? UNDO_A_NEW_FOLDER : UNDO_A_NEW_FILE, FA_DESKTOP, "", name, true);    /* 1.6 stage 3 */
     fa_copy(fa_d->select_name, sizeof(fa_d->select_name), name);
     fa_drename_after = true;
     fa_desk_refresh();
@@ -5656,6 +7048,7 @@ static void fa_desk_rename_submit(void)
         return;
     }
     klogf("Files: desktop: '%s' renamed to '%s'\n", old, name);
+    fa_undo_record1(UNDO_A_RENAME, FA_DESKTOP, old, name, true);   /* 1.6 stage 3 */
     fa_copy(fa_d->select_name, sizeof(fa_d->select_name), name);
     fa_desk_refresh();
 }
@@ -5861,6 +7254,10 @@ static void fa_desk_menu(enum ui_menu_action a)
         case UI_MENU_F_REFRESH:
             fa_desk_refresh();
             break;
+        case UI_MENU_F_UNDO:            /* 1.6 stage 3: the desktop menu's top rows */
+        case UI_MENU_F_REDO:
+            fa_undo_start(a == UI_MENU_F_REDO, true);
+            break;
         case UI_MENU_F_EMPTY:
             fa_desk_empty(false);
             break;
@@ -6039,6 +7436,8 @@ bool files_app_desk_key(const struct key_event *e)
             fa_desk_paste(-1);
         else if (c == 'a')
             desk_icons_select_all(&fa_di);
+        else if ((c == 'z' || c == 'y') && !shift)
+            fa_undo_start(c == 'y', true);  /* 1.6 stage 3: undo, redo (one history with Files') */
         else
             return true;                /* 1.6 stage 2: another Ctrl+letter: nothing */
         fa_desk_changed();

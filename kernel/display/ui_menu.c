@@ -149,6 +149,57 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { UI_MENU_W_CLOSE, UI_MENU_TPIN }, { "Alt+F4", 0 } },
     { 264, 89, false, 2, 1, { 4, 49 }, { 44 }, { "Open", "Unpin from taskbar" }, { UI_ICON_OPEN, UI_ICON_UNPIN },
       { UI_MENU_F_OPEN, UI_MENU_TUNPIN }, { "Enter", 0 } },
+    /* 1.6 stage 3 (docs/plans/1.6.md C3): the desktop menu and Files' empty-space menu with Undo, Redo or both
+     * at the top (each row 36 dp, then a divider 4 dp below it and the menu's own rows 5 dp below that: the
+     * rows and dividers of UI_MENU_DESKTOP and UI_MENU_FILES_SPACE 45 dp lower for one row, 81 dp for two;
+     * the labels are the menu's undo_act and redo_act: ui_menu_label_top). */
+    { 264, 287, false, 7, 3, { 4, 49, 85, 130, 166, 211, 247 }, { 44, 125, 206 },
+      { "Undo", "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
+      { UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_CONSOLE,
+        UI_ICON_ABOUT },
+      { UI_MENU_F_UNDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE,
+        UI_MENU_ABOUT },
+      { "Ctrl+Z", 0, 0, "Ctrl+V", "F5", 0, 0 } },
+    { 264, 287, false, 7, 3, { 4, 49, 85, 130, 166, 211, 247 }, { 44, 125, 206 },
+      { "Redo", "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
+      { UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_CONSOLE,
+        UI_ICON_ABOUT },
+      { UI_MENU_F_REDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE,
+        UI_MENU_ABOUT },
+      { "Ctrl+Y", 0, 0, "Ctrl+V", "F5", 0, 0 } },
+    { 264, 323, false, 8, 3, { 4, 40, 85, 121, 166, 202, 247, 283 }, { 80, 161, 242 },
+      { "Undo", "Redo", "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
+      { UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE,
+        UI_ICON_CONSOLE, UI_ICON_ABOUT },
+      { UI_MENU_F_UNDO, UI_MENU_F_REDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH,
+        UI_MENU_CONSOLE, UI_MENU_ABOUT },
+      { "Ctrl+Z", "Ctrl+Y", 0, 0, "Ctrl+V", "F5", 0, 0 } },
+    { 264, 251, false, 6, 3, { 4, 49, 85, 130, 166, 211 }, { 44, 125, 206 },
+      { "Undo", "New Folder", "New File", "Paste", "Refresh", "Show hidden files" },
+      { UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_NONE },
+      { UI_MENU_F_UNDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH,
+        UI_MENU_F_HIDDEN },
+      { "Ctrl+Z", 0, 0, "Ctrl+V", "F5", 0 } },
+    { 264, 251, false, 6, 3, { 4, 49, 85, 130, 166, 211 }, { 44, 125, 206 },
+      { "Redo", "New Folder", "New File", "Paste", "Refresh", "Show hidden files" },
+      { UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_NONE },
+      { UI_MENU_F_REDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH,
+        UI_MENU_F_HIDDEN },
+      { "Ctrl+Y", 0, 0, "Ctrl+V", "F5", 0 } },
+    { 264, 287, false, 7, 3, { 4, 40, 85, 121, 166, 202, 247 }, { 80, 161, 242 },
+      { "Undo", "Redo", "New Folder", "New File", "Paste", "Refresh", "Show hidden files" },
+      { UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE,
+        UI_ICON_NONE },
+      { UI_MENU_F_UNDO, UI_MENU_F_REDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH,
+        UI_MENU_F_HIDDEN },
+      { "Ctrl+Z", "Ctrl+Y", 0, 0, "Ctrl+V", "F5", 0 } },
+};
+
+/* 1.6 stage 3: the Undo and Redo rows' labels, by action (undo_core.h's
+ * enum undo_action, 1 to 5). */
+static const char *const menu_undo_labels[2][6] = {
+    { "Undo", "Undo Move", "Undo Rename", "Undo New Folder", "Undo New File", "Undo Move to Trash" },
+    { "Redo", "Redo Move", "Redo Rename", "Redo New Folder", "Redo New File", "Redo Move to Trash" },
 };
 
 /* 1.5 stage 15e: the rows with an alternative (shown while the menu's alt bit is set). */
@@ -231,6 +282,48 @@ const char *ui_menu_label_alt(enum ui_menu_kind k, int row, uint16_t alt)
 {
     int a = menu_alt(k, row, alt);
     return a >= 0 ? menu_alts[a].label : ui_menu_label(k, row);
+}
+
+/* 1.6 stage 3: the Undo and Redo rows' labels (ui_menu.h). */
+const char *ui_menu_label_top(enum ui_menu_kind k, int row, uint16_t alt, uint8_t undo_act, uint8_t redo_act)
+{
+    enum ui_menu_action act = ui_menu_action(k, row);
+    if (act == UI_MENU_F_UNDO || act == UI_MENU_F_REDO) {
+        uint8_t a = act == UI_MENU_F_UNDO ? undo_act : redo_act;
+        return menu_undo_labels[act == UI_MENU_F_REDO][a <= 5u ? a : 0u];
+    }
+    return ui_menu_label_alt(k, row, alt);
+}
+
+const char *ui_menu_row_label(const struct ui_menu *m, int row)
+{
+    return ui_menu_label_top(m->kind, row, m->alt, m->undo_act, m->redo_act);
+}
+
+enum ui_menu_kind ui_menu_undo_kind(enum ui_menu_kind k, bool undo, bool redo, int *extra)
+{
+    *extra = (undo ? 1 : 0) + (redo ? 1 : 0);
+    if (*extra == 0 || (k != UI_MENU_DESKTOP && k != UI_MENU_FILES_SPACE)) {
+        *extra = 0;
+        return k;
+    }
+    bool desk = k == UI_MENU_DESKTOP;
+    if (undo && redo)
+        return desk ? UI_MENU_DESKTOP_UNDO_REDO : UI_MENU_FILES_SPACE_UNDO_REDO;
+    if (undo)
+        return desk ? UI_MENU_DESKTOP_UNDO : UI_MENU_FILES_SPACE_UNDO;
+    return desk ? UI_MENU_DESKTOP_REDO : UI_MENU_FILES_SPACE_REDO;
+}
+
+bool ui_menu_is_desktop(enum ui_menu_kind k)
+{
+    return k == UI_MENU_DESKTOP || k == UI_MENU_DESKTOP_UNDO || k == UI_MENU_DESKTOP_REDO ||
+           k == UI_MENU_DESKTOP_UNDO_REDO;
+}
+
+uint16_t ui_menu_shift_rows(uint16_t bits, int extra)
+{
+    return extra > 0 ? (uint16_t)(bits << extra) : bits;
 }
 
 /* The M panel's row `row` as the kind's table has it: the apps, then
@@ -452,6 +545,7 @@ void ui_menu_init(struct ui_menu *m, enum ui_menu_kind k, uint32_t s, struct rec
     m->alt = 0;                         /* 1.5 stage 15e */
     m->tiles = UI_MENU_APPS;
     m->page = 0;
+    m->undo_act = m->redo_act = 0;      /* 1.6 stage 3 */
 }
 
 struct rect ui_menu_row_rect(const struct ui_menu *m, int row)
@@ -686,7 +780,7 @@ bool ui_menu_draw(const struct ui_canvas *c, const struct ui_menu *m, const stru
         uint32_t fg = grey ? UI_TEXT_MUTED : UI_TEXT;
         ui_icon_draw(c, tick ? UI_ICON_CHECK : ui_menu_icon_alt(m->kind, i, m->alt), r.x + ui_px(16, s),  /* 15f */
                      row.y + (row.h - ip) / 2, ip, fg);
-        ui_text(c, f->regular, r.x + ui_px(44, s), ty, ui_menu_label_alt(m->kind, i, m->alt), fg);  /* 15e */
+        ui_text(c, f->regular, r.x + ui_px(44, s), ty, ui_menu_row_label(m, i), fg);  /* 15e; 1.6 stage 3: Undo, Redo */
         if (d->hint[i])
             ui_text(c, f->regular, r.x + ui_px(d->w_dp - 16, s) - ui_text_width(f->regular, d->hint[i]), ty,
                     d->hint[i], UI_TEXT_MUTED);

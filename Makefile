@@ -438,7 +438,8 @@ $(BUILD)/unit/test_acpi_core: kernel/power/acpi_core.c kernel/power/acpi_core.h
 # with AddressSanitizer and UndefinedBehaviorSanitizer; test_files_core needs
 # both, so make unit (and the Kali trial) compiles them too.
 FILES_SRCS := kernel/files/files_core.c kernel/files/trash_core.c
-FILES_DEPS := $(FILES_SRCS) kernel/files/files_core.h kernel/files/trash_core.h tests/files_fakefs.h
+FILES_DEPS := $(FILES_SRCS) kernel/files/files_core.h kernel/files/trash_core.h tests/files_fakefs.h \
+              kernel/files/undo_core.h
 FILESDUMP := $(BUILD)/filesdump
 FILESDUMP_ASAN := $(BUILD)/filesdump-asan
 $(FILESDUMP): tests/filesdump.c $(FILES_DEPS)
@@ -464,7 +465,10 @@ $(BUILD)/unit/test_files_ops: kernel/files/files_ops.c kernel/files/files_ops.h 
 $(BUILD)/unit/test_ui_fileswire: kernel/display/files_app.c kernel/files/files_ops.c kernel/files/files_ops.h \
                                  $(FILES_SRCS) kernel/files/files_core.h kernel/files/trash_core.h \
                                  kernel/files/pins_core.c kernel/files/pins_core.h \
+                                 kernel/files/undo_core.c kernel/files/undo_core.h \
                                  kernel/fs/path_core.c kernel/fs/mount_core.c kernel/fs/ramfs_core.c kernel/fs/vfs_core.c
+# 1.6 stage 3: undo and redo's pure core (its suite includes it).
+$(BUILD)/unit/test_undo_core: kernel/files/undo_core.c kernel/files/undo_core.h
 
 toolkit: $(TOOLKIT_OBJS)
 

@@ -137,5 +137,8 @@ void ui_desk_wrap(const struct font *f, const char *text, int32_t max_px, char *
  * ui_desk_wrap's). */
 void ui_desk_wrap3(const struct font *f, const char *text, int32_t max_px, char *line1, char *line2, char *line3,
                    uint32_t size);
+/* 1.6a S3: ui_desk_wrap3 with the same max_px and size (at most 256)
+ * shows the whole of text (its third line not cut). */
+bool ui_desk_fits3(const struct font *f, const char *text, int32_t max_px, uint32_t size);
 
 #endif

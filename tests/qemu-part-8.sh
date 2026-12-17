@@ -331,7 +331,7 @@ if [ -n "$DT_ISO" ]; then
         "type:{ctrl+alt+t}" "$K16_MK" "wait:k16-made" \
         to:min@Console click "wait:$(k16_read 6 empty)" fsync \
         to:dicon@4 click "kseq:f2" fsync "type:beta 2{ret}" "wait:Files: desktop: 'beta' renamed to 'beta 2'" \
-        "wait:$(k16_read 6 empty)" fsync \
+        "utop:Undo Rename|" "wait:$(k16_read 6 empty)" fsync \
         to:dicon@6 click "kseq:f2" fsync "type:9 notes.txt{ret}" "wait:Files: desktop: 'notes.txt' renamed to '9 notes.txt'" \
         "wait:$(k16_read 6 empty)" fsync \
         to:dspace click fsync "kseq:home,a" fsync wshot \
@@ -500,3 +500,641 @@ else
     fail "[1.6] Desktop (Disk mode): the shutdown or the disk: exited $DT_EXITED, Desktop [$K16_DESK], e2fsck -fn exit $K16_FRC${K16_FX:+: $K16_FX}"
 fi
 echo "      [1.6] the S2 K1 and K2 section: $(( $(date +%s) - K16_T0 )) s (report only)"
+
+# ---- 1.6 stage 3: undo and redo ----
+
+section "[1.6] Undo and redo: Ctrl+Z, Ctrl+Y and the menu rows (stage 3, sessions U1-U4)"
+# docs/plans/1.6.md C3 and H1 (P11-P13). U1 (Live, the desktop, no window
+# focused: the Console window minimised): a rename undone (Ctrl+Z) and
+# redone (Ctrl+Y); New Folder undone (empty: removed) and redone; New File
+# renamed nf.txt, text added in the Console, the rename undone, then New
+# File's undo refused (changed: the desktop's message, its full list in
+# dmesg); two items moved to the Trash, undone (both back, no info file
+# left) and redone; an icon dragged into a folder, the move undone with the
+# menu's Undo row; the desktop menu's rows at each step (none at the start,
+# Redo alone, Undo and Redo: the screens pixel for pixel, the model's rows
+# from utop:).
+U16_T0=$(date +%s)
+U16_D=/home/user/Desktop
+U16_U1=$OUT/serial-undo-u1.log
+u16_read() { printf 'Files: desktop: %s read: %s items (%s shown), the Trash %s' "$U16_D" "$1" "$1" "$2"; }
+u16_ws() { grep -qE "^WSCREEN $1 size=1024x768 differ=0 " <<< "$2"; }
+U16_SET1="type:mkdir $U16_D/Box{ret}{wait:1}echo alpha > $U16_D/a.txt{ret}{wait:1}"
+U16_SET1="${U16_SET1}echo beta > $U16_D/b.txt{ret}{wait:1}echo gamma > $U16_D/c.txt{ret}{wait:1}"
+U16_TRINFO=/home/user/.local/share/Trash/info
+desktop_iso "undo1" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$U16_U1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$U16_SET1" \
+        to:min@Console click "wait:$(u16_read 4 empty)" fsync \
+        to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
+        to:dicon@2 click "kseq:f2" fsync "type:d.txt{ret}" "wait:Files: desktop: 'a.txt' renamed to 'd.txt'" \
+        "utop:Undo Rename|" "wait:$(u16_read 4 empty)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Rename of 1 items: 1 undone, 0 skipped" "utop:|Redo Rename" fsync \
+        to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Rename of 1 items: 1 redone, 0 skipped" "utop:Undo Rename|" fsync \
+        to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
+        "utop:Undo New Folder|" "wait:$(u16_read 5 empty)" "wait:files: desk field 10 2 1 New Folder" "kseq:esc" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
+        "utop:Undo Rename|Redo New Folder" "wait:$(u16_read 4 empty)" fsync \
+        to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: New Folder of 1 items: 1 redone, 0 skipped" \
+        "utop:Undo New Folder|" "wait:$(u16_read 5 empty)" fsync \
+        to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $U16_D" \
+        "wait:$(u16_read 6 empty)" fsync "type:nf.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'nf.txt'" \
+        "utop:Undo Rename|" "wait:$(u16_read 6 empty)" fsync \
+        "type:{ctrl+alt+t}" "type:echo x > $U16_D/nf.txt{ret}{wait:1}echo u16-x{ret}" "wait:u16-x" \
+        to:min@Console click fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Rename of 1 items: 1 undone, 0 skipped" \
+        "utop:Undo New File|Redo Rename" "wait:$(u16_read 6 empty)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New File of 1 items: 0 undone, 1 skipped" fsync \
+        "kseq:esc" "wait:Desktop: dialog closed (OK)" "utop:Undo New Folder|Redo Rename" fsync \
+        to:dicon@3 click "kseq:ctrl:down" to:dicon@4 click "kseq:ctrl:up" "kseq:delete" \
+        "wait:Files: 2 items moved to the Trash" "utop:Undo Move to Trash|" "wait:$(u16_read 4 full)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move to Trash of 2 items: 2 undone, 0 skipped" \
+        "utop:Undo New Folder|Redo Move to Trash" "wait:$(u16_read 6 empty)" fsync \
+        "type:{ctrl+alt+t}" "type:ls $U16_TRINFO{ret}{wait:1}echo u16-ls{ret}" "wait:u16-ls" to:min@Console click fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Move to Trash of 2 items: 2 redone, 0 skipped" \
+        "utop:Undo Move to Trash|" "wait:$(u16_read 4 full)" fsync \
+        to:dspace click to:dicon@3 press to:dicon@1 fsync release "wait:Files: 1 item dropped into $U16_D/Box (move)" \
+        "utop:Undo Move|" "wait:$(u16_read 3 full)" fsync \
+        to:dspace rpress rrelease fsync wshot "to:row@Undo Move" click \
+        "wait:Files: undo: Move of 1 items: 1 undone, 0 skipped" "utop:Undo Move to Trash|Redo Move" \
+        "wait:$(u16_read 4 full)" fsync \
+        "type:{ctrl+alt+t}" "type:echo u16-end{ret}" "wait:u16-end"
+else : > "$U16_U1"; fi
+U16_O1=$DT_OUT
+grep -E "^(Files: (undo|redo|Undid|Redid|desktop: '|desktop: (file|folder) |[0-9]+ items? (moved|dropped))|Desktop: dialog|desktop: menu desktop|madire> (ls|echo x))" "$U16_U1" |
+    head -n 80 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$U16_O1" | sed 's/^/      U1: /'
+# u16_order <log> <line>...: the lines, each exactly, in this order;
+# u16_rorder <log> <ERE>...: lines matching the expressions, in this order
+# (given through the environment: awk -v would change their backslashes).
+u16_order() {
+    local log=$1
+    shift
+    U16_WANT="$(printf '%s\n' "$@")" awk 'BEGIN { n = split(ENVIRON["U16_WANT"], w, "\n"); if (w[n] == "") n--; k = 1 }
+         k <= n && $0 == w[k] { k++ } END { exit !(k > n) }' "$log"
+}
+u16_rorder() {
+    local log=$1
+    shift
+    U16_WANT="$(printf '%s\n' "$@")" awk 'BEGIN { n = split(ENVIRON["U16_WANT"], w, "\n"); if (w[n] == "") n--; k = 1 }
+         k <= n && $0 ~ w[k] { k++ } END { exit !(k > n) }' "$log"
+}
+# u16_health <log> <output>: the model's window and menu lines equal the
+# kernel's, every packet exact, no panic, failure or dropped event.
+u16_health() {
+    grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$2" &&
+        grep -qE "^MENUS predicted=([0-9]+) logged=\1 same=yes$" <<< "$2" &&
+        grep -qE "^PACKETS sent=([0-9]+) exact=\1$" <<< "$2" && ! grep -q "qmp_desktop: ERROR" <<< "$2" &&
+        [ -s "$1" ] && ! grep -qE "PANIC|FAILED|events dropped" "$1"
+}
+# u16_between <log> <from line> <to line>: the lines after the first <from>
+# up to the first <to> after it (exact lines; empty if either is missing).
+u16_between() {
+    FROM="$2" TO="$3" awk '!on && $0 == ENVIRON["FROM"] { on = 1; next } on && $0 == ENVIRON["TO"] { done = 1; exit }
+        on { buf = buf $0 "\n" } END { if (done) printf "%s", buf }' "$1"
+}
+U16_MENU='^desktop: menu desktop opened by the mouse at \([0-9]+, [0-9]+\) '
+U16_REC="Files: undo: recorded"
+# (1) A rename undone and redone; the menu's rows: none before any action,
+# Redo Rename alone after the undo; a full success shows no dialog.
+if u16_rorder "$U16_U1" "${U16_MENU}264x242, greyed 001000 ticked 000000\$" \
+       "^Files: desktop: 'a\\.txt' renamed to 'd\\.txt'\$" "^$U16_REC Rename of 1 items in $U16_D \\(1 in the history, " \
+       '^Files: undo: Rename of 1 items: 1 undone, 0 skipped$' "^Files: Undid Rename: 'a\\.txt'\\.\$" \
+       "${U16_MENU}264x287, greyed 0001000 ticked 0000000\$" \
+       '^Files: redo: Rename of 1 items: 1 redone, 0 skipped$' "^Files: Redid Rename: 'd\\.txt'\\.\$" &&
+   [ "$(grep -c '^Desktop: dialog: ' "$U16_U1")" -eq 1 ] && u16_ws 1 "$U16_O1" && u16_ws 2 "$U16_O1"; then
+    pass "[1.6] Undo (U1, the desktop, no window focused): Ctrl+Z undoes a rename (a.txt back) and Ctrl+Y redoes it, the log only (no dialog for a full success); the desktop menu has no Undo or Redo row before any action and Redo Rename on top after the undo (the screens pixel for pixel)"
+else
+    fail "[1.6] Undo (U1): the rename: $(grep -E "^(desktop: menu desktop opened|Files: (desktop: 'a|undo: (recorded )?Rename|redo: Rename|Undid|Redid))" "$U16_U1" | head -n 8 | tr '\n' ' ') $(grep -E '^WSCREEN [12] ' <<< "$U16_O1" | cut -c1-40 | tr '\n' ' ')"
+fi
+# (2) New Folder undone (empty: removed) and redone; the menu then holds
+# both rows (Undo Rename, Redo New Folder).
+if u16_order "$U16_U1" "Files: desktop: folder 'New Folder' made in $U16_D" \
+       "Files: undo: New Folder of 1 items: 1 undone, 0 skipped" "Files: Undid New Folder: 'New Folder'." \
+       "$(u16_read 4 empty)" &&
+   u16_rorder "$U16_U1" '^Files: Undid New Folder: ' "${U16_MENU}264x323, greyed 00001000 ticked 00000000\$" \
+       '^Files: redo: New Folder of 1 items: 1 redone, 0 skipped$' "^Files: Redid New Folder: 'New Folder'\\.\$" &&
+   u16_ws 3 "$U16_O1"; then
+    pass "[1.6] Undo (U1): New Folder undone (the empty folder removed) and redone (made again); between them the desktop menu shows Undo Rename and Redo New Folder on top (the screen pixel for pixel)"
+else
+    fail "[1.6] Undo (U1): New Folder: $(grep -E "^(Files: (desktop: folder|undo: New Folder|Undid New|redo: New Folder|Redid New)|desktop: menu desktop opened)" "$U16_U1" | head -n 8 | tr '\n' ' ') $(grep -E '^WSCREEN 3 ' <<< "$U16_O1" | cut -c1-40)"
+fi
+# (3) New File renamed nf.txt, text added in the Console, the rename
+# undone; New File's undo then refused (not empty): the desktop's message
+# names it and says where the full list is, whole in its three lines.
+U16_W3="Can't undo New File. Left as they are: 'New File.txt'. Full list: dmesg in the Console."
+if u16_order "$U16_U1" "Files: desktop: file 'New File.txt' made in $U16_D" \
+       "Files: desktop: 'New File.txt' renamed to 'nf.txt'" "madire> echo x > $U16_D/nf.txt" \
+       "Files: undo: Rename of 1 items: 1 undone, 0 skipped" "Files: Undid Rename: 'New File.txt'." \
+       "Files: undo: skipped 'New File.txt' (not empty)" "Files: undo: New File of 1 items: 0 undone, 1 skipped" \
+       "Desktop: dialog: '$U16_W3' (OK)" "files: dialog text Can't undo New File. Left as they are:" \
+       "files: dialog text2 'New File.txt'. Full list: dmesg in" "files: dialog text3 the Console." \
+       "Desktop: dialog closed (OK)"; then
+    pass "[1.6] Undo (U1): New File renamed nf.txt, text added in the Console, the rename undone; New File's undo refused (not empty: skipped, logged with its reason), the desktop's message '$U16_W3' whole in its three lines"
+else
+    fail "[1.6] Undo (U1): New File: $(grep -E "^(Files: (desktop: (file|'New)|undo: (skipped|New File|Rename))|Desktop: dialog|files: dialog text)" "$U16_U1" | head -n 10 | tr '\n' ' ')"
+fi
+# (4) Two items moved to the Trash: undone (both back, the Trash empty, no
+# info file left: ls lists nothing) and redone.
+U16_LS=$(u16_between "$U16_U1" "madire> ls $U16_TRINFO" "madire> echo u16-ls" | grep -E 'trashinfo|^ls: ')
+if u16_order "$U16_U1" "Files: 2 items moved to the Trash" \
+       "$U16_REC Move to Trash of 2 items from $U16_D to /home/user/.local/share/Trash/files (3 in the history, 248 bytes)" \
+       "$(u16_read 4 full)" "Files: undo: Move to Trash of 2 items: 2 undone, 0 skipped" "Files: Undid Move to Trash: 2 items." \
+       "$(u16_read 6 empty)" "madire> ls $U16_TRINFO" "madire> echo u16-ls" \
+       "Files: redo: Move to Trash of 2 items: 2 redone, 0 skipped" "Files: Redid Move to Trash: 2 items." "$(u16_read 4 full)" &&
+   grep -qxF "madire> echo u16-ls" "$U16_U1" && [ -z "$U16_LS" ]; then
+    pass "[1.6] Undo (U1): two items moved to the Trash with Delete, undone (both back on the desktop, the Trash empty, its info folder empty) and redone (both in the Trash again)"
+else
+    fail "[1.6] Undo (U1): Move to Trash: $(grep -E "^(Files: (2 items moved|undo: (recorded )?Move to Trash|Undid Move|redo: Move|Redid Move))" "$U16_U1" | head -n 6 | tr '\n' ' ') ls: [$U16_LS]"
+fi
+# (5) An icon dragged into a folder (a move), undone with the menu's Undo
+# Move row (the menu with it: the screen pixel for pixel).
+if u16_order "$U16_U1" "Files: 1 item dropped into $U16_D/Box (move)" \
+       "$U16_REC Move of 1 items from $U16_D to $U16_D/Box (4 in the history, 176 bytes)" "$(u16_read 3 full)" \
+       "desktop: menu desktop: Undo Move chosen" "Files: undo: Move of 1 items: 1 undone, 0 skipped" \
+       "Files: Undid Move: 'd.txt'." "$(u16_read 4 full)" &&
+   u16_rorder "$U16_U1" '^Files: 1 item dropped into ' "${U16_MENU}264x287, greyed 0001000 ticked 0000000\$" \
+       '^desktop: menu desktop: Undo Move chosen$' && u16_ws 4 "$U16_O1"; then
+    pass "[1.6] Undo (U1): an icon dragged into a folder (a move) is undone with the desktop menu's Undo Move row (d.txt back on the desktop; the menu: the screen pixel for pixel)"
+else
+    fail "[1.6] Undo (U1): the drag and the Undo row: $(grep -E "^(Files: (1 item dropped|undo: (recorded )?Move of|Undid Move:)|desktop: menu desktop(: Undo| opened))" "$U16_U1" | tail -n 6 | tr '\n' ' ')"
+fi
+if grep -qxF "u16-end" "$U16_U1" && u16_health "$U16_U1" "$U16_O1"; then
+    pass "[1.6] Undo (U1): the model's window and menu lines (its Undo and Redo rows from the session's actions) equal the kernel's, every packet exact, no panic or dropped event"
+else
+    fail "[1.6] Undo (U1): the boot's health: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$U16_O1" | tr '\n' ' ')"
+fi
+# U2 (Live, Files focused, its list view): a rename undone and redone; New
+# Folder from Files' space menu undone (the menu's rows: Undo Rename, then
+# with Redo New Folder: the screens pixel for pixel); five items moved
+# from Five to Documents, then in the Console m2.txt renamed and m4.txt
+# replaced by a new file (rm, touch): Ctrl+Z moves 3 of 5 back, the
+# message word for word; two items moved out of Old, then Old renamed in
+# the Console: every item skipped (its folder is gone), no folder made;
+# e.txt moved into Five, then a new e.txt made in Documents: skipped, the
+# other file's bytes unchanged; an item moved to the Trash, the Trash
+# emptied: skipped (no longer in the Trash).
+U16_U2=$OUT/serial-undo-u2.log
+U16_DOC=/home/user/Documents
+U16_TR="Files: the Trash's info files read"
+U16_TF=/home/user/.local/share/Trash/files
+u16_fread() { printf 'Files: read %s: %s entries in 1 holds of at most 16, %s shown' "$1" "$2" "$2"; }
+U16_SET2="type:mkdir $U16_DOC/Five{ret}{wait:1}mkdir $U16_DOC/Old{ret}{wait:1}"
+for k in 1 2 3 4 5; do U16_SET2="${U16_SET2}echo m$k > $U16_DOC/Five/m$k.txt{ret}{wait:1}"; done
+U16_SET2="${U16_SET2}echo o1 > $U16_DOC/Old/o1.txt{ret}{wait:1}echo o2 > $U16_DOC/Old/o2.txt{ret}{wait:1}"
+U16_SET2="${U16_SET2}echo e > $U16_DOC/e.txt{ret}{wait:1}echo t > $U16_DOC/t.txt{ret}{wait:1}echo u16-set{ret}"
+U16_MSG5="Files: message 'Undid Move: 3 of 5 items. Left as they are (changed or removed since): 'm2.txt' and 'm4.txt'. The full list is in the system log: type dmesg in the Console.' (OK)"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$U16_U2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$U16_SET2" \
+        "wait:u16-set" to:min@Console click fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$(u16_fread /home/user 6)" \
+        to:fplace@2 click "wait:$(u16_fread $U16_DOC 4)" fsync \
+        to:fitem@3 click "kseq:f2" fsync "type:u.txt{ret}" "wait:Files: 't.txt' renamed to 'u.txt' in $U16_DOC" \
+        "utop:Undo Rename|" "wait:$(u16_fread $U16_DOC 4)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Rename of 1 items: 1 undone, 0 skipped" "utop:|Redo Rename" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Rename of 1 items: 1 redone, 0 skipped" "utop:Undo Rename|" fsync \
+        to:fempty rpress rrelease fmenu:mouse fsync wshot "to:row@New Folder" click \
+        "wait:Files: folder 'New Folder' made in $U16_DOC" "utop:Undo New Folder|" fsync "kseq:esc" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
+        "utop:Undo Rename|Redo New Folder" fsync \
+        to:fempty rpress rrelease fmenu:mouse fsync wshot "kseq:esc" fsync \
+        to:fitem@0 dclick "wait:$(u16_fread $U16_DOC/Five 5)" fsync \
+        "kseq:ctrl:down,a,ctrl:up" "kseq:ctrl:down,x,ctrl:up" "wait:Files: 5 items cut from $U16_DOC/Five" \
+        to:fplace@2 click "wait:$(u16_fread $U16_DOC 4)" fsync \
+        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 5 items into $U16_DOC (move)" "utop:Undo Move|" fsync \
+        to:task@Console click "type:mv $U16_DOC/m2.txt $U16_DOC/m2b.txt{ret}{wait:1}rm -y $U16_DOC/m4.txt{ret}{wait:1}" \
+        "type:touch $U16_DOC/m4.txt{ret}{wait:1}echo u16-b{ret}" "wait:u16-b" to:min@Console click fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move of 5 items: 3 undone, 2 skipped" "wait:$U16_MSG5" fsync \
+        "to:fbtn@Ask OK" click "utop:Undo Rename|Redo Move" fsync \
+        to:fitem@1 dclick "wait:$(u16_fread $U16_DOC/Old 2)" fsync \
+        "kseq:ctrl:down,a,ctrl:up" "kseq:ctrl:down,x,ctrl:up" "wait:Files: 2 items cut from $U16_DOC/Old" \
+        to:fplace@2 click fsync "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 2 items into $U16_DOC (move)" \
+        "utop:Undo Move|" fsync \
+        to:task@Console click "type:mv $U16_DOC/Old $U16_DOC/Old2{ret}{wait:1}echo u16-c{ret}" "wait:u16-c" \
+        to:min@Console click fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move of 2 items: 0 undone, 2 skipped" fsync \
+        "to:fbtn@Ask OK" click "utop:Undo Rename|" fsync \
+        to:fitem@2 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: 1 items cut from $U16_DOC" \
+        to:fitem@0 dclick "wait:$(u16_fread $U16_DOC/Five 3)" fsync \
+        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into $U16_DOC/Five (move)" "utop:Undo Move|" fsync \
+        to:task@Console click "type:echo other > $U16_DOC/e.txt{ret}{wait:1}echo u16-d{ret}" "wait:u16-d" \
+        to:min@Console click fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move of 1 items: 0 undone, 1 skipped" fsync \
+        "to:fbtn@Ask OK" click "utop:Undo Rename|" fsync \
+        to:fitem@0 click "kseq:delete" "wait:Files: 1 items moved to the Trash" "utop:Undo Move to Trash|" fsync \
+        to:fplace@7 click "wait:$U16_TR: 1 items, 0 without a known original location" fsync \
+        "to:fbtn@Empty Trash" click "wait:Files: asks 'Empty the Trash? 1 item will be deleted permanently.' (Empty Trash, Cancel)" \
+        fsync "to:fbtn@Ask OK" click "wait:Files: the Trash emptied: 1 items deleted" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move to Trash of 1 items: 0 undone, 1 skipped" fsync \
+        "to:fbtn@Ask OK" click "utop:Undo Rename|" fsync \
+        to:task@Console click "type:cat $U16_DOC/e.txt{ret}{wait:1}ls $U16_DOC{ret}{wait:1}echo u16-end2{ret}" "wait:u16-end2"
+else : > "$U16_U2"; fi
+U16_O2=$DT_OUT
+grep -E "^(Files: (undo|redo|Undid|Redid|message|pasted|'|folder|[0-9]+ items)|desktop: menu Files|madire> |u16)" "$U16_U2" |
+    head -n 90 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$U16_O2" | sed 's/^/      U2: /'
+U16_FMENU='^desktop: menu Files space opened by the mouse at \([0-9]+, [0-9]+\) '
+U16_GONE="Left as they are (changed or removed since):"
+U16_FULL="The full list is in the system log: type dmesg in the Console."
+# (1) Files focused: a rename undone and redone; New Folder from Files'
+# space menu undone; that menu's rows (Undo Rename; then Undo Rename and
+# Redo New Folder).
+if u16_order "$U16_U2" "Files: 't.txt' renamed to 'u.txt' in $U16_DOC" \
+       "Files: undo: Rename of 1 items: 1 undone, 0 skipped" "Files: Undid Rename: 't.txt'." \
+       "Files: redo: Rename of 1 items: 1 redone, 0 skipped" "Files: Redid Rename: 'u.txt'." \
+       "Files: folder 'New Folder' made in $U16_DOC" "Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
+       "Files: Undid New Folder: 'New Folder'." &&
+   u16_rorder "$U16_U2" "^Files: Redid Rename: " "${U16_FMENU}264x251, greyed 000100 ticked 000000\$" \
+       "^Files: Undid New Folder: " "${U16_FMENU}264x287, greyed 0000100 ticked 0000000\$" &&
+   u16_ws 1 "$U16_O2" && u16_ws 2 "$U16_O2"; then
+    pass "[1.6] Undo (U2, Files focused): Ctrl+Z and Ctrl+Y undo and redo a rename in Files' list view; New Folder from Files' space menu is undone (removed); that menu shows Undo Rename on top, then Undo Rename and Redo New Folder (the screens pixel for pixel)"
+else
+    fail "[1.6] Undo (U2): rename and New Folder in Files: $(grep -E "^(Files: ('t|undo: (Rename|New)|redo: Rename|Undid|Redid|folder)|desktop: menu Files space opened)" "$U16_U2" | head -n 9 | tr '\n' ' ') $(grep -E '^WSCREEN [12] ' <<< "$U16_O2" | cut -c1-40 | tr '\n' ' ')"
+fi
+# (2) Five items moved; in the Console m2.txt renamed, m4.txt replaced by
+# a new file: 3 of 5 moved back, each skip logged with its reason, the
+# message word for word.
+if u16_order "$U16_U2" "Files: 5 items cut from $U16_DOC/Five" "Files: pasted 5 items into $U16_DOC (move)" \
+       "$U16_REC Move of 5 items from $U16_DOC/Five to $U16_DOC (2 in the history, 408 bytes)" \
+       "madire> mv $U16_DOC/m2.txt $U16_DOC/m2b.txt" "madire> rm -y $U16_DOC/m4.txt" "madire> touch $U16_DOC/m4.txt" \
+       "Files: undo: skipped 'm2.txt' (removed since)" "Files: undo: skipped 'm4.txt' (changed or replaced since)" \
+       "Files: undo: Move of 5 items: 3 undone, 2 skipped" "$U16_MSG5" "Files: message closed"; then
+    pass "[1.6] Undo (U2): five items moved, then in the Console one renamed and one replaced (rm, touch): Ctrl+Z moves the other 3 back and skips those two (each logged with its reason); the message: 'Undid Move: 3 of 5 items. $U16_GONE 'm2.txt' and 'm4.txt'. $U16_FULL'"
+else
+    fail "[1.6] Undo (U2): the five-item move: $(grep -E "^(Files: (5 items|pasted 5|undo: (skipped 'm|Move of 5)|message 'Undid))" "$U16_U2" | tr '\n' ' ')"
+fi
+# (3) Two items moved out of Old, Old then renamed Old2 in the Console:
+# every item skipped (its folder is gone), no folder made (ls: Old2 only).
+U16_LS2=$(u16_between "$U16_U2" "madire> ls $U16_DOC" "madire> echo u16-end2")
+if u16_order "$U16_U2" "Files: 2 items cut from $U16_DOC/Old" "Files: pasted 2 items into $U16_DOC (move)" \
+       "madire> mv $U16_DOC/Old $U16_DOC/Old2" "Files: undo: skipped 'o1.txt' (its folder is gone)" \
+       "Files: undo: skipped 'o2.txt' (its folder is gone)" "Files: undo: Move of 2 items: 0 undone, 2 skipped" \
+       "Files: message 'Can't undo Move: every item was changed or removed since. $U16_GONE 'o1.txt' and 'o2.txt'. $U16_FULL' (OK)" &&
+   grep -qxF "Old2/" <<< "$U16_LS2" && ! grep -qxF "Old/" <<< "$U16_LS2" && grep -qxF "o1.txt" <<< "$U16_LS2"; then
+    pass "[1.6] Undo (U2): a move whose original folder was renamed since in the Console: every item skipped (its folder is gone), no folder made (Documents holds Old2 and the two items, no Old)"
+else
+    fail "[1.6] Undo (U2): the folder renamed: $(grep -E "^Files: undo: (skipped 'o|Move of 2)" "$U16_U2" | tr '\n' ' ') ls: $(tr '\n' ' ' <<< "$U16_LS2" | cut -c1-200)"
+fi
+# (4) e.txt moved into Five, then a new e.txt made in Documents: skipped
+# (its place is taken), nothing overwritten (the other file's bytes).
+if u16_order "$U16_U2" "Files: pasted 1 items into $U16_DOC/Five (move)" "madire> echo other > $U16_DOC/e.txt" \
+       "Files: undo: skipped 'e.txt' (its place is taken)" "Files: undo: Move of 1 items: 0 undone, 1 skipped" \
+       "Files: message 'Can't undo Move: every item was changed or removed since. $U16_GONE 'e.txt'. $U16_FULL' (OK)" \
+       "madire> cat $U16_DOC/e.txt" "other" "madire> ls $U16_DOC"; then
+    pass "[1.6] Undo (U2): an undo whose original name is taken meanwhile is skipped (its place is taken) and overwrites nothing: the other e.txt still holds its own bytes"
+else
+    fail "[1.6] Undo (U2): the name taken: $(grep -E "^(Files: undo: (skipped 'e|Move of 1)|madire> cat|other$)" "$U16_U2" | tr '\n' ' ')"
+fi
+# (5) An item moved to the Trash, the Trash emptied: skipped.
+if u16_order "$U16_U2" "Files: 1 items moved to the Trash" \
+       "$U16_REC Move to Trash of 1 items from $U16_DOC/Five to $U16_TF (2 in the history, 200 bytes)" \
+       "Files: the Trash emptied: 1 items deleted" "Files: undo: skipped 'e.txt' (no longer in the Trash)" \
+       "Files: undo: Move to Trash of 1 items: 0 undone, 1 skipped" \
+       "Files: message 'Can't undo Move to Trash: every item was changed or removed since. $U16_GONE 'e.txt'. $U16_FULL' (OK)"; then
+    pass "[1.6] Undo (U2): an item moved to the Trash, then the Trash emptied: its undo is skipped (no longer in the Trash), with the message"
+else
+    fail "[1.6] Undo (U2): the Trash emptied: $(grep -E "^Files: (the Trash emptied|undo: (skipped 'e|Move to Trash))" "$U16_U2" | tr '\n' ' ')"
+fi
+if grep -qxF "u16-end2" "$U16_U2" && u16_health "$U16_U2" "$U16_O2"; then
+    pass "[1.6] Undo (U2): the model's window and menu lines equal the kernel's, every packet exact, no panic or dropped event"
+else
+    fail "[1.6] Undo (U2): the boot's health: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$U16_O2" | tr '\n' ' ')"
+fi
+echo "      [1.6] U1 and U2: $(( $(date +%s) - U16_T0 )) s (report only)"
+# U3 (Disk mode; P11, P13; the owner's decisions 2 and 3 of 17 Dec 2026).
+# Boot A: rename, Move to Trash and New Folder, each undone and redone, on
+# the desktop with no window and in Files focused; then Restart (the save
+# before restart). Boot B, the same disk after the Restart: the history
+# empty (Ctrl+Z and Ctrl+Y: nothing; no menu row); a nested folder with
+# spaces copied into /tmp, moved from /tmp into Documents (another
+# filesystem), undone and redone with no other writer (decision 2: the
+# undo's own steps never change the count it compares, so it succeeds);
+# a 1 MiB file moved from Downloads into /tmp, its undo stopped by
+# closing Files part-way (nothing under its name, nothing left behind; it
+# stays to undo), then undone in full; Shut down; the disk read with
+# debugfs and checked with e2fsck -fn. Boot C (decision 3): /home turns
+# read-only while running by the real path (test=blkdebug: every disk
+# write fails, so sync's save fails: D9); an undo is then refused on the
+# desktop and in Files, nothing changed.
+U3_T0=$(date +%s)
+U3_W=$OUT/undo3
+U3_DL=/home/user/Downloads
+U3_QB="Quiet Box"
+u3_read() { printf 'Files: desktop: %s read: %s items (%s shown), the Trash %s' "$U16_D" "$1" "$1" "$2"; }
+u3_fread() { printf 'Files: read %s: %s entries in 1 holds of at most 16, %s shown' "$1" "$2" "${3:-$2}"; }
+rm -rf "${U3_W:?}" && mkdir -p "$U3_W/tree/user/Desktop" "$U3_W/tree/user/Downloads/$U3_QB/In Side"
+for d in Documents Pictures Music Videos; do mkdir -p "$U3_W/tree/user/$d"; done
+printf 'r\n' > "$U3_W/tree/user/Desktop/r.txt"
+printf 't\n' > "$U3_W/tree/user/Desktop/t1.txt"
+printf 'f\n' > "$U3_W/tree/user/Downloads/f.txt"
+printf 'top\n' > "$U3_W/tree/user/Downloads/$U3_QB/top.txt"
+yes 'quiet box' | head -c 9000 > "$U3_W/tree/user/Downloads/$U3_QB/In Side/q.txt"
+yes 'madire undo' | head -c 1048576 > "$U3_W/tree/user/Downloads/big.bin"
+U3_OK=1
+disk_mkfs "$U3_W/fs.img" 24576 1024 256 256 "$U3_W/tree" > "$U3_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$U3_W/fs.img" "$U3_W/disk.img" > /dev/null 2>&1 && cp "$U3_W/disk.img" "$U3_W/disk-ro.img" || U3_OK=0
+U3_BEFORE=$(disk_listing "$U3_W/fs.img" "/user/Downloads/$U3_QB" "/user/Downloads/$U3_QB/In Side" /user/Downloads |
+    grep -E "q\.txt|top\.txt|big\.bin" | awk '{ print $NF }' | tr '\n' ' ')
+desktop_iso "undo3disk" "test=desktop desktoplog mouselog" ""
+U3_ISO=$DT_ISO
+U3_A=$OUT/serial-undo-u3a.log
+DT_OUT=""; DT_EXITED=no
+if [ -n "$U3_ISO" ] && [ "$U3_OK" -eq 1 ]; then
+    DT_DISK="$U3_W/disk.img" desktop_boot_end "$U3_A" "$U3_ISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:$(u3_read 2 empty)" fsync \
+        to:dicon@1 click "kseq:f2" fsync "type:s.txt{ret}" "wait:Files: desktop: 'r.txt' renamed to 's.txt'" \
+        "utop:Undo Rename|" "wait:$(u3_read 2 empty)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Rename of 1 items: 1 undone, 0 skipped" "utop:|Redo Rename" \
+        "wait:$(u3_read 2 empty)" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Rename of 1 items: 1 redone, 0 skipped" "utop:Undo Rename|" \
+        "wait:$(u3_read 2 empty)" fsync \
+        to:dicon@2 click "kseq:delete" "wait:Files: 't1.txt' moved to the Trash as 't1.txt' (info file first)" \
+        "utop:Undo Move to Trash|" "wait:$(u3_read 1 full)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move to Trash of 1 items: 1 undone, 0 skipped" \
+        "utop:Undo Rename|Redo Move to Trash" "wait:$(u3_read 2 empty)" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Move to Trash of 1 items: 1 redone, 0 skipped" \
+        "utop:Undo Move to Trash|" "wait:$(u3_read 1 full)" fsync \
+        to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
+        "utop:Undo New Folder|" "wait:$(u3_read 2 full)" "wait:files: desk field 10 2 1 New Folder" "kseq:esc" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
+        "utop:Undo Move to Trash|Redo New Folder" "wait:$(u3_read 1 full)" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: New Folder of 1 items: 1 redone, 0 skipped" \
+        "utop:Undo New Folder|" "wait:$(u3_read 2 full)" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$(u3_fread /home/user 7 6)" \
+        to:fplace@3 click "wait:$(u3_fread $U3_DL 3)" fsync \
+        to:fitem@2 click "kseq:f2" fsync "type:g.txt{ret}" "wait:Files: 'f.txt' renamed to 'g.txt' in $U3_DL" \
+        "utop:Undo Rename|" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Rename of 1 items: 1 undone, 0 skipped" \
+        "utop:Undo New Folder|Redo Rename" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Rename of 1 items: 1 redone, 0 skipped" "utop:Undo Rename|" fsync \
+        to:fitem@2 click "kseq:delete" "wait:Files: 1 items moved to the Trash" "utop:Undo Move to Trash|" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move to Trash of 1 items: 1 undone, 0 skipped" \
+        "utop:Undo Rename|Redo Move to Trash" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Move to Trash of 1 items: 1 redone, 0 skipped" \
+        "utop:Undo Move to Trash|" fsync \
+        to:fplace@4 click "wait:$(u3_fread /home/user/Pictures 0)" fsync \
+        to:fempty rpress rrelease fmenu:mouse fsync "to:row@New Folder" click \
+        "wait:Files: folder 'New Folder' made in /home/user/Pictures" "utop:Undo New Folder|" fsync "kseq:esc" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
+        "utop:Undo Move to Trash|Redo New Folder" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: New Folder of 1 items: 1 redone, 0 skipped" \
+        "utop:Undo New Folder|" fsync \
+        to:m click "to:row@Power..." click "to:btn@Restart" click "wait:Restart: keyboard controller reset (0xfe to port 0x64)"
+else : > "$U3_A"; fi
+U3_OA=$DT_OUT; U3_AEXIT=$DT_EXITED
+U3_B=$OUT/serial-undo-u3b.log
+DT_OUT=""; DT_EXITED=no
+if [ -n "$U3_ISO" ] && [ "$U3_OK" -eq 1 ]; then
+    DT_DISK="$U3_W/disk.img" desktop_boot_end "$U3_B" "$U3_ISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:$(u3_read 2 full)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: nothing to undo" \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: nothing to redo" fsync \
+        to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$(u3_fread /home/user 7 6)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: nothing to undo" fsync \
+        to:fplace@3 click "wait:$(u3_fread $U3_DL 2)" fsync \
+        to:fitem@0 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: 1 items copied from $U3_DL" \
+        to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync \
+        to:fcard@0 dclick "wait:Files: This PC: 'Memory: /, /tmp' opened at /" \
+        "wait:$(u3_fread / 2)" fsync to:fitem@1 dclick "wait:$(u3_fread /tmp 0)" fsync \
+        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into /tmp (copy)" "wait:$(u3_fread /tmp 1)" fsync \
+        to:fitem@0 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: 1 items cut from /tmp" \
+        to:fplace@2 click "wait:$(u3_fread $U16_DOC 0)" fsync \
+        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into $U16_DOC (move)" "utop:Undo Move|" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move of 1 items: 1 undone, 0 skipped" "utop:|Redo Move" fsync \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Move of 1 items: 1 redone, 0 skipped" "utop:Undo Move|" fsync \
+        to:fplace@3 click "wait:$(u3_fread $U3_DL 2)" fsync \
+        to:fitem@1 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: 1 items cut from $U3_DL" \
+        to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync \
+        to:fcard@0 dclick "wait:Files: This PC: 'Memory: /, /tmp' opened at /" \
+        "wait:$(u3_fread / 2)" fsync to:fitem@1 dclick "wait:$(u3_fread /tmp 0)" fsync \
+        "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into /tmp (move)" "utop:Undo Move|" fsync \
+        "kseq:ctrl:down,z,ctrl:up" to:close@Files click \
+        "wait:Files: undo: stopped (the window was closed) after 0 of 1 items; 1 left to undo" fsync \
+        "type:{ctrl+alt+t}" "type:ls $U3_DL{ret}{wait:1}ls -l /tmp{ret}{wait:1}echo u3-stop{ret}" "wait:u3-stop" \
+        to:min@Console click fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$(u3_fread /home/user 7 6)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move of 1 items: 1 undone, 0 skipped" "utop:Undo Move|Redo Move" fsync \
+        to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
+else : > "$U3_B"; fi
+U3_OB=$DT_OUT; U3_BEXIT=$DT_EXITED
+U3_C=$OUT/serial-undo-u3c.log
+desktop_iso "undo3ro" "test=desktop test=blkdebug desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ] && [ "$U3_OK" -eq 1 ]; then
+    DT_DISK="$U3_W/disk-ro.img" DT_UNTIL="" desktop_boot "$U3_C" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:$(u3_read 2 empty)" fsync \
+        to:dicon@1 click "kseq:f2" fsync "type:s.txt{ret}" "wait:Files: desktop: 'r.txt' renamed to 's.txt'" \
+        "utop:Undo Rename|" "wait:$(u3_read 2 empty)" fsync \
+        "type:{ctrl+alt+t}" "type:sync{ret}{wait:1}echo u3-ro{ret}" "wait:u3-ro" to:min@Console click fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: refused: /home is read-only" \
+        "wait:Desktop: dialog: 'Can't undo Rename: /home is read-only.' (OK)" fsync \
+        "kseq:esc" "wait:Desktop: dialog closed (OK)" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$(u3_fread /home/user 6)" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: refused: /home is read-only" fsync \
+        "type:{ctrl+alt+t}" "type:ls $U16_D{ret}{wait:1}echo u3-end{ret}" "wait:u3-end"
+else : > "$U3_C"; fi
+U3_OC=$DT_OUT
+for l in A B C; do
+    eval "f=\$U3_$l; o=\$U3_O$l"
+    grep -E "^(Files: (undo|redo|Undid|Redid|desktop: '|desktop: (file|folder) |'|folder|pasted|[0-9]+ items)|Desktop: (dialog|Restart)|desktop: menu desktop opened|ext2: (sync|save before|.*D9)|mount: ext2|Power: |madire> )" "$f" |
+        head -n 70 | sed "s/^/      $l: /"
+    grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$o" | sed "s/^/      U3 $l: /"
+done
+# The disk after boot B (debugfs, read only) and e2fsck -fn.
+U3_P=$U3_W/part.img
+disk_image extract "$U3_W/disk.img" "$U3_P" > /dev/null 2>&1 || U3_OK=0
+u3_ls() {
+    disk_debugfs "$U3_P" "ls -p $1" |
+        awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 ($3 ~ /^10/ ? " " $7 : "") }' | LC_ALL=C sort | tr '\n' '|'
+}
+U3_LDESK=$(u3_ls /user/Desktop); U3_LDL=$(u3_ls /user/Downloads); U3_LDOC=$(u3_ls /user/Documents)
+U3_LPIC=$(u3_ls /user/Pictures); U3_LTF=$(u3_ls /user/.local/share/Trash/files)
+U3_AFTER=$(disk_listing "$U3_P" "/user/Documents/$U3_QB" "/user/Documents/$U3_QB/In Side" /user/Downloads |
+    grep -E "q\.txt|top\.txt|big\.bin" | awk '{ print $NF }' | tr '\n' ' ')
+U3_STATE=$(disk_debugfs "$U3_P" stats | sed -nE 's/^Filesystem state:[[:space:]]*(.*)$/\1/p')
+U3_FSCK=$(disk_fsck "$U3_P"); U3_FRC=$?
+U3_FX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$U3_FSCK")
+echo "      U3 on disk: Desktop [$U3_LDESK] Downloads [$U3_LDL] Documents [$U3_LDOC] Pictures [$U3_LPIC] Trash files [$U3_LTF]; state ${U3_STATE:-?}; e2fsck -fn exit $U3_FRC${U3_FX:+: $U3_FX}"
+echo "      U3 contents (sha256 of q.txt, top.txt, big.bin): before [$U3_BEFORE] after [$U3_AFTER]"
+# (1) Boot A, the desktop with no window: rename, Move to Trash, New Folder.
+if u16_order "$U3_A" "Files: desktop: 'r.txt' renamed to 's.txt'" "Files: undo: Rename of 1 items: 1 undone, 0 skipped" \
+       "Files: redo: Rename of 1 items: 1 redone, 0 skipped" \
+       "Files: 't1.txt' moved to the Trash as 't1.txt' (info file first)" \
+       "Files: undo: Move to Trash of 1 items: 1 undone, 0 skipped" "Files: redo: Move to Trash of 1 items: 1 redone, 0 skipped" \
+       "Files: desktop: folder 'New Folder' made in $U16_D" "Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
+       "Files: redo: New Folder of 1 items: 1 redone, 0 skipped" &&
+   ! grep -q '^Desktop: dialog: ' "$U3_A"; then
+    pass "[1.6] Undo (U3, Disk mode, the desktop, no window): a rename, a Move to Trash and a New Folder, each undone with Ctrl+Z and redone with Ctrl+Y (the log only, no dialog)"
+else
+    fail "[1.6] Undo (U3): Disk mode, the desktop: $(grep -E "^(Files: (undo|redo): |Desktop: dialog: )" "$U3_A" | head -n 8 | tr '\n' ' ')"
+fi
+# (2) Boot A, Files focused: the same three kinds; then Restart's save.
+if u16_order "$U3_A" "Files: redo: New Folder of 1 items: 1 redone, 0 skipped" \
+       "Files: 'f.txt' renamed to 'g.txt' in $U3_DL" "Files: undo: Rename of 1 items: 1 undone, 0 skipped" \
+       "Files: redo: Rename of 1 items: 1 redone, 0 skipped" "Files: 1 items moved to the Trash" \
+       "Files: undo: Move to Trash of 1 items: 1 undone, 0 skipped" "Files: redo: Move to Trash of 1 items: 1 redone, 0 skipped" \
+       "Files: folder 'New Folder' made in /home/user/Pictures" "Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
+       "Files: redo: New Folder of 1 items: 1 redone, 0 skipped" "Desktop: Restart chosen in the power dialog: restarting" &&
+   grep -qE '^ext2: save before restart: done in [0-9]+ ms .*; the volume marked clean$' "$U3_A" && [ "$U3_AEXIT" = yes ] &&
+   u16_health "$U3_A" "$U3_OA"; then
+    pass "[1.6] Undo (U3, Disk mode, Files focused): a rename, a Move to Trash and a New Folder (Files' space menu), each undone and redone; Restart saves the disk (marked clean); the model's lines equal the kernel's, every packet exact"
+else
+    fail "[1.6] Undo (U3): Disk mode, Files focused: $(grep -E "^(Files: (undo|redo): |Desktop: Restart|ext2: save before restart)" "$U3_A" | tail -n 8 | tr '\n' ' ') exited $U3_AEXIT $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$U3_OA" | tr '\n' ' ')"
+fi
+# (3) Boot B, after the Restart: the history is empty (in memory only).
+if u16_order "$U3_B" "$(u3_read 2 full)" "Files: undo: nothing to undo" "Files: redo: nothing to redo" &&
+   u16_rorder "$U3_B" '^Files: redo: nothing to redo$' "${U16_MENU}264x242, greyed 001000 ticked 000000\$" \
+       '^Files: read /home/user: ' '^Files: undo: nothing to undo$' &&
+   ! grep -qE '^Files: (undo|redo): [A-Z].* of [0-9]+ items: ' <(sed -n '1,/^Files: 1 items copied from /p' "$U3_B") &&
+   u16_ws 1 "$U3_OB"; then
+    pass "[1.6] Undo (U3): after Restart the history is empty: Ctrl+Z and Ctrl+Y on the desktop and Ctrl+Z in Files do nothing (nothing to undo or redo), the desktop menu has no Undo or Redo row (the screen pixel for pixel)"
+else
+    fail "[1.6] Undo (U3): after Restart: $(grep -E "^(Files: (undo|redo): |desktop: menu desktop opened)" "$U3_B" | head -n 5 | tr '\n' ' ') $(grep -E '^WSCREEN 1 ' <<< "$U3_OB" | cut -c1-40)"
+fi
+# (4) Boot B: a nested folder with spaces moved from /tmp (the RAM
+# filesystem) into Documents (ext2), undone and redone with no other
+# writer: each copied back under a temporary name, checked, renamed and
+# only then the moved item deleted; both succeed (decision 2), and the
+# guarded delete never stops at the undo's own steps (F1 (a), the owner's
+# decision of 2026-12-17: no old copy kept; (6) lists no hidden name left).
+if u16_order "$U3_B" "Files: pasted 1 items into /tmp (copy)" "Files: 1 items cut from /tmp" \
+       "Files: pasted 1 items into $U16_DOC (move)" "$U16_REC Move of 1 items from /tmp to $U16_DOC (1 in the history, 168 bytes)" \
+       "Files: undo: copied back '$U3_QB' under a temporary name, then renamed" \
+       "Files: undo: Move of 1 items: 1 undone, 0 skipped" "Files: Undid Move: '$U3_QB'." \
+       "Files: redo: copied back '$U3_QB' under a temporary name, then renamed" \
+       "Files: redo: Move of 1 items: 1 redone, 0 skipped" "Files: Redid Move: '$U3_QB'." &&
+   ! grep -qE 'changed during the undo|stopped deleting|kept as' "$U3_B"; then
+    pass "[1.6] Undo (U3): a nested folder with spaces ('$U3_QB') moved from /tmp into Documents (another filesystem), undone and redone with no other writer: each copied back under a temporary name, checked, then renamed, the moved item deleted only then; both succeed (the undo's own steps never change the count it compares, and its delete never stops at its own steps: no old copy kept)"
+else
+    fail "[1.6] Undo (U3): across filesystems: $(grep -E "^(Files: (pasted|1 items cut|undo: (recorded|copied|Move)|redo: (copied|Move)|Undid|Redid))" "$U3_B" | head -n 10 | tr '\n' ' ')"
+fi
+# (5) Boot B: big.bin (1 MiB) moved from Downloads into /tmp; its undo
+# stopped by closing Files part-way: nothing under its name in Downloads,
+# no temporary copy, /tmp's big.bin whole; Ctrl+Z then moves it back.
+U3_LSDL=$(u16_between "$U3_B" "madire> ls $U3_DL" "madire> ls -l /tmp")
+U3_LSTMP=$(u16_between "$U3_B" "madire> ls -l /tmp" "madire> echo u3-stop")
+if u16_order "$U3_B" "Files: pasted 1 items into /tmp (move)" \
+       "Files: undo: Move of 1 items: 0 undone, 0 skipped" \
+       "Files: undo: stopped (the window was closed) after 0 of 1 items; 1 left to undo" \
+       "madire> ls $U3_DL" "madire> ls -l /tmp" "madire> echo u3-stop" \
+       "Files: undo: copied back 'big.bin' under a temporary name, then renamed" \
+       "Files: undo: Move of 1 items: 1 undone, 0 skipped" &&
+   ! grep -qE 'big\.bin|madire-undo' <<< "$U3_LSDL" && grep -qE 'big\.bin' <<< "$U3_LSTMP" &&
+   grep -qE '1048576' <<< "$U3_LSTMP"; then
+    pass "[1.6] Undo (U3): Files closed while its undo copies a 1 MiB file back across filesystems: the undo stops, nothing under the file's name in Downloads and no temporary copy, the moved file whole in /tmp (1048576 bytes), the action still to undo; Ctrl+Z then moves it back"
+else
+    fail "[1.6] Undo (U3): the stop: $(grep -E "^Files: (undo: |action stopped)" "$U3_B" | tail -n 5 | tr '\n' ' ') Downloads [$(tr '\n' ' ' <<< "$U3_LSDL")] /tmp [$(tr '\n' ' ' <<< "$U3_LSTMP")]"
+fi
+# (6) The disk after boot B's Shut down: every name where the actions,
+# their undos and redos left it, the contents unchanged, no temporary
+# name anywhere, the volume clean.
+U3_WDESK="New Folder|s.txt 2|"
+U3_WDL="Quiet Box|big.bin 1048576|"
+if [ "$U3_OK" -eq 1 ] && [ "$U3_BEXIT" = yes ] && [ "$U3_LDESK" = "$U3_WDESK" ] && [ "$U3_LDL" = "$U3_WDL" ] &&
+   [ "$U3_LDOC" = "$U3_QB|" ] && [ "$U3_LPIC" = "New Folder|" ] && [ "$U3_LTF" = "g.txt 2|t1.txt 2|" ] &&
+   [ -n "$U3_BEFORE" ] && [ "$U3_BEFORE" = "$U3_AFTER" ] && [ "$U3_STATE" = clean ] && [ "$U3_FRC" -eq 0 ] &&
+   [ -z "$U3_FX" ] && u16_health "$U3_B" "$U3_OB"; then
+    pass "[1.6] Undo (U3): after Shut down debugfs reads every item where the undone and redone actions left it (Desktop s.txt and New Folder, Documents/$U3_QB, Downloads/big.bin (and the $U3_QB copied from there), Pictures/New Folder, the Trash g.txt and t1.txt), the files' contents unchanged (SHA-256), no temporary name; e2fsck -fn finds nothing; boot B's lines equal the model's"
+else
+    fail "[1.6] Undo (U3): the disk: Desktop [$U3_LDESK] Downloads [$U3_LDL] Documents [$U3_LDOC] Pictures [$U3_LPIC] Trash [$U3_LTF]; contents $([ "$U3_BEFORE" = "$U3_AFTER" ] && echo same || echo differ); state ${U3_STATE:-?}; e2fsck $U3_FRC; exited $U3_BEXIT $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$U3_OB" | tr '\n' ' ')"
+fi
+# (7) Boot C: /home turns read-only while running (sync's save fails:
+# D9); Ctrl+Z refused on the desktop (its dialog) and in Files, the
+# rename left as it is.
+U3_LSC=$(u16_between "$U3_C" "madire> ls $U16_D" "madire> echo u3-end")
+if u16_order "$U3_C" "Files: desktop: 'r.txt' renamed to 's.txt'" "madire> sync" \
+       "Files: undo: refused: /home is read-only" "Desktop: dialog: 'Can't undo Rename: /home is read-only.' (OK)" \
+       "Desktop: dialog closed (OK)" "Files: undo: refused: /home is read-only" "madire> ls $U16_D" &&
+   grep -qE '^ext2: sync: not saved \(a disk write failed\); ' "$U3_C" &&
+   grep -qxF "s.txt" <<< "$U3_LSC" && ! grep -qxF "r.txt" <<< "$U3_LSC" && u16_health "$U3_C" "$U3_OC"; then
+    pass "[1.6] Undo (U3): /home turns read-only while running (test=blkdebug: sync's save fails, D9): Ctrl+Z is then refused on the desktop ('Can't undo Rename: /home is read-only.') and in Files, the rename left as it is (s.txt); the model's lines equal the kernel's"
+else
+    fail "[1.6] Undo (U3): read-only while running: $(grep -E "^(ext2: sync|Files: undo: |Desktop: dialog)" "$U3_C" | head -n 6 | tr '\n' ' ') ls [$(tr '\n' ' ' <<< "$U3_LSC")] $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$U3_OC" | tr '\n' ' ')"
+fi
+echo "      [1.6] U3: $(( $(date +%s) - U3_T0 )) s (report only)"
+# U4 (Disk mode: one action at a time; note (20)): f.txt renamed g.txt in
+# Files; big.bin (8 MiB) copied into Documents; during the copy Ctrl+Z in
+# Files, Ctrl+Z on the desktop and the desktop menu's Undo Rename row are
+# refused with the existing message, nothing undone; with Files' question
+# waiting (Shift+Delete), Ctrl+Z on the desktop is refused the same way;
+# then Ctrl+Z undoes the rename (a copy is not recorded), the copy kept.
+U4_T0=$(date +%s)
+U4_W=$OUT/undo4
+rm -rf "${U4_W:?}" && mkdir -p "$U4_W/tree/user/Desktop" "$U4_W/tree/user/Downloads"
+for d in Documents Pictures Music Videos; do mkdir -p "$U4_W/tree/user/$d"; done
+printf 'r\n' > "$U4_W/tree/user/Desktop/r.txt"
+printf 'f\n' > "$U4_W/tree/user/Downloads/f.txt"
+yes 'one action at a time' | head -c 8388608 > "$U4_W/tree/user/Downloads/big.bin"
+U4_OK=1
+disk_mkfs "$U4_W/fs.img" 24576 1024 256 256 "$U4_W/tree" > "$U4_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$U4_W/fs.img" "$U4_W/disk.img" > /dev/null 2>&1 || U4_OK=0
+U4_L=$OUT/serial-undo-u4.log
+U4_BUSY="Files: refused: an action is running (one action at a time)"
+U4_ASK="Files: refused: a question waits for its answer (one action at a time)"
+DT_OUT=""
+if [ -n "$U3_ISO" ] && [ "$U4_OK" -eq 1 ]; then
+    DT_DISK="$U4_W/disk.img" DT_UNTIL="" desktop_boot "$U4_L" "$U3_ISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:$(u3_read 1 empty)" fsync \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$(u3_fread /home/user 6)" fsync \
+        to:fplace@3 click "wait:$(u3_fread $U3_DL 2)" fsync \
+        to:fitem@1 click "kseq:f2" fsync "type:g.txt{ret}" "wait:Files: 'f.txt' renamed to 'g.txt' in $U3_DL" \
+        "utop:Undo Rename|" fsync \
+        to:fitem@0 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: 1 items copied from $U3_DL" \
+        to:fplace@2 click "wait:$(u3_fread $U16_DOC 0)" fsync \
+        "kseq:ctrl:down,v,ctrl:up" "kseq:ctrl:down,z,ctrl:up" "wait:$U4_BUSY" fsync \
+        to:dspace click "kseq:ctrl:down,z,ctrl:up" "wait:$U4_BUSY" \
+        "wait:Desktop: dialog: 'Another action is still running. Try again when it ends.' (OK)" fsync \
+        "kseq:esc" "wait:Desktop: dialog closed (OK)" fsync \
+        to:dspace rpress rrelease "to:row@Undo Rename" click "wait:desktop: menu desktop: Undo Rename chosen" "wait:$U4_BUSY" \
+        "wait:Desktop: dialog: 'Another action is still running. Try again when it ends.' (OK)" fsync \
+        "kseq:esc" "wait:Desktop: dialog closed (OK)" fsync \
+        "wait:Files: pasted 1 items into $U16_DOC (copy)" "wait:$(u3_fread $U16_DOC 1)" fsync \
+        to:task@Files click fsync to:fitem@0 click "kseq:shift:down,delete,shift:up" \
+        "wait:Files: asks 'Delete 'big.bin' permanently?' (Delete, Cancel)" fsync \
+        to:dspace click "kseq:ctrl:down,z,ctrl:up" "wait:$U4_ASK" \
+        "wait:Desktop: dialog: 'Files is waiting for an answer. Answer its question first.' (OK)" fsync \
+        "kseq:esc" "wait:Desktop: dialog closed (OK)" fsync \
+        to:task@Files click fsync "kseq:esc" "wait:Files: the question answered: Cancel" fsync \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Rename of 1 items: 1 undone, 0 skipped" "utop:|Redo Rename" fsync \
+        "type:{ctrl+alt+t}" "type:ls -l $U16_DOC{ret}{wait:1}ls $U3_DL{ret}{wait:1}echo u4-end{ret}" "wait:u4-end"
+else : > "$U4_L"; fi
+U4_O=$DT_OUT
+grep -E "^(Files: (undo|redo|refused|asks|the question|pasted|'|[0-9]+ items)|Desktop: dialog|desktop: menu desktop|madire> )" "$U4_L" |
+    head -n 40 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$U4_O" | sed 's/^/      U4: /'
+U4_LSDOC=$(u16_between "$U4_L" "madire> ls -l $U16_DOC" "madire> ls $U3_DL")
+U4_LSDL=$(u16_between "$U4_L" "madire> ls $U3_DL" "madire> echo u4-end")
+# (1) During the copy: Ctrl+Z in Files, Ctrl+Z on the desktop and the
+# desktop menu's Undo Rename row refused, nothing undone.
+if u16_order "$U4_L" "Files: 'f.txt' renamed to 'g.txt' in $U3_DL" "Files: 1 items copied from $U3_DL" "$U4_BUSY" "$U4_BUSY" \
+       "Desktop: dialog: 'Another action is still running. Try again when it ends.' (OK)" \
+       "desktop: menu desktop: Undo Rename chosen" "$U4_BUSY" "Files: pasted 1 items into $U16_DOC (copy)" &&
+   ! grep -qE '^Files: (undo|redo): [A-Z].* of [0-9]+ items: ' <(sed -n "1,/^Files: pasted 1 items into ${U16_DOC//\//\\/} (copy)$/p" "$U4_L"); then
+    pass "[1.6] Undo (U4): during a slow copy (8 MiB), Ctrl+Z in Files, Ctrl+Z on the desktop and the desktop menu's Undo Rename row are each refused ('Another action is still running. Try again when it ends.'), nothing undone"
+else
+    fail "[1.6] Undo (U4): during the copy: $(grep -E "^(Files: (refused|pasted|undo: )|desktop: menu desktop: )" "$U4_L" | head -n 8 | tr '\n' ' ')"
+fi
+# (2) A question waiting: refused the same way; then Ctrl+Z undoes the
+# rename, the action before the copy (a copy is not recorded), the copy kept.
+if u16_order "$U4_L" "Files: pasted 1 items into $U16_DOC (copy)" "Files: asks 'Delete 'big.bin' permanently?' (Delete, Cancel)" \
+       "$U4_ASK" "Desktop: dialog: 'Files is waiting for an answer. Answer its question first.' (OK)" \
+       "Files: the question answered: Cancel" "Files: undo: Rename of 1 items: 1 undone, 0 skipped" \
+       "Files: Undid Rename: 'f.txt'." &&
+   grep -qE 'big\.bin' <<< "$U4_LSDOC" && grep -qE '8388608' <<< "$U4_LSDOC" &&
+   grep -qxF "f.txt" <<< "$U4_LSDL" && grep -qxF "big.bin" <<< "$U4_LSDL" && ! grep -qxF "g.txt" <<< "$U4_LSDL"; then
+    pass "[1.6] Undo (U4): with Files' question waiting, Ctrl+Z on the desktop is refused ('Files is waiting for an answer. Answer its question first.'); after the copy Ctrl+Z undoes the rename made before it (a copy is not recorded), the copy kept (8388608 bytes)"
+else
+    fail "[1.6] Undo (U4): the question and the undo after the copy: $(grep -E "^(Files: (refused|asks|the question|undo: )|Desktop: dialog: 'Files)" "$U4_L" | head -n 6 | tr '\n' ' ') Documents [$(tr '\n' ' ' <<< "$U4_LSDOC")]"
+fi
+if grep -qxF "u4-end" "$U4_L" && u16_health "$U4_L" "$U4_O"; then
+    pass "[1.6] Undo (U4): the model's window and menu lines (its rows unchanged by every refusal) equal the kernel's, every packet exact, no panic or dropped event"
+else
+    fail "[1.6] Undo (U4): the boot's health: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$U4_O" | tr '\n' ' ')"
+fi
+echo "      [1.6] U4: $(( $(date +%s) - U4_T0 )) s (report only)"
+echo "      [1.6] the S3 U1-U4 section: $(( $(date +%s) - U16_T0 )) s (report only)"
