@@ -28,6 +28,10 @@ differences, each named in the output:
              (17)(d); run 47828472409's twin found the first); since
              1.5 stage 15f also every "Taskbar: ..." line (the taskbar's
              pins are read when the desktop starts, note (17)(e));
+             since 1.6 stage 3 also the line "Files: undo history: ..."
+             (the undo history's memory is mapped with Files' when the
+             desktop starts, docs/plans/1.6.md, Q1; run 50171640931's
+             twin found it);
   frames     the walk-check's free-frame items ("Paging check: PML4 frame
              (free RAM) ..." and "Paging check: page table frame (free
              RAM) ..."), one pair per page table: slot 506 adds page
@@ -74,7 +78,8 @@ import sys
 
 FB_ONLY = re.compile(r"^(Display: slot 506: |Display: console on the framebuffer: |Paging check: display |Mouse: |"
                      r"Desktop: |home: Live mode: |Files: memory for Files and the desktop's icons |"
-                     r"Files: not enough memory for Files and the desktop's icons |Files: desktop: |M panel: |Taskbar: )")
+                     r"Files: not enough memory for Files and the desktop's icons |Files: desktop: |M panel: |Taskbar: |"
+                     r"Files: undo history: )")
 FRAMES = re.compile(r"^Paging check: (PML4 frame|page table frame) \(free RAM\) ")
 DISPLAY = re.compile(r"^Display: (framebuffer |VGA text )")
 FIGURES = re.compile(r"^(Paging|Kernel heap self-test: no page leak|Scheduler self-test: everything returned|"
