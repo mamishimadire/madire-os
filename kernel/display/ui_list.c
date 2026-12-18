@@ -3,11 +3,11 @@
  * see ui_list.h.
  */
 #include "kernel/display/ui_list.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_about.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_textfield.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 
 #define LIST_HEADER_DP  28
@@ -89,7 +89,7 @@ void ui_scrollbar_draw(const struct ui_canvas *c, struct rect sb, uint32_t lines
     struct rect th;
     if (!ui_scrollbar_thumb(sb, lines, page, top, s, &th))
         return;
-    uint32_t rgb = st == UI_SB_NORMAL ? UI_TEXT_MUTED : UI_TEXT;
+    uint32_t rgb = st == UI_SB_NORMAL ? ui_col(UI_C_TEXT_MUTED) : ui_col(UI_C_TEXT);
     list_trace(c, UI_TRACE_STATE, rgb, (int64_t)th.x + th.w / 2, (int64_t)th.y + th.h / 2);
     ui_fill_round(c, th, ui_px(4, s), UI_CORNERS_ALL, rgb);
 }
@@ -350,32 +350,32 @@ static void list_marks(const struct ui_canvas *c, const struct ui_list *l, uint3
     bool grid = l->view == UI_LIST_GRID;
     struct rect shape = grid ? ui_rect_inflate(r, -g) : r;
     if (l->items[i].selected) {
-        list_trace(c, UI_TRACE_CARRIED_BAR, UI_SURFACE_ACTIVE, (int64_t)r.x + r.w / 2, (int64_t)r.y + r.h / 2);
+        list_trace(c, UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), (int64_t)r.x + r.w / 2, (int64_t)r.y + r.h / 2);
         struct rect bar;
         if (grid) {
-            ui_fill_round(c, shape, in4, UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+            ui_fill_round(c, shape, in4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_ACTIVE));
             bar = (struct rect){ shape.x + in4, shape.y + shape.h - in4, shape.w - 2 * in4, g };
         } else {
-            ui_fill(c, r, UI_SURFACE_ACTIVE);
+            ui_fill(c, r, ui_col(UI_C_SURFACE_ACTIVE));
             bar = (struct rect){ r.x, r.y + in4, g, r.h - 2 * in4 };
         }
-        list_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
-        ui_fill(c, bar, UI_ACCENT);
+        list_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
+        ui_fill(c, bar, ui_col(UI_C_ACCENT));
     }
     if (l->ring && i == l->cursor) {
         struct rect ring = grid ? shape : (struct rect){ r.x + g, r.y, r.w - 2 * g, r.h };
-        list_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)ring.x + ring.w / 2, ring.y);
-        ui_frame_round(c, ring, in4, g, UI_CORNERS_ALL, UI_ACCENT);
+        list_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)ring.x + ring.w / 2, ring.y);
+        ui_frame_round(c, ring, in4, g, UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
     }
     if (l->drop >= 0 && (uint32_t)l->drop == i) {      /* 1.5 stage 14b: the drop target */
-        list_trace(c, UI_TRACE_CARRIED_POINTER, UI_SURFACE_HOVER, (int64_t)shape.x + shape.w / 2,
+        list_trace(c, UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), (int64_t)shape.x + shape.w / 2,
                    (int64_t)shape.y + shape.h / 2);
         if (grid)
-            ui_fill_round(c, shape, in4, UI_CORNERS_ALL, UI_SURFACE_HOVER);
+            ui_fill_round(c, shape, in4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
         else
-            ui_fill(c, shape, UI_SURFACE_HOVER);
-        list_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)shape.x + shape.w / 2, shape.y);
-        ui_frame_round(c, shape, in4, ui_px(1, s), UI_CORNERS_ALL, UI_ACCENT);
+            ui_fill(c, shape, ui_col(UI_C_SURFACE_HOVER));
+        list_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)shape.x + shape.w / 2, shape.y);
+        ui_frame_round(c, shape, in4, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
     }
 }
 
@@ -428,7 +428,7 @@ void ui_list_draw(const struct ui_canvas *c, const struct ui_list *l, const stru
     struct rect r = l->r, b = ui_list_body(l);
     if (ui_rect_empty(r) || ui_rect_empty(ui_rect_intersect(c->clip, r)))
         return;
-    ui_fill(c, r, UI_SURFACE_WINDOW);
+    ui_fill(c, r, ui_col(UI_C_SURFACE_WINDOW));
     struct ui_canvas body = { c->s, ui_rect_intersect(c->clip, b) };
     uint32_t cols = ui_list_columns(l);
     if (l->view == UI_LIST_DETAILS) {
@@ -438,14 +438,14 @@ void ui_list_draw(const struct ui_canvas *c, const struct ui_list *l, const stru
         /* 1.5 stage 13: three columns: the third from the Size column's left. */
         int32_t x3 = l->wide ? xs : xt, room3 = l->wide ? ui_px(192, s) - ui_px(16, s) : ui_px(112, s) - ui_px(16, s);
         if (l->titles) {
-            ui_text(c, fr, r.x + ui_px(36, s), hy, l->titles[0], UI_TEXT_MUTED);
+            ui_text(c, fr, r.x + ui_px(36, s), hy, l->titles[0], ui_col(UI_C_TEXT_MUTED));
             if (!l->wide)
                 ui_text(c, fr, xs + ui_px(80, s) - d8 - ui_text_width(fr, l->titles[1]), hy, l->titles[1],
-                        UI_TEXT_MUTED);
-            ui_text(c, fr, x3 + d8, hy, l->titles[2], UI_TEXT_MUTED);
-            ui_text(c, fr, xm + d8, hy, l->titles[3], UI_TEXT_MUTED);
+                        ui_col(UI_C_TEXT_MUTED));
+            ui_text(c, fr, x3 + d8, hy, l->titles[2], ui_col(UI_C_TEXT_MUTED));
+            ui_text(c, fr, xm + d8, hy, l->titles[3], ui_col(UI_C_TEXT_MUTED));
         }
-        ui_fill(c, (struct rect){ r.x, r.y + hd - ui_px(1, s), b.w, ui_px(1, s) }, UI_BORDER);
+        ui_fill(c, (struct rect){ r.x, r.y + hd - ui_px(1, s), b.w, ui_px(1, s) }, ui_col(UI_C_BORDER));
         if (!ui_rect_empty(body.clip)) {
             for (uint32_t i = l->top; i < l->n; i++) {
                 struct rect row = ui_list_item_rect(l, i);
@@ -454,11 +454,11 @@ void ui_list_draw(const struct ui_canvas *c, const struct ui_list *l, const stru
                 const struct ui_list_item *it = &l->items[i];
                 int32_t ty = row.y + (rh - fh) / 2, ip = ui_px(16, s);
                 /* 1.5 stage 14b: text.muted on surface.hover is below rule T (3.87:1): the drop target in text */
-                uint32_t mc = (l->drop >= 0 && (uint32_t)l->drop == i) ? UI_TEXT : UI_TEXT_MUTED;
+                uint32_t mc = (l->drop >= 0 && (uint32_t)l->drop == i) ? ui_col(UI_C_TEXT) : ui_col(UI_C_TEXT_MUTED);
                 list_marks(&body, l, i, row);
                 if (it->icon != UI_ICON_NONE)
-                    ui_icon_draw(&body, it->icon, r.x + ui_px(12, s), row.y + (rh - ip) / 2, ip, UI_TEXT);
-                list_text(&body, fr, r.x + ui_px(36, s), ty, xs - r.x - ui_px(44, s), it->name, UI_TEXT, false);
+                    ui_icon_draw(&body, it->icon, r.x + ui_px(12, s), row.y + (rh - ip) / 2, ip, ui_col(UI_C_TEXT));
+                list_text(&body, fr, r.x + ui_px(36, s), ty, xs - r.x - ui_px(44, s), it->name, ui_col(UI_C_TEXT), false);
                 if (!l->wide)
                     list_text(&body, fr, xs + ui_px(80, s) - d8, ty, ui_px(80, s) - ui_px(16, s), it->size, mc,
                               true);
@@ -475,12 +475,12 @@ void ui_list_draw(const struct ui_canvas *c, const struct ui_list *l, const stru
             const struct ui_list_item *it = &l->items[i];
             list_marks(&body, l, i, cell);
             if (it->icon != UI_ICON_NONE)
-                ui_icon_draw(&body, it->icon, cell.x + (cw - ip) / 2, cell.y + ui_px(8, s), ip, UI_TEXT);
+                ui_icon_draw(&body, it->icon, cell.x + (cw - ip) / 2, cell.y + ui_px(8, s), ip, ui_col(UI_C_TEXT));
             if (it->name) {
                 char shown[LIST_TEXT_MAX], cut[LIST_TEXT_MAX];
                 ui_name_shown(it->name, shown, sizeof(shown));
                 ui_text_fit(fr, shown, cw - 4 * ui_px(2, s), cut, sizeof(cut));
-                ui_text(&body, fr, cell.x + (cw - ui_text_width(fr, cut)) / 2, cell.y + ui_px(64, s), cut, UI_TEXT);
+                ui_text(&body, fr, cell.x + (cw - ui_text_width(fr, cut)) / 2, cell.y + ui_px(64, s), cut, ui_col(UI_C_TEXT));
             }
         }
     }

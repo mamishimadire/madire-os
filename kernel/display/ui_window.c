@@ -2,8 +2,8 @@
  * Windows and the window manager (1.3 stage 4a); see ui_window.h.
  */
 #include "kernel/display/ui_window.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_icon.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 
 /* 1.5 stage 15f: the taskbar's pins and its tooltip (below). */
@@ -14,14 +14,16 @@ static void win_pin_states(struct ui_wm *m);
 /* The close button: the guide's close style (ui_widget.c), filled at the
  * window's top-right corner only, with the window's radius. */
 static const struct ui_button_style window_close = {
-    { UI_COLOUR_NONE, UI_DANGER, UI_DANGER_PRESSED }, { UI_TEXT, UI_TEXT, UI_TEXT }, false, 6, UI_CORNER_TR, false,
+    { UI_COLOUR_NONE, UI_TOK(UI_C_DANGER), UI_TOK(UI_C_DANGER_PRESSED) },
+    { UI_TOK(UI_C_TEXT), UI_TOK(UI_C_TEXT), UI_TOK(UI_C_TEXT) }, false, 6, UI_CORNER_TR, false,
 };
 
 /* 1.5 stage 8: the minimise and maximise buttons (ui_window.h): square,
  * `surface.hover` on hover (a state the pointer shows, as Cancel's), and
  * `accent.pressed` while pressed. */
 static const struct ui_button_style win_titlebtn = {
-    { UI_COLOUR_NONE, UI_SURFACE_HOVER, UI_ACCENT_PRESSED }, { UI_TEXT, UI_TEXT, UI_TEXT }, false, 0, 0, true,
+    { UI_COLOUR_NONE, UI_TOK(UI_C_SURFACE_HOVER), UI_TOK(UI_C_ACCENT_PRESSED) },
+    { UI_TOK(UI_C_TEXT), UI_TOK(UI_C_TEXT), UI_TOK(UI_C_TEXT) }, false, 0, 0, true,
 };
 
 int32_t ui_window_title_h(uint32_t s)
@@ -80,8 +82,8 @@ void ui_window_draw(const struct ui_canvas *c, const struct ui_window *w, struct
     int32_t R = ui_window_radius(s), tb = ui_window_title_h(s);
     if (ui_rect_empty(ui_rect_intersect(c->clip, r)))
         return;
-    ui_fill_round(c, r, R, UI_CORNERS_ALL, UI_SURFACE_WINDOW);
-    ui_frame_round(c, r, R, ui_window_edge(s), UI_CORNERS_ALL, active ? UI_BORDER_WINDOW : UI_BORDER_INACTIVE);
+    ui_fill_round(c, r, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_WINDOW));
+    ui_frame_round(c, r, R, ui_window_edge(s), UI_CORNERS_ALL, active ? ui_col(UI_C_BORDER_WINDOW) : ui_col(UI_C_BORDER_INACTIVE));
     /* 1.5 stage 8: a maximised window's client in its own size, centred
      * across the window, from its top; 1.5 stage 9: a resized one's too. */
     struct rect client = r;
@@ -90,12 +92,12 @@ void ui_window_draw(const struct ui_canvas *c, const struct ui_window *w, struct
     if (w->paint)
         w->paint(c, client, w->ctx);
     int32_t ip = ui_px(16, s);
-    ui_icon_draw(c, w->icon, r.x + ui_px(8, s), r.y + (tb - ip) / 2, ip, UI_TEXT);
+    ui_icon_draw(c, w->icon, r.x + ui_px(8, s), r.y + (tb - ip) / 2, ip, ui_col(UI_C_TEXT));
     int32_t tx = r.x + ui_px(32, s), end = win_buttons_left(w, r, s) - ui_px(8, s);
     struct ui_canvas t = { c->s, ui_rect_intersect(c->clip, (struct rect){ tx, r.y, end - tx, tb }) };
     if (!ui_rect_empty(t.clip))
         ui_text(&t, f->bold, tx, r.y + (tb - (int32_t)f->bold->height) / 2, w->title,
-                active ? UI_TEXT : UI_TEXT_MUTED);
+                active ? ui_col(UI_C_TEXT) : ui_col(UI_C_TEXT_MUTED));
     struct ui_button b = { ui_window_close_rect(r, s), 0, UI_ICON_CLOSE, 16 };
     ui_button_draw(c, &b, &window_close, close, false, s, f);
     if (w->buttons & UI_WIN_MAXIMISE) {
@@ -942,25 +944,25 @@ void ui_wm_draw_taskbar(const struct ui_canvas *c, const struct ui_wm *m, const 
         bool focused = w && m->focus == w, pressed = st == UI_BUTTON_PRESSED;
         bool line_long = w && (focused || pressed);
         if (focused || pressed || st == UI_BUTTON_HOVER) {
-            win_trace(&in, line_long ? UI_TRACE_CARRIED_BAR : UI_TRACE_CARRIED_POINTER, UI_SURFACE_ACTIVE,
+            win_trace(&in, line_long ? UI_TRACE_CARRIED_BAR : UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_ACTIVE),
                       (int64_t)b.x + b.w / 2, (int64_t)b.y + b.h / 2);
-            ui_fill(&in, b, UI_SURFACE_ACTIVE);
+            ui_fill(&in, b, ui_col(UI_C_SURFACE_ACTIVE));
         }
         if (w) {                        /* a window: the line under its icon (24 dp focused or pressed) */
             int32_t h = ui_px(2, s), lw = ui_px(line_long ? 24 : 16, s);
             struct rect line = { b.x + (b.w - lw) / 2, b.y + b.h - h, lw, h };
-            win_trace(&in, UI_TRACE_STATE, UI_ACCENT, (int64_t)line.x + line.w / 2, line.y);
-            ui_fill(&in, line, UI_ACCENT);
+            win_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)line.x + line.w / 2, line.y);
+            ui_fill(&in, line, ui_col(UI_C_ACCENT));
         }
         int icon = sl[k].pin >= 0 ? m->pins[sl[k].pin].icon : w->icon;
         int32_t ip = ui_px(24, s);
         ui_icon_draw(&in, icon, b.x + (b.w - ip) / 2, b.y + (b.h - ip) / 2, ip,
-                     icon >= UI_CICON_FIRST ? UI_TEXT : UI_ACCENT);
+                     icon >= UI_CICON_FIRST ? ui_col(UI_C_TEXT) : ui_col(UI_C_ACCENT));
         if ((m->switching && w && m->target == w) || m->kfocus == (int)k) {  /* the Alt+Tab mark, the focus */
             int32_t g = ui_px(2, s);
             struct rect ring = ui_rect_inflate(b, -g);
-            win_trace(&in, UI_TRACE_STATE, UI_ACCENT, (int64_t)ring.x + ring.w / 2, ring.y);
-            ui_frame_round(&in, ring, ui_px(4, s), g, UI_CORNERS_ALL, UI_ACCENT);
+            win_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)ring.x + ring.w / 2, ring.y);
+            ui_frame_round(&in, ring, ui_px(4, s), g, UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
         }
     }
 }
@@ -1479,9 +1481,9 @@ void ui_wm_draw_tip(const struct ui_canvas *c, const struct ui_wm *m, const stru
         return;
     uint32_t s = m->scale;
     struct rect r = m->tip_r;
-    ui_fill_round(&in, r, ui_px(4, s), UI_CORNERS_ALL, UI_SURFACE);
-    ui_frame_round(&in, r, ui_px(4, s), ui_px(1, s), UI_CORNERS_ALL, UI_BORDER_PANEL);
-    ui_text(&in, f->regular, r.x + ui_px(8, s), r.y + (r.h - (int32_t)f->regular->height) / 2, m->tip_text, UI_TEXT);
+    ui_fill_round(&in, r, ui_px(4, s), UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
+    ui_frame_round(&in, r, ui_px(4, s), ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
+    ui_text(&in, f->regular, r.x + ui_px(8, s), r.y + (r.h - (int32_t)f->regular->height) / 2, m->tip_text, ui_col(UI_C_TEXT));
 }
 
 bool ui_wm_task_focus(struct ui_wm *m)

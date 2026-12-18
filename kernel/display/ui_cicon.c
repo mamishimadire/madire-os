@@ -4,23 +4,24 @@
  */
 #include "kernel/display/ui_cicon.h"
 #include "kernel/display/coverage_core.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 #include "kernel/display/wallpaper_core.h"
 
 #define FB 8
 
+/* 1.6a stage 4a: references to the colour table, resolved when drawn. */
 const uint32_t cicon_colours[CI_COLOURS] = {
-    [CI_ACCENT] = UI_ACCENT,
-    [CI_ACCENT_HOVER] = UI_ACCENT_HOVER,
-    [CI_ACCENT_LIGHT] = UI_ACCENT_LIGHT,
-    [CI_TEXT] = UI_TEXT,
-    [CI_TEXT_MUTED] = UI_TEXT_MUTED,
-    [CI_TEXT_ON_ACCENT] = UI_TEXT_ON_ACCENT,
-    [CI_SURFACE] = UI_SURFACE,
-    [CI_BG_DEEP] = UI_BG_DEEP,
-    [CI_WARNING] = UI_WARNING,
+    [CI_ACCENT] = UI_TOK(UI_C_ACCENT),
+    [CI_ACCENT_HOVER] = UI_TOK(UI_C_ACCENT_HOVER),
+    [CI_ACCENT_LIGHT] = UI_TOK(UI_C_ACCENT_LIGHT),
+    [CI_TEXT] = UI_TOK(UI_C_TEXT),
+    [CI_TEXT_MUTED] = UI_TOK(UI_C_TEXT_MUTED),
+    [CI_TEXT_ON_ACCENT] = UI_TOK(UI_C_TEXT_ON_ACCENT),
+    [CI_SURFACE] = UI_TOK(UI_C_SURFACE),
+    [CI_BG_DEEP] = UI_TOK(UI_C_BG_DEEP),
+    [CI_WARNING] = UI_TOK(UI_C_WARNING),
 };
 
 /* Whether the sample at (X, Y) lies inside filled shape sh (points scaled
@@ -181,7 +182,7 @@ static bool ci_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, i
         const struct cicon_shape *sh = &cicon_shapes[si];
         if (sh->colour >= CI_COLOURS || (uint32_t)sh->first + sh->count > cicon_point_count)
             continue;
-        uint32_t rgb = mono >= 0 ? (uint32_t)mono : cicon_colours[sh->colour];
+        uint32_t rgb = mono >= 0 ? (uint32_t)mono : ui_rgb(cicon_colours[sh->colour]);
         bool any = sh->kind == CICON_STROKE ? ci_stroke(c, sh, x, y, px, area, G, rgb)
                                             : ci_fill(c, sh, x, y, px, area, G, rgb);
 #ifdef UI_TRACE
@@ -190,7 +191,7 @@ static bool ci_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, i
         if (any && sh->trace == CI_TRACE_BG && bg_known)
             UI_TRACE_PAIR(UI_TRACE_ICON, rgb, bg);
         else if (any && sh->trace < CI_COLOURS)
-            UI_TRACE_PAIR(UI_TRACE_ICON, rgb, cicon_colours[sh->trace]);
+            UI_TRACE_PAIR(UI_TRACE_ICON, rgb, ui_rgb(cicon_colours[sh->trace]));
 #else
         (void)any;
 #endif

@@ -3,10 +3,10 @@
  * ui_files.h.
  */
 #include "kernel/display/ui_files.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_about.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 
 #define FILES_TEXT_MAX 320          /* a status or panel text as drawn, its NUL included */
@@ -278,11 +278,11 @@ void ui_files_badge_draw(const struct ui_canvas *c, struct rect r, uint32_t s, c
     if (ui_rect_empty(r))
         return;
     files_badge_text(text, s, f, cut, sizeof(cut));
-    ui_fill_round(c, r, d4, UI_CORNERS_ALL, UI_SURFACE);
-    ui_frame_round(c, r, d4, ui_px(1, s), UI_CORNERS_ALL, UI_BORDER_PANEL);
+    ui_fill_round(c, r, d4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
+    ui_frame_round(c, r, d4, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
     if (icon != UI_ICON_NONE)
-        ui_icon_draw(c, icon, r.x + ui_px(8, s), r.y + (r.h - ip) / 2, ip, UI_TEXT);
-    ui_text(c, f, r.x + ui_px(32, s), r.y + (r.h - (int32_t)f->height) / 2, cut, UI_TEXT);
+        ui_icon_draw(c, icon, r.x + ui_px(8, s), r.y + (r.h - ip) / 2, ip, ui_col(UI_C_TEXT));
+    ui_text(c, f, r.x + ui_px(32, s), r.y + (r.h - (int32_t)f->height) / 2, cut, ui_col(UI_C_TEXT));
 }
 
 struct rect ui_files_card_rect(const struct ui_files_layout *lay, uint32_t s, int32_t k)
@@ -373,24 +373,24 @@ static void files_button(const struct ui_canvas *c, const struct ui_files_view *
     int32_t R = ui_px(4, s), E = ui_px(1, s);
     int64_t mx = (int64_t)b.x + b.w / 2, my = (int64_t)b.y + b.h / 2;
     if (pressed) {
-        files_trace(c, UI_TRACE_STATE, UI_ACCENT_PRESSED, mx, my);
-        ui_fill_round(c, b, R, UI_CORNERS_ALL, UI_ACCENT_PRESSED);
+        files_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT_PRESSED), mx, my);
+        ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_ACCENT_PRESSED));
     } else if (hover) {
-        files_trace(c, UI_TRACE_CARRIED_POINTER, UI_SURFACE_HOVER, mx, my);
-        ui_fill_round(c, b, R, UI_CORNERS_ALL, UI_SURFACE_HOVER);
+        files_trace(c, UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), mx, my);
+        ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
     } else if (chosen && !check) {
-        files_trace(c, UI_TRACE_CARRIED_BAR, UI_SURFACE_ACTIVE, mx, my);
-        ui_fill_round(c, b, R, UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+        files_trace(c, UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), mx, my);
+        ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_ACTIVE));
     } else if (!check) {
-        ui_fill_round(c, b, R, UI_CORNERS_ALL, UI_SURFACE);
+        ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
     }
     if (!check) {
         bool accent_edge = chosen && !pressed && !hover;
         if (accent_edge)
-            files_trace(c, UI_TRACE_STATE, UI_ACCENT, mx, b.y);
-        ui_frame_round(c, b, R, E, UI_CORNERS_ALL, accent_edge ? UI_ACCENT : UI_BORDER);
+            files_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), mx, b.y);
+        ui_frame_round(c, b, R, E, UI_CORNERS_ALL, accent_edge ? ui_col(UI_C_ACCENT) : ui_col(UI_C_BORDER));
     }
-    uint32_t fg = on ? UI_TEXT : UI_TEXT_MUTED;
+    uint32_t fg = on ? ui_col(UI_C_TEXT) : ui_col(UI_C_TEXT_MUTED);
     int32_t ip = ui_px(16, s), iy = b.y + (b.h - ip) / 2, ty = b.y + (b.h - (int32_t)f->height) / 2;
     if (ui_files_square((enum ui_files_part)part)) {        /* 1.5 stage 13: every square */
         ui_icon_draw(c, ui_files_button_icons[part], b.x + (b.w - ip) / 2, iy, ip, fg);
@@ -405,12 +405,12 @@ static void files_button(const struct ui_canvas *c, const struct ui_files_view *
     if (check) {
         struct rect box = { ix, iy, ip, ip };
         if (chosen) {
-            files_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)box.x + box.w / 2, (int64_t)box.y + box.h / 2);
-            ui_fill_round(c, box, ui_px(3, s), UI_CORNERS_ALL, UI_ACCENT);
-            ui_icon_draw(c, UI_ICON_CHECK, box.x, box.y, ip, UI_TEXT_ON_ACCENT);
+            files_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)box.x + box.w / 2, (int64_t)box.y + box.h / 2);
+            ui_fill_round(c, box, ui_px(3, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
+            ui_icon_draw(c, UI_ICON_CHECK, box.x, box.y, ip, ui_col(UI_C_TEXT_ON_ACCENT));
         } else {
-            files_trace(c, UI_TRACE_STATE, UI_TEXT_MUTED, box.x, (int64_t)box.y + box.h / 2);
-            ui_frame_round(c, box, ui_px(3, s), ui_px(2, s), UI_CORNERS_ALL, UI_TEXT_MUTED);
+            files_trace(c, UI_TRACE_STATE, ui_col(UI_C_TEXT_MUTED), box.x, (int64_t)box.y + box.h / 2);
+            ui_frame_round(c, box, ui_px(3, s), ui_px(2, s), UI_CORNERS_ALL, ui_col(UI_C_TEXT_MUTED));
         }
     } else {
         ui_icon_draw(c, ui_files_button_icons[part], ix, iy, ip, fg);
@@ -436,28 +436,28 @@ static void files_path(const struct ui_canvas *c, const struct ui_files_layout *
     struct rect p = lay->path;
     if (ui_rect_empty(p))
         return;
-    ui_fill_round(c, p, ui_px(4, s), UI_CORNERS_ALL, UI_SURFACE);
+    ui_fill_round(c, p, ui_px(4, s), UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
     struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, p) };
     int32_t ip = ui_px(16, s);
     /* 1.5 stage 13: the Trash view shows the trash place's icon; 1.5 stage
      * 14b: the This PC view its colour icon. */
-    ui_icon_draw(&in, icon, p.x + ui_px(8, s), p.y + (p.h - ip) / 2, ip, UI_ACCENT);
+    ui_icon_draw(&in, icon, p.x + ui_px(8, s), p.y + (p.h - ip) / 2, ip, ui_col(UI_C_ACCENT));
     if (!pb)
         return;
     int32_t tx = p.x + ui_px(32, s), ty = p.y + (p.h - (int32_t)f->height) / 2, fw = (int32_t)f->width;
     if (pb->clipped)
-        ui_text(&in, f, tx, ty, "...", UI_TEXT_MUTED);
+        ui_text(&in, f, tx, ty, "...", ui_col(UI_C_TEXT_MUTED));
     char part[FILES_NAME_MAX + 1], shown[FILES_NAME_MAX + 1];
     for (uint32_t k = 0; k < pb->n && k < FILES_PB_MAX; k++) {
         const struct files_pb_part *q = &pb->part[k];
         if (k > 0 || (pb->clipped && q->x >= 6))
-            ui_text(&in, f, tx + ((int32_t)q->x - 3) * fw, ty, " > ", UI_TEXT_MUTED);
+            ui_text(&in, f, tx + ((int32_t)q->x - 3) * fw, ty, " > ", ui_col(UI_C_TEXT_MUTED));
         uint32_t n = q->len < FILES_NAME_MAX ? q->len : FILES_NAME_MAX;
         for (uint32_t i = 0; i < n; i++)
             part[i] = q->text[i];
         part[n] = '\0';
         ui_name_shown(part, shown, sizeof(shown));
-        ui_text(&in, f, tx + (int32_t)q->x * fw, ty, shown, UI_TEXT);
+        ui_text(&in, f, tx + (int32_t)q->x * fw, ty, shown, ui_col(UI_C_TEXT));
     }
 }
 
@@ -467,37 +467,37 @@ static void files_side(const struct ui_canvas *c, const struct ui_files_layout *
     struct rect sd = lay->side;
     if (ui_rect_empty(sd))
         return;
-    ui_fill(c, sd, UI_SURFACE);
+    ui_fill(c, sd, ui_col(UI_C_SURFACE));
     struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, sd) };
     int32_t ip = ui_px(16, s), d4 = ui_px(4, s), d12 = ui_px(12, s);
     ui_fill(&in, (struct rect){ sd.x + d12, sd.y + ui_px(8, s) + 7 * ui_px(32, s) + d4, sd.w - 2 * d12, ui_px(1, s) },
-            UI_BORDER);
+            ui_col(UI_C_BORDER));
     for (int32_t k = 0; k < UI_FILES_PLACES; k++) {
         struct rect it = ui_files_place_rect(lay, s, k);
         if (it.y >= (int64_t)sd.y + sd.h)
             break;
         if (v->place == k) {
-            files_trace(&in, UI_TRACE_CARRIED_BAR, UI_SURFACE_ACTIVE, (int64_t)it.x + it.w / 2,
+            files_trace(&in, UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), (int64_t)it.x + it.w / 2,
                         (int64_t)it.y + it.h / 2);
-            ui_fill(&in, it, UI_SURFACE_ACTIVE);
+            ui_fill(&in, it, ui_col(UI_C_SURFACE_ACTIVE));
             struct rect bar = { it.x, it.y + d4, ui_px(2, s), it.h - 2 * d4 };
-            files_trace(&in, UI_TRACE_STATE, UI_ACCENT, (int64_t)bar.x, (int64_t)bar.y + bar.h / 2);
-            ui_fill(&in, bar, UI_ACCENT);
+            files_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)bar.x, (int64_t)bar.y + bar.h / 2);
+            ui_fill(&in, bar, ui_col(UI_C_ACCENT));
         }
         if (v->drop_on && v->drop_place == k) {     /* 1.5 stage 14b: the drop target */
-            files_trace(&in, UI_TRACE_CARRIED_POINTER, UI_SURFACE_HOVER, (int64_t)it.x + it.w / 2,
+            files_trace(&in, UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), (int64_t)it.x + it.w / 2,
                         (int64_t)it.y + it.h / 2);
-            ui_fill_round(&in, it, d4, UI_CORNERS_ALL, UI_SURFACE_HOVER);
-            files_trace(&in, UI_TRACE_STATE, UI_ACCENT, (int64_t)it.x + it.w / 2, it.y);
-            ui_frame_round(&in, it, d4, ui_px(1, s), UI_CORNERS_ALL, UI_ACCENT);
+            ui_fill_round(&in, it, d4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
+            files_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)it.x + it.w / 2, it.y);
+            ui_frame_round(&in, it, d4, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
         }
         /* 1.5 stage 14b: every place is a place now (Trash since S13). */
-        ui_icon_draw(&in, ui_files_place_icons[k], it.x + d12, it.y + (it.h - ip) / 2, ip, UI_ACCENT);
+        ui_icon_draw(&in, ui_files_place_icons[k], it.x + d12, it.y + (it.h - ip) / 2, ip, ui_col(UI_C_ACCENT));
         ui_text(&in, f, it.x + ui_px(36, s), it.y + (it.h - (int32_t)f->height) / 2, ui_files_place_names[k],
-                UI_TEXT);
+                ui_col(UI_C_TEXT));
         if (k == UI_FILES_PLACES - 1)       /* 1.5 stage 15c: This PC's chevron */
             ui_icon_draw(&in, v->tree_open ? UI_ICON_CHEVRON_DOWN : UI_ICON_CHEVRON, it.x + it.w - ui_px(28, s),
-                         it.y + (it.h - ip) / 2, ip, UI_TEXT_MUTED);
+                         it.y + (it.h - ip) / 2, ip, ui_col(UI_C_TEXT_MUTED));
     }
     /* 1.5 stage 15c: the This PC tree's rows (unfolded). */
     for (uint32_t j = 0; v->tree_open && j < v->tree_n && j < UI_FILES_CARDS; j++) {
@@ -505,19 +505,19 @@ static void files_side(const struct ui_canvas *c, const struct ui_files_layout *
         if (it.y >= (int64_t)sd.y + sd.h)
             break;
         int32_t d28 = ui_px(28, s), d52 = ui_px(52, s);
-        ui_icon_draw(&in, v->tree_icon[j], it.x + d28, it.y + (it.h - ip) / 2, ip, UI_TEXT);
+        ui_icon_draw(&in, v->tree_icon[j], it.x + d28, it.y + (it.h - ip) / 2, ip, ui_col(UI_C_TEXT));
         files_text(&in, f, it.x + d52, it.y + (it.h - (int32_t)f->height) / 2, it.w - d52 - ui_px(8, s),
-                   v->tree_name[j], UI_TEXT);
+                   v->tree_name[j], ui_col(UI_C_TEXT));
     }
 }
 
 /* 1.5 stage 15c: a card's bar at `bar` (the cards' and a card's panel's): its track, its used part. */
 static void files_card_bar(const struct ui_canvas *c, struct rect bar, uint32_t s, const struct ui_files_card *cd)
 {
-    ui_fill_round(c, bar, ui_px(4, s), UI_CORNERS_ALL, UI_BORDER);
+    ui_fill_round(c, bar, ui_px(4, s), UI_CORNERS_ALL, ui_col(UI_C_BORDER));
     int32_t used = files_bar_fill(cd->used, cd->total, bar.w);
     if (used > 0) {
-        uint32_t uc = cd->ro ? UI_TEXT_MUTED : UI_ACCENT;
+        uint32_t uc = cd->ro ? ui_col(UI_C_TEXT_MUTED) : ui_col(UI_C_ACCENT);
         files_trace(c, UI_TRACE_STATE, uc, bar.x, (int64_t)bar.y + bar.h / 2);
         ui_fill_round(c, (struct rect){ bar.x, bar.y, used, bar.h }, ui_px(4, s), UI_CORNERS_ALL, uc);
     }
@@ -531,30 +531,30 @@ static void files_cards(const struct ui_canvas *c, const struct ui_files_layout 
     struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, cr) };
     if (ui_rect_empty(in.clip))
         return;
-    ui_fill(&in, cr, UI_SURFACE_WINDOW);
+    ui_fill(&in, cr, ui_col(UI_C_SURFACE_WINDOW));
     int32_t fh = (int32_t)f->height, d8 = ui_px(8, s), x68 = ui_px(68, s), bw = ui_px(200, s);
     for (int32_t k = 0; k < (int32_t)v->ncards && k < UI_FILES_CARDS && v->cards; k++) {
         const struct ui_files_card *cd = &v->cards[k];
         struct rect r = ui_files_card_rect(lay, s, k);
         bool sel = v->card_sel == k, hover = !sel && v->card_hover == k;
-        uint32_t fill = sel ? UI_SURFACE_ACTIVE : hover ? UI_SURFACE_HOVER : UI_SURFACE;
+        uint32_t fill = sel ? ui_col(UI_C_SURFACE_ACTIVE) : hover ? ui_col(UI_C_SURFACE_HOVER) : ui_col(UI_C_SURFACE);
         int64_t mx = (int64_t)r.x + r.w / 2, my = (int64_t)r.y + r.h / 2;
         if (sel || hover)
             files_trace(&in, sel ? UI_TRACE_CARRIED_BAR : UI_TRACE_CARRIED_POINTER, fill, mx, my);
         ui_fill_round(&in, r, ui_px(6, s), UI_CORNERS_ALL, fill);
         if (sel)
-            files_trace(&in, UI_TRACE_STATE, UI_ACCENT, mx, r.y);
-        ui_frame_round(&in, r, ui_px(6, s), ui_px(1, s), UI_CORNERS_ALL, sel ? UI_ACCENT : UI_BORDER);
-        ui_icon_draw(&in, cd->icon, r.x + d8, r.y + d8, ui_px(48, s), UI_TEXT);
+            files_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), mx, r.y);
+        ui_frame_round(&in, r, ui_px(6, s), ui_px(1, s), UI_CORNERS_ALL, sel ? ui_col(UI_C_ACCENT) : ui_col(UI_C_BORDER));
+        ui_icon_draw(&in, cd->icon, r.x + d8, r.y + d8, ui_px(48, s), ui_col(UI_C_TEXT));
         int32_t room = r.w - ui_px(76, s);
         if (!cd->bar) {
-            files_text(&in, f, r.x + x68, r.y + (r.h - fh) / 2, room, cd->name, UI_TEXT);
+            files_text(&in, f, r.x + x68, r.y + (r.h - fh) / 2, room, cd->name, ui_col(UI_C_TEXT));
             continue;
         }
-        files_text(&in, f, r.x + x68, r.y + d8, room, cd->name, UI_TEXT);
+        files_text(&in, f, r.x + x68, r.y + d8, room, cd->name, ui_col(UI_C_TEXT));
         files_card_bar(&in, (struct rect){ r.x + x68, r.y + ui_px(30, s), bw, d8 }, s, cd);
         /* text.muted on surface.hover is below the text rule (3.87:1): on hover in text */
-        files_text(&in, f, r.x + x68, r.y + ui_px(44, s), room, cd->figures, hover ? UI_TEXT : UI_TEXT_MUTED);
+        files_text(&in, f, r.x + x68, r.y + ui_px(44, s), room, cd->figures, hover ? ui_col(UI_C_TEXT) : ui_col(UI_C_TEXT_MUTED));
     }
 }
 
@@ -567,13 +567,13 @@ static void files_panel(const struct ui_canvas *c, const struct ui_files_layout 
         return;
     int32_t d24 = ui_px(24, s), d28 = ui_px(28, s), fh = (int32_t)f->height;
     if (v->panel_icon != UI_ICON_NONE)
-        ui_icon_draw(&in, v->panel_icon, cr.x + d24, cr.y + d24, ui_px(48, s), UI_TEXT);
+        ui_icon_draw(&in, v->panel_icon, cr.x + d24, cr.y + d24, ui_px(48, s), ui_col(UI_C_TEXT));
     int32_t lx = cr.x + ui_px(96, s), vx = cr.x + ui_px(192, s), room = cr.x + cr.w - ui_px(16, s) - vx;
     if (v->panel_card) {                    /* 1.5 stage 15c: a This PC card's panel */
         for (int k = 0; k < 6; k++) {
             int32_t ty = cr.y + d24 + k * d28 + (d28 - fh) / 2;
-            ui_text(&in, f, lx, ty, ui_files_card_panel_labels[k], UI_TEXT_MUTED);
-            files_text(&in, f, vx, ty, room, v->panel_card_values[k], UI_TEXT);
+            ui_text(&in, f, lx, ty, ui_files_card_panel_labels[k], ui_col(UI_C_TEXT_MUTED));
+            files_text(&in, f, vx, ty, room, v->panel_card_values[k], ui_col(UI_C_TEXT));
         }
         const struct ui_files_card *cd = v->panel_cardp;
         if (cd && cd->bar)
@@ -584,12 +584,12 @@ static void files_panel(const struct ui_canvas *c, const struct ui_files_layout 
     }
     for (int k = 0; k < 4; k++) {
         int32_t ty = cr.y + d24 + k * d28 + (d28 - fh) / 2;
-        ui_text(&in, f, lx, ty, ui_files_panel_labels[k], UI_TEXT_MUTED);
-        files_text(&in, f, vx, ty, room, v->panel_values[k], UI_TEXT);
+        ui_text(&in, f, lx, ty, ui_files_panel_labels[k], ui_col(UI_C_TEXT_MUTED));
+        files_text(&in, f, vx, ty, room, v->panel_values[k], ui_col(UI_C_TEXT));
     }
     int32_t my = cr.y + d24 + 4 * d28 + ui_px(8, s);
     if (!v->panel_has_app)                  /* 1.5 stage 13: Properties of a folder or a text file */
-        ui_text(&in, f, lx, my + (d28 - fh) / 2, UI_FILES_NOAPP_TEXT, UI_TEXT);
+        ui_text(&in, f, lx, my + (d28 - fh) / 2, UI_FILES_NOAPP_TEXT, ui_col(UI_C_TEXT));
     files_button(&in, v, lay->panel_close, UF_CLOSE, s, f);
 }
 
@@ -603,10 +603,10 @@ static void files_ask(const struct ui_canvas *c, const struct ui_files_layout *l
         return;
     const struct font *f = fs->regular;
     int32_t room = cr.w - ui_px(48, s);
-    files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(24, s), room, v->ask_line1, UI_TEXT);
-    files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(44, s), room, v->ask_line2, UI_TEXT);
+    files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(24, s), room, v->ask_line1, ui_col(UI_C_TEXT));
+    files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(44, s), room, v->ask_line2, ui_col(UI_C_TEXT));
     if (v->ask_line3 && v->ask_line3[0])    /* 1.6 stage 3: a message's third line */
-        files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(64, s), room, v->ask_line3, UI_TEXT);
+        files_text(&in, f, cr.x + ui_px(24, s), cr.y + ui_px(64, s), room, v->ask_line3, ui_col(UI_C_TEXT));
     struct ui_button cancel = { lay->button[UF_ASK_CANCEL], "Cancel", UI_ICON_NONE, 0 };
     struct ui_button ok = { lay->button[UF_ASK_OK], v->ask_label ? v->ask_label : "", UI_ICON_NONE, 0 };
     if (!v->ask_ok_only)                    /* 1.6 stage 3: a message has OK alone */
@@ -624,17 +624,17 @@ void ui_files_draw(const struct ui_canvas *c, struct rect r, uint32_t s, const s
     if (ui_rect_empty(cv.clip))
         return;
     if (v->mode == UI_FILES_NOMEM) {
-        ui_text(&cv, fr, inner.x + ui_px(24, s), inner.y + ui_px(24, s), UI_FILES_NOMEM_TEXT, UI_TEXT);
+        ui_text(&cv, fr, inner.x + ui_px(24, s), inner.y + ui_px(24, s), UI_FILES_NOMEM_TEXT, ui_col(UI_C_TEXT));
         return;
     }
     struct ui_files_layout lay;
     ui_files_layout(r, s, fr, v->bar != UI_FILES_BAR_NONE, &lay);
     if (!ui_rect_empty(lay.bar)) {
         struct ui_canvas bc = { c->s, ui_rect_intersect(cv.clip, lay.bar) };
-        ui_fill(&bc, lay.bar, UI_SURFACE);
+        ui_fill(&bc, lay.bar, ui_col(UI_C_SURFACE));
         ui_text(&bc, fr, lay.bar.x + ui_px(12, s), lay.bar.y + (lay.bar.h - fh) / 2,
-                v->bar == UI_FILES_BAR_LIVE ? UI_FILES_LIVE_TEXT : UI_FILES_RO_TEXT, UI_TEXT);
-        ui_fill(&bc, (struct rect){ lay.bar.x, lay.bar.y + lay.bar.h - E, lay.bar.w, E }, UI_BORDER);
+                v->bar == UI_FILES_BAR_LIVE ? UI_FILES_LIVE_TEXT : UI_FILES_RO_TEXT, ui_col(UI_C_TEXT));
+        ui_fill(&bc, (struct rect){ lay.bar.x, lay.bar.y + lay.bar.h - E, lay.bar.w, E }, ui_col(UI_C_BORDER));
     }
     for (int i = UF_BACK; i <= UF_UP; i++)
         files_button(&cv, v, lay.button[i], i, s, fr);
@@ -643,9 +643,9 @@ void ui_files_draw(const struct ui_canvas *c, struct rect r, uint32_t s, const s
     for (int i = UF_LIST; i < UF_BUTTONS; i++)            /* 1.5 stage 13: the view's command row */
         if (files_shown(v, i) && i != UF_BACK && i != UF_FORWARD && i != UF_UP)
             files_button(&cv, v, files_brect(&lay, v, i), i, s, fr);
-    ui_fill(&cv, (struct rect){ lay.x0, lay.cmd.y + lay.cmd.h, lay.iw, E }, UI_BORDER);
-    ui_fill(&cv, (struct rect){ lay.side.x + lay.side.w, lay.body.y, E, lay.body.h }, UI_BORDER);
-    ui_fill(&cv, (struct rect){ lay.x0, lay.status.y - E, lay.iw, E }, UI_BORDER);
+    ui_fill(&cv, (struct rect){ lay.x0, lay.cmd.y + lay.cmd.h, lay.iw, E }, ui_col(UI_C_BORDER));
+    ui_fill(&cv, (struct rect){ lay.side.x + lay.side.w, lay.body.y, E, lay.body.h }, ui_col(UI_C_BORDER));
+    ui_fill(&cv, (struct rect){ lay.x0, lay.status.y - E, lay.iw, E }, ui_col(UI_C_BORDER));
     files_side(&cv, &lay, v, s, fr);
     if (v->mode == UI_FILES_PANEL) {
         files_panel(&cv, &lay, v, s, fr);
@@ -665,21 +665,21 @@ void ui_files_draw(const struct ui_canvas *c, struct rect r, uint32_t s, const s
             if (v->band_on) {               /* 1.5 stage 14b: box selection's band */
                 struct ui_canvas bc = { c->s, ui_rect_intersect(lc.clip, ui_list_body(v->list)) };
                 if (!ui_rect_empty(bc.clip)) {
-                    files_trace(&bc, UI_TRACE_STATE, UI_ACCENT, v->band.x, (int64_t)v->band.y + v->band.h / 2);
-                    ui_frame_round(&bc, v->band, 0, E, UI_CORNERS_ALL, UI_ACCENT);
+                    files_trace(&bc, UI_TRACE_STATE, ui_col(UI_C_ACCENT), v->band.x, (int64_t)v->band.y + v->band.h / 2);
+                    ui_frame_round(&bc, v->band, 0, E, UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
                 }
             }
         }
     }
     struct ui_canvas sc = { c->s, ui_rect_intersect(cv.clip, lay.status) };
     files_text(&sc, fr, lay.status.x + ui_px(12, s), lay.status.y + (lay.status.h - fh) / 2,
-               lay.status.w - ui_px(24, s), v->status, v->status_error ? UI_DANGER : UI_TEXT_MUTED);
+               lay.status.w - ui_px(24, s), v->status, v->status_error ? ui_col(UI_C_DANGER) : ui_col(UI_C_TEXT_MUTED));
     if (ui_files_square(v->tip) && files_shown(v, v->tip)) {     /* 1.5 stage 13: every square */
         struct rect b = files_brect(&lay, v, v->tip);
         const char *name = ui_files_tip_texts[v->tip];
         struct rect box = { b.x, b.y + b.h + ui_px(4, s), ui_text_width(fr, name) + 2 * ui_px(8, s), ui_px(24, s) };
-        ui_fill_round(&cv, box, ui_px(4, s), UI_CORNERS_ALL, UI_SURFACE);
-        ui_frame_round(&cv, box, ui_px(4, s), E, UI_CORNERS_ALL, UI_BORDER_PANEL);
-        ui_text(&cv, fr, box.x + ui_px(8, s), box.y + (box.h - fh) / 2, name, UI_TEXT);
+        ui_fill_round(&cv, box, ui_px(4, s), UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
+        ui_frame_round(&cv, box, ui_px(4, s), E, UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
+        ui_text(&cv, fr, box.x + ui_px(8, s), box.y + (box.h - fh) / 2, name, ui_col(UI_C_TEXT));
     }
 }

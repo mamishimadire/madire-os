@@ -182,6 +182,7 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | v1.9 | Networking (lwIP behind Madire's own socket layer, only with the owner's approval of the library) | v1.8 | the owner's proposal, 2026-11-20 |
 | v2.0 | Users, login, Lock, permissions | v1.9 | the owner's proposal, 2026-11-20; plan section N |
 | before real-hardware boot | [0.10] userspin expects RFLAGS.RF clear in the interrupt frame; QEMU 10.2.1 sets it. Check against the Intel/AMD manuals and VirtualBox whether the check is too strict. | - | the owner, 2026-12-13 (1.6 S2: part 2 failed only this check in the WSL pre-check on QEMU 10.2.1; Actions' QEMU 8.2.2 passes it) |
+| before real-hardware boot | [0.7] qemu32 wrote an empty serial log once on WSL QEMU 10.2.1 (passed 3/3 on rerun; Actions QEMU 8.2.2 passes) — watch, check on real hardware (S3c, 18 Dec 2026) | - | the owner, 2026-12-18 (1.6 S3c's WSL pre-check) |
 
 ## 6. Later milestones
 

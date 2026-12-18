@@ -51,7 +51,8 @@
 
 enum { CICON_RRECT, CICON_POLY, CICON_STROKE };
 
-/* The colours a shape may have (cicon_colours: tokens.h's values). */
+/* The colours a shape may have (cicon_colours: the tokens' references,
+ * UI_TOK, resolved by ui_rgb when drawn; 1.6a stage 4a, ui_theme.h). */
 enum {
     CI_ACCENT, CI_ACCENT_HOVER, CI_ACCENT_LIGHT, CI_TEXT, CI_TEXT_MUTED, CI_TEXT_ON_ACCENT, CI_SURFACE,
     CI_BG_DEEP, CI_WARNING, CI_COLOURS

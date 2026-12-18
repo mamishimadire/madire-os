@@ -3,8 +3,8 @@
  * ui_textfield.h.
  */
 #include "kernel/display/ui_textfield.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 
 void ui_textfield_set(struct ui_textfield *t, const char *text)
@@ -297,7 +297,7 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
         return;
     const struct font *fr = f->regular;
     int32_t R = ui_px(4, s), edge = focused ? ui_px(2, s) : ui_px(1, s);
-    uint32_t edge_rgb = focused ? UI_ACCENT : UI_TEXT_MUTED;
+    uint32_t edge_rgb = focused ? ui_col(UI_C_ACCENT) : ui_col(UI_C_TEXT_MUTED);
 #ifdef UI_TRACE
     /* The edge is a state mark against what lies outside the field
      * (ui_trace.h): the colour under the middle of its top side. */
@@ -305,7 +305,7 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
     if (ex >= 0 && ey >= 0 && ex < c->s->width && ey < c->s->height)
         UI_TRACE_PAIR(UI_TRACE_STATE, edge_rgb, surface_get(c->s, (uint32_t)ex, (uint32_t)ey));
 #endif
-    ui_fill_round(c, r, R, UI_CORNERS_ALL, UI_SURFACE);
+    ui_fill_round(c, r, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
     ui_frame_round(c, r, R, edge, UI_CORNERS_ALL, edge_rgb);
     int32_t cols = ui_textfield_cols(r, s, fr);
     int32_t tx = r.x + ui_px(8, s), ty = (int32_t)((int64_t)r.y + tf_half_down((int64_t)r.h - fr->height));
@@ -328,26 +328,26 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
         /* 1.5 stage 13: the selected bytes on `accent`, in text.on.accent. */
         struct rect box = { tx, ty, (int32_t)((int64_t)n * fr->width), (int32_t)fr->height };
         struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, ui_rect_inflate(r, -ui_px(2, s))) };
-        UI_TRACE_PAIR(UI_TRACE_STATE, UI_ACCENT, UI_SURFACE);
-        UI_TRACE_PAIR(UI_TRACE_TEXT, UI_TEXT_ON_ACCENT, UI_ACCENT);
+        UI_TRACE_PAIR(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_SURFACE));
+        UI_TRACE_PAIR(UI_TRACE_TEXT, ui_col(UI_C_TEXT_ON_ACCENT), ui_col(UI_C_ACCENT));
         if (!ui_rect_empty(in.clip))
-            ui_fill(&in, box, UI_ACCENT);
-        ui_text(c, fr, tx, ty, shown, UI_TEXT_ON_ACCENT);
+            ui_fill(&in, box, ui_col(UI_C_ACCENT));
+        ui_text(c, fr, tx, ty, shown, ui_col(UI_C_TEXT_ON_ACCENT));
         return;
     }
-    ui_text(c, fr, tx, ty, shown, UI_TEXT);
+    ui_text(c, fr, tx, ty, shown, ui_col(UI_C_TEXT));
     if (any && s1 > s0) {
         /* 1.5 stage 15d: a part selected: its bytes shown on the `accent`
          * box, in text.on.accent, over the text. */
         struct rect box = { (int32_t)((int64_t)tx + (int64_t)s0 * fr->width), ty,
                             (int32_t)((int64_t)(s1 - s0) * fr->width), (int32_t)fr->height };
         struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, ui_rect_inflate(r, -ui_px(2, s))) };
-        UI_TRACE_PAIR(UI_TRACE_STATE, UI_ACCENT, UI_SURFACE);
-        UI_TRACE_PAIR(UI_TRACE_TEXT, UI_TEXT_ON_ACCENT, UI_ACCENT);
+        UI_TRACE_PAIR(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_SURFACE));
+        UI_TRACE_PAIR(UI_TRACE_TEXT, ui_col(UI_C_TEXT_ON_ACCENT), ui_col(UI_C_ACCENT));
         if (!ui_rect_empty(in.clip)) {
-            ui_fill(&in, box, UI_ACCENT);
+            ui_fill(&in, box, ui_col(UI_C_ACCENT));
             shown[s1] = '\0';
-            ui_text(&in, fr, box.x, ty, shown + s0, UI_TEXT_ON_ACCENT);
+            ui_text(&in, fr, box.x, ty, shown + s0, ui_col(UI_C_TEXT_ON_ACCENT));
         }
         return;
     }
@@ -358,9 +358,9 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
                               (int32_t)fr->height };
         struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, ui_rect_inflate(r, -ui_px(2, s))) };
         /* The cursor against the field's fill (a state mark). */
-        UI_TRACE_PAIR(UI_TRACE_STATE, UI_TEXT, UI_SURFACE);
+        UI_TRACE_PAIR(UI_TRACE_STATE, ui_col(UI_C_TEXT), ui_col(UI_C_SURFACE));
         if (!ui_rect_empty(in.clip))
-            ui_fill(&in, caret, UI_TEXT);
+            ui_fill(&in, caret, ui_col(UI_C_TEXT));
     }
 }
 

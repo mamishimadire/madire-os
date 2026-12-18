@@ -15,6 +15,7 @@
 #include <string.h>
 #include "tests/unit/unit.h"
 #include "kernel/display/tokens.h"
+#include "kernel/display/ui_theme.c"         /* 1.6a stage 4a: the colour table */
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
 #include "kernel/display/icons.c"
@@ -99,16 +100,19 @@ static void test_label(void)
 static void test_styles(void)
 {
     CHECK_EQ(ui_style_close.fill[UI_BUTTON_NORMAL], UI_COLOUR_NONE);
-    CHECK_EQ(ui_style_close.fill[UI_BUTTON_HOVER], UI_DANGER);
-    CHECK_EQ(ui_style_close.fill[UI_BUTTON_PRESSED], UI_DANGER_PRESSED);
-    CHECK_EQ(ui_style_close.fg[UI_BUTTON_PRESSED], UI_TEXT);
-    CHECK_EQ(ui_style_secondary.fill[UI_BUTTON_NORMAL], UI_SURFACE_ACTIVE);
-    CHECK_EQ(ui_style_primary.fill[UI_BUTTON_NORMAL], UI_ACCENT);
-    CHECK_EQ(ui_style_primary.fg[UI_BUTTON_NORMAL], UI_TEXT_ON_ACCENT);
+    /* 1.6a stage 4a (CHANGED, approved by the owner on 18 Dec 2026): the
+     * styles hold references to the colour table, so each is resolved
+     * (ui_rgb) before it is compared; the table is Dark, so the same colours. */
+    CHECK_EQ(ui_rgb(ui_style_close.fill[UI_BUTTON_HOVER]), UI_DANGER);
+    CHECK_EQ(ui_rgb(ui_style_close.fill[UI_BUTTON_PRESSED]), UI_DANGER_PRESSED);
+    CHECK_EQ(ui_rgb(ui_style_close.fg[UI_BUTTON_PRESSED]), UI_TEXT);
+    CHECK_EQ(ui_rgb(ui_style_secondary.fill[UI_BUTTON_NORMAL]), UI_SURFACE_ACTIVE);
+    CHECK_EQ(ui_rgb(ui_style_primary.fill[UI_BUTTON_NORMAL]), UI_ACCENT);
+    CHECK_EQ(ui_rgb(ui_style_primary.fg[UI_BUTTON_NORMAL]), UI_TEXT_ON_ACCENT);
     CHECK(ui_style_primary.bold && !ui_style_secondary.bold);
-    CHECK_EQ(ui_style_key.fill[UI_BUTTON_PRESSED], UI_ACCENT);
-    CHECK_EQ(ui_style_key.fg[UI_BUTTON_PRESSED], UI_TEXT_ON_ACCENT);
-    CHECK_EQ(ui_style_key_equals.fill[UI_BUTTON_NORMAL], UI_ACCENT);
+    CHECK_EQ(ui_rgb(ui_style_key.fill[UI_BUTTON_PRESSED]), UI_ACCENT);
+    CHECK_EQ(ui_rgb(ui_style_key.fg[UI_BUTTON_PRESSED]), UI_TEXT_ON_ACCENT);
+    CHECK_EQ(ui_rgb(ui_style_key_equals.fill[UI_BUTTON_NORMAL]), UI_ACCENT);
     CHECK_EQ(ui_style_secondary.radius_dp, 4);
     /* The states the guide leaves open. */
     CHECK_EQ(ui_style_secondary.fill[UI_BUTTON_HOVER], UI_COLOUR_UNSET);

@@ -27,6 +27,7 @@
 #include <string.h>
 #include "tests/unit/unit.h"
 #include "kernel/display/tokens.h"
+#include "kernel/display/ui_theme.c"         /* 1.6a stage 4a: the colour table */
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
 #include "kernel/display/icons.c"

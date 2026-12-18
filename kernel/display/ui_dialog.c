@@ -3,9 +3,9 @@
  * ui_dialog.h.
  */
 #include "kernel/display/ui_dialog.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_theme.h"
 
 void ui_dialog_size(uint32_t s, int32_t *w, int32_t *h)
 {
@@ -90,8 +90,8 @@ void ui_dialog_paint(const struct ui_canvas *c, struct rect r, void *ctx)
 {
     const struct ui_dialog *d = ctx;
     uint32_t s = d->scale;
-    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(56, s), UI_DIALOG_LINE1, UI_TEXT);
-    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(76, s), ui_dialog_line2, UI_TEXT);
+    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(56, s), UI_DIALOG_LINE1, ui_col(UI_C_TEXT));
+    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(76, s), ui_dialog_line2, ui_col(UI_C_TEXT));
     for (int b = 0; b < UI_DLG_BUTTONS; b++) {
         struct ui_button btn = { dlg_button_at(r, s, (enum ui_dialog_button)b), ui_dialog_labels[b], UI_ICON_NONE, 0 };
         ui_button_draw(c, &btn, b == UI_DLG_SHUTDOWN ? &ui_style_restart : &ui_style_cancel, d->btn[b],

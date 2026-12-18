@@ -2,8 +2,8 @@
  * The Text Viewer's lines and picture (1.5 stage 12); see ui_viewer.h.
  */
 #include "kernel/display/ui_viewer.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_theme.h"
 
 char ui_viewer_shown(uint8_t b)
 {
@@ -118,9 +118,9 @@ void ui_viewer_draw(const struct ui_canvas *c, const struct ui_viewer *v, struct
     if (v->cut) {
         struct rect bar = { inner.x, inner.y, inner.w, ui_px(28, s) };
         struct ui_canvas bc = { c->s, ui_rect_intersect(cv.clip, bar) };
-        ui_fill(&bc, bar, UI_SURFACE);
-        ui_text(&bc, fr, bar.x + ui_px(12, s), bar.y + (bar.h - fh) / 2, UI_VIEWER_CUT_TEXT, UI_TEXT);
-        ui_fill(&bc, (struct rect){ bar.x, bar.y + bar.h - E, bar.w, E }, UI_BORDER);
+        ui_fill(&bc, bar, ui_col(UI_C_SURFACE));
+        ui_text(&bc, fr, bar.x + ui_px(12, s), bar.y + (bar.h - fh) / 2, UI_VIEWER_CUT_TEXT, ui_col(UI_C_TEXT));
+        ui_fill(&bc, (struct rect){ bar.x, bar.y + bar.h - E, bar.w, E }, ui_col(UI_C_BORDER));
     }
     struct rect a = ui_viewer_area(v, r, s);
     uint32_t cols = ui_viewer_cols(v, r, s, fr), page = ui_viewer_page(v, r, s, fr);
@@ -143,14 +143,14 @@ void ui_viewer_draw(const struct ui_canvas *c, const struct ui_viewer *v, struct
                 bool in = any && off + i >= sa && off + i < sb;
                 if (in)
                     ui_fill(&tc, (struct rect){ a.x + d8 + (int32_t)col * fw, (int32_t)ty, (int32_t)w * fw, fh },
-                            UI_ACCENT);
+                            ui_col(UI_C_ACCENT));
                 if (b == '\t') {
                     col += w;
                     continue;
                 }
                 one[0] = ui_viewer_shown(b);
                 if (one[0] != ' ')
-                    ui_text(&tc, fr, a.x + d8 + (int32_t)col * fw, (int32_t)ty, one, in ? UI_TEXT_ON_ACCENT : UI_TEXT);
+                    ui_text(&tc, fr, a.x + d8 + (int32_t)col * fw, (int32_t)ty, one, in ? ui_col(UI_C_TEXT_ON_ACCENT) : ui_col(UI_C_TEXT));
                 col++;
             }
             off = next;

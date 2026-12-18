@@ -1244,3 +1244,53 @@ else
 fi
 echo "      [1.6] U5: $(( $(date +%s) - U5_T0 )) s (report only)"
 echo "      [1.6] the S3 U1-U4 section: $(( $(date +%s) - U16_T0 )) s (report only)"
+
+section "[1.6] The run-time colour table: no fixed colour outside the fixed files (stage 4a)"
+# 1.6a stage 4a (the owner's decision 4, 18 Dec 2026): the drawing code takes
+# its colours from the run-time table (kernel/display/ui_theme.h: ui_col, and
+# UI_TOK references resolved by ui_rgb when drawn), so that Settings can
+# change them (S4b). A source scan, no boot: every kernel .c and .h file is
+# searched for the 27 tokens.h names, the 13 wallpaper and pointer twins
+# (WP_*, POINTER_*) and the 26 token values written as numbers (with or
+# without an alpha byte: 0xRRGGBB or 0xAARRGGBB). Only the
+# definitions (tokens.h, ui_theme.c) and exactly the fixed files of the S4a
+# pre-code report's point 3 may use them: the logo (logo.c), the Console's
+# VGA colours (fbcon_core.c, fbcon.c, ui_console.c), the wallpaper and splash
+# (wallpaper_core.h, wallpaper_core.c, splash.c), the pointer
+# (pointer_core.h, pointer_core.c) and fbpattern (display.c); the fixtures of
+# tests/desktopdump.c are outside kernel/. Any other file that uses one
+# fails, and each of the 12 converted files must read the table. THEME_ROOT
+# (the tree by default) lets the check's two-way proof scan a changed copy.
+THEME_ROOT=${THEME_ROOT:-$(dirname "$0")/..}
+THEME_FIXED="kernel/display/tokens.h kernel/display/ui_theme.c kernel/logo.c kernel/display/fbcon_core.c kernel/display/fbcon.c kernel/display/ui_console.c kernel/display/wallpaper_core.h kernel/display/wallpaper_core.c kernel/display/splash.c kernel/display/pointer_core.h kernel/display/pointer_core.c kernel/display/display.c"
+THEME_CONVERTED="desktop_core ui_about ui_cicon ui_deskdraw ui_dialog ui_files ui_list ui_menu ui_textfield ui_viewer ui_widget ui_window"
+THEME_TWINS="WP_BG_DEEP|WP_BG_BASE|WP_BG_LOW|WP_SURFACE_ACTIVE|WP_ACCENT_GLOW|WP_ACCENT_LIGHT|WP_ACCENT_DEEP|WP_TEXT|WP_TEXT_MUTED|POINTER_EDGE|POINTER_FILL|POINTER_SPINE|POINTER_DANGER"
+theme_scan() {   # theme_scan <tree>: one line per use found, then the anchor line
+    local root=$1 names values ntok f rel hits n=0 bad=0 miss=0 c
+    names=$(sed -n 's/^#define \(UI_[A-Z_]*\) *0x[0-9A-F]*u.*/\1/p' "$root/kernel/display/tokens.h")
+    values=$(sed -n 's/^#define UI_[A-Z_]* *0x\([0-9A-F]*\)u.*/\1/p' "$root/kernel/display/tokens.h" | sort -u)
+    ntok=$(grep -c . <<< "$names")
+    names="$(tr '\n' '|' <<< "$names")$THEME_TWINS"
+    values="\\b0x([0-9A-Fa-f]{2})?($(tr '\n' '|' <<< "$values" | sed 's/|$//'))[uUlL]*\\b"   # with or without an alpha byte
+    while IFS= read -r f; do
+        rel=${f#"$root"/}
+        n=$((n + 1))
+        case " $THEME_FIXED " in *" $rel "*) continue ;; esac
+        hits=$( { grep -nwE "$names" "$f"; grep -niE "$values" "$f"; } | head -n 5)
+        if [ -n "$hits" ]; then
+            bad=$((bad + $( { grep -nwE "$names" "$f"; grep -niE "$values" "$f"; } | wc -l)))
+            echo "THEME use: $rel: $(tr '\n' ' ' <<< "$hits")"
+        fi
+    done < <(find "$root/kernel" -type f \( -name '*.c' -o -name '*.h' \) | sort)
+    for c in $THEME_CONVERTED; do
+        f=$root/kernel/display/$c.c
+        grep -qE 'ui_col\(|UI_TOK\(' "$f" 2>/dev/null || { miss=$((miss + 1)); echo "THEME table not read: kernel/display/$c.c"; }
+    done
+    echo "THEME scan: $n files, $bad fixed-colour uses; $miss converted files not reading the table; $ntok tokens"
+}
+THEME_O=$(theme_scan "$THEME_ROOT" 2>&1)
+if grep -qE '^THEME scan: [0-9]{3,} files, 0 fixed-colour uses; 0 converted files not reading the table; 27 tokens$' <<< "$THEME_O"; then
+    pass "[1.6] S4a: the drawing files take every colour from the run-time table: no tokens.h colour name, wallpaper or pointer twin or token value in kernel/ outside tokens.h, ui_theme.c and the fixed files (logo.c, fbcon_core.c, fbcon.c, ui_console.c, wallpaper_core.h, wallpaper_core.c, splash.c, pointer_core.h, pointer_core.c, display.c); the 12 converted files read the table ($(grep '^THEME scan:' <<< "$THEME_O"))"
+else
+    fail "[1.6] S4a: a colour outside the run-time table, or a converted file not reading it: $(tr '\n' ' ' <<< "$THEME_O" | cut -c1-1500)"
+fi

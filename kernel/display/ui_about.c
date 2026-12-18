@@ -2,7 +2,7 @@
  * The About window's content (1.3 stage 4a); see ui_about.h.
  */
 #include "kernel/display/ui_about.h"
-#include "kernel/display/tokens.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/wallpaper_core.h"
 
 #define FB 8
@@ -114,16 +114,16 @@ void ui_about_paint(const struct ui_canvas *c, struct rect r, void *ctx)
     wp_logo_draw(c->s, c->clip, lox, loy, m);
 
     struct wp_line line = wordmark(s, r);
-    if (!wp_line_draw(c->s, c->clip, &line, UI_TEXT, a->scratch, a->entries))
+    if (!wp_line_draw(c->s, c->clip, &line, ui_col(UI_C_TEXT), a->scratch, a->entries))
         a->short_scratch = true;
 
     for (int i = 0; i < UI_ABOUT_ROWS; i++) {
         int32_t y = r.y + ui_px(176 + 28 * i, s);
-        ui_text(c, f, r.x + ui_px(24, s), y, ui_about_labels[i], UI_TEXT_MUTED);
-        ui_text(c, f, r.x + ui_px(136, s), y, a->values[i], UI_TEXT);
+        ui_text(c, f, r.x + ui_px(24, s), y, ui_about_labels[i], ui_col(UI_C_TEXT_MUTED));
+        ui_text(c, f, r.x + ui_px(136, s), y, a->values[i], ui_col(UI_C_TEXT));
     }
     ui_fill(c, (struct rect){ r.x + ui_px(24, s), r.y + ui_px(320, s), ui_px(328, s) - ui_px(24, s), ui_px(1, s) },
-            UI_BORDER);
+            ui_col(UI_C_BORDER));
     ui_text(c, f, r.x + (r.w - ui_text_width(f, UI_ABOUT_FOOTER)) / 2, r.y + ui_px(337, s), UI_ABOUT_FOOTER,
-            UI_TEXT_MUTED);
+            ui_col(UI_C_TEXT_MUTED));
 }

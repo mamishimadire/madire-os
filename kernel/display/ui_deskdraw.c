@@ -3,11 +3,11 @@
  * ui_deskdraw.h.
  */
 #include "kernel/display/ui_deskdraw.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_about.h"        /* ui_text_fit */
 #include "kernel/display/ui_cicon.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 
 #define DD_NAME_MAX (UI_TEXTFIELD_MAX + 1)
@@ -48,21 +48,21 @@ static void dd_marks(const struct ui_canvas *c, const struct desk_icons *d, uint
     struct rect shape = ui_rect_inflate(cell, -g);
     bool sel = d->sel[i] != 0;
     if (sel) {
-        dd_trace(UI_TRACE_CARRIED_BAR, UI_SURFACE_ACTIVE, UI_BG_DEEP);
-        ui_fill_round(c, shape, in4, UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+        dd_trace(UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), ui_col(UI_C_BG_DEEP));
+        ui_fill_round(c, shape, in4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_ACTIVE));
         struct rect bar = { shape.x + in4, shape.y + shape.h - in4, shape.w - 2 * in4, g };
-        dd_trace(UI_TRACE_STATE, UI_ACCENT, UI_SURFACE_ACTIVE);
-        ui_fill(c, bar, UI_ACCENT);
+        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_SURFACE_ACTIVE));
+        ui_fill(c, bar, ui_col(UI_C_ACCENT));
     }
     if (d->ring && d->cursor >= 0 && (uint32_t)d->cursor == i) {
-        dd_trace(UI_TRACE_STATE, UI_ACCENT, sel ? UI_SURFACE_ACTIVE : UI_BG_DEEP);
-        ui_frame_round(c, shape, in4, g, UI_CORNERS_ALL, UI_ACCENT);
+        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), sel ? ui_col(UI_C_SURFACE_ACTIVE) : ui_col(UI_C_BG_DEEP));
+        ui_frame_round(c, shape, in4, g, UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
     }
     if (d->drop >= 0 && (uint32_t)d->drop == i) {
-        dd_trace(UI_TRACE_CARRIED_POINTER, UI_SURFACE_HOVER, UI_BG_DEEP);
-        ui_fill_round(c, shape, in4, UI_CORNERS_ALL, UI_SURFACE_HOVER);
-        dd_trace(UI_TRACE_STATE, UI_ACCENT, UI_SURFACE_HOVER);
-        ui_frame_round(c, shape, in4, ui_px(1, s), UI_CORNERS_ALL, UI_ACCENT);
+        dd_trace(UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), ui_col(UI_C_BG_DEEP));
+        ui_fill_round(c, shape, in4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
+        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_SURFACE_HOVER));
+        ui_frame_round(c, shape, in4, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
     }
 }
 
@@ -73,8 +73,8 @@ static void dd_icon(const struct ui_canvas *c, int icon, int32_t x, int32_t y, i
                                          { 1, 0 },   { -1, 1 }, { 0, 1 },  { 1, 1 } };
     int32_t e = ui_px(1, s);
     for (int k = 0; k < 8; k++)
-        ui_cicon_draw_mono(c, icon, x + around[k][0] * e, y + around[k][1] * e, px, UI_BG_DEEP);
-    ui_cicon_draw_on(c, icon, x, y, px, UI_BG_DEEP);
+        ui_cicon_draw_mono(c, icon, x + around[k][0] * e, y + around[k][1] * e, px, ui_col(UI_C_BG_DEEP));
+    ui_cicon_draw_on(c, icon, x, y, px, ui_col(UI_C_BG_DEEP));
 }
 
 /* Icon i's name, centred 64 dp down its cell (on its plate unless selected). */
@@ -91,9 +91,9 @@ static void dd_name(const struct ui_canvas *c, const struct desk_icons *d, uint3
     if (!d->sel[i]) {
         int32_t px4 = ui_px(4, s), py2 = ui_px(2, s);
         struct rect plate = { tx - px4, ty - py2, tw + 2 * px4, (int32_t)f->height + 2 * py2 };
-        ui_fill_round(c, plate, px4, UI_CORNERS_ALL, UI_BG_DEEP);
+        ui_fill_round(c, plate, px4, UI_CORNERS_ALL, ui_col(UI_C_BG_DEEP));
     }
-    ui_text(c, f, tx, ty, cut, UI_TEXT);
+    ui_text(c, f, tx, ty, cut, ui_col(UI_C_TEXT));
 }
 
 void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const struct ui_fonts *f)
@@ -119,8 +119,8 @@ void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const
             dd_name(&cc, d, i, cell, name, f->regular);
     }
     if (v->band_on) {
-        dd_trace(UI_TRACE_STATE, UI_ACCENT, UI_BG_DEEP);
-        ui_frame_round(c, v->band, 0, ui_px(1, s), UI_CORNERS_ALL, UI_ACCENT);
+        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_BG_DEEP));
+        ui_frame_round(c, v->band, 0, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
     }
 }
 
@@ -195,12 +195,12 @@ void ui_desk_dialog_paint(const struct ui_canvas *c, struct rect r, void *ctx)
     uint32_t s = d->scale;
     char cut[96];
     ui_text_fit(d->fonts.regular, d->line1 ? d->line1 : "", ui_px(312, s), cut, sizeof(cut));
-    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(56, s), cut, UI_TEXT);
+    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(56, s), cut, ui_col(UI_C_TEXT));
     ui_text_fit(d->fonts.regular, d->line2 ? d->line2 : "", ui_px(312, s), cut, sizeof(cut));
-    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(76, s), cut, UI_TEXT);
+    ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(76, s), cut, ui_col(UI_C_TEXT));
     if (dd_extra(d)) {                  /* 1.5 stage 15e: the third line */
         ui_text_fit(d->fonts.regular, d->line3, ui_px(312, s), cut, sizeof(cut));
-        ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(96, s), cut, UI_TEXT);
+        ui_text(c, d->fonts.regular, r.x + ui_px(24, s), r.y + ui_px(96, s), cut, ui_col(UI_C_TEXT));
     }
     for (int b = 0; b < d->buttons && b < 2; b++) {
         bool primary = b == d->buttons - 1;     /* the last button: the action, or a message's OK */

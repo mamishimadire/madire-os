@@ -2,9 +2,9 @@
  * Menus (1.3 stage 5); see ui_menu.h.
  */
 #include "kernel/display/ui_menu.h"
-#include "kernel/display/tokens.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 #include "kernel/display/wallpaper_core.h"
 
@@ -623,28 +623,28 @@ static void panel_selected(const struct ui_canvas *c, const struct ui_menu *m, s
 {
     uint32_t s = m->scale;
     int32_t g = ui_px(2, s);
-    menu_trace(c, UI_TRACE_CARRIED_BAR, UI_SURFACE_ACTIVE, (int64_t)t.x + t.w / 2, (int64_t)t.y + t.h / 2);
+    menu_trace(c, UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), (int64_t)t.x + t.w / 2, (int64_t)t.y + t.h / 2);
     if (power) {
-        ui_fill_round(c, t, ui_px(4, s), UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+        ui_fill_round(c, t, ui_px(4, s), UI_CORNERS_ALL, ui_col(UI_C_SURFACE_ACTIVE));
         int32_t inset = ui_px(4, s);
         struct rect bar = { t.x, t.y + inset, g, t.h - 2 * inset };
-        menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
-        ui_fill(c, bar, UI_ACCENT);
+        menu_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
+        ui_fill(c, bar, ui_col(UI_C_ACCENT));
         if (m->ring) {
             struct rect ring = { t.x + g, t.y, t.w - 2 * g, t.h };
-            menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)ring.x + ring.w / 2, ring.y);
-            ui_frame_round(c, ring, ui_px(4, s), g, UI_CORNERS_ALL, UI_ACCENT);
+            menu_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)ring.x + ring.w / 2, ring.y);
+            ui_frame_round(c, ring, ui_px(4, s), g, UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
         }
         return;
     }
-    ui_fill_round(c, ui_rect_inflate(t, -g), ui_px(6, s), UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+    ui_fill_round(c, ui_rect_inflate(t, -g), ui_px(6, s), UI_CORNERS_ALL, ui_col(UI_C_SURFACE_ACTIVE));
     int32_t bx0 = t.x + ui_px(28, s), bx1 = t.x + ui_px(68, s), by0 = t.y + ui_px(82, s), by1 = t.y + ui_px(84, s);
     struct rect bar = { bx0, by0, bx1 - bx0, by1 - by0 };
-    menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
-    ui_fill(c, bar, UI_ACCENT);
+    menu_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
+    ui_fill(c, bar, ui_col(UI_C_ACCENT));
     if (m->ring) {
-        menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)t.x + t.w / 2, t.y);
-        ui_frame_round(c, t, ui_px(8, s), g, UI_CORNERS_ALL, UI_ACCENT);
+        menu_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)t.x + t.w / 2, t.y);
+        ui_frame_round(c, t, ui_px(8, s), g, UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
     }
 }
 
@@ -673,7 +673,7 @@ static void panel_label(const struct ui_canvas *c, const struct font *font, stru
         show = cut;
     }
     int32_t w = ui_text_width(font, show);
-    ui_text(c, font, t.x + (t.w - w) / 2, y, show, UI_TEXT);
+    ui_text(c, font, t.x + (t.w - w) / 2, y, show, ui_col(UI_C_TEXT));
 }
 
 bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, const struct ui_fonts *f,
@@ -687,20 +687,20 @@ bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, cons
     bool whole = true;
     if (ui_rect_empty(ui_rect_intersect(c->clip, r)))
         return true;
-    ui_fill_round(c, r, R, UI_CORNERS_ALL, UI_SURFACE);
+    ui_fill_round(c, r, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
     int32_t P = ui_px(24, s), hy = r.y + ui_px(4, s), hh = ui_px(52, s) - ui_px(4, s);
-    ui_icon_draw(c, UI_ICON_M, r.x + ui_px(16, s), hy + (hh - P) / 2, P, UI_ACCENT);
+    ui_icon_draw(c, UI_ICON_M, r.x + ui_px(16, s), hy + (hh - P) / 2, P, ui_col(UI_C_ACCENT));
     struct wp_line line = menu_wordmark(s, r);
-    if (!wp_line_draw(c->s, c->clip, &line, UI_TEXT, scratch, entries))
+    if (!wp_line_draw(c->s, c->clip, &line, ui_col(UI_C_TEXT), scratch, entries))
         whole = false;
     int32_t x0 = r.x + ui_px(16, s), x1 = r.x + ui_px(PANEL_W - 16, s);
     int32_t d0 = r.y + ui_px(56, s), d1 = r.y + r.h - ui_px(52, s);
-    ui_fill(c, (struct rect){ x0, d0, x1 - x0, ui_px(57, s) - ui_px(56, s) }, UI_BORDER);
-    ui_fill(c, (struct rect){ x0, d1, x1 - x0, ui_px(1, s) }, UI_BORDER);
+    ui_fill(c, (struct rect){ x0, d0, x1 - x0, ui_px(57, s) - ui_px(56, s) }, ui_col(UI_C_BORDER));
+    ui_fill(c, (struct rect){ x0, d1, x1 - x0, ui_px(1, s) }, ui_col(UI_C_BORDER));
     int32_t ip = ui_px(PANEL_ICON, s);
     int32_t gy = r.y + ui_px(PANEL_HEAD_Y, s), gh = ui_px(PANEL_HEAD_Y + 40, s) - ui_px(PANEL_HEAD_Y, s);
     ui_text(c, f->bold, r.x + ui_px(PANEL_GRID_X, s), gy + (gh - (int32_t)f->bold->height) / 2, PANEL_HEADING,
-            UI_TEXT);
+            ui_col(UI_C_TEXT));
     for (int k = 0; k < (int)m->tiles; k++) {
         struct rect t = panel_tile_rect(m, k);
         if (ui_rect_empty(ui_rect_intersect(c->clip, t)))
@@ -709,7 +709,7 @@ bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, cons
             panel_selected(c, m, t, false);
         struct ui_menu_tile tile = tiles ? tiles[k] : ui_menu_app_tile(k);
         if (tile.icon != UI_ICON_NONE)
-            ui_icon_draw(c, tile.icon, t.x + ui_px(24, s), t.y + ui_px(8, s), ip, UI_ACCENT);
+            ui_icon_draw(c, tile.icon, t.x + ui_px(24, s), t.y + ui_px(8, s), ip, ui_col(UI_C_ACCENT));
         if (tile.label)
             panel_label(c, f->regular, t, t.y + ui_px(62, s), ui_px(88, s), tile.label);
     }
@@ -718,7 +718,7 @@ bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, cons
         struct rect cell = panel_dot_cell(m, i);
         int32_t d0 = ui_px(4, s), d1 = ui_px(12, s), e0 = ui_px(16, s), e1 = ui_px(24, s);
         struct rect dot = { cell.x + d0, cell.y + e0, d1 - d0, e1 - e0 };
-        uint32_t rgb = i == (int)m->page ? UI_ACCENT : UI_TEXT_MUTED;
+        uint32_t rgb = i == (int)m->page ? ui_col(UI_C_ACCENT) : ui_col(UI_C_TEXT_MUTED);
         menu_trace(c, UI_TRACE_STATE, rgb, (int64_t)dot.x + dot.w / 2, (int64_t)dot.y + dot.h / 2);
         ui_fill_round(c, dot, ui_px(4, s), UI_CORNERS_ALL, rgb);
     }
@@ -726,9 +726,9 @@ bool ui_menu_draw_tiles(const struct ui_canvas *c, const struct ui_menu *m, cons
     if (m->sel == (int)m->tiles)
         panel_selected(c, m, pw, true);
     int32_t sp = ui_px(16, s), ty = pw.y + (pw.h - (int32_t)f->regular->height) / 2;
-    ui_icon_draw(c, UI_ICON_POWER, pw.x + ui_px(16, s), pw.y + (pw.h - sp) / 2, sp, UI_TEXT);
-    ui_text(c, f->regular, pw.x + ui_px(44, s), ty, ui_menu_label(UI_MENU_M, UI_MENU_APPS), UI_TEXT);
-    ui_frame_round(c, r, R, e, UI_CORNERS_ALL, UI_BORDER_PANEL);
+    ui_icon_draw(c, UI_ICON_POWER, pw.x + ui_px(16, s), pw.y + (pw.h - sp) / 2, sp, ui_col(UI_C_TEXT));
+    ui_text(c, f->regular, pw.x + ui_px(44, s), ty, ui_menu_label(UI_MENU_M, UI_MENU_APPS), ui_col(UI_C_TEXT));
+    ui_frame_round(c, r, R, e, UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
     return whole;
 }
 
@@ -744,47 +744,47 @@ bool ui_menu_draw(const struct ui_canvas *c, const struct ui_menu *m, const stru
     bool whole = true;
     if (ui_rect_empty(ui_rect_intersect(c->clip, r)))
         return true;
-    ui_fill_round(c, r, R, UI_CORNERS_ALL, UI_SURFACE);
+    ui_fill_round(c, r, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
     if (d->header) {
         int32_t P = ui_px(24, s), hy = r.y + ui_px(4, s), hh = ui_px(52, s) - ui_px(4, s);
-        ui_icon_draw(c, UI_ICON_M, r.x + ui_px(16, s), hy + (hh - P) / 2, P, UI_ACCENT);
+        ui_icon_draw(c, UI_ICON_M, r.x + ui_px(16, s), hy + (hh - P) / 2, P, ui_col(UI_C_ACCENT));
         struct wp_line line = menu_wordmark(s, r);
-        if (!wp_line_draw(c->s, c->clip, &line, UI_TEXT, scratch, entries))
+        if (!wp_line_draw(c->s, c->clip, &line, ui_col(UI_C_TEXT), scratch, entries))
             whole = false;
     }
     for (int i = 0; i < d->dividers; i++) {
         int32_t y0 = r.y + ui_px(d->div_dp[i], s), y1 = r.y + ui_px(d->div_dp[i] + 1, s);
         int32_t x0 = r.x + ui_px(16, s), x1 = r.x + ui_px(d->w_dp - 16, s);
-        ui_fill(c, (struct rect){ x0, y0, x1 - x0, y1 - y0 }, UI_BORDER);
+        ui_fill(c, (struct rect){ x0, y0, x1 - x0, y1 - y0 }, ui_col(UI_C_BORDER));
     }
     for (int i = 0; i < d->rows; i++) {
         struct rect row = ui_menu_row_rect(m, i);
         if (i == m->sel) {
             struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, row) };
-            menu_trace(c, UI_TRACE_CARRIED_BAR, UI_SURFACE_ACTIVE, (int64_t)row.x + row.w / 2,
+            menu_trace(c, UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), (int64_t)row.x + row.w / 2,
                        (int64_t)row.y + row.h / 2);
             if (!ui_rect_empty(in.clip))
-                ui_fill_round(&in, ui_rect_inflate(r, -e), R - e > 0 ? R - e : 0, UI_CORNERS_ALL, UI_SURFACE_ACTIVE);
+                ui_fill_round(&in, ui_rect_inflate(r, -e), R - e > 0 ? R - e : 0, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_ACTIVE));
             int32_t g = ui_px(2, s), inset = ui_px(4, s);
             struct rect bar = { row.x, row.y + inset, g, row.h - 2 * inset };
-            menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
-            ui_fill(c, bar, UI_ACCENT);
+            menu_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
+            ui_fill(c, bar, ui_col(UI_C_ACCENT));
             if (m->ring) {
                 struct rect ring = { row.x + g, row.y, row.w - 2 * g, row.h };
-                menu_trace(c, UI_TRACE_STATE, UI_ACCENT, (int64_t)ring.x + ring.w / 2, ring.y);
-                ui_frame_round(c, ring, ui_px(4, s), g, UI_CORNERS_ALL, UI_ACCENT);
+                menu_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)ring.x + ring.w / 2, ring.y);
+                ui_frame_round(c, ring, ui_px(4, s), g, UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
             }
         }
         int32_t ip = ui_px(16, s), ty = row.y + (row.h - (int32_t)f->regular->height) / 2;
         bool grey = (m->greyed >> i) & 1u, tick = (m->ticked >> i) & 1u;      /* 1.5 stage 13 */
-        uint32_t fg = grey ? UI_TEXT_MUTED : UI_TEXT;
+        uint32_t fg = grey ? ui_col(UI_C_TEXT_MUTED) : ui_col(UI_C_TEXT);
         ui_icon_draw(c, tick ? UI_ICON_CHECK : ui_menu_icon_alt(m->kind, i, m->alt), r.x + ui_px(16, s),  /* 15f */
                      row.y + (row.h - ip) / 2, ip, fg);
         ui_text(c, f->regular, r.x + ui_px(44, s), ty, ui_menu_row_label(m, i), fg);  /* 15e; 1.6 stage 3: Undo, Redo */
         if (d->hint[i])
             ui_text(c, f->regular, r.x + ui_px(d->w_dp - 16, s) - ui_text_width(f->regular, d->hint[i]), ty,
-                    d->hint[i], UI_TEXT_MUTED);
+                    d->hint[i], ui_col(UI_C_TEXT_MUTED));
     }
-    ui_frame_round(c, r, R, e, UI_CORNERS_ALL, UI_BORDER_PANEL);
+    ui_frame_round(c, r, R, e, UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
     return whole;
 }
