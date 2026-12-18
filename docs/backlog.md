@@ -173,7 +173,7 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | v1.6a | Madire Settings (the owner's scope, 2026-12-08): the Settings app (Windows-style layout: Home, "Find a setting" search, categories left, pages right; a category appears only when it works), Personalization > Colours (Light/Dark first, accent colour grid and custom colour, accent on taskbar and title bars), Background as a solid colour (colour grid, custom colour), Display (resolution, scale), Time & language (date, time, time zone, 12/24-hour, date format), System > About. Saved in ~/.config/madire/ (new file then rename; kept in Disk mode, defaults in Live mode) | v1.6's window interface | the owner, 2026-12-08 |
 | v1.6b | Madire Settings, second part (the owner's scope, 2026-12-08): picture backgrounds (built-in Madire original wallpapers, Browse, fit Fill/Fit/Stretch/Tile/Center/Span, slideshow; an image reader such as stb_image only with a licence check and the owner's approval), Themes (current theme, save, choose: background, colour, pointer), Fonts (font and text size), Start (M panel) and Taskbar options, Accessibility (pointer size and colour, text size, high contrast, key repeat), Devices (pointer speed, double-click speed, wheel lines, swap buttons, Num Lock at start), Storage, Power (Power... action, ask before shutting down). Saved in ~/.config/madire/ as v1.6a. Settings > Personalization > Start: panel size option (Default = Windows 11 size 640 x 720 dp; Compact about 520 x 560 dp), with pages recomputed for the chosen size. Added from the owner's Settings screenshots of 2026-12-12 (features only, Madire's own look, a row only when it works): Fonts lists the installed fonts with a sample text each, and adds a font dropped onto it; Start (M panel) switches: the app list, recently added, most used, full screen; Taskbar: auto-hide, small buttons, position (bottom, top, left, right), combine buttons (always, when full, never). | v1.6a | the owner, 2026-12-08; the owner, 2026-12-12 (S18a) |
 | v1.6b | Screenshot, Madire's screenshot app: the whole screen, one window or an area chosen with the pointer, also from the Print Screen key; saved to `~/Pictures/Screenshots`; the PNG writer: the builder proposes a permissive library (for example stb_image_write), its licence and official repository checked, for the owner's approval (AGENTS.md section 11 item 2); copying a screenshot waits for an image clipboard (section 6); beside Picture Viewer, so a screenshot opens at once | v1.6a; the PNG writer's approval | the owner, 2026-12-12 (S18a) |
-| later (with their milestones) | Settings, later (the owner, 2026-12-08): transparency effects, accent from background, internet pictures (v1.9), Lock screen (v2.0), Network (v1.9), Accounts (v2.0), Privacy & security, Sound, Bluetooth & devices, Apps and more themes (Store), Updates, Developer, Battery and sleep, web help links. The owner's Windows Personalization screenshots are a local feature-only reference for v1.6's design session: never committed, Madire's own look. Also later (the owner, 2026-12-12): Lock screen, Sounds, Transparency and pointer choices (the pointer-choice row in `docs/pointers.md`). Left out of Settings (the owner, 2026-12-12): store links, help from the web, Get help, Give feedback, an account and sign-in banner, suggestions in the M panel, online daily pictures | v1.6b | the owner, 2026-12-08; the owner, 2026-12-12 (S18a) |
+| later (with their milestones) | Settings, later (the owner, 2026-12-08): transparency effects, accent from background, internet pictures (v1.9), Lock screen and Sign-in (v2.0 or later; section 8.2), Network (v1.9), Accounts (v2.0), Privacy & security, Sound, Bluetooth & devices, Apps and more themes (Store), Updates, Developer, Battery and sleep, web help links. The owner's Windows Personalization screenshots are a local feature-only reference for v1.6's design session: never committed, Madire's own look. Also later (the owner, 2026-12-12): Lock screen, Sounds, Transparency and pointer choices (the pointer-choice row in `docs/pointers.md`). Left out of Settings (the owner, 2026-12-12): store links, help from the web, Get help, Give feedback, an account and sign-in banner, suggestions in the M panel, online daily pictures | v1.6b | the owner, 2026-12-08; the owner, 2026-12-12 (S18a) |
 | after v1.6 | The website: GitHub Pages from this repository, on the owner's light-blue design concept; Download on the `releases/latest/download/<file>` link (so every release's ISO keeps one fixed file name, from S18b on); a founder section; GitHub Sponsors | v1.6; S18b's fixed ISO name | the owner, 2026-12-12 (S18a decision 4) |
 | v1.7 | UEFI boot | v1.6 | the owner's proposal, 2026-11-20; the owner's order, 2026-12-07 |
 | v1.8 | The installer (virtual disks only, AGENTS.md section 6; needs UEFI) | v1.7 | the owner's proposal, 2026-11-20; the owner's order, 2026-12-07 |
@@ -200,7 +200,7 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | Enterprise directory and sign-in (v2.x): LDAP and Kerberos clients, Active Directory domain join, Settings -> Accounts -> Access work or school | networking, musl/POSIX, users and permissions, true UTC time, TLS | note (5) |
 | The Madire Linux environment (Debian or Kali userlands from the Console) | Linux compatibility layer, networking, users (root), installer, packet capture | note (10) |
 | Linux GUI app compatibility (a Wayland compositor) | musl/POSIX, window interface, shared memory, input and font stacks | note (8) |
-| Android apps (a VM route or a container route; vanilla AOSP or LineageOS only) | networking, users and permissions, installer | note (9) |
+| Android apps (a VM route or a container route; AOSP only; LineageOS may be studied as an AOSP-based reference) | networking, users and permissions, installer | note (9) |
 | The Madire Security Platform | the Linux environment | note (10) |
 | Real-hardware boot | UEFI, drivers | the owner, 2026-11-20 |
 | A phone version | the desktop completion gate (section 1): every desktop item done or deferred by the owner in writing | the owner, 2026-11-20 |
@@ -227,6 +227,218 @@ Depends on: Browser, Networking (v1.9), Users and permissions (v2.0), a signing 
 
 None left: `docs/shortcuts.md` and `docs/pointers.md` were written in 1.5 stage 18a.
 
+## 8. Complete feature backlog (18 Dec 2026)
+
+The owner's complete feature list of 18 Dec 2026 (1.6a S3c's docs commit), one row per item, grouped. Where a row above already holds an item, this list points to it ("see section N, row ...") and does not repeat it; the row above stays the one that is updated. **Target:** a milestone or a stage. **Status:** planned (a milestone is chosen), in refresh R# (a stage of the desktop refresh, [plans/1.6.md](plans/1.6.md) C7: R0-R4 in 1.6a, R5-R9 in 1.6c (refresh part 2)), or later (no milestone yet). Every item shows in the interface only once it works (C7, R-7: unbuilt features stay hidden). "Protected" means AGENTS.md section 4: its full diff and the owner's approval first.
+
+### 8.1 Input
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Natural scrolling for the wheel (Settings > Devices) | 1.6c R5 | the wheel (IntelliMouse mode, 1.5 S7); Settings (S4c) | in refresh R5 |
+| Pointer speed (3 steps over a gain table) and acceleration ("precise pointing" turns it off); also in section 5, row "v1.6b, Madire Settings, second part" (Devices) | 1.6c R5 (C7.5) | Settings (S4c); `pointer_core`, not `drivers/` | in refresh R5 |
+| Double-click speed; also in section 5, row "v1.6b, Madire Settings, second part" (Devices) | 1.6c R5 | Settings (S4c) | in refresh R5 |
+| Wheel lines: see section 5, row "v1.6b, Madire Settings, second part" (Devices) | 1.6c | Settings (S4c) | planned |
+| Swap buttons; also in section 5, row "v1.6b, Madire Settings, second part" (Devices) | 1.6c R5 | Settings (S4c) | in refresh R5 |
+| Key repeat rate and delay: see section 5, row "v1.6b, Madire Settings, second part" (Accessibility: key repeat) | 1.6c | Settings (S4c); the keyboard's typematic command is in `drivers/keyboard/` (protected) | planned |
+| Keyboard layouts and a layout switcher | later | `drivers/keyboard/scancode.c` (protected); typed text outside ASCII (section 3, row "Typed names outside printable ASCII"; Inter's Latin-1 glyphs, R2); section 4, row "Keyboard polish" | later |
+| Caps Lock and Num Lock indicator on the screen | later | the keyboard's LED state (`drivers/keyboard/ps2leds.c`, read only); the status button (R4) or a notification (R8) | later |
+| On-screen keyboard | later | the window interface (1.6b); the touch screen | later |
+| Touchpad driver: PS/2 Synaptics or ELAN, and I2C-HID | a driver milestone of its own | `drivers/` (protected, its own plan); I2C-HID needs ACPI and an I2C controller driver; QEMU has no touchpad (design report D5) | later |
+| Settings > Touchpad, the page (the rows below; read from the owner's concept for features only, never its code) | with the touchpad driver | the touchpad driver; Settings (S4c) | later |
+| Touchpad: tracking speed (slow, normal, fast) | with the touchpad driver | the touchpad driver | later |
+| Touchpad: tap to click | with the touchpad driver | the touchpad driver | later |
+| Touchpad: right-click (two fingers, the bottom-right corner, or off) | with the touchpad driver | the touchpad driver | later |
+| Touchpad: middle click (a three-finger tap) | with the touchpad driver | the touchpad driver | later |
+| Touchpad: ignore the touchpad while typing | with the touchpad driver | the touchpad driver | later |
+| Touchpad: turn off the touchpad when a mouse is connected | with the touchpad driver | the touchpad driver; USB mice (section 8.13) | later |
+| Touchpad: two-finger scroll | with the touchpad driver | the touchpad driver | later |
+| Touchpad: natural scrolling (shared with the wheel's setting, R5) | with the touchpad driver | the touchpad driver; R5 | later |
+| Touchpad: smooth scrolling with momentum | with the touchpad driver | the touchpad driver; the animation engine (R6) | later |
+| Touchpad: edge scrolling | with the touchpad driver | the touchpad driver | later |
+| Touchpad: pinch to zoom | with the touchpad driver | the touchpad driver; apps that zoom (Picture Viewer, 1.6b) | later |
+| Touchpad: smart zoom (a two-finger double tap) | with the touchpad driver | the touchpad driver; apps that zoom | later |
+| Touchpad: rotate (two fingers turn a picture) | with the touchpad driver | the touchpad driver; Picture Viewer (1.6b) | later |
+| Touchpad: three-finger drag | with the touchpad driver | the touchpad driver | later |
+| Touchpad: drag lock (no lift, lift, off) | with the touchpad driver | the touchpad driver | later |
+| Touchpad: swipe up with three fingers: Overview | with the touchpad driver | the touchpad driver; Overview (section 8.7) | later |
+| Touchpad: swipe down with three fingers: App grid | with the touchpad driver | the touchpad driver; the App grid (R4) | later |
+| Touchpad: swipe left or right with three fingers: switch workspace | with the touchpad driver | the touchpad driver; Workspaces (section 8.7) | later |
+| Touchpad: swipe between pages (two fingers: Back and Forward in Files and the browser) | with the touchpad driver | the touchpad driver | later |
+| Touchpad: spread four fingers: show the desktop | with the touchpad driver | the touchpad driver | later |
+| Touchpad: pinch four fingers: App grid | with the touchpad driver | the touchpad driver; the App grid (R4) | later |
+| Touch screen | after USB and I2C-HID | USB HID or I2C-HID (section 8.13) | later |
+| Pen and stylus | later | the touch screen's HID path | later |
+| Game controllers | later | USB HID | later |
+| Mouse integration (absolute pointer), optional: see section 3, row "Mouse integration (absolute pointer, no capture), optional" | later | - | later |
+
+### 8.2 Identity and security
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| User accounts: see section 5, row "v2.0: Users, login, Lock, permissions" | v2.0 | v1.9 | planned |
+| Login (the sign-in screen): see the same row | v2.0 | accounts; secret-input mode (AGENTS.md section 3) | planned |
+| Lock screen: see section 5, rows "v2.0: Users, login, Lock, permissions" and "Settings, later" (Lock screen); its look from `lockscreen-concept.png` (a local reference in `%USERPROFILE%\madire-references\`, never committed) | v2.0 | accounts | planned |
+| Password and PIN | v2.0 | accounts; secret-input mode in the same milestone (AGENTS.md section 3: keys never logged, the line not echoed, `*` on the screen) | planned |
+| Fingerprint sign-in: **Madire Identity** | after v2.0 and USB | accounts; USB (section 8.13); a fingerprint reader driver; libfprint is LGPL: read for study only, its code never copied (AGENTS.md section 11; added to `docs/references.md` before it is read) | later |
+| Auto-lock after a time without input | v2.0 | the lock screen | planned |
+| Disk encryption | later | the installer (v1.8); accounts (v2.0); a cipher (Madire's own, or an approved permissive library) | later |
+| Secure Boot | after UEFI (v1.7) | UEFI boot (v1.7); signing keys | later |
+| Permission prompts (a program asks for files or devices): see section 5, row "v2.0: Users, login, Lock, permissions" | v2.0 | users and permissions; the window interface (1.6b) | planned |
+| Firewall | after v1.9 | networking (v1.9) | later |
+| Vault (its scope to be written with the owner) | later | disk encryption's cipher; accounts | later |
+| Madire Defender: see section 6, "The Madire Security Platform: Madire Defender" | after v2.0 | as written there | later |
+
+### 8.3 Display
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Resolution (Settings > Display; plans/1.6.md B2 moved it to 1.6b; section 5's "v1.6a, Madire Settings" row keeps its text until S7) | 1.6b | a mode-setting path (today Limine sets the mode) | planned |
+| Scale 100-200 % (Settings > Display) | 1.6b | the scale steps (Design Guide section 6); Inter's faces per step (R2) | planned |
+| Multiple monitors | later | a display driver beyond the boot framebuffer | later |
+| Night light (a Quick settings tile; C7.5) | 1.6c R8 | the per-channel table at present time | in refresh R8 |
+| Brightness (a laptop's backlight) | later | ACPI backlight or a graphics driver; real hardware | later |
+| Refresh rate | later | a mode-setting driver | later |
+| HDR | later | a graphics driver | later |
+
+### 8.4 Power
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Power button action (Settings > Power: see section 5, row "v1.6b, Madire Settings, second part", "Power... action"); the computer's own power button needs ACPI's power-button event | 1.6c (the setting); later (the button) | Settings (S4c); ACPI events | planned |
+| Ask before shutting down: see section 5, row "v1.6b, Madire Settings, second part" (Power) | 1.6c | Settings (S4c) | planned |
+| Sleep and hibernate: see section 6, row "Lock and Sleep (full ACPI, an AML interpreter ...)"; hibernate also needs a disk of its own (the installer, v1.8) | later | ACPI with AML | later |
+| Battery percentage and power modes (section 5, row "Settings, later": Battery and sleep) | later | ACPI battery (AML); real hardware | later |
+
+### 8.5 Sound
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Sound driver (Intel HDA, AC'97): see section 6, row "Sound; media apps" | the audio milestone | a new driver in `drivers/` (its own plan) | later |
+| Volume and mute | the audio milestone | the sound driver; Quick settings shows it only then (C7.5) | later |
+| Output and input chooser | the audio milestone | the sound driver | later |
+| System sounds (section 5, row "Settings, later": Sounds) | the audio milestone | the sound driver | later |
+| Media keys | the audio milestone | the sound driver; extended scancodes (`drivers/keyboard/scancode.c`, protected) | later |
+
+### 8.6 Connectivity
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Networking (lwIP behind Madire's own socket layer): see section 5, row "v1.9: Networking" | v1.9 | v1.8; lwIP's approval | planned |
+| Ethernet (a wired network card driver) | v1.9 | networking | planned |
+| Wi-Fi: see section 6, row "USB, Wi-Fi, Bluetooth" | later | networking (v1.9); a Wi-Fi driver and its firmware | later |
+| Bluetooth: see the same row | later | USB (most adapters); a Bluetooth stack | later |
+| Airplane mode | later | Wi-Fi and Bluetooth; Quick settings shows it only then (C7.5) | later |
+| VPN | later | networking (v1.9); a VPN protocol | later |
+| Hotspot | later | Wi-Fi | later |
+| Madire Link (a link to the phone) | after the phone version | the phone version (after the desktop completion gate, section 1); networking; Bluetooth | later |
+
+### 8.7 System interface
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Overview and Workspaces | later (design report: later; the owner's concept "Overview and Workspaces (later)") | the animation engine (R6); the App grid (R4) | later |
+| Snap: halves exist since 1.5 S9b (Design Guide section 8: an edge drag, Super+Left and Super+Right); quarters next, then a snap preview | later | the new work area (R4); the animation engine for a preview (R6) | later (quarters) |
+| Quick preview (Space in Files): see section 8.10 | later | the viewers | later |
+| Madire Search: the M panel's search covers app names (R4), Settings page names once Settings search exists (R5), files later (C7, R-7); see section 6, row "A full start menu: pinned apps, search, recent items" | 1.6a R4, 1.6c R5; files later | a search index (section 8.10) for files | in refresh R4 and R5 (apps, Settings); later (files) |
+| Active corners (a screen corner starts an action) | later | Overview | later |
+| Do not disturb (C7.5) | 1.6c R8 | the notification list (R8) | in refresh R8 |
+| Notification centre (the notification list with Clear all) | 1.6c R8 | - | in refresh R8 |
+| Quick settings (only working tiles: Night light, Light/Dark, Do not disturb) | 1.6c R8 | Light mode (S4b) | in refresh R8 |
+| Top bar and dock layout | 1.6c R8 | the floating taskbar (R4) | in refresh R8 |
+| Floating taskbar with magnify, the M panel 560 | 1.6a R4 | R1-R3 | in refresh R4 |
+| App grid | 1.6a R4 | the M panel (R4) | in refresh R4 |
+| Widgets (Clock and System; C7.5) | 1.6c R7 | idle accounting (`in_hlt`); the RTC's date (R4) | in refresh R7 |
+| Window switcher (Alt+Tab): the taskbar is the switcher since 1.5 S8 (Design Guide section 10); an overlay with window pictures later | later (the overlay) | the scaled blit (R1); the animation engine (R6) | later |
+| Show desktop: done since 1.5 (Super+D; the taskbar's menu, S15c); the touchpad gesture is in section 8.1 | done | - | done (1.5) |
+| Stacks on the desktop (the desktop's items grouped by kind) | later | section 3, row "View and Sort by on the desktop" | later |
+
+### 8.8 Accessibility
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Reduced motion (C7.4: every duration 0) | 1.6c R6 | the animation engine (R6) | in refresh R6 |
+| High contrast: see section 5, row "v1.6b, Madire Settings, second part" (Accessibility) | 1.6c | the run-time colour table (S4a) | planned |
+| Text size: see the same row (Accessibility; Fonts: font and text size) | 1.6c | Inter's faces per size (R2) | planned |
+| Magnifier (screen zoom) | later | the scaled blit (R1) | later |
+| Sticky keys and slow keys | later | the desktop's key path (`kernel/input/` is protected) | later |
+| Pointer size and colour (the Pointer page, C7.5); also in section 5, rows "v1.6b, Madire Settings, second part" (Accessibility) and "Settings, later" (pointer choices, [pointers.md](pointers.md)) | 1.6c R9 | `pointer_core` | in refresh R9 |
+| Screen reader | later | the sound driver; speech; an accessibility tree in the toolkit | later |
+| Captions | later | the sound driver; the media apps | later |
+
+### 8.9 Language and region
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Time zone (Settings > Time & language; plans/1.6.md B2) | 1.6b | section 6, row "True UTC file times" | planned |
+| 12-hour or 24-hour clock | 1.6b | - | planned |
+| Date format | 1.6b | the RTC's date (R4) | planned |
+| Interface translations | later | text outside ASCII (Inter's Latin-1, R2; other scripts need more glyphs); every interface text in a table | later |
+| Input methods | later | keyboard layouts (section 8.1); translations | later |
+
+### 8.10 Files
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| The Files app's own list: see section 3, "The Files app, later" (every row there) | as there | as there | as there |
+| Quick preview (Space shows the selected item) | later | the viewers (the Text Viewer; Picture Viewer, 1.6b) | later |
+| Tags (coloured labels on items) | later | a tag store (extended attributes or Madire's own) | later |
+| Recent: see section 3, row "Recent and frequent items, local only, with Clear history" | later | - | later |
+| Search index (search itself: section 3, row "Tabs; search; filter") | later | section 3, row "Watching folders for changes made elsewhere" | later |
+| ZIP archives: open and extract (making one: section 3, row "Compress to ZIP") | later | a ZIP reader (Madire's own, or an approved permissive library) | later |
+| Network places | after v1.9 | networking; a file-sharing protocol | later |
+
+### 8.11 Apps
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Notepad: see section 6, row "Notepad" (plans/1.6.md B2: 1.6b) | 1.6b | the window interface (1.6b) | planned |
+| Picture Viewer: see section 6, row "Picture Viewer" | 1.6b | the window interface; an image decoder (approval) | planned |
+| Screenshot: see section 5, row "v1.6b: Screenshot" | 1.6b | the PNG writer's approval | planned |
+| Calculator: see section 6, row "The Madire Calculator" | later | the window interface; musl | later |
+| Clock and Calendar | later | the window interface; the RTC's date (R4); the time zone (1.6b) | later |
+| System monitor (task manager): see section 3, row "Task Manager"; the System widget's CPU % (R7) comes first | later | the window interface | later |
+| Disk utility | later | the installer's partitions (v1.8); virtual disks only (AGENTS.md section 6) | later |
+| Archive manager | later | the ZIP reader (section 8.10) | later |
+| PDF viewer | later | the window interface; a PDF reader (a licence check and approval) | later |
+| Music: see section 6, row "Sound; media apps" | the audio milestone | the sound driver | later |
+| Video: see the same row | the audio and video milestone | the sound driver; video decoding | later |
+| Help and Tips (offline; help from the web is left out, section 5, row "Settings, later") | later | the window interface | later |
+| Browser: see section 6, row "A browser path" | later | networking, the window interface | later |
+| Madire Store: see section 6, row "Updates; Madire Store" | later | networking, the installer | later |
+
+### 8.12 System
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| Updates: see section 6, row "Updates; Madire Store" | later | networking, the installer | later |
+| Backups and restore points | later | the installer (v1.8); a copy or snapshot method on ext2 | later |
+| Log viewer (the system log in a window; today `dmesg` in the Console) | later | the window interface | later |
+| Crash reports (local only, never sent) | later | a crash record saved to the disk (Disk mode) | later |
+| Developer settings (section 5, row "Settings, later": Developer) | later | Settings (S4c) | later |
+
+### 8.13 Hardware
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| USB: HID (keyboard, mouse) and mass storage; see section 6, rows "USB, Wi-Fi, Bluetooth", "Drag and drop onto a USB drive ..." and "Pins to items on removable drives ..." | later | an xHCI driver (`drivers/`, its own plan) | later |
+| AHCI: exists since 1.4 (polled, `kernel/storage/ahci.c`); interrupt-driven reads: see section 6, row "Disk reads outside the VFS lock (interrupt-driven AHCI)" | later | - | later (interrupts) |
+| NVMe | later | PCI (exists, `kernel/storage/pci.c`); real hardware | later |
+| SD cards | later | USB card readers (mass storage) or an SD host driver | later |
+| Webcams | later | USB video | later |
+| Printers | later | USB or networking; a print path | later |
+| Real-hardware boot: see section 6, row "Real-hardware boot", and section 5, row "before real-hardware boot" | later | UEFI, drivers | later |
+
+### 8.14 Later
+
+| Item | Target | Depends on | Status |
+|---|---|---|---|
+| The Linux environment (Kali and Debian tools): see section 6, row "The Madire Linux environment" | later | as there | later |
+| A Wayland compositor: see section 6, row "Linux GUI app compatibility (a Wayland compositor)" | later | as there | later |
+| Android apps, AOSP only (the owner, 18 Dec 2026): see section 6, row "Android apps" | later | as there | later |
+| Enterprise directory: see section 6, row "Enterprise directory and sign-in (v2.x)" | v2.x | as there | later |
+| The phone version: see section 6, row "A phone version"; only **after** the desktop completion gate (section 1) | after the gate | the gate | later |
+
 ## Gate checklist
 
 The desktop completion gate (section 1): each desktop section and its
@@ -242,3 +454,4 @@ section; it waits until every row below is done or deferred.
 | 5. After 1.5 (v1.6-v2.0) | open |
 | 6. Later milestones (every item but the phone version) | open |
 | 7. Standards still to write | open |
+| 8. Complete feature backlog (every item but the phone version and Madire Link) | open |

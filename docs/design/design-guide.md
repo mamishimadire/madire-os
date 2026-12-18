@@ -1,6 +1,6 @@
-# Madire Design Guide v0.2
+# Madire Design Guide v0.3
 
-**Versions:** v0.1 (Madire OS 1.2, stage 1): colours, fonts, spacing and shapes, icons, layout and display scaling, the tagline. v0.2 (Madire OS 1.3, stage 0): the desktop: the window chrome (active and inactive, the close button's states), menus (the M menu and the right-click menu), the confirmation dialog, the taskbar and its clock, the desktop's hint line, the Calculator's layout, the icon list for 1.3, six new colour tokens (four sampled from the mockup on 2026-10-24, two derived), and the contrast table (section 12: every text and icon colour against each background it appears on, computed; the stage 4 checks follow it). The contrast table changed four draft choices before adoption: the M inside controls stays in `accent` (as v0.1), a selected menu row and the open M button carry a 2 dp `accent` bar, a pressed Calculator key fills with `accent`, and no text may sit on a curve's core. Written clean-room: from the owner's mockup (below) and Madire's own 1.1 and 1.2 artwork, with published human interface guidelines read for ideas only ([references.md](../references.md)). **Amended in 1.3 stage 3b (the owner):** the desktop shows the M logo alone, at the splash's place, with no wordmark, tagline or hint line (section 6), and section 12's wallpaper text rows apply to the splash only. **Amended in 1.3 stage 4a (the owner's answers of 2026-10-29):** the About window's footer (the tagline) in the console font (section 3), its Mode value "Live (memory only)", values cut with "..." to their column, its M, wordmark and footer centred (section 8); the window drag's clamp, and a click on the empty desktop leaving no window focused (sections 6 and 8). No colour pair was added: section 12 is unchanged. **Amended in 1.3 stage 5:** three derived tokens for the Restart dialog's button states (sections 2, 9, 12); section 12's `surface.active` row reworded for the M button's hover; the menus', the dialog's and the M button's layout and behaviour details chosen while implementing them, approved by the owner (sections 9 and 10). **Amended at the 1.3 checkpoint (the owner):** the Calculator is skipped in 1.3 (sections 1, 5, 8 and 12): its icons and key styles stay, drawn and checked since 1.3 stage 2 and unused in 1.3; its layout is kept as a starting point for the later Madire Calculator, a user-space app. **Amended in Madire OS 1.5 stage 8 (the owner's decisions, docs/plans/1.5.md, C4):** four icons (minimise, maximise, restore, power; section 5); the title bar's minimise and maximise (restore) buttons, minimised and maximised windows and the double click on a title bar (section 8); the power dialog and the M menu's Power... row with the power icon (section 9, which since 1.5 stage 6 describes the power dialog); the taskbar's window buttons and Alt+Tab (section 10); three icon rows in section 12 (`text` on `surface.bar`, `surface.hover` and `accent.pressed`). **Amended in Madire OS 1.5 stage 9 (C4):** resizing by the edges and corners (section 8); no new colour pair. **Amended in Madire OS 1.5 stage 9b (C4, item (6)):** snapping (section 8); the Super key and the window shortcuts (section 10); no new colour pair. **Amended in Madire OS 1.5 stage 18a (the owner, 2026-12-12):** section 18, text selection and the text clipboard as built in stage 15d (section 13's "No text selection in 1.5" corrected), and the Console window's 16 colours (the VGA palette with the logo's gradient slots); no new token.
+**Versions:** v0.1 (Madire OS 1.2, stage 1): colours, fonts, spacing and shapes, icons, layout and display scaling, the tagline. v0.2 (Madire OS 1.3, stage 0): the desktop: the window chrome (active and inactive, the close button's states), menus (the M menu and the right-click menu), the confirmation dialog, the taskbar and its clock, the desktop's hint line, the Calculator's layout, the icon list for 1.3, six new colour tokens (four sampled from the mockup on 2026-10-24, two derived), and the contrast table (section 12: every text and icon colour against each background it appears on, computed; the stage 4 checks follow it). The contrast table changed four draft choices before adoption: the M inside controls stays in `accent` (as v0.1), a selected menu row and the open M button carry a 2 dp `accent` bar, a pressed Calculator key fills with `accent`, and no text may sit on a curve's core. Written clean-room: from the owner's mockup (below) and Madire's own 1.1 and 1.2 artwork, with published human interface guidelines read for ideas only ([references.md](../references.md)). **Amended in 1.3 stage 3b (the owner):** the desktop shows the M logo alone, at the splash's place, with no wordmark, tagline or hint line (section 6), and section 12's wallpaper text rows apply to the splash only. **Amended in 1.3 stage 4a (the owner's answers of 2026-10-29):** the About window's footer (the tagline) in the console font (section 3), its Mode value "Live (memory only)", values cut with "..." to their column, its M, wordmark and footer centred (section 8); the window drag's clamp, and a click on the empty desktop leaving no window focused (sections 6 and 8). No colour pair was added: section 12 is unchanged. **Amended in 1.3 stage 5:** three derived tokens for the Restart dialog's button states (sections 2, 9, 12); section 12's `surface.active` row reworded for the M button's hover; the menus', the dialog's and the M button's layout and behaviour details chosen while implementing them, approved by the owner (sections 9 and 10). **Amended at the 1.3 checkpoint (the owner):** the Calculator is skipped in 1.3 (sections 1, 5, 8 and 12): its icons and key styles stay, drawn and checked since 1.3 stage 2 and unused in 1.3; its layout is kept as a starting point for the later Madire Calculator, a user-space app. **Amended in Madire OS 1.5 stage 8 (the owner's decisions, docs/plans/1.5.md, C4):** four icons (minimise, maximise, restore, power; section 5); the title bar's minimise and maximise (restore) buttons, minimised and maximised windows and the double click on a title bar (section 8); the power dialog and the M menu's Power... row with the power icon (section 9, which since 1.5 stage 6 describes the power dialog); the taskbar's window buttons and Alt+Tab (section 10); three icon rows in section 12 (`text` on `surface.bar`, `surface.hover` and `accent.pressed`). **Amended in Madire OS 1.5 stage 9 (C4):** resizing by the edges and corners (section 8); no new colour pair. **Amended in Madire OS 1.5 stage 9b (C4, item (6)):** snapping (section 8); the Super key and the window shortcuts (section 10); no new colour pair. **Amended in Madire OS 1.5 stage 18a (the owner, 2026-12-12):** section 18, text selection and the text clipboard as built in stage 15d (section 13's "No text selection in 1.5" corrected), and the Console window's 16 colours (the VGA palette with the logo's gradient slots); no new token. **v0.3 (Madire OS 1.6a, the desktop refresh, the owner, 18 Dec 2026; [plans/1.6.md](../plans/1.6.md) C7):** the Dark palette v2 (sections 2 and 12); depth: soft shadows and translucent panels (section 2); Inter as the interface font (section 3); spacing and radius tokens, rounded corners everywhere, the floating taskbar (section 4); the logo at every size from `kernel/logo.c` (section 5); the window frame and headers (section 8); the M panel and the App grid (section 9); the taskbar, magnify and the two-line clock (section 10); section 19 (Light) in S4b. Sources: the owner's concept image and HTML, read for values only; Madire's own drawings throughout.
 
 This guide sets how Madire OS looks. Every graphical part of Madire follows it; a change to it is a design change, raised before it is implemented ([AGENTS.md](../../AGENTS.md), section 2). Its values become code in one place, `kernel/display/tokens.h` (added in 1.3 stage 2; [plans/1.2.md](../plans/1.2.md) had planned it for its stage 5, where it was not made), which a static check keeps equal to the tables below; the same check keeps the colour constants of `wallpaper_core.h` and `pointer_core.h`, which predate it, equal to their tokens until 1.3 stage 3 moves them onto it.
 
@@ -69,21 +69,61 @@ Other numbers read on 2026-10-24, for the record: the About title bar averages `
 
 **The hand-off and Limine's backdrop:** after Limine's mode set the screen is black (`000000`); the splash starts from it and cuts to its first frame ([plans/1.2.md](../plans/1.2.md), section D3, reworded in stage 8). Limine's `backdrop: 0B1220` (behind a shown menu) and the 1.1 boot-menu wallpaper keep their colours.
 
-**No translucency:** every surface is opaque, and nothing casts a shadow; alpha is used only for anti-aliased edges (coverage).
+**The Dark palette v2 (v0.3):** the concept's values replace the 1.2 tokens:
+- `text` `#E6EDF3`, `text.muted` `#9AA9C0`, `text.muted2` `#8B9BB4`;
+- `accent` `#1E90FF`, `accent.2` `#22D3EE`, `text.selected` `#5CB8FF`, `text.on.accent` `#04121F`;
+- `surface.window` `#111B2E`, `surface.side` (sidebar and fields) `#0D1626`, `border` `#22304A`;
+- `switch.off` `#5B6B84`, `disabled` `#5B6B84`;
+- the wallpaper stops `#16406E` / `#0F2A4A` / `#0B1220`;
+- the app tiles' colours, each with a 1 dp rgba(255,255,255,0.32) edge.
+
+Every text pair is at least 4.5:1 and every control at least 3:1; disabled controls are exempt (section 12; the pairs are in plans/1.6.md C7.3).
+
+**Depth (v0.3):**
+- **Opaque:** windows, dialogs and menus' content areas.
+- **Translucent:** the taskbar (Medium 0.88), the widgets' cards (0.78), the M panel and Quick settings (0.96). They blend over the wallpaper and the layers under them, with no live blur. Subtle adds 0.08 and Strong takes 0.08 off. The Transparency switch off makes them opaque. A text on them is checked over the wallpaper's brightest and darkest colours.
+- **Shadows:** soft, downwards, from one integer profile as 9-slices:
+  - windows `0 16 40` at 0.40;
+  - the taskbar `0 10 28` at 0.40;
+  - panels and menus `0 12 32` at 0.40;
+  - cards `0 8 24` at 0.25;
+  - Light mode 0.14-0.18.
+  No other glow.
 
 ## 3. Fonts
 
-- **The only interface font is Terminus** (SIL OFL 1.1, decision 8 of 1.2; kept in 1.3 by decision 18), regular and bold, one size per scale step: **8×16** at 100 %, **10×20** at 125 %, **12×24** at 150 %, **16×32** at 200 %. Bold for window titles, the menu header and the primary button. The converted font is never called "Terminus Font" in the interface; its licence and copyright travel with Madire (`THIRD_PARTY_ASSETS.md`). It holds code page 437 only, so symbols outside it (the Calculator's × and the like) are stroke icons (section 5).
+- **The interface font is Inter** (SIL OFL 1.1, v0.3; pinned by version and SHA-256 in `THIRD_PARTY_ASSETS.md`), drawn from 4-bit grey glyphs made at build time:
+  - faces: 11/600 (section headings, capitals, +0.4 dp tracking), 12/400 and 12/500 (labels), 13/400 and 13/500 (body), 13/600 (titles), 44/300 (the clock's digits); one set per scale step;
+  - weights 300-600 only.
+- **Terminus** (SIL OFL 1.1, decision 8 of 1.2) stays the console font (the Console window, the full-screen console, the splash text, the crash screen) and the fallback when the font module is missing. Regular and bold, one size per scale step: **8×16** at 100 %, **10×20** at 125 %, **12×24** at 150 %, **16×32** at 200 %. Bold for window titles, the menu header and the primary button (until R2; Inter 13/600 from R2). The converted font is never called "Terminus Font" in the interface; its licence and copyright travel with Madire (`THIRD_PARTY_ASSETS.md`). It holds code page 437 only, so symbols outside it (the Calculator's × and the like) are stroke icons (section 5).
 - **The wordmark "MADIRE OS" and the tagline** use Madire's own capsule letterforms (1.1), drawn as strokes at any size, widely spaced (tracking about 0.4 em for the wordmark, about 0.6 em for the tagline), as in the mockup. The M menu's header uses the same wordmark letterforms at a 10 dp cap height. **One exception (1.3 stage 4a, the owner):** the About window's footer, the tagline, is in the console font (regular), its middle dots code page 437's `0xFA` (section 8).
-- **Later:** smooth fonts (Inter or Noto through stb_truetype) replace Terminus for interface text; Terminus stays the console font.
+- **Done in v0.3:** Inter through `stb_truetype` at build time only; the kernel only blends ready glyphs.
 
 ## 4. Spacing and shapes
 
 - **Grid:** 4 dp. **Spacing tokens:** 4, 8, 12, 16, 24, 32, 48 dp.
-- **Taskbar:** 40 dp high, full width, at the bottom; the M button a 40×40 dp cell at the left end; the clock at the right end, 16 dp from the edge.
+  **Consistent spacing (v0.3):** every gap, padding and offset is a spacing token, or a size named in this guide.
+- **Taskbar (v0.3):**
+  - floating, centred, 58 dp high, 14 dp from the screen edge, as wide as its content;
+  - the M button 44 dp, pinned tiles 34 dp, the App grid button, the status button, a two-line clock;
+  - the top bar layout: a 32 dp bar, full width, plus the dock;
+  - left or right: 58 dp wide.
 - **Menu panel:** 288 dp wide; rows 36 dp high with 16 dp side padding; a 12 dp gap between the icon and the label; dividers 1 dp in `border`.
-- **Windows:** a 32 dp title bar (the icon, the title, then the close button at the right, a 32×32 dp target); 16–24 dp inner padding; a 1 dp edge (section 8).
-- **Corners:** 6 dp radius for windows, panels and dialogs, square for the taskbar; 4 dp for buttons; drawn with integer quarter-circles.
+- **Windows:** a 32 dp title bar (the icon, the title, then minimise, maximise and close at the right, 40×32 dp targets with 12 dp stroke icons), or **the 48 dp integrated header** on Files and Settings (section 8); 16–24 dp inner padding; a 1 dp edge.
+- **Corners (v0.3): rounded everywhere, anti-aliased by coverage.** Radius tokens:
+  - 20 dp: App grid tiles;
+  - 18 dp: the M panel and Quick settings;
+  - 16 dp: the taskbar and cards;
+  - 14 dp: windows and dialogs;
+  - 12 dp: the M button and Quick settings tiles;
+  - 10 dp: the desktop icon plate and the status button;
+  - 9 dp: taskbar tiles;
+  - 8 dp: buttons, fields and the path bar;
+  - 7 dp: list and sidebar rows;
+  - 6 dp: segments and tooltips;
+  - switches and dots fully round.
+
+  Only the top bar is square.
 - **Targets:** at least 24 dp, 32 dp preferred.
 
 ## 5. Icons
@@ -95,7 +135,7 @@ Other numbers read on 2026-10-24, for the record: the About title bar averages `
 
 | Icon | Drawn as | Where |
 |---|---|---|
-| M | `kernel/logo.c`'s strokes (the copy in the generated splash data): in `accent` in the M button (24 dp) and the M menu's header (24 dp), the logo's 210-unit width spanning 22 of the 24 dp; in the logo's gradient (`accent.deep` to `accent.light`, as the splash) in the About window (a 64 dp box, the width spanning 56 of the 64 dp; 1.3 stage 4a) | the M button, the M menu's header, the About window |
+| M | **`kernel/logo.c` itself (v0.3):** pixel-identical at its native size; at every other size its own geometry and six colours, scaled, with coverage edges, never redrawn or recoloured. Sizes: the M button 24 dp, the M panel and top bar 16-24 dp, the About tile 20 dp, About 64 dp, the splash's size, the wallpaper about 60 % of the screen height at 10 % | the M button, the top bar, the M panel, About, the splash, the wallpaper |
 | console | a rounded rectangle with `>` and `_` inside | the Console window's title bar, the menus' Console rows |
 | about | the letter i in a circle | the About window's title bar, the menus' About rows |
 | restart | a circle open at the top right, with an arrowhead | none since 1.5 stage 8 (was the M menu's Restart row and the Restart dialog's title bar; kept) |
@@ -140,7 +180,13 @@ Nothing resembles another system's icons; Papirus is study only, Fluent UI Syste
 - **Pixels from dp:** `px = (dp × s + 2) / 4`, integers only (round half up).
 - **Bitmaps** scale nearest-neighbour: `x_src = x_dst × w_src / w_dst`. **Anti-aliasing** by coverage in 24.8 fixed point with an integer square root. **No floating point** anywhere: the kernel is built without SSE.
 - **Smallest supported screen:** 800×600 (decision 2 of 1.2: any mode from 800×600 at 32 or 24 bpp).
-- **The desktop's composition (changed by the owner in 1.3 stage 3b):** the wallpaper fills the screen with the M logo alone on it, at exactly the splash's place and size (the splash's layout, its gradient), so at the cut from the splash to the desktop the M stays still and only the splash's text disappears; no wordmark, tagline or hint on the desktop, so no text lies on the desktop's wallpaper; the taskbar along the bottom; the M menu opens above the M button (section 9); windows open centred in the area above the taskbar, each later window 24 dp lower and further right than the one below it when that place is taken, and never under the taskbar. **A dragged window (1.3 stage 4a, the owner)** moves 1:1 with the pointer, then is clamped: never under the taskbar (its bottom at most the taskbar's top), its title bar always on the screen (its top at least 0), and at least 48 dp of it on the screen at the left and the right.
+- **The desktop's composition (v0.3):**
+  - the Glow wallpaper (section 2) with the logo at 10 %, right of centre;
+  - the desktop icons in a column (left 20, top 22, 92 dp wide, 10 dp apart);
+  - the widgets at the right (224 dp wide, 16 dp from the edge; not at 800x600);
+  - the floating taskbar.
+
+  The splash fades into the desktop over 300 ms (a cut with reduced motion). Windows open centred in the work area above the taskbar, each later window 24 dp lower and further right than the one below it when that place is taken, and never under the taskbar. **A dragged window (1.3 stage 4a, the owner)** moves 1:1 with the pointer, then is clamped: never under the taskbar (its bottom at most the taskbar's top), its title bar always on the screen (its top at least 0), and at least 48 dp of it on the screen at the left and the right.
 - **No hint line (1.3 stage 3b, replacing decision 7's hint):** the desktop shows no "Press any key to open the console" line; any key still opens the console (the key is not typed).
 
 ## 7. Tagline
