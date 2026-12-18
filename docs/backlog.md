@@ -183,6 +183,7 @@ None of these is in 1.5. Target "later" unless a milestone is named.
 | v2.0 | Users, login, Lock, permissions | v1.9 | the owner's proposal, 2026-11-20; plan section N |
 | before real-hardware boot | [0.10] userspin expects RFLAGS.RF clear in the interrupt frame; QEMU 10.2.1 sets it. Check against the Intel/AMD manuals and VirtualBox whether the check is too strict. | - | the owner, 2026-12-13 (1.6 S2: part 2 failed only this check in the WSL pre-check on QEMU 10.2.1; Actions' QEMU 8.2.2 passes it) |
 | before real-hardware boot | [0.7] qemu32 wrote an empty serial log once on WSL QEMU 10.2.1 (passed 3/3 on rerun; Actions QEMU 8.2.2 passes) — watch, check on real hardware (S3c, 18 Dec 2026) | - | the owner, 2026-12-18 (1.6 S3c's WSL pre-check) |
+| 1.6a R1 | The perf probe's frame loops wait for the next timer tick with no time limit (`perf_probe.c`, `pp_frames_loop`): if the PIT stopped after the calibration, a test=perf boot would hang until part 8's 240 s limit, failing only the format check, with no hint why; bound the wait (a TSC deadline of a few ticks) and log "perf: <loop> skipped (timer stopped)" when R1 moves the probe onto R1's real operations (test boots only; no user effect) (LOW finding 1) | - | 1.6a R0 (its fresh-eyes review) |
 
 ## 6. Later milestones
 

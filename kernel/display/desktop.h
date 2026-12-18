@@ -133,6 +133,12 @@ void desktop_options(bool wanted, bool default_path, bool log, bool nocache, boo
  * test=move-hold (files_app.h). */
 void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold);
 
+/* 1.6a R0 (docs/plans/1.6.md, the R0 row): test=perf, a test option (the
+ * desktop is then wanted as with test=desktop): once the desktop's first
+ * frame is composed, the perf probe (perf_probe.h) runs once and logs its
+ * "perf: ..." lines. Never on a boot without test=perf. */
+void desktop_perf_option(bool on);
+
 /* 1.3 stage 4a: the About window's values the desktop cannot read itself:
  * the boot loader's name (Multiboot's, or none) and the usable memory in
  * MB (the boot's "Memory: ... MB usable" figure). */

@@ -1,0 +1,51 @@
+#ifndef MADIRE_DISPLAY_PERF_PROBE_H
+#define MADIRE_DISPLAY_PERF_PROBE_H
+
+/*
+ * The perf probe (1.6a R0; docs/plans/1.6.md, the R0 row; test boots
+ * only, the boot option test=perf). Once the desktop has composed its
+ * first frame, it times today's drawing and probe-only versions of the
+ * refresh's operations (alpha, anti-aliased corners, a 9-slice shadow, a
+ * translucent window dragged at Strong, a Jelly maximise, a Flow minimise,
+ * a wobbly drag, the App grid's blurred backdrop) at the screen's size,
+ * and logs one exact line per figure ("perf: ..."). The figures are logged
+ * and never judged by a check; the owner's decisions on R0's thresholds
+ * take them. Its seven drawing operations are test-only copies: R1 writes
+ * the real ones, and the probe then uses those (the owner's condition).
+ *
+ * Timing: the TSC, calibrated against the PIT (fd_tsc_per_tick), turned
+ * into microseconds with whole numbers only (fd_cycles_us). Each operation
+ * runs PERF_REPS times: its minimum, median and maximum are logged. Each
+ * frame loop logs its frames, the time they took, the frames per second in
+ * tenths, and its frames' minimum, median and maximum.
+ *
+ * Memory: its scratch buffers come from kmalloc and are freed before it
+ * returns; an operation whose buffer could not be had logs "skipped (no
+ * memory)" instead of its figures.
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "kernel/display/surface_core.h"
+
+#define PERF_REPS 5u
+
+/* What the desktop lends the probe: its back and front buffers and its
+ * own layers, so that the probe times the real compositor's work. */
+struct perf_env {
+    struct surface *back;
+    uint32_t scale;                     /* the scale step (4 = 100 %) */
+    struct rect work;                   /* the area above the taskbar */
+    struct rect tile;                   /* Flow minimise's target on the taskbar */
+    void (*below)(struct rect r);       /* the background and icons layers, clipped to r */
+    void (*above)(struct rect r);       /* the taskbar and overlay layers, clipped to r */
+    void (*present)(struct rect r);     /* r copied to the framebuffer */
+    void (*compose_full)(void);         /* the whole screen damaged, composed and presented */
+    void (*files_open)(void);           /* opens the Files window */
+};
+
+/* Runs every measurement once and logs its lines; the caller damages and
+ * composes the whole screen afterwards. */
+void perf_probe_run(const struct perf_env *e);
+
+#endif

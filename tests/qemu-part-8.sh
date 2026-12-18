@@ -1253,16 +1253,18 @@ section "[1.6] The run-time colour table: no fixed colour outside the fixed file
 # searched for the 27 tokens.h names, the 13 wallpaper and pointer twins
 # (WP_*, POINTER_*) and the 26 token values written as numbers (with or
 # without an alpha byte: 0xRRGGBB or 0xAARRGGBB). Only the
-# definitions (tokens.h, ui_theme.c) and exactly the fixed files of the S4a
-# pre-code report's point 3 may use them: the logo (logo.c), the Console's
-# VGA colours (fbcon_core.c, fbcon.c, ui_console.c), the wallpaper and splash
-# (wallpaper_core.h, wallpaper_core.c, splash.c), the pointer
-# (pointer_core.h, pointer_core.c) and fbpattern (display.c); the fixtures of
-# tests/desktopdump.c are outside kernel/. Any other file that uses one
-# fails, and each of the 12 converted files must read the table. THEME_ROOT
-# (the tree by default) lets the check's two-way proof scan a changed copy.
+# definitions (tokens.h, ui_theme.c) and exactly the files that use a fixed
+# colour today may use them: the wallpaper's copies, also used by the
+# splash (wallpaper_core.h, wallpaper_core.c), the pointer's (pointer_core.h,
+# pointer_core.c) and fbpattern (display.c). 1.6a R0 (S4a's review LOW 1):
+# the list narrowed to those 7 files; logo.c, fbcon_core.c, fbcon.c,
+# ui_console.c and splash.c use no token or token value and are scanned
+# like every other file. The fixtures of tests/desktopdump.c are outside
+# kernel/. Any other file that uses one fails, and each of the 12 converted
+# files must read the table. THEME_ROOT (the tree by default) lets the
+# check's two-way proof scan a changed copy.
 THEME_ROOT=${THEME_ROOT:-$(dirname "$0")/..}
-THEME_FIXED="kernel/display/tokens.h kernel/display/ui_theme.c kernel/logo.c kernel/display/fbcon_core.c kernel/display/fbcon.c kernel/display/ui_console.c kernel/display/wallpaper_core.h kernel/display/wallpaper_core.c kernel/display/splash.c kernel/display/pointer_core.h kernel/display/pointer_core.c kernel/display/display.c"
+THEME_FIXED="kernel/display/tokens.h kernel/display/ui_theme.c kernel/display/wallpaper_core.h kernel/display/wallpaper_core.c kernel/display/pointer_core.h kernel/display/pointer_core.c kernel/display/display.c"
 THEME_CONVERTED="desktop_core ui_about ui_cicon ui_deskdraw ui_dialog ui_files ui_list ui_menu ui_textfield ui_viewer ui_widget ui_window"
 THEME_TWINS="WP_BG_DEEP|WP_BG_BASE|WP_BG_LOW|WP_SURFACE_ACTIVE|WP_ACCENT_GLOW|WP_ACCENT_LIGHT|WP_ACCENT_DEEP|WP_TEXT|WP_TEXT_MUTED|POINTER_EDGE|POINTER_FILL|POINTER_SPINE|POINTER_DANGER"
 theme_scan() {   # theme_scan <tree>: one line per use found, then the anchor line
@@ -1290,7 +1292,118 @@ theme_scan() {   # theme_scan <tree>: one line per use found, then the anchor li
 }
 THEME_O=$(theme_scan "$THEME_ROOT" 2>&1)
 if grep -qE '^THEME scan: [0-9]{3,} files, 0 fixed-colour uses; 0 converted files not reading the table; 27 tokens$' <<< "$THEME_O"; then
-    pass "[1.6] S4a: the drawing files take every colour from the run-time table: no tokens.h colour name, wallpaper or pointer twin or token value in kernel/ outside tokens.h, ui_theme.c and the fixed files (logo.c, fbcon_core.c, fbcon.c, ui_console.c, wallpaper_core.h, wallpaper_core.c, splash.c, pointer_core.h, pointer_core.c, display.c); the 12 converted files read the table ($(grep '^THEME scan:' <<< "$THEME_O"))"
+    pass "[1.6] S4a: the drawing files take every colour from the run-time table: no tokens.h colour name, wallpaper or pointer twin or token value in kernel/ outside tokens.h, ui_theme.c and the fixed files (wallpaper_core.h, wallpaper_core.c, pointer_core.h, pointer_core.c, display.c); the 12 converted files read the table ($(grep '^THEME scan:' <<< "$THEME_O"))"
 else
     fail "[1.6] S4a: a colour outside the run-time table, or a converted file not reading it: $(tr '\n' ' ' <<< "$THEME_O" | cut -c1-1500)"
 fi
+
+# ---- 1.6a R0: the perf probe ----
+
+section "[1.6] The perf probe: test=perf at 1024x768 (R0; figures logged, not judged)"
+# docs/plans/1.6.md, the R0 row (the owner's go on R0's pre-code report, 18
+# Dec 2026): a test=perf boot (the desktop wanted, as with test=desktop)
+# runs kernel/display/perf_probe.c once after the desktop's first frame. It
+# times today's full redraw and probe-only copies of the refresh's drawing
+# (alpha, anti-aliased corners, a 9-slice shadow, a window at Strong dragged
+# and recomposed, Jelly maximise, Flow minimise, a wobbly drag, the App
+# grid's blurred backdrop) and logs one exact "perf:" line per figure. The
+# figures decide the defaults (R0's TESTED report, the owner's mapping);
+# no check judges a figure. The checks: every line there in its format (1);
+# the figures consistent with each other (2); no perf: line on part 8's
+# other desktop boots, which never give test=perf (3). The boot waits for
+# the probe's exact last line. R0_LOG and R0_OTHERS (empty by default: the
+# boot below and part 8's own logs) let the checks' two-way proof read
+# changed logs.
+R0_T0=$(date +%s)
+R0_DONE="perf: done: 19 operations, 5 frame loops"
+R0_OPS="redraw-desktop 1024x768|redraw-files 1024x768|present 1024x768|alpha-fill-strip 1024x58|alpha-fill-panel 560x420|alpha-blit-panel 560x420|round-mask-r9 9x9|round-mask-r14 14x14|round-mask-r16 16x16|round-mask-r20 20x20|round-aa-r9 34x34x8|round-aa-r14 720x520|round-aa-r16 600x58|round-aa-r20 96x96x24|shadow-profile 80x80|shadow-9slice 720x520|recompose-strong 720x520|blur-snapshot 1024x768|blur-backdrop 1024x768"
+R0_LOOPS="drag-opaque 720x520 16 steps|drag-strong 720x520 16 steps|jelly-maximise 720x520 540 ms|flow-minimise 720x520 360 ms|wobbly-drag 720x520 16 steps"
+R0_OTHERS=${R0_OTHERS:-"$OUT/serial-deskkeys-k1.log $OUT/serial-deskkeys-k2.log $OUT/serial-undo-u1.log $OUT/serial-undo-u2.log $OUT/serial-undo-u3a.log $OUT/serial-undo-u3b.log $OUT/serial-undo-u3c.log $OUT/serial-undo-u4.log $OUT/serial-move-u5.log"}
+if [ -z "${R0_LOG:-}" ]; then
+    R0_LOG=$OUT/serial-perf.log
+    desktop_iso "perf" "test=perf" ""
+    if [ -n "$DT_ISO" ]; then
+        boot_until "$R0_LOG" 240 "$R0_DONE" -m 128M -cdrom "$DT_ISO"
+    else
+        : > "$R0_LOG"
+    fi
+fi
+grep -E '^perf: ' "$R0_LOG" | sed 's/^/      /'
+# r0_format <log>: "R0 FORMAT lines=<n> missing=<names> extra=<n>": each
+# expected line once, in its format; any other perf: line counted as extra.
+r0_format() {
+    local log=$1 n=0 missing="" extra name c re
+    re='^perf: start 1024x768x32 scale 100 %: tsc_per_tick [0-9]+ over [0-9]+ ticks; 5 repetitions per operation$'
+    c=$(grep -cE "$re" "$log"); [ "$c" -eq 1 ] && n=$((n + 1)) || missing="$missing start"
+    while IFS= read -r name; do
+        re="^perf: ${name}: 5 reps, min [0-9]+ us, median [0-9]+ us, max [0-9]+ us\$"
+        c=$(grep -cE "$re" "$log"); [ "$c" -eq 1 ] && n=$((n + 1)) || missing="$missing ${name%% *}"
+    done < <(tr '|' '\n' <<< "$R0_OPS")
+    while IFS= read -r name; do
+        re="^perf: ${name}: [0-9]+ frames in [0-9]+ ms, [0-9]+\\.[0-9] fps; frame min [0-9]+ us, median [0-9]+ us, max [0-9]+ us\$"
+        c=$(grep -cE "$re" "$log"); [ "$c" -eq 1 ] && n=$((n + 1)) || missing="$missing ${name%% *}"
+    done < <(tr '|' '\n' <<< "$R0_LOOPS")
+    re='^perf: total [0-9]+ ticks, heap arena [0-9]+ KiB$'
+    c=$(grep -cE "$re" "$log"); [ "$c" -eq 1 ] && n=$((n + 1)) || missing="$missing total"
+    c=$(grep -cxF "$R0_DONE" "$log"); [ "$c" -eq 1 ] && n=$((n + 1)) || missing="$missing done"
+    extra=$(( $(grep -cE '^perf: ' "$log") - n ))
+    echo "R0 FORMAT lines=$n missing=${missing:- none} extra=$extra"
+}
+R0_F=$(r0_format "$R0_LOG")
+echo "      $R0_F"
+if [ "$R0_F" = "R0 FORMAT lines=27 missing= none extra=0" ]; then
+    pass "[1.6] R0: test=perf: the probe logged its calibration, all 19 operations' lines, all 5 frame loops' lines and its end line in the agreed format ($R0_DONE)"
+else
+    fail "[1.6] R0: test=perf: the probe's lines ($R0_F; $(grep -E '^perf: .*(skipped|failed|nothing measured)' "$R0_LOG" | head -n 3 | tr '\n' ' '))"
+fi
+# r0_figures <log>: "R0 FIGURES tsc=<n> ops=<n> loops=<n> bad=<n>": each
+# operation's min <= median <= max; each loop at least 1 frame, its fps
+# (tenths) = frames x 10000 / ms (whole numbers), min <= median <= max.
+r0_figures() {
+    awk '
+        /^perf: start / { for (i = 1; i <= NF; i++) if ($i == "tsc_per_tick") tsc = $(i + 1) }
+        /^perf: .*: 5 reps, / {
+            ops++; for (i = 1; i <= NF; i++) { if ($i == "min") a = $(i + 1); if ($i == "median") b = $(i + 1); if ($i == "max") c = $(i + 1) }
+            if (!(a + 0 <= b + 0 && b + 0 <= c + 0)) { bad++; print "R0 BAD " $0 }
+        }
+        /^perf: .* frames in [0-9]+ ms, / {
+            loops++
+            for (i = 1; i <= NF; i++) {
+                if ($i == "frames" && $(i + 1) == "in") { f = $(i - 1); ms = $(i + 2) }
+                if ($i == "fps;") fps = $(i - 1)
+                if ($i == "min") a = $(i + 1); if ($i == "median") b = $(i + 1); if ($i == "max") c = $(i + 1)
+            }
+            split(fps, q, "."); want = (ms > 0) ? int(f * 10000 / ms) : -1
+            if (!(f + 0 >= 1 && ms + 0 > 0 && q[1] * 10 + q[2] == want && a + 0 <= b + 0 && b + 0 <= c + 0)) { bad++; print "R0 BAD " $0 }
+        }
+        END { printf "R0 FIGURES tsc=%d ops=%d loops=%d bad=%d\n", tsc, ops, loops, bad }' "$1"
+}
+R0_G=$(r0_figures "$R0_LOG")
+grep '^R0 BAD ' <<< "$R0_G" | head -n 5 | sed 's/^/      /'
+R0_GL=$(grep '^R0 FIGURES ' <<< "$R0_G")
+echo "      $R0_GL"
+if grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=19 loops=5 bad=0$' <<< "$R0_GL"; then
+    pass "[1.6] R0: test=perf: every figure is consistent (tsc_per_tick above 0; min <= median <= max for every operation; every frame loop at least 1 frame, its fps equal to frames x 10000 / ms in tenths)"
+else
+    fail "[1.6] R0: test=perf: the figures are not consistent ($R0_GL)"
+fi
+# The figures, one line for a later stage (report only).
+echo "      PERF_FIGURES $(awk '/^perf: .*: 5 reps, / { for (i = 1; i <= NF; i++) if ($i == "median") printf "%s=%sus ", $2, $(i + 1) }
+                             /^perf: .* frames in / { for (i = 1; i <= NF; i++) if ($i == "fps;") printf "%s=%sfps ", $2, $(i - 1) }' "$R0_LOG")"
+# Check 3: each other desktop boot of part 8 reached the desktop (Desktop:
+# shown) and logged no perf: line.
+R0_N=0; R0_BADO=""
+for f in $R0_OTHERS; do
+    if [ -s "$f" ] && grep -qE '^Desktop: shown on ' "$f" && ! grep -qE '^perf: ' "$f"; then
+        R0_N=$((R0_N + 1))
+    else
+        R0_BADO="$R0_BADO ${f##*/}"
+    fi
+done
+echo "      R0 OTHERS $R0_N of $(wc -w <<< "$R0_OTHERS") desktop boots without a perf: line${R0_BADO:+ (not:$R0_BADO)}"
+if [ "$R0_N" -eq 9 ] && [ -z "$R0_BADO" ]; then
+    pass "[1.6] R0: the probe never runs without test=perf: part 8's 9 other desktop boots (K1, K2, U1, U2, U3 a-c, U4, U5; test=desktop) reached the desktop and logged no perf: line"
+else
+    fail "[1.6] R0: the probe without test=perf: $R0_N of 9 desktop boots qualify (not:$R0_BADO)"
+fi
+echo "      [1.6] R0: $(( $(date +%s) - R0_T0 )) s (report only)"

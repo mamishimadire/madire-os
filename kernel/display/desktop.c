@@ -16,6 +16,7 @@
 #include "kernel/display/fbcon.h"
 #include "kernel/display/fbcon_core.h"
 #include "kernel/display/files_app.h"
+#include "kernel/display/perf_probe.h"   /* 1.6a R0: test=perf */
 #include "kernel/display/pointer.h"
 #include "kernel/display/splash.h"
 #include "kernel/display/ui_about.h"
@@ -123,6 +124,7 @@ static struct deskkeys desk_keys;
 static struct desk_window files_win, viewer_win;
 static bool desk_files_was_open, desk_viewer_was_open;
 static bool desk_livehome, desk_files_nomem, desk_files_fill, desk_files_movehold;
+static bool desk_perf;                  /* 1.6a R0: test=perf (perf_probe.h) */
 static uint8_t desk_mods;
 static struct files_app_env desk_files_env;
 
@@ -168,6 +170,11 @@ void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold)
     desk_files_nomem = nomem;
     desk_files_fill = fill;
     desk_files_movehold = movehold;
+}
+
+void desktop_perf_option(bool on)
+{
+    desk_perf = on;
 }
 
 void desktop_about_info(const char *loader, uint32_t mb)
@@ -1450,6 +1457,59 @@ bool desktop_start_default(bool console_offered)
     return desk_begin(fi, cl);
 }
 
+/* 1.6a R0 (test=perf, perf_probe.h): the desktop's own layers and present
+ * step lent to the probe, so that it times the real compositor's work.
+ * The layers through the compositor's table, in desk_begin's order (0 the
+ * background, 1 the icons, 2 the windows, 3 the taskbar, 4 the overlay),
+ * so that no copy of a layer's code is made for the probe. */
+static void desk_perf_layers(uint32_t first, uint32_t last, struct rect r)
+{
+    for (uint32_t k = first; k <= last; k++)
+        comp.layers[k].draw(comp.layers[k].ctx, back, r);
+}
+
+static void desk_perf_below(struct rect r)
+{
+    desk_perf_layers(0, 1, r);
+}
+
+static void desk_perf_above(struct rect r)
+{
+    desk_perf_layers(3, 4, r);
+}
+
+static void desk_perf_present(struct rect r)
+{
+    present(0, r);
+}
+
+/* The whole screen damaged, composed and presented (the window surfaces
+ * are painted already: the probe changes none of them). */
+static void desk_perf_compose_full(void)
+{
+    comp_damage(&comp, (struct rect){ 0, 0, (int32_t)back->width, (int32_t)back->height });
+    comp_compose(&comp);
+}
+
+/* Runs the probe once the desktop's first frame is composed, then damages
+ * the whole screen (the idle loop's next pass composes it); only on
+ * test=perf boots (desk_perf). */
+static void desk_perf_run(void)
+{
+    struct perf_env pe;                 /* field by field (no struct copy the compiler could turn into a call) */
+    pe.back = back;
+    pe.scale = scale;
+    pe.work = (struct rect){ 0, 0, (int32_t)back->width, lay.bar.y };
+    pe.tile = (struct rect){ lay.bar.x + lay.bar.w / 2 - 17, lay.bar.y + (lay.bar.h - 34) / 2, 34, 34 };
+    pe.below = desk_perf_below;
+    pe.above = desk_perf_above;
+    pe.present = desk_perf_present;
+    pe.compose_full = desk_perf_compose_full;
+    pe.files_open = desk_open_files;
+    perf_probe_run(&pe);
+    comp_damage(&comp, (struct rect){ 0, 0, (int32_t)back->width, (int32_t)back->height });
+}
+
 /* The desktop takes the screen (after the checks of either start). */
 static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
 {
@@ -1526,6 +1586,8 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
         open_about();
     }
     compose();
+    if (desk_perf)                      /* 1.6a R0: test=perf only */
+        desk_perf_run();
     return true;
 }
 
