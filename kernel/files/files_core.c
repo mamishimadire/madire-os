@@ -3,6 +3,8 @@
 #include "kernel/files/files_core.h"
 
 _Static_assert(sizeof(struct files_entry) == 24, "struct files_entry is 24 bytes");
+/* 1.6a S3c: files_clip_keep's mask has one bit per clipboard path. */
+_Static_assert(FILES_CLIP_MAX <= 64u, "a 64-bit mask holds every clipboard path");
 
 static uint32_t fc_strnlen(const char *s, uint32_t max)
 {
@@ -606,6 +608,28 @@ void files_clip_clear(struct files_clip *c)
     c->n = 0;
     c->used = 0;
     c->cut = false;
+}
+
+uint32_t files_clip_keep(struct files_clip *c, uint64_t keep)
+{
+    uint32_t k = 0, used = 0, n = c->n < FILES_CLIP_MAX ? c->n : FILES_CLIP_MAX;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!(keep >> i & 1u))
+            continue;
+        uint32_t len = c->len[i];
+        fc_copy(c->store + used, c->store + c->off[i], len + 1);  /* forward: used <= off[i] */
+        c->off[k] = used;
+        c->len[k] = (uint16_t)len;
+        used += len + 1;
+        k++;
+    }
+    if (k == 0) {
+        files_clip_clear(c);
+        return 0;
+    }
+    c->n = k;
+    c->used = used;
+    return k;
 }
 
 /* ---- Names for Paste and Restore ---- */

@@ -220,6 +220,13 @@ struct fa_ustate {
     struct undo_ident ctop;
     bool ctop_on;
     uint32_t mkept;
+    /* 1.6a S3c: a cut's paste: its clipboard items skipped (bit i: path i;
+     * FILES_CLIP_MAX <= 64, files_core.c), kept in the cut at its end
+     * (files_clip_keep). test=move-hold: the first move's copy held after
+     * its start (mheld) until the source's filesystem changes; once per
+     * desktop start (mhold_used; the undo area is zeroed then). */
+    uint64_t mskip;
+    bool mheld, mhold_used;
 };
 #define FA_UNDO_ARENA ((uint32_t)(VM_UNDO_PAGES * VM_PAGE_SIZE - ((sizeof(struct fa_ustate) + 63u) & ~63u)))
 struct fa_umem {
@@ -244,7 +251,7 @@ _Static_assert(sizeof(struct fa_vmem) <= (uint64_t)VM_VIEWER_PAGES * VM_PAGE_SIZ
 
 static struct files_app_env fa_env;
 static const struct ui_files_view fa_nomem = { .mode = UI_FILES_NOMEM };
-static bool fa_opt_nomem, fa_opt_fill;
+static bool fa_opt_nomem, fa_opt_fill, fa_opt_movehold;
 static struct fa_mem *fa_m;             /* 0 while closed (or without memory) */
 static struct fa_vmem *fa_v;
 static bool fa_nomem_view;              /* the window shows only the message */
@@ -2338,8 +2345,19 @@ static void fa_job_begin(enum fa_job j, bool all)
         fa_u->na[0] = '\0';           /* finding 2: no name from an earlier action */
         fa_u->kept_changed = fa_u->kept_partial = false;
         fa_u->gon = fa_u->gstrict = fa_u->gforeign = fa_u->aside = fa_u->tmp_made = false;
+        fa_u->mskip = 0;                /* 1.6a S3c */
+        fa_u->mheld = false;
     }
     fa_working();
+}
+
+/* 1.6a S3c: the paste's current clipboard item skipped (changed, or its
+ * name taken): kept in the cut at the end (a drop's items are not the
+ * clipboard's). */
+static void fa_skip_mark(void)
+{
+    if (!fa_jdrag && fa_jnext >= 1 && fa_jnext <= FILES_CLIP_MAX)
+        fa_u->mskip |= (uint64_t)1 << (fa_jnext - 1);
 }
 
 static void fa_dlg_message(const char *text);   /* 1.5 stage 15b: the desktop's dialog, below */
@@ -2736,8 +2754,14 @@ static void fa_step_paste(void)
         if (fa_jdrag ? !fa_job_next() : fa_jnext >= fa_m->clip.n) {
             klogf("Files: %s %u items into %s (%s)\n", fa_jdrag ? "dropped" : "pasted", fa_jdone, fa_m->jdir,
                   fa_jmove ? "move" : "copy");
-            if (fa_jmove && !fa_jdrag)
-                files_clip_clear(&fa_m->clip);      /* a cut is pasted once */
+            if (fa_jmove && !fa_jdrag) {
+                /* A cut is pasted once; 1.6a S3c (finding 11): the items
+                 * skipped (changed, or their name taken) stay in it, only
+                 * those; none skipped: it is cleared. */
+                uint32_t kept = files_clip_keep(&fa_m->clip, fa_u->mskip);
+                if (kept)
+                    klogf("Files: the cut is kept: %u items were not moved (paste again to retry them)\n", kept);
+            }
             if (fa_u->mchanged || fa_u->kept_n) {
                 fa_move_finish();       /* 1.6a S3b: items skipped or copies kept: a message until OK */
                 return;
@@ -2865,6 +2889,7 @@ static void fa_step_paste(void)
             ui_name_shown(name, shown, sizeof(shown));
             klogf("Files: paste: '%s' skipped: an item with its name appeared during the copy; left as it is\n", shown);
             fa_jtaken++;
+            fa_skip_mark();             /* 1.6a S3c (a copy's clipboard is never changed) */
             fa_step = FA_ST_ITEM;
             return;
         }
@@ -3788,6 +3813,7 @@ static void fa_move_skip_changed(const char *name)
     char shown[FILES_NAME_MAX + 1];
     if (!fa_u->mchanged++)
         fa_copy(fa_u->nb, sizeof(fa_u->nb), name);
+    fa_skip_mark();                     /* 1.6a S3c: kept in the cut */
     ui_name_shown(name, shown, sizeof(shown));
     klogf("Files: move: '%s' skipped: it changed during the copy; it stays where it was (nothing deleted)\n", shown);
     fa_move_next(true);
@@ -3868,12 +3894,29 @@ static void fa_move_start(const char *name)
     fa_ug_on_locked(at.fs_id, false);       /* the copy's own changes counted (F2, R1) */
     fd_vfs_release();
     fa_step = FA_ST_MCOPY;
+    if (fa_opt_movehold && !fa_u->mhold_used) {
+        /* 1.6a S3c (finding 8): test boots only, the first move after the
+         * desktop starts: no byte copied until another program changes
+         * the source's filesystem (fa_move_copy), so a test's write lands
+         * in the copy for certain. */
+        fa_u->mhold_used = fa_u->mheld = true;
+        klogf("Files: move: held after its start (test=move-hold); waiting for a change on the source's filesystem\n");
+    }
 }
 
 /* Step 1 goes on; at its end, step 2. */
 static void fa_move_copy(const char *name)
 {
     enum files_walk_result w;
+    if (fa_u->mheld) {                      /* 1.6a S3c: test=move-hold (fa_move_start) */
+        fd_vfs_acquire();
+        bool changed = vfs_changes(vfs_root(), fa_u->before.fs_id) != fa_u->changes;
+        fd_vfs_release();
+        if (!changed)
+            return;
+        fa_u->mheld = false;
+        klogf("Files: move: released (test=move-hold): the source's filesystem changed\n");
+    }
     bool end = fa_walk_step(&w);
     /* The copy is the move's own once the walk made its top item: a
      * folder at its first step, a file once it has bytes or ends. */
@@ -3893,6 +3936,7 @@ static void fa_move_copy(const char *name)
         klogf("Files: paste: '%s' skipped: an item with its name appeared during the copy; left as it is\n", shown);
         fa_u->tmp_made = fa_u->gon = false;
         fa_jtaken++;
+        fa_skip_mark();                 /* 1.6a S3c: kept in the cut */
         fa_move_next(true);
         return;
     }
@@ -3952,6 +3996,7 @@ static void fa_move_copy(const char *name)
         fa_undo_rm_tmp();
         klogf("Files: paste: '%s' skipped: an item with its name appeared during the copy; left as it is\n", shown);
         fa_jtaken++;
+        fa_skip_mark();                 /* 1.6a S3c: kept in the cut */
         fa_move_next(true);
         return;
     }
@@ -4067,6 +4112,17 @@ static void fa_move_finish(void)
                                                         : "It could not be removed.");
     }
     fa_u->desk = fa_jdesk || fa_jdesk_dst;
+    if (fa_jmove && !fa_jdrag && fa_u->mskip && !fa_u->desk) {
+        /* 1.6a S3c (the owner's decisions 2 and 2b): the cut kept with the
+         * skipped items; said in Files' panel only (the desktop's dialog
+         * holds three lines); line 3 short enough for the panel's 720-px
+         * window (the dmesg pointer shortened only then). A third line
+         * about a kept old copy stays (the log says the cut is kept). */
+        if (!l3[0])
+            fa_copy(l3, sizeof(l3), "Paste again to try again.");
+        else if (fa_u->mchanged)
+            fa_copy(l3, sizeof(l3), "Paste again to try again (the full list: dmesg).");
+    }
     fa_job_end(false);
     fa_undo_say(l1, l2, l3);
 }
@@ -5063,10 +5119,11 @@ static void fa_vread_hold(void)
 
 /* ---- the desktop's calls ---- */
 
-void files_app_options(bool nomem, bool fill)
+void files_app_options(bool nomem, bool fill, bool movehold)
 {
     fa_opt_nomem = nomem;
     fa_opt_fill = fill;
+    fa_opt_movehold = movehold;         /* 1.6a S3c */
 }
 
 void files_app_setup(const struct files_app_env *env)

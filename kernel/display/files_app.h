@@ -83,8 +83,10 @@ struct files_app_env {
 
 /* The test options: filesnomem (the last page's allocation fails on
  * purpose), filesfill (the Live home gains /home/user/Many with 1,005 empty
- * files). */
-void files_app_options(bool nomem, bool fill);
+ * files), test=move-hold (1.6a S3c: the desktop's first move across
+ * filesystems holds after its start until the source's filesystem
+ * changes; logged). */
+void files_app_options(bool nomem, bool fill, bool movehold);
 void files_app_setup(const struct files_app_env *env);
 
 /* Live mode's home folders (vfs_live_home), logged; with filesfill, the

@@ -122,7 +122,7 @@ static struct deskkeys desk_keys;
  * view of the desktop. */
 static struct desk_window files_win, viewer_win;
 static bool desk_files_was_open, desk_viewer_was_open;
-static bool desk_livehome, desk_files_nomem, desk_files_fill;
+static bool desk_livehome, desk_files_nomem, desk_files_fill, desk_files_movehold;
 static uint8_t desk_mods;
 static struct files_app_env desk_files_env;
 
@@ -162,11 +162,12 @@ void desktop_options(bool w, bool default_path, bool l, bool n, bool ns, bool ab
     desk_panic = panic_opt;
 }
 
-void desktop_files_options(bool livehome, bool nomem, bool fill)
+void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold)
 {
     desk_livehome = livehome;
     desk_files_nomem = nomem;
     desk_files_fill = fill;
+    desk_files_movehold = movehold;
 }
 
 void desktop_about_info(const char *loader, uint32_t mb)
@@ -1499,7 +1500,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     /* 1.5 stage 12 (C5): Files and the Text Viewer; Live mode's home
      * folders on the default path and with livehome (decision 6). Field by
      * field (no struct copy the compiler could turn into a library call). */
-    files_app_options(desk_files_nomem, desk_files_fill);
+    files_app_options(desk_files_nomem, desk_files_fill, desk_files_movehold);
     desk_files_env.files = &files_win.w;
     desk_files_env.viewer = &viewer_win.w;
     desk_files_env.scale = scale;

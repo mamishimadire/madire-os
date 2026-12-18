@@ -237,6 +237,12 @@ enum files_clip_add files_clip_add(struct files_clip *c, const char *path, uint3
 bool files_clip_empty(const struct files_clip *c);     /* Paste greyed */
 const char *files_clip_path(const struct files_clip *c, uint32_t i, uint32_t *len);
 void files_clip_clear(struct files_clip *c);
+/* 1.6a S3c: a cut pasted with items skipped keeps only those: path i
+ * stays if bit i of keep is set (in order, compacted to the front); the
+ * others go. Nothing left: cleared (not cut). Returns the paths kept.
+ * FILES_CLIP_MAX is at most 64 (files_core.c asserts it), so one bit per
+ * path always fits: no path is dropped for want of a bit. */
+uint32_t files_clip_keep(struct files_clip *c, uint64_t keep);
 
 /* ---- Names for Paste and Restore ---- */
 

@@ -1006,7 +1006,8 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
                     cmdline_word("desktoppanic"));                                  /* 1.3 stage 4b */
     /* 1.5 stage 12: Live mode's home folders on a test=desktop boot, and
      * the Files window's test options (files_app.h). */
-    desktop_files_options(cmdline_word("livehome"), cmdline_word("filesnomem"), cmdline_word("filesfill"));
+    desktop_files_options(cmdline_word("livehome"), cmdline_word("filesnomem"), cmdline_word("filesfill"),
+                          cmdline_has("test=move-hold"));                   /* 1.6a S3c */
 
     bootscreen_draw_header();
 

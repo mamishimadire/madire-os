@@ -477,7 +477,7 @@ static void fw_setup(void)
     ui_menus_init(&fw_mn, &fw_wm, &fw_about, &fw_console, (struct rect){ 0, 728, 40, 40 }, &fw_fonts);
     fw_mn.undo_acts = files_app_undo_acts;  /* 1.6 stage 3: as desktop.c connects it */
     /* Files, field by field as desktop.c sets it up. */
-    files_app_options(false, false);
+    files_app_options(false, false, false);
     fw_env.files = &fw_files_win;
     fw_env.viewer = &fw_viewer_win;
     fw_env.scale = 4;
@@ -3252,6 +3252,39 @@ static bool fw_poll_paste_copying(int k)
     return false;
 }
 
+/* 1.6a S3c: the clipboard holds a cut of exactly these paths (b may be
+ * NULL), in order. */
+static void fw_clip_is(const char *a, const char *b)
+{
+    uint32_t len = 0;
+    const char *p0 = files_clip_path(&fa_m->clip, 0, &len);
+    bool ok = fa_m->clip.cut && fa_m->clip.n == (b ? 2u : 1u) && p0 && len == strlen(a) && memcmp(p0, a, len) == 0;
+    if (ok && b) {
+        const char *p1 = files_clip_path(&fa_m->clip, 1, &len);
+        ok = p1 && len == strlen(b) && memcmp(p1, b, len) == 0;
+    }
+    CHECK(ok);
+    if (!ok)
+        printf("  S3c: the clipboard: cut %d, %u paths (wanted %s%s%s)\n", (int)fa_m->clip.cut, fa_m->clip.n, a,
+               b ? ", " : "", b ? b : "");
+}
+
+/* 1.6a S3c: each line of Files' message panel is whole in its room (the
+ * window's size as the desktop opens it; ui_files.c's files_ask). */
+static void fw_ask_fits(void)
+{
+    struct ui_files_layout lay = fw_layout();
+    int32_t room = lay.content.w - ui_px(48, 4);
+    const char *l[3] = { fa_m->ask1, fa_m->ask2, fa_m->ask3 };
+    for (int i = 0; i < 3; i++) {
+        bool fits = ui_text_width(fw_fonts.regular, l[i]) <= room;
+        CHECK(fits);
+        if (!fits)
+            printf("  S3c: message line %d is cut in the panel (%d px of %d): %s\n", i + 1,
+                   (int)ui_text_width(fw_fonts.regular, l[i]), (int)room, l[i]);
+    }
+}
+
 /* S3b (written first): another program (the Console) writes into the item while its
  * move into another filesystem copies it: the item is skipped and stays
  * where it was with the new bytes, nothing under its name in x2, no
@@ -3278,8 +3311,14 @@ static void test_move_xfs_changed_copy(void)
     CHECK(fw_klog_has("Files: move: 'mc.txt' skipped: it changed during the copy; it stays where it was"));
     CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask1, "'mc.txt' was not moved: it changed during the move.") == 0);
     CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask2, "It stays where it was; nothing was deleted.") == 0);
-    CHECK(fa_ask == FA_ASK_MESSAGE &&
-          strcmp(fa_m->ask3, "The full list is in the system log: type dmesg in the Console.") == 0);
+    /* 1.6a S3c (the owner's decisions 2 and 2b): the cut kept, said on
+     * line 3 (it was "The full list is in the system log: type dmesg in
+     * the Console."), whole in the panel's room. */
+    CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask3, "Paste again to try again (the full list: dmesg).") == 0);
+    fw_ask_fits();
+    /* 1.6a S3c (finding 11, written first): nothing moved: the cut kept whole. */
+    fw_clip_is("/home/user/x1/mc.txt", NULL);
+    CHECK(fw_klog_has("Files: the cut is kept: 1 items were not moved (paste again to retry them)"));
     CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);     /* nothing moved: nothing recorded */
     if (fa_ask == FA_ASK_MESSAGE)
         fw_key(KEY_ESC, 0, 0);
@@ -3312,6 +3351,158 @@ static void test_move_xfs_changed_copy(void)
     (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/Mbox");
     fw_fk_top = "Mbox";
     fw_fk_rm("/home/user/x2/Mbox", true);
+}
+
+/* 1.6a S3c: polls (one step each, at most k) until the move's copy of src
+ * has bytes in its file (made) or has not made its file yet (!made). */
+static bool fw_poll_mcopy(const char *src, bool made, int k)
+{
+    for (int i = 0; i <= k; i++) {
+        if (fa_job == FA_JOB_PASTE && fa_step == FA_ST_MCOPY && strcmp(fa_m->jsrc, src) == 0 &&
+            fa_m->walk.op == FILES_WALK_COPY && fa_m->walk.copying &&
+            (made ? fa_m->walk.offset > 0 : !fa_m->walk.made))
+            return true;
+        files_app_poll(++fw_now);
+    }
+    return false;
+}
+
+/* 1.6a S3c (finding 11 with the owner's mixed case, written first): three
+ * items cut in x1, pasted into x2 (another filesystem): a.txt moved,
+ * b.txt changed during its copy (skipped), c.txt's temporary name made by
+ * another program first (skipped: taken): the cut keeps exactly b.txt and
+ * c.txt, in order; the panel says to paste again; Paste again moves both
+ * and clears the cut (all moved). Files focused. */
+static void test_move_cut_kept_mixed(void)
+{
+    char head[4];
+    fw_xfs_mount();
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_file("/home/user/x1/a.txt", "one\n");
+    fw_bigfile("/home/user/x1/b.txt", 9000);
+    fw_bigfile("/home/user/x1/c.txt", 9000);
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_mcopy("/home/user/x1/b.txt", true, 200));
+    fw_overwrite("/home/user/x1/b.txt", 'c', 9000);
+    CHECK(fw_poll_mcopy("/home/user/x1/c.txt", false, 200));
+    fw_file("/home/user/x2/.madire-move-1", "other\n");    /* another program's, under the hidden name */
+    fw_settle();
+    CHECK(fw_exists("/home/user/x2/a.txt") && !fw_exists("/home/user/x1/a.txt"));
+    CHECK(fw_cat("/home/user/x1/b.txt", head, sizeof(head)) == 3 && head[0] == 'c');
+    CHECK_EQ(fw_size("/home/user/x1/c.txt"), 9000);
+    CHECK(!fw_exists("/home/user/x2/b.txt") && !fw_exists("/home/user/x2/c.txt"));
+    CHECK(fw_klog_has("Files: move: 'b.txt' skipped: it changed during the copy"));
+    CHECK(fw_klog_has("Files: paste: 'c.txt' skipped: an item with its name appeared during the copy"));
+    CHECK(fw_klog_has("Files: pasted 1 items into /home/user/x2 (move)"));
+    fw_clip_is("/home/user/x1/b.txt", "/home/user/x1/c.txt");
+    CHECK(fw_klog_has("Files: the cut is kept: 2 items were not moved (paste again to retry them)"));
+    CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask1, "'b.txt' was not moved: it changed during the move.") == 0);
+    CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask3, "Paste again to try again (the full list: dmesg).") == 0);
+    fw_ask_fits();
+    CHECK(!files_clip_empty(&fa_m->clip));  /* Paste stays on (files_ops_state): the cut is there */
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    /* Paste again (the other program's file gone): both moved, the cut cleared. */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/.madire-move-1"), 0);
+    fw_klog_clear();
+    fw_ctrl('v');
+    fw_settle();
+    CHECK(fw_exists("/home/user/x2/b.txt") && fw_exists("/home/user/x2/c.txt"));
+    CHECK(!fw_exists("/home/user/x1/b.txt") && !fw_exists("/home/user/x1/c.txt"));
+    CHECK(fw_klog_has("Files: pasted 2 items into /home/user/x2 (move)"));
+    CHECK(files_clip_empty(&fa_m->clip) && !fa_m->clip.cut);
+    CHECK(!fw_klog_has("Files: the cut is kept"));
+    CHECK(fa_ask != FA_ASK_MESSAGE);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/a.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/b.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/c.txt");
+}
+
+/* 1.6a S3c (finding 8, written first): test=move-hold. The first move of
+ * the boot holds after its start: nothing copied, a change on the
+ * destination's filesystem does not release it; the source's write does,
+ * and the move then skips the item (the cut kept). A second move is not
+ * held (one-shot). The option off: never held. Files closed during the
+ * hold: nothing made in x2, the source whole. */
+static int fw_count(const char *text)
+{
+    int n = 0;
+    for (const char *p = strstr(fw_klog, text); p; p = strstr(p + 1, text))
+        n++;
+    return n;
+}
+
+static void test_move_hold(void)
+{
+    static const char held[] = "Files: move: held after its start (test=move-hold); waiting for a change on the "
+                               "source's filesystem";
+    static const char released[] = "Files: move: released (test=move-hold): the source's filesystem changed";
+    char head[4];
+    fw_xfs_mount();
+    fw_undo_empty();
+    fw_files_fresh();
+    files_app_options(false, false, true);
+    fa_u->mhold_used = false;           /* a new boot's first move */
+    fw_bigfile("/home/user/x1/h1.txt", 9000);
+    fw_klog_clear();
+    fw_xmove_begin();
+    for (int i = 0; i < 300; i++)
+        files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_PASTE && fa_step == FA_ST_MCOPY);
+    CHECK(fw_count(held) == 1 && fw_count(released) == 0);
+    CHECK(fa_m->walk.offset == 0 && !fa_m->walk.made && !fw_exists("/home/user/x2/.madire-move-1"));
+    fw_file("/home/user/x2/other.txt", "o");    /* the destination's filesystem: still held */
+    for (int i = 0; i < 100; i++)
+        files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_PASTE && fw_count(released) == 0 && !fw_exists("/home/user/x2/.madire-move-1"));
+    fw_overwrite("/home/user/x1/h1.txt", 'h', 9000);   /* the source's: released */
+    fw_settle();
+    const char *ph = strstr(fw_klog, held), *pr = strstr(fw_klog, released);
+    const char *ps = strstr(fw_klog, "Files: move: 'h1.txt' skipped: it changed during the copy");
+    CHECK(ph && pr && ps && ph < pr && pr < ps);
+    CHECK(fw_cat("/home/user/x1/h1.txt", head, sizeof(head)) == 3 && head[0] == 'h');
+    CHECK(!fw_exists("/home/user/x2/h1.txt") && !fw_exists("/home/user/x2/.madire-move-1"));
+    fw_clip_is("/home/user/x1/h1.txt", NULL);
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/other.txt");
+    /* The second move (Paste again): not held; moved; the cut cleared. */
+    fw_klog_clear();
+    fw_ctrl('v');
+    fw_settle();
+    CHECK(fw_count(held) == 0 && fw_count(released) == 0);
+    CHECK(fw_exists("/home/user/x2/h1.txt") && !fw_exists("/home/user/x1/h1.txt"));
+    CHECK(files_clip_empty(&fa_m->clip));
+    /* The option off, a new boot: never held (moved back into x1). */
+    files_app_options(false, false, false);
+    fa_u->mhold_used = false;
+    fw_klog_clear();
+    fw_go("/home/user/x2");
+    CHECK(fw_select("h1.txt"));
+    fw_ctrl('x');
+    fw_go("/home/user/x1");
+    fw_ctrl('v');
+    fw_settle();
+    CHECK(fw_count(held) == 0 && fw_exists("/home/user/x1/h1.txt") && !fw_exists("/home/user/x2/h1.txt"));
+    /* Files closed during the hold: the job ends, nothing made in x2. */
+    files_app_options(false, false, true);
+    fa_u->mhold_used = false;
+    fw_klog_clear();
+    fw_xmove_begin();
+    for (int i = 0; i < 300; i++)
+        files_app_poll(++fw_now);
+    CHECK(fw_count(held) == 1 && fa_job == FA_JOB_PASTE);
+    fw_files_close();
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK_EQ(fw_size("/home/user/x1/h1.txt"), 9000);
+    CHECK(!fw_exists("/home/user/x2/h1.txt") && !fw_exists("/home/user/x2/.madire-move-1"));
+    files_app_options(false, false, false);
+    fa_u->mhold_used = false;
+    files_app_open();
+    fw_settle();
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/h1.txt");
 }
 
 /* S3b (written first): another program writes into the moved item at each hold in
@@ -3612,6 +3803,10 @@ static void test_move_xfs_paths(void)
              * the copy removed (its filesystem's count is the copy's own). */
             CHECK(fw_klog_has("Files: paste: 'nt.txt' skipped: an item with its name appeared during the copy"));
             CHECK(!fw_exists("/home/user/x2/nt.txt (partial copy by move)"));
+            /* 1.6a S3c (the review's finding 3): this skip (the final
+             * rename's free-name rule) keeps the item in the cut too. */
+            fw_clip_is("/home/user/x1/nt.txt", NULL);
+            CHECK(fw_klog_has("Files: the cut is kept: 1 items were not moved (paste again to retry them)"));
         } else {
             CHECK(fw_klog_has("Files: move: 'nt.txt' skipped: it changed during the copy"));
             CHECK(fw_exists("/home/user/x2/nt.txt (partial copy by move)"));
@@ -3922,12 +4117,49 @@ static void test_move_xfs_desk(void)
           strcmp(fa_dlg_l1, "'dk.txt' was not moved: it changed") == 0 &&
           strcmp(fa_dlg_l2, "during the move. It stays where it") == 0 &&
           strncmp(fa_dlg_l3, "was; nothing was deleted.", 25) == 0);
+    /* 1.6a S3c (written first): the cut kept on the desktop too; the
+     * dialog's text unchanged (the sentence is Files' panel's alone). */
+    fw_clip_is("/home/user/x1/dk.txt", NULL);
+    CHECK(strcmp(fa_dlg_l3, "was; nothing was deleted. The full l...") == 0);   /* S3c-m9: not "Paste agai..." */
     if (files_app_dialog_open()) {
         CHECK(files_app_dialog_key(KEY_ENTER, true));
         files_app_dialog_key(KEY_ENTER, false);
     }
     CHECK(!files_app_dialog_open());
     fw_desk_settle();
+    /* 1.6a S3c (the owner's mixed case, no window open): dk.txt changed
+     * during its copy, then z0.txt moved: the cut keeps dk.txt alone. */
+    files_app_open();
+    fw_settle();
+    fw_file("/home/user/x1/z0.txt", "zero\n");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/dk.txt");
+    fw_bigfile("/home/user/x1/dk.txt", 5000);  /* two chunks (the Desktop's filesystem is small here) */
+    fw_go("/home/user/x1");
+    fw_ctrl('a');
+    CHECK_EQ(fa_nsel(), 2);
+    fw_ctrl('x');
+    fw_files_close();
+    files_app_desk_focus();
+    fw_desk_settle();
+    fw_klog_clear();
+    CHECK(fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+    CHECK(fw_poll_mcopy("/home/user/x1/dk.txt", true, 200));
+    fw_overwrite("/home/user/x1/dk.txt", 'e', 5000);
+    for (int k = 0; k < 4000 && fa_job != FA_JOB_NONE; k++)
+        files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_exists("/home/user/Desktop/z0.txt") && !fw_exists("/home/user/x1/z0.txt"));
+    CHECK(fw_cat("/home/user/x1/dk.txt", head, sizeof(head)) == 3 && head[0] == 'e');
+    CHECK(!fw_exists("/home/user/Desktop/dk.txt"));
+    fw_clip_is("/home/user/x1/dk.txt", NULL);
+    CHECK(fw_klog_has("Files: the cut is kept: 1 items were not moved (paste again to retry them)"));
+    if (files_app_dialog_open()) {
+        CHECK(files_app_dialog_key(KEY_ENTER, true));
+        files_app_dialog_key(KEY_ENTER, false);
+    }
+    CHECK(!files_app_dialog_open());
+    fw_desk_settle();
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/z0.txt");
     (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/dk.txt");
     files_app_open();
     fw_settle();
@@ -4031,5 +4263,7 @@ int main(void)
     RUN(test_copy_swapped_file);        /* 1.6a S3b: F3 (written first) */
     RUN(test_move_xfs_paths);           /* 1.6a S3b */
     RUN(test_move_xfs_desk);            /* 1.6a S3b: no window open */
+    RUN(test_move_cut_kept_mixed);      /* 1.6a S3c (written first) */
+    RUN(test_move_hold);                /* 1.6a S3c (written first) */
     return unit_report("test_ui_fileswire");
 }

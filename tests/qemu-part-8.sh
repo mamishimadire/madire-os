@@ -1149,6 +1149,11 @@ section "[1.6] The forward move across filesystems: data safety (stage 3b, sessi
 # a nested folder (MoveBox) moved the same way with no other writer:
 # copied under a temporary name, checked, renamed, its source deleted only
 # then; Shut down; the disk read with debugfs and checked with e2fsck -fn.
+# 1.6a S3c (finding 8): U5's own ISO adds test=move-hold: the first move
+# holds after its start until the Console's write lands on the source's
+# filesystem (no race, no fixed delay; the second move is not held), and
+# every Console command is paced by an echo marker, waited on. Finding 11:
+# the skipped folder stays in the cut.
 U5_T0=$(date +%s)
 U5_W=$OUT/move5
 U5_BB=BigBox
@@ -1164,10 +1169,15 @@ disk_mkfs "$U5_W/fs.img" 24576 1024 256 256 "$U5_W/tree" > "$U5_W/mkfs.txt" 2>&1
     disk_image mbr "$U5_W/fs.img" "$U5_W/disk.img" > /dev/null 2>&1 || U5_OK=0
 U5_L=$OUT/serial-move-u5.log
 U5_SKIP="Files: move: '$U5_BB' skipped: it changed during the copy; it stays where it was (nothing deleted)"
-U5_MSG="Files: message ''$U5_BB' was not moved: it changed during the move. It stays where it was; nothing was deleted. $U16_FULL' (OK)"
+U5_MSG="Files: message ''$U5_BB' was not moved: it changed during the move. It stays where it was; nothing was deleted. Paste again to try again (the full list: dmesg).' (OK)"
+U5_HELD="Files: move: held after its start (test=move-hold); waiting for a change on the source's filesystem"
+U5_REL="Files: move: released (test=move-hold): the source's filesystem changed"
+U5_KEPT="Files: the cut is kept: 1 items were not moved (paste again to retry them)"
+desktop_iso "move5" "test=desktop desktoplog mouselog test=move-hold" ""
+U5_ISO=$DT_ISO
 DT_OUT=""; DT_EXITED=no
-if [ -n "$U3_ISO" ] && [ "$U5_OK" -eq 1 ]; then
-    DT_DISK="$U5_W/disk.img" desktop_boot_end "$U5_L" "$U3_ISO" 1024x768 ready rel:-1000,-1000 \
+if [ -n "$U5_ISO" ] && [ "$U5_OK" -eq 1 ]; then
+    DT_DISK="$U5_W/disk.img" desktop_boot_end "$U5_L" "$U5_ISO" 1024x768 ready rel:-1000,-1000 \
         "wait:$(u3_read 1 empty)" fsync \
         "kseq:meta_l:down,e,meta_l:up" "wait:$(u3_fread /home/user 6)" fsync \
         to:fplace@3 click "wait:$(u3_fread $U3_DL 2)" fsync \
@@ -1175,9 +1185,9 @@ if [ -n "$U3_ISO" ] && [ "$U5_OK" -eq 1 ]; then
         to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync \
         to:fcard@0 dclick "wait:Files: This PC: 'Memory: /, /tmp' opened at /" \
         "wait:$(u3_fread / 2)" fsync to:fitem@1 dclick "wait:$(u3_fread /tmp 0)" fsync \
-        "kseq:ctrl:down,v,ctrl:up" "type:{ctrl+alt+t}" "type:echo changed >> $U3_DL/$U5_BB/f4.bin{ret}{wait:1}echo u5-w{ret}" \
-        "wait:u5-w" "wait:$U5_SKIP" "wait:Files: pasted 0 items into /tmp (move)" "wait:$U5_MSG" \
-        "type:ls -l $U3_DL/$U5_BB{ret}{wait:1}ls -l /tmp{ret}{wait:1}echo u5-a{ret}" "wait:u5-a" \
+        "kseq:ctrl:down,v,ctrl:up" "wait:$U5_HELD" "type:{ctrl+alt+t}" "type:echo changed >> $U3_DL/$U5_BB/f4.bin{ret}" \
+        "wait:$U5_REL" "wait:$U5_SKIP" "wait:Files: pasted 0 items into /tmp (move)" "wait:$U5_KEPT" "wait:$U5_MSG" \
+        "type:ls -l $U3_DL/$U5_BB{ret}echo u5-a1{ret}" "wait:u5-a1" "type:ls -l /tmp{ret}echo u5-a{ret}" "wait:u5-a" \
         to:min@Console click fsync "to:fbtn@Ask OK" click "wait:Files: message closed" fsync \
         to:fplace@3 click "wait:$(u3_fread $U3_DL 2)" fsync \
         to:fitem@1 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: 1 items cut from $U3_DL" \
@@ -1185,8 +1195,8 @@ if [ -n "$U3_ISO" ] && [ "$U5_OK" -eq 1 ]; then
         to:fcard@0 dclick "wait:Files: This PC: 'Memory: /, /tmp' opened at /" \
         "wait:$(u3_fread / 2)" fsync to:fitem@1 dclick "wait:$(u3_fread /tmp 0)" fsync \
         "kseq:ctrl:down,v,ctrl:up" "wait:Files: pasted 1 items into /tmp (move)" "utop:Undo Move|" fsync \
-        to:task@Console click "type:ls -l /tmp/{ret}{wait:1}ls -l /tmp/$U5_MB/In{ret}{wait:1}echo u5-b{ret}" \
-        "wait:u5-b" to:min@Console click fsync \
+        to:task@Console click "type:ls -l /tmp/{ret}echo u5-b1{ret}" "wait:u5-b1" \
+        "type:ls -l /tmp/$U5_MB/In{ret}echo u5-b{ret}" "wait:u5-b" to:min@Console click fsync \
         to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
 else : > "$U5_L"; fi
 U5_O=$DT_OUT; U5_EXIT=$DT_EXITED
@@ -1205,14 +1215,16 @@ U5_STATE=$(disk_debugfs "$U5_P" stats | sed -nE 's/^Filesystem state:[[:space:]]
 U5_FSCK=$(disk_fsck "$U5_P"); U5_FRC=$?
 U5_FX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$U5_FSCK")
 echo "      U5 on disk: Downloads [$U5_LDL] $U5_BB [$U5_LDBB]; state ${U5_STATE:-?}; e2fsck -fn exit $U5_FRC${U5_FX:+: $U5_FX}"
-# (1) Another program's write during the copy: skipped, nothing lost.
-if u16_order "$U5_L" "Files: 1 items cut from $U3_DL" "madire> echo changed >> $U3_DL/$U5_BB/f4.bin" "$U5_SKIP" \
-       "Files: pasted 0 items into /tmp (move)" "$U5_MSG" "madire> ls -l $U3_DL/$U5_BB" "Files: message closed" &&
+# (1) Another program's write during the copy (1.6a S3c: the move held
+# until it lands): skipped, nothing lost, the cut kept.
+if u16_order "$U5_L" "Files: 1 items cut from $U3_DL" "$U5_HELD" "madire> echo changed >> $U3_DL/$U5_BB/f4.bin" \
+       "$U5_REL" "$U5_SKIP" "Files: pasted 0 items into /tmp (move)" "$U5_KEPT" "$U5_MSG" "madire> ls -l $U3_DL/$U5_BB" \
+       "madire> ls -l /tmp" "madire> echo u5-a" "Files: message closed" &&
    grep -E 'f4\.bin' <<< "$U5_LSBB" | grep -q '1900008' && ! grep -qE "$U5_BB|madire-move" <<< "$U5_LSTMP" &&
    ! grep -qE "Files: move: copied '$U5_BB'" "$U5_L"; then
-    pass "[1.6] Move (U5, Disk mode): the Console appends to a file inside $U5_BB (7.6 MB) while Files moves the folder from Downloads into /tmp (another filesystem): the move skips it ('$U5_BB' was not moved: it changed during the move), the folder stays in Downloads with the new bytes (f4.bin 1900008 bytes), nothing under its name in /tmp, no temporary name left"
+    pass "[1.6] Move (U5, Disk mode, test=move-hold): Files' move of $U5_BB (7.6 MB) from Downloads into /tmp (another filesystem) holds after its start until the Console's append to a file inside it has landed: the move skips it ('$U5_BB' was not moved: it changed during the move), the folder stays in Downloads with the new bytes (f4.bin 1900008 bytes), nothing under its name in /tmp, no temporary name left (the /tmp listing read), the cut kept with $U5_BB"
 else
-    fail "[1.6] Move (U5): a write during the copy: $(grep -E "^(Files: (move|message|pasted|.*Can't)|files: status 1|madire> echo changed)" "$U5_L" | head -n 6 | tr '\n' ' ') $U5_BB [$(tr '\n' ' ' <<< "$U5_LSBB")] /tmp [$(tr '\n' ' ' <<< "$U5_LSTMP")]"
+    fail "[1.6] Move (U5): a write during the copy: $(grep -E "^(Files: (move|message|pasted|the cut|.*Can't)|files: status 1|madire> echo changed)" "$U5_L" | head -n 8 | tr '\n' ' ') $U5_BB [$(tr '\n' ' ' <<< "$U5_LSBB")] /tmp [$(tr '\n' ' ' <<< "$U5_LSTMP")]"
 fi
 # (2) The nested folder with no other writer: moved (checked, renamed, its
 # source deleted after), then the disk after Shut down.
@@ -1221,11 +1233,12 @@ U5_LSTMP2=$(u16_between "$U5_L" "madire> ls -l /tmp/" "madire> ls -l /tmp/$U5_MB
 if u16_order "$U5_L" "Files: message closed" "Files: move: copied '$U5_MB' under a temporary name, then renamed" \
        "Files: pasted 1 items into /tmp (move)" "Power: shutting down (Disk mode)" &&
    ! grep -qE "stopped deleting|kept as|'$U5_MB' skipped" "$U5_L" &&
+   [ "$(grep -cxF "$U5_HELD" "$U5_L")" -eq 1 ] && [ "$(grep -c '^Files: the cut is kept' "$U5_L")" -eq 1 ] &&
    grep -E 'q\.txt' <<< "$U5_LSB" | grep -q '9000' && grep -q "$U5_MB" <<< "$U5_LSTMP2" &&
    ! grep -q 'madire-move' <<< "$U5_LSTMP2" && [ "$U5_OK" -eq 1 ] && [ "$U5_EXIT" = yes ] &&
    [ "$U5_LDL" = "$U5_BB|" ] && [ "$U5_LDBB" = "f1.bin 1900000|f2.bin 1900000|f3.bin 1900000|f4.bin 1900008|" ] &&
    [ "$U5_STATE" = clean ] && [ "$U5_FRC" -eq 0 ] && [ -z "$U5_FX" ] && u16_health "$U5_L" "$U5_O"; then
-    pass "[1.6] Move (U5): a nested folder ('$U5_MB') moved from Downloads into /tmp with no other writer: copied under a temporary name, checked, renamed, its source deleted only then (q.txt whole in /tmp, 9000 bytes; no temporary name left in /tmp); after Shut down debugfs reads Downloads as only $U5_BB with its four files (f4.bin with the Console's bytes), no temporary name; e2fsck -fn finds nothing; the model's lines equal the kernel's"
+    pass "[1.6] Move (U5): a nested folder ('$U5_MB') moved from Downloads into /tmp with no other writer (not held: the hold is one-shot; the cut cleared): copied under a temporary name, checked, renamed, its source deleted only then (q.txt whole in /tmp, 9000 bytes; no temporary name left in /tmp); after Shut down debugfs reads Downloads as only $U5_BB with its four files (f4.bin with the Console's bytes), no temporary name; e2fsck -fn finds nothing; the model's lines equal the kernel's"
 else
     fail "[1.6] Move (U5): the clean move and the disk: $(grep -E "^Files: (move|pasted)" "$U5_L" | tail -n 4 | tr '\n' ' ') In [$(tr '\n' ' ' <<< "$U5_LSB")] Downloads [$U5_LDL] $U5_BB [$U5_LDBB]; state ${U5_STATE:-?}; e2fsck $U5_FRC; exited $U5_EXIT $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$U5_O" | tr '\n' ' ')"
 fi

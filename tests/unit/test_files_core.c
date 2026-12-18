@@ -437,6 +437,69 @@ static void files_clipboard(void)
     CHECK(files_clip_empty(&c));
 }
 
+/* 1.6a S3c (written first): a cut's skipped items kept (files_clip_keep):
+ * the paths whose bit is set stay, in order, compacted; the others go;
+ * an empty mask clears; bits past the count change nothing; all 64. */
+static void fck_fill(struct files_clip *c, int n)
+{
+    char p[32];
+    files_clip_begin(c, true);
+    for (int i = 0; i < n; i++) {
+        sprintf(p, "/home/user/item%d", i);
+        CHECK_EQ(files_clip_add(c, p, (uint32_t)strlen(p)), FILES_CLIP_OK);
+    }
+}
+
+static bool fck_is(const struct files_clip *c, uint32_t i, int item)
+{
+    char p[32];
+    uint32_t len = 0;
+    const char *got = files_clip_path(c, i, &len);
+    sprintf(p, "/home/user/item%d", item);
+    return got && len == strlen(p) && memcmp(got, p, len) == 0 && got[len] == '\0';
+}
+
+static void files_clipboard_keep(void)
+{
+    struct files_clip c;
+    files_clip_init(&c, cstore);
+    fck_fill(&c, 3);                                    /* none kept: cleared, not cut */
+    CHECK_EQ(files_clip_keep(&c, 0), 0);
+    CHECK(files_clip_empty(&c) && !c.cut && c.used == 0);
+    fck_fill(&c, 3);                                    /* all kept: unchanged */
+    uint32_t used = c.used;
+    CHECK_EQ(files_clip_keep(&c, 7), 3);
+    CHECK(c.cut && c.used == used && fck_is(&c, 0, 0) && fck_is(&c, 1, 1) && fck_is(&c, 2, 2));
+    fck_fill(&c, 3);                                    /* the first alone */
+    CHECK_EQ(files_clip_keep(&c, 1), 1);
+    CHECK(c.cut && c.n == 1 && fck_is(&c, 0, 0) && c.used == strlen("/home/user/item0") + 1);
+    fck_fill(&c, 3);                                    /* the last alone */
+    CHECK_EQ(files_clip_keep(&c, 4), 1);
+    CHECK(c.n == 1 && fck_is(&c, 0, 2) && c.off[0] == 0 && c.used == strlen("/home/user/item2") + 1);
+    fck_fill(&c, 3);                                    /* the middle alone */
+    CHECK_EQ(files_clip_keep(&c, 2), 1);
+    CHECK(c.n == 1 && fck_is(&c, 0, 1));
+    fck_fill(&c, 5);                                    /* two of five, in order */
+    CHECK_EQ(files_clip_keep(&c, 0x12u), 2);
+    CHECK(c.n == 2 && fck_is(&c, 0, 1) && fck_is(&c, 1, 4));
+    CHECK(files_clip_path(&c, 2, &used) == 0);
+    fck_fill(&c, 2);                                    /* bits past the count: nothing more */
+    CHECK_EQ(files_clip_keep(&c, ~(uint64_t)0 << 1), 1);
+    CHECK(c.n == 1 && fck_is(&c, 0, 1));
+    /* All 64 (the clipboard's most, files_clip_add's FILES_CLIP_FULL; a
+     * 64-bit mask holds them all): bit 63 is path 63. */
+    fck_fill(&c, (int)FILES_CLIP_MAX);
+    CHECK_EQ(files_clip_add(&c, "/home/user/one-more", 19), FILES_CLIP_FULL);
+    CHECK_EQ(files_clip_keep(&c, ~(uint64_t)0), FILES_CLIP_MAX);
+    CHECK(fck_is(&c, 0, 0) && fck_is(&c, 63, 63));
+    CHECK_EQ(files_clip_keep(&c, (uint64_t)1 << 63 | 1u), 2);
+    CHECK(c.n == 2 && fck_is(&c, 0, 0) && fck_is(&c, 1, 63));
+    fck_fill(&c, (int)FILES_CLIP_MAX);
+    CHECK_EQ(files_clip_keep(&c, (uint64_t)1 << 62 | (uint64_t)1 << 63), 2);
+    CHECK(c.n == 2 && fck_is(&c, 0, 62) && fck_is(&c, 1, 63));
+    files_clip_clear(&c);
+}
+
 static const char *const taken_names[] = { "a.txt", "a 2.txt", "Folder", "a (restored).txt", 0 };
 
 static bool taken(void *ctx, const char *name)
@@ -903,6 +966,7 @@ int main(void)
     RUN(files_history_missing_folder);
     RUN(files_pathbar_parts_and_clip);
     RUN(files_clipboard);
+    RUN(files_clipboard_keep);          /* 1.6a S3c (written first) */
     RUN(files_names_for_paste_and_restore);
     RUN(files_walk_copy_file_chunks);
     RUN(files_walk_failed_copy_removed);
