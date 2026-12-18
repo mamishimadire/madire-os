@@ -21,6 +21,15 @@
  *     while pressed, filled as a rounded rectangle of radius 6 dp at its
  *     top-right corner only (it follows the window's corner, over the
  *     edge: the fill covers the whole target).
+ * 1.6a R1 (decision Q2, option A): a window with `fx` set (About only in
+ * R1; every window in R3) has the v0.3 frame: ui_window_draw paints it
+ * square (radius 0), and ui_window_draw_fx composes it: the window shadow
+ * (ui_fx.h's window style, its corners left to it), then the window from
+ * its surface or painted in place, its corners smooth at 14 dp
+ * (ui_window_fx_radius) with the frame's colour along the arc (ui_fx.h's
+ * smooth window corner, width 1 dp). Painted in place without the
+ * effects' scratch, it is drawn as before (6 dp, ui_draw.h's corners). Its
+ * damage covers its shadow (ui_window_extent).
  * The pixels outside the rounded rectangle are never drawn. Each pixel gets
  * the same value whatever the clip, and wherever the window lies (its
  * shapes are placed in whole pixels), so a window painted on its own
@@ -234,6 +243,7 @@ struct ui_window {
     bool resizable;             /* 1.5 stage 9: the grab band (min_w x min_h the smallest size) */
     int32_t min_w, min_h;
     bool grows;                 /* 1.5 stage 12: its client painted at the window's present size (Files) */
+    bool fx;                    /* 1.6a R1: the v0.3 frame (smooth corners, shadow) */
     /* Kept by the window manager. */
     bool open;
     struct rect r;
@@ -379,6 +389,15 @@ struct rect ui_window_close_rect(struct rect r, uint32_t s);
 /* Draws window w at r (the rules above) with the fonts of scale s. */
 void ui_window_draw(const struct ui_canvas *c, const struct ui_window *w, struct rect r, bool active,
                     enum ui_button_state close, uint32_t s, const struct ui_fonts *f);
+
+/* 1.6a R1: the smooth corner's radius (14 dp), the pixels a window at r
+ * can touch (with fx, its shadow's too), and the fx composition (the rules
+ * above): from src (the window's surface, painted by ui_window_draw at
+ * (0, 0)), or with src null painted here. */
+int32_t ui_window_fx_radius(uint32_t s);
+struct rect ui_window_extent(const struct ui_window *w, struct rect r, uint32_t s);
+void ui_window_draw_fx(const struct ui_canvas *c, const struct ui_window *w, struct rect r, const struct surface *src,
+                       bool active, enum ui_button_state close, uint32_t s, const struct ui_fonts *f);
 
 /* A manager for a width x height screen whose taskbar starts at row
  * bar_y, at scale s; damage goes to d. */

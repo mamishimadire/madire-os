@@ -1,15 +1,17 @@
 /*
  * The perf probe (1.6a R0); see perf_probe.h. Test boots only (test=perf).
  *
- * Every drawing operation below is a probe-only copy, written the way R1
- * will write its own (whole spans, integer maths, the back buffer at 4
- * bytes per pixel, 0x00RRGGBB): an alpha mix that truncates (R1 uses the
- * wallpaper's rounding), corner coverage masks from 4 x 4 samples, a
- * separable 9-slice shadow from one smoothstep profile, nearest scaled row
- * spans, and a box blur with running sums. R1 replaces them with its own
- * operations and deletes these (the owner's condition on R0's size).
+ * 1.6a R1: the drawing operations timed are the toolkit's own (ui_fx.h:
+ * ui_fill_alpha, ui_blit_alpha, the corner masks, ui_fill_round_aa,
+ * ui_shadow_cdf, ui_shadow, ui_blit_scaled); R0's seven probe-only copies
+ * are deleted (the owner's condition on R0's size). What stays probe-only
+ * is the App grid's box blur (pp_box, until R4) and the Jelly, Flow and
+ * wobbly frame loops (until R6). The operations' and loops' names and
+ * lines are R0's, so that R0's checks read R1's figures unchanged.
  */
 #include "kernel/display/perf_probe.h"
+#include "kernel/display/ui_draw.h"
+#include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_theme.h"
 #include "kernel/kprintf.h"
@@ -29,11 +31,12 @@ typedef unsigned long long ull;
 #define PP_STRONG 143u                  /* a window at Strong: 0.56 (the owner, R0's Q5) */
 #define PP_BAR_ALPHA 225u               /* the taskbar at Medium: 0.88 */
 #define PP_PANEL_ALPHA 246u             /* the M panel: 0.96 */
-#define PP_SHADOW_ALPHA 102u            /* windows' shadow: 0.40 */
 #define PP_DIM_ALPHA 102u               /* the App grid's dim over its backdrop */
-#define PP_BLUR 40                      /* the shadow's blur: 0 16 40 */
-#define PP_SHADOW_DY 16
+#define PP_BLUR 40                      /* the window shadow's blur at 100 % (shadow-profile's 80 x 80) */
 #define PP_RADII 4
+#define PP_MASK_ENTRIES (9 * 9 + 14 * 14 + 16 * 16 + 20 * 20)
+#define PP_TICK_WAIT 100u               /* a timed loop waits at most 100 ticks (1 s) for the next tick:
+                                           a late tick under TCG never counts as stopped */
 #define PP_DRAG_STEPS 16
 #define PP_DRAG_DX 32
 #define PP_JELLY_TICKS 54u              /* 540 ms */
@@ -60,16 +63,17 @@ static const int32_t pp_sine[16] = { 0, 98, 181, 237, 256, 237, 181, 98, 0, -98,
 struct pp {
     const struct perf_env *e;
     struct surface *s;
+    struct ui_canvas c;                 /* the back buffer, clipped to the screen */
     struct rect screen, win;            /* the screen; the window's place, centred in the work area */
     uint64_t per;                       /* TSC cycles per tick */
     uint32_t *wpix;                     /* the window's picture, PP_WIN_W x PP_WIN_H */
-    uint32_t *panel;                    /* the panel's picture */
+    struct surface wsurf, psurf;        /* the window's and the panel's pictures as surfaces */
     uint32_t *blur_a, *blur_b;          /* bw x bh each */
     int32_t bw, bh;
-    uint16_t *mask[PP_RADII];           /* r x r coverage of a top-left corner, 0..256 */
-    uint16_t *prof;                     /* the shadow's profile, 2 x PP_BLUR entries, 0..256 */
-    uint16_t *colf;                     /* a shadow row's column factors */
+    struct ui_fx fx, *desk_fx;          /* the probe's corner masks; the desktop's effects */
+    uint16_t *masks;                    /* PP_MASK_ENTRIES */
     uint64_t *frames;                   /* a loop's frames, TSC cycles */
+    int64_t sink;                       /* shadow-profile's sums (kept, so they are computed) */
     uint32_t ops, loops, k;             /* k: the radius or the pass an operation uses */
 };
 
@@ -84,14 +88,6 @@ typedef void (*pp_fn)(struct pp *p);
 static inline uint32_t *pp_row(const struct surface *s, int32_t y)
 {
     return (uint32_t *)(void *)(s->pixels + (uint64_t)(uint32_t)y * s->pitch);
-}
-
-/* d and s mixed, s weighing a of 256 (0x00RRGGBB; two channels at once). */
-static inline uint32_t pp_mix(uint32_t d, uint32_t s, uint32_t a)
-{
-    uint32_t na = 256u - a;
-    return (((s & 0xFF00FFu) * a + (d & 0xFF00FFu) * na) >> 8 & 0xFF00FFu) |
-           (((s & 0x00FF00u) * a + (d & 0x00FF00u) * na) >> 8 & 0x00FF00u);
 }
 
 static struct rect pp_on_screen(const struct pp *p, struct rect r)
@@ -115,9 +111,9 @@ static struct rect pp_grow(struct rect r, int32_t left, int32_t top, int32_t rig
 }
 
 /* The rectangle a window at r damages with its shadow. */
-static struct rect pp_with_shadow(struct rect r)
+static struct rect pp_with_shadow(const struct pp *p, struct rect r)
 {
-    return pp_grow(r, PP_BLUR, PP_BLUR - PP_SHADOW_DY, PP_BLUR, PP_BLUR + PP_SHADOW_DY);
+    return ui_rect_union(r, ui_shadow_extent(r, &ui_shadow_window, p->e->scale));
 }
 
 static void pp_sort(uint64_t *v, uint32_t n)
@@ -136,137 +132,69 @@ static ull pp_us(const struct pp *p, uint64_t cycles)
     return (ull)fd_cycles_us(cycles, p->per);
 }
 
-/* ---- The probe-only drawing operations ---- */
+/* ---- The toolkit's operations, as the probe calls them ---- */
 
-/* rgb at a over r (clipped to the screen). */
-static PP_HOT void pp_fill_alpha(struct pp *p, struct rect r, uint32_t rgb, uint32_t a)
+/* The back buffer's canvas clipped to clip and the screen. */
+static struct ui_canvas pp_clip(const struct pp *p, struct rect clip)
 {
-    r = pp_on_screen(p, r);
-    for (int32_t y = r.y; y < r.y + r.h; y++) {
-        uint32_t *d = pp_row(p->s, y) + r.x;
-        for (int32_t x = 0; x < r.w; x++)
-            d[x] = pp_mix(d[x], rgb, a);
-    }
+    struct ui_canvas c = p->c;
+    c.clip = pp_on_screen(p, clip);
+    return c;
 }
 
-/* A picture `src` (sw wide) with its top-left at (x, y), rows row0 to
- * row1 of it, inside clip; a = 256: copied, else mixed at a. */
-static PP_HOT void pp_draw_pic(struct pp *p, const uint32_t *src, int32_t sw, int32_t x, int32_t y,
-                               int32_t row0, int32_t row1, struct rect clip, uint32_t a)
+/* Rows row0 to row1 of the window's picture, its top-left at (x, y),
+ * inside clip (ui_blit_alpha; a = 256: copied, else mixed at a). */
+static void pp_draw_rows(struct pp *p, int32_t x, int32_t y, int32_t row0, int32_t row1, struct rect clip,
+                         uint32_t a)
 {
-    struct rect r = pp_on_screen(p, ui_rect_intersect((struct rect){ x, y + row0, sw, row1 - row0 }, clip));
-    for (int32_t yy = r.y; yy < r.y + r.h; yy++) {
-        const uint32_t *s = src + (int64_t)(yy - y) * sw + (r.x - x);
-        uint32_t *d = pp_row(p->s, yy) + r.x;
-        if (a >= 256u) {
-            for (int32_t i = 0; i < r.w; i++)
-                d[i] = s[i];
-        } else {
-            for (int32_t i = 0; i < r.w; i++)
-                d[i] = pp_mix(d[i], s[i], a);
-        }
-    }
+    struct surface band;
+    if (row1 <= row0 || !surface_init(&band, p->wpix + (int64_t)row0 * PP_WIN_W, PP_WIN_W,
+                                      (uint32_t)(row1 - row0), PP_WIN_W * 4u, 4))
+        return;
+    struct ui_canvas c = pp_clip(p, clip);
+    ui_blit_alpha(&c, (struct rect){ x, y + row0, PP_WIN_W, row1 - row0 }, &band, a);
 }
 
 static void pp_draw_win(struct pp *p, struct rect at, struct rect clip, uint32_t a)
 {
-    pp_draw_pic(p, p->wpix, PP_WIN_W, at.x, at.y, 0, PP_WIN_H, clip, a);
+    pp_draw_rows(p, at.x, at.y, 0, PP_WIN_H, clip, a);
 }
 
-/* Row `sy` of the window's picture scaled (nearest) into w pixels from
- * (x0, y), inside clip and the screen. */
-static PP_HOT void pp_span(struct pp *p, int32_t x0, int32_t y, int32_t w, int32_t sy, struct rect clip)
+/* Row `sy` of the window's picture scaled into w pixels from (x0, y),
+ * inside clip (ui_blit_scaled). */
+static void pp_span(struct pp *p, int32_t x0, int32_t y, int32_t w, int32_t sy, struct rect clip)
 {
-    struct rect span = pp_on_screen(p, ui_rect_intersect((struct rect){ x0, y, w, 1 }, clip));
-    if (ui_rect_empty(span) || w <= 0)
+    if (w <= 0)
         return;
-    const uint32_t *s = p->wpix + (int64_t)sy * PP_WIN_W;
-    uint32_t step = (uint32_t)(((uint64_t)PP_WIN_W << 16) / (uint32_t)w);
-    uint32_t acc = (uint32_t)(span.x - x0) * step;
-    uint32_t *d = pp_row(p->s, y);
-    for (int32_t x = span.x; x < span.x + span.w; x++, acc += step)
-        d[x] = s[acc >> 16];
+    struct ui_canvas c = pp_clip(p, clip);
+    ui_blit_scaled(&c, (struct rect){ x0, y, w, 1 }, &p->wsurf, (struct rect){ 0, sy, PP_WIN_W, 1 });
 }
 
-/* Corner mask k: the coverage of a radius-r quarter circle, 4 x 4 samples
- * per pixel (0..256). */
-static PP_HOT void pp_mask_build(struct pp *p)
+/* rgb filled into r with smooth corners of radius pp_radius[k], from the
+ * probe's own masks (ui_fill_round_aa). */
+static void pp_round_fill(struct pp *p, struct rect r, uint32_t k, uint32_t rgb)
 {
-    int32_t r = pp_radius[p->k], c = r * 8;
-    uint16_t *m = p->mask[p->k];
-    for (int32_t y = 0; y < r; y++)
-        for (int32_t x = 0; x < r; x++) {
-            uint32_t in = 0;
-            for (int32_t sy = 0; sy < 4; sy++)
-                for (int32_t sx = 0; sx < 4; sx++) {
-                    int32_t dx = c - (x * 8 + sx * 2 + 1), dy = c - (y * 8 + sy * 2 + 1);
-                    in += dx * dx + dy * dy <= c * c;
-                }
-            m[y * r + x] = (uint16_t)(in * 16u);
-        }
+    ui_fx_use(&p->fx);
+    ui_fill_round_aa(&p->c, r, pp_radius[k], rgb, 256);
+    ui_fx_use(p->desk_fx);
 }
 
-/* rgb filled into r with anti-aliased corners of radius pp_radius[k]. */
-static PP_HOT void pp_round_fill(struct pp *p, struct rect r, uint32_t k, uint32_t rgb)
+/* The probe's four masks built (before the round-aa operations). */
+static PP_COLD void pp_masks_ready(struct pp *p)
 {
-    int32_t rad = pp_radius[k];
-    const uint16_t *m = p->mask[k];
-    struct rect c = pp_on_screen(p, r);
-    for (int32_t y = c.y; y < c.y + c.h; y++) {
-        int32_t top = y - r.y, bottom = r.y + r.h - 1 - y, cy = top < bottom ? top : bottom;
-        uint32_t *d = pp_row(p->s, y);
-        if (cy >= rad) {                    /* a row between the corners: one store per pixel */
-            for (int32_t x = c.x; x < c.x + c.w; x++)
-                d[x] = rgb;
-            continue;
-        }
-        const uint16_t *mr = m + cy * rad;  /* a corner row: the mask at both ends */
-        for (int32_t x = c.x; x < c.x + c.w; x++) {
-            int32_t left = x - r.x, right = r.x + r.w - 1 - x, cx = left < right ? left : right;
-            uint32_t a = cx < rad ? mr[cx] : 256u;
-            d[x] = a >= 256u ? rgb : pp_mix(d[x], rgb, a);
-        }
-    }
+    ui_fx_init(&p->fx, p->masks, PP_MASK_ENTRIES, 0, 0);
+    ui_fx_use(&p->fx);
+    for (uint32_t k = 0; k < PP_RADII; k++)
+        (void)ui_fx_corner(pp_radius[k], 0, 0);
+    ui_fx_use(p->desk_fx);
 }
 
-/* The shadow's profile: a smoothstep across 2 x PP_BLUR pixels, 0..256. */
-static PP_HOT void pp_shadow_profile(struct pp *p)
+/* The window shadow of a window at w (radius 14 dp), inside clip
+ * (ui_shadow). */
+static void pp_shadow(struct pp *p, struct rect w, struct rect clip)
 {
-    for (int32_t i = 0; i < 2 * PP_BLUR; i++) {
-        int64_t t = (int64_t)(2 * i + 1) * 256 / (4 * PP_BLUR);
-        p->prof[i] = (uint16_t)(t * t * (768 - 2 * t) / 65536);
-    }
-}
-
-/* The shadow of a window at w (0 16 40 at 0.40), inside clip: each pixel's
- * alpha is its column's factor x its row's (the 9 slices of one profile);
- * nothing is drawn under the window itself. */
-static PP_HOT void pp_shadow(struct pp *p, struct rect w, struct rect clip)
-{
-    struct rect sh = { w.x, w.y + PP_SHADOW_DY, w.w, w.h };
-    struct rect o = pp_grow(sh, PP_BLUR, PP_BLUR, PP_BLUR, PP_BLUR);
-    struct rect c = pp_on_screen(p, ui_rect_intersect(o, clip));
-    if (ui_rect_empty(c))
-        return;
-    for (int32_t x = c.x; x < c.x + c.w; x++) {
-        int32_t l = x - o.x, rr = o.x + o.w - 1 - x;
-        p->colf[x - c.x] = l < 2 * PP_BLUR ? p->prof[l] : rr < 2 * PP_BLUR ? p->prof[rr] : 256;
-    }
-    for (int32_t y = c.y; y < c.y + c.h; y++) {
-        int32_t t = y - o.y, b = o.y + o.h - 1 - y;
-        uint32_t fy = t < 2 * PP_BLUR ? p->prof[t] : b < 2 * PP_BLUR ? p->prof[b] : 256u;
-        bool rows_of_w = y >= w.y && y < w.y + w.h;
-        uint32_t *d = pp_row(p->s, y);
-        for (int32_t x = c.x; x < c.x + c.w; x++) {
-            if (rows_of_w && x >= w.x && x < w.x + w.w) {
-                x = w.x + w.w - 1;          /* under the window: skipped */
-                continue;
-            }
-            uint32_t a = (fy * p->colf[x - c.x] >> 8) * PP_SHADOW_ALPHA >> 8;
-            if (a)
-                d[x] = pp_mix(d[x], 0, a);
-        }
-    }
+    struct ui_canvas c = pp_clip(p, clip);
+    ui_shadow(&c, w, ui_px(14, p->e->scale), &ui_shadow_window, p->e->scale);
 }
 
 /* One box pass of radius 2 over a rows x cols grid of the blur buffers,
@@ -320,23 +248,27 @@ static struct rect pp_centred(const struct pp *p, int32_t w, int32_t h)
 
 static void pp_do_alpha_strip(struct pp *p)
 {
-    pp_fill_alpha(p, pp_bar(p), ui_col(UI_C_SURFACE_BAR), PP_BAR_ALPHA);
+    ui_fill_alpha(&p->c, pp_bar(p), ui_col(UI_C_SURFACE_BAR), PP_BAR_ALPHA);
 }
 
 static void pp_do_alpha_panel(struct pp *p)
 {
-    pp_fill_alpha(p, pp_centred(p, PP_PANEL_W, PP_PANEL_H), ui_col(UI_C_SURFACE), PP_PANEL_ALPHA);
+    ui_fill_alpha(&p->c, pp_centred(p, PP_PANEL_W, PP_PANEL_H), ui_col(UI_C_SURFACE), PP_PANEL_ALPHA);
 }
 
 static void pp_do_blit_panel(struct pp *p)
 {
-    struct rect r = pp_centred(p, PP_PANEL_W, PP_PANEL_H);
-    pp_draw_pic(p, p->panel, PP_PANEL_W, r.x, r.y, 0, PP_PANEL_H, p->screen, PP_PANEL_ALPHA);
+    ui_blit_alpha(&p->c, pp_centred(p, PP_PANEL_W, PP_PANEL_H), &p->psurf, PP_PANEL_ALPHA);
 }
 
+/* Corner mask k built from nothing (each repetition starts the probe's
+ * masks again): R x R coverages of 16 x 16 samples each. */
 static void pp_do_mask(struct pp *p)
 {
-    pp_mask_build(p);
+    ui_fx_init(&p->fx, p->masks, PP_MASK_ENTRIES, 0, 0);
+    ui_fx_use(&p->fx);
+    (void)ui_fx_corner(pp_radius[p->k], 0, 0);
+    ui_fx_use(p->desk_fx);
 }
 
 static void pp_do_round_tiles9(struct pp *p)
@@ -365,9 +297,17 @@ static void pp_do_round_grid(struct pp *p)
                       ui_col(UI_C_ACCENT_DEEP));
 }
 
+/* The shadow's profile at both axes of a 40 px blur, 80 pixel centres
+ * each (ui_shadow_cdf; R1's profile is a table, so this times its
+ * lookups). */
 static void pp_do_shadow_profile(struct pp *p)
 {
-    pp_shadow_profile(p);
+    int64_t sum = 0;
+    for (int32_t i = 0; i < 2 * PP_BLUR; i++) {
+        int64_t d = (int64_t)i * 256 + 128 - PP_BLUR * 256;
+        sum += ui_shadow_cdf(d, PP_BLUR) + ui_shadow_cdf(-d, PP_BLUR);
+    }
+    p->sink += sum;
 }
 
 static void pp_do_shadow(struct pp *p)
@@ -415,7 +355,7 @@ static PP_HOT void pp_do_blur_backdrop(struct pp *p)
         const uint32_t *s = p->blur_a + (y >> 2) * p->bw;
         uint32_t *d = pp_row(p->s, y);
         for (int32_t x = 0; x < p->bw * 4; x++)
-            d[x] = pp_mix(s[x >> 2], dim, PP_DIM_ALPHA);
+            d[x] = ui_mix(s[x >> 2], dim, PP_DIM_ALPHA);
     }
     p->e->present(p->screen);
 }
@@ -498,12 +438,16 @@ enum pp_mode { PP_DRAG, PP_JELLY, PP_FLOW };
  *   window to the work area along the spring, its rows bent by the sine
  *   while it overshoots, with its shadow; 540 ms.
  * - PP_FLOW (time-based): each row scaled and moved toward the taskbar
- *   tile, the lower rows ahead (one nearest span per row); 360 ms. */
+ *   tile, the lower rows ahead (one nearest span per row); 360 ms.
+ * 1.6a R1 (R0's LOW 1): a timed loop waits for the next tick at most
+ * PP_TICK_WAIT ticks' worth of TSC cycles; if the timer has stopped, it
+ * logs "perf: <loop> skipped (timer stopped)" and returns. */
 static PP_COLD void pp_frames_loop(struct pp *p, const char *name, enum pp_mode mode, uint32_t a, int32_t bands)
 {
     p->loops++;
     struct pp_loop l;
     bool flow = mode == PP_FLOW, timed = mode != PP_DRAG;
+    const char *label = !timed ? "16 steps" : flow ? "360 ms" : "540 ms";
     uint64_t dur = flow ? PP_FLOW_TICKS : PP_JELLY_TICKS, start = timer_ticks();
     struct rect from = p->win, to = flow ? p->e->tile : p->e->work;
     if (!timed)
@@ -515,8 +459,13 @@ static PP_COLD void pp_frames_loop(struct pp *p, const char *name, enum pp_mode 
     for (uint64_t i = 0;; i++) {
         uint64_t el = i;
         if (timed) {
-            while ((el = timer_ticks() - start) == last)
-                ;                           /* at most one frame per tick, as R6 steps an animation */
+            uint64_t deadline = fd_tsc() + PP_TICK_WAIT * p->per;
+            while ((el = timer_ticks() - start) == last) {  /* at most one frame per tick, as R6 steps an animation */
+                if (fd_tsc() > deadline) {
+                    klogf("perf: %s 720x520 %s skipped (timer stopped)\n", name, label);
+                    return;
+                }
+            }
             if (el > dur)
                 el = dur;
             last = el;
@@ -527,7 +476,7 @@ static PP_COLD void pp_frames_loop(struct pp *p, const char *name, enum pp_mode 
         struct rect r = from, box;
         if (!timed) {
             r.x = from.x + (int32_t)i * PP_DRAG_DX;
-            box = pp_with_shadow(pp_grow(r, lag, 0, 0, 0));
+            box = pp_with_shadow(p, pp_grow(r, lag, 0, 0, 0));
         } else {
             if (flow) {
                 t = (int64_t)(el * 65536u / dur);
@@ -544,7 +493,7 @@ static PP_COLD void pp_frames_loop(struct pp *p, const char *name, enum pp_mode 
                 box = ui_rect_union(r, (struct rect){ b.x, r.y, b.w, r.h });
             } else {
                 bend = t > 65536 ? (int32_t)((t - 65536) * r.w >> 18) : 0;
-                box = pp_grow(pp_with_shadow(r), bend, 0, bend, 0);
+                box = pp_grow(pp_with_shadow(p, r), bend, 0, bend, 0);
             }
         }
         struct rect d = pp_on_screen(p, ui_rect_union(prev, box));
@@ -553,8 +502,8 @@ static PP_COLD void pp_frames_loop(struct pp *p, const char *name, enum pp_mode 
             pp_shadow(p, r, d);
         if (!timed) {
             for (int32_t k = 0; k < bands; k++)
-                pp_draw_pic(p, p->wpix, PP_WIN_W, r.x - (bands > 1 ? lag * k / (bands - 1) : 0), r.y,
-                            k * PP_WIN_H / bands, (k + 1) * PP_WIN_H / bands, d, a);
+                pp_draw_rows(p, r.x - (bands > 1 ? lag * k / (bands - 1) : 0), r.y, k * PP_WIN_H / bands,
+                             (k + 1) * PP_WIN_H / bands, d, a);
         } else {
             for (int32_t j = 0; j < r.h; j++) {
                 int32_t sy = j * PP_WIN_H / r.h;
@@ -576,7 +525,7 @@ static PP_COLD void pp_frames_loop(struct pp *p, const char *name, enum pp_mode 
         if (timed ? el >= dur : i + 1 >= PP_DRAG_STEPS)
             break;
     }
-    pp_loop_end(p, &l, name, "720x520", !timed ? "16 steps" : flow ? "360 ms" : "540 ms");
+    pp_loop_end(p, &l, name, "720x520", label);
 }
 
 /* ---- The run ---- */
@@ -593,12 +542,10 @@ static PP_COLD void pp_paint_pictures(struct pp *p)
     for (int32_t y = 0; y < PP_WIN_H; y++)
         for (int32_t x = 0; x < PP_WIN_W; x++)
             p->wpix[y * PP_WIN_W + x] = y < 32 ? bar : (y % 24 < 14 && x % 9 < 6 && x > 24) ? text : body;
-    if (p->panel) {
-        uint32_t a = ui_col(UI_C_SURFACE), b = ui_col(UI_C_ACCENT);
-        for (int32_t y = 0; y < PP_PANEL_H; y++)
-            for (int32_t x = 0; x < PP_PANEL_W; x++)
-                p->panel[y * PP_PANEL_W + x] = pp_mix(a, b, (uint32_t)(x * 256 / PP_PANEL_W));
-    }
+    uint32_t a = ui_col(UI_C_SURFACE), b = ui_col(UI_C_ACCENT), *panel = (uint32_t *)(void *)p->psurf.pixels;
+    for (int32_t y = 0; y < PP_PANEL_H; y++)
+        for (int32_t x = 0; x < PP_PANEL_W; x++)
+            panel[y * PP_PANEL_W + x] = ui_mix(a, b, x * 256 / PP_PANEL_W);
 }
 
 /* The operations, in their order: name, dimensions, the repetition, whether
@@ -677,21 +624,22 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
     klogf("perf: start %ux%ux32 scale %u %%: tsc_per_tick %llu over %llu ticks; %u repetitions per operation\n",
           s->width, s->height, e->scale * 25, (ull)p->per, (ull)spent, PERF_REPS);
     p->ops = p->loops = p->k = 0;
+    p->sink = 0;
     p->bw = (int32_t)s->width / 4;
     p->bh = (int32_t)s->height / 4;
+    ui_canvas_init(&p->c, s);
+    p->desk_fx = ui_fx_current();
     /* One scratch block, carved: the pictures, the blur buffers, the
-     * frames, the masks, the profile and a row of column factors. */
-    uint64_t blur_px = (uint64_t)p->bw * (uint64_t)p->bh, masks_px = 0;
-    for (uint32_t k = 0; k < PP_RADII; k++)
-        masks_px += (uint64_t)pp_radius[k] * (uint64_t)pp_radius[k];
+     * frames and the probe's corner masks. */
+    uint64_t blur_px = (uint64_t)p->bw * (uint64_t)p->bh;
     uint64_t bytes = ((uint64_t)PP_WIN_W * PP_WIN_H + (uint64_t)PP_PANEL_W * PP_PANEL_H + 2 * blur_px) * 4 +
-                     (uint64_t)PP_FRAMES_KEPT * 8 + (masks_px + 2 * PP_BLUR + s->width + 4 * PP_BLUR) * 2;
+                     (uint64_t)PP_FRAMES_KEPT * 8 + (uint64_t)PP_MASK_ENTRIES * 2;
     uint8_t *mem = pp_alloc(bytes), *m = mem;
     bool ok = mem != 0;
     if (ok) {
         p->wpix = (uint32_t *)(void *)m;
         m += (uint64_t)PP_WIN_W * PP_WIN_H * 4;
-        p->panel = (uint32_t *)(void *)m;
+        uint8_t *panel = m;
         m += (uint64_t)PP_PANEL_W * PP_PANEL_H * 4;
         p->blur_a = (uint32_t *)(void *)m;
         m += blur_px * 4;
@@ -699,14 +647,11 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
         m += blur_px * 4;
         p->frames = (uint64_t *)(void *)m;
         m += (uint64_t)PP_FRAMES_KEPT * 8;
-        for (uint32_t k = 0; k < PP_RADII; k++) {
-            p->mask[k] = (uint16_t *)(void *)m;
-            m += (uint64_t)pp_radius[k] * (uint64_t)pp_radius[k] * 2;
-        }
-        p->prof = (uint16_t *)(void *)m;
-        m += 2 * PP_BLUR * 2;
-        p->colf = (uint16_t *)(void *)m;
-        pp_paint_pictures(p);
+        p->masks = (uint16_t *)(void *)m;
+        ok = surface_init(&p->wsurf, p->wpix, PP_WIN_W, PP_WIN_H, PP_WIN_W * 4u, 4) &&
+             surface_init(&p->psurf, panel, PP_PANEL_W, PP_PANEL_H, PP_PANEL_W * 4u, 4);
+        if (ok)
+            pp_paint_pictures(p);
     }
     uint32_t heap_kib = kheap_stats()->arena_bytes / 1024u;
 
@@ -722,6 +667,8 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
         }
         if (i == PP_OPS - 2)
             pp_loops(p, ok);
+        if (o->fn == pp_do_round_tiles9 && ok)
+            pp_masks_ready(p);
         p->k = o->k;
         pp_op(p, o->name, o->dims, ok || !o->scratch, o->fn);
     }

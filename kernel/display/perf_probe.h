@@ -10,8 +10,11 @@
  * a wobbly drag, the App grid's blurred backdrop) at the screen's size,
  * and logs one exact line per figure ("perf: ..."). The figures are logged
  * and never judged by a check; the owner's decisions on R0's thresholds
- * take them. Its seven drawing operations are test-only copies: R1 writes
- * the real ones, and the probe then uses those (the owner's condition).
+ * take them. Since 1.6a R1 it times the toolkit's own operations
+ * (ui_fx.h); R0's seven test-only copies are deleted (the owner's
+ * condition). A timed loop whose timer stops logs "skipped (timer
+ * stopped)" instead of waiting forever; a back buffer that is not 4 bytes
+ * per pixel is measured not at all.
  *
  * Timing: the TSC, calibrated against the PIT (fd_tsc_per_tick), turned
  * into microseconds with whole numbers only (fd_cycles_us). Each operation

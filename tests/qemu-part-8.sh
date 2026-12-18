@@ -161,9 +161,11 @@ section "[1.3] The splash-to-desktop handover and the VirtualBox desktop group's
 # The handover's rule on the references themselves, in the five modes of the
 # desktop's checks above: make-wallpaper.py's splash in its ready state
 # against desktop_ref.py's desktop (tests/desktop_ref.py's handover_check):
-# the M's box identical pixel for pixel, every other difference inside the
-# wordmark, the ready line or the taskbar (the QEMU handover sections of
-# parts 2 and 3 check the kernel's own two screens with the same rule).
+# every difference inside the splash's M, the wordmark, the ready line, the
+# desktop's faint logo or the taskbar (1.6a R1: a plain cut on the shared
+# Glow; the M's box is counted, no longer judged) (the QEMU handover
+# sections of parts 2 and 3 check the kernel's own two screens with the
+# same rule).
 HO=$(python3 - "$(dirname "$0")" <<'EOF' 2>&1
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -176,10 +178,10 @@ for w, h in ((800, 600), (1024, 768), (1280, 800), (1920, 1080), (2560, 1440)):
 EOF
 )
 sed 's/^/      /' <<< "$HO"
-if [ "$(grep -cE '^HANDOVER [0-9]+x[0-9]+ m_box=[0-9]+,[0-9]+,[0-9]+x[0-9]+ m_differ=0 outside=0$' <<< "$HO")" -eq 5 ]; then
-    pass "[1.3] the handover on the references in five modes: make-wallpaper.py's ready state and desktop_ref.py's desktop have the M's box identical pixel for pixel and differ only in the wordmark, the ready line and the taskbar"
+if [ "$(grep -cE '^HANDOVER [0-9]+x[0-9]+ m_box=[0-9]+,[0-9]+,[0-9]+x[0-9]+ m_differ=[0-9]+ outside=0$' <<< "$HO")" -eq 5 ]; then
+    pass "[1.3] the handover on the references in five modes: make-wallpaper.py's ready state and desktop_ref.py's desktop differ only in the splash's M, the wordmark, the ready line, the desktop's faint logo and the taskbar (a plain cut until R6, decision Q5)"
 else
-    fail "[1.3] the handover on the references: $(grep -vE 'm_differ=0 outside=0$' <<< "$HO" | tr '\n' ' ')"
+    fail "[1.3] the handover on the references: $(grep -vE 'm_differ=[0-9]+ outside=0$' <<< "$HO" | tr '\n' ' ')"
 fi
 # The VirtualBox desktop group's plan and references (tests/screen_ref.py;
 # the group runs in stage 9, on the owner's host): the plan replays its steps
@@ -1407,3 +1409,70 @@ else
     fail "[1.6] R0: the probe without test=perf: $R0_N of 9 desktop boots qualify (not:$R0_BADO)"
 fi
 echo "      [1.6] R0: $(( $(date +%s) - R0_T0 )) s (report only)"
+
+# ---- 1.6a R1: e) re-timed from three separate boots ----
+# docs/plans/1.6.md, the R1 row (the owner's decision Q4, 18 Dec 2026): the
+# probe now times R1's own drawing (ui_fx.h); two more test=perf boots
+# (runs 2 and 3; run 1 is R0's boot above, which R0's checks keep judging)
+# must each log every line in R0's format with consistent figures. Then e)
+# is re-timed from the three runs, logged and not judged (a slow runner
+# cannot fail the run): the median of the three drag-strong frame medians,
+# and the band by the owner's mapping (pass: that median <= 40 ms, the
+# median of the three drag-strong maxima <= 60 ms and the median of the
+# three recompose-strong medians <= 40 ms; middle: only the drag over its
+# lines; fail: recompose-strong over 40 ms). R1_LOGS (empty by default:
+# the two boots below) lets the check's two-way proof read changed logs.
+R1_T0=$(date +%s)
+if [ -z "${R1_LOGS:-}" ]; then
+    R1_LOGS="$OUT/serial-perf-2.log $OUT/serial-perf-3.log"
+    [ -s "$OUT/madire-os-desktop-perf.iso" ] && DT_ISO=$OUT/madire-os-desktop-perf.iso || desktop_iso "perf" "test=perf" ""
+    for f in $R1_LOGS; do
+        if [ -n "$DT_ISO" ]; then
+            boot_until "$f" 240 "$R0_DONE" -m 128M -cdrom "$DT_ISO"
+        else
+            : > "$f"
+        fi
+    done
+fi
+# r1_figure <log> <name> <field>: the field (median or max, in us) of the
+# operation's or loop's line, or "?".
+r1_figure() {
+    awk -v name="$2" -v field="$3" '$2 == name || $2 == name ":" {
+        for (i = 1; i <= NF; i++) if ($i == field) { v = $(i + 1) } }
+        END { print (v == "" ? "?" : v) }' "$1"
+}
+R1_OK=0; R1_DS=""; R1_MX=""; R1_RC=""
+for f in $R0_LOG $R1_LOGS; do
+    R1_DS="$R1_DS $(r1_figure "$f" drag-strong median)"
+    R1_MX="$R1_MX $(r1_figure "$f" drag-strong max)"
+    R1_RC="$R1_RC $(r1_figure "$f" recompose-strong median)"
+done
+for f in $R1_LOGS; do
+    grep -E '^perf: ' "$f" | sed 's/^/      /'
+    fm=$(r0_format "$f"); fg=$(r0_figures "$f" | grep '^R0 FIGURES ')
+    echo "      ${f##*/}: $fm; $fg"
+    if [ "$fm" = "R0 FORMAT lines=27 missing= none extra=0" ] &&
+       grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=19 loops=5 bad=0$' <<< "$fg"; then
+        R1_OK=$((R1_OK + 1))
+    fi
+done
+# The figures in ms (one decimal), the medians of three, and the band.
+R1_E=$(awk -v ds="$R1_DS" -v mx="$R1_MX" -v rc="$R1_RC" 'function med(s,   a, n) {
+        n = split(s, a, " "); if (n != 3 || s ~ /\?/) return -1
+        if (a[1] + 0 > a[2] + 0) { t = a[1]; a[1] = a[2]; a[2] = t }
+        if (a[2] + 0 > a[3] + 0) { t = a[2]; a[2] = a[3]; a[3] = t }
+        if (a[1] + 0 > a[2] + 0) { t = a[1]; a[1] = a[2]; a[2] = t }
+        return a[2] + 0 }
+    BEGIN {
+        n = split(ds, d, " "); out = ""
+        for (i = 1; i <= n; i++) out = out (i > 1 ? " / " : "") (d[i] == "?" ? "?" : sprintf("%.1f", d[i] / 1000))
+        m = med(ds); x = med(mx); r = med(rc)
+        band = (m < 0 || x < 0 || r < 0) ? "unknown" : (m <= 40000 && x <= 60000 && r <= 40000) ? "pass" : (r <= 40000) ? "middle" : "fail"
+        printf "%s ms, median of medians %s ms (band: %s", out, (m < 0 ? "?" : sprintf("%.1f", m / 1000)), band }')
+echo "      R1 E drag-strong medians $R1_E; maxima (us):$R1_MX; recompose-strong medians (us):$R1_RC)"
+if [ "$R1_OK" -eq 2 ]; then
+    pass "[1.6] R1: test=perf runs 2 and 3 each logged the calibration, all 19 operations', all 5 loops' lines and the end line, every figure consistent; e) re-timed: drag-strong medians $R1_E, logged, not judged)"
+else
+    fail "[1.6] R1: test=perf runs 2 and 3: $R1_OK of 2 logged every line in its format with consistent figures ($(grep -hE '^perf: .*(skipped|failed|nothing measured)' $R1_LOGS 2>/dev/null | head -n 3 | tr '\n' ' '))"
+fi
+echo "      [1.6] R1: $(( $(date +%s) - R1_T0 )) s (report only)"

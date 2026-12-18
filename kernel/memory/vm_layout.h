@@ -95,6 +95,13 @@
  * start. */
 #define VM_UNDO_BASE          0xFFFFFD00C0180000ull /* VM_FILES_BASE + 1.5 MiB */
 #define VM_UNDO_PAGES         16u                   /* 64 KiB */
+/* 1.6a R1 (docs/plans/1.6.md C7.6): the graphics effects' memory
+ * (kernel/display/ui_fx.h: the smooth corners' masks and a window's corner
+ * scratch), in the same page table after the undo history, with unmapped
+ * pages between. VM_FX_PAGES is the most the plan counts (with R4's blur);
+ * each stage maps only what it uses (R1: desktop.c's DESK_FX_PAGES). */
+#define VM_FX_BASE            0xFFFFFD00C01A0000ull /* VM_FILES_BASE + 1.625 MiB */
+#define VM_FX_PAGES           71u
 /* The owner's build-time check (Q1): the display areas in slot 506's 4th
  * GiB do not overlap, and the four Files areas share the first 2 MiB (one
  * page table). */
@@ -104,8 +111,10 @@ _Static_assert(VM_AREA_END(VM_VIEWER_BASE, VM_VIEWER_PAGES) <= VM_DESKF_BASE,
                "the Viewer's area ends before the desktop icons'");
 _Static_assert(VM_AREA_END(VM_DESKF_BASE, VM_DESKF_PAGES) <= VM_UNDO_BASE,
                "the desktop icons' area ends before the undo history's");
-_Static_assert(VM_AREA_END(VM_UNDO_BASE, VM_UNDO_PAGES) <= VM_FILES_BASE + 0x200000ull,
-               "the undo history ends inside the Files areas' page table (2 MiB)");
+_Static_assert(VM_AREA_END(VM_UNDO_BASE, VM_UNDO_PAGES) <= VM_FX_BASE,
+               "the undo history ends before the effects' area");
+_Static_assert(VM_AREA_END(VM_FX_BASE, VM_FX_PAGES) <= VM_FILES_BASE + 0x200000ull,
+               "the effects' area ends inside the Files areas' page table (2 MiB)");
 _Static_assert(VM_DESKTOP_BASE + VM_DISPLAY_AREA <= VM_FILES_BASE, "the desktop's area ends before Files'");
 _Static_assert(VM_FILES_BASE + 0x200000ull <= VM_FB_BASE + 4u * VM_DISPLAY_AREA, "Files' page table in slot 506");
 

@@ -28,13 +28,23 @@
  *   - UI_TRACE_CARRIED_POINTER: a hover fill that section 12 marks "fail
  *     alone", whose state the pointer over it shows (the M button's hover,
  *     the dialog's Cancel on hover), likewise.
- * The logo in its gradient is not recorded: it is not under a rule (the
- * guide, section 12, "Not under a rule").
+ * 1.6a R1 (decision Q6):
+ *   - UI_TRACE_LOGO: every pixel the logo paints (wallpaper_core.h's
+ *     wp_logo_paint, the M icon), in its step's colour: exempt as a logo
+ *     (the guide, section 12), counted only;
+ *   - UI_TRACE_EDGE: the M button's edge (white at DESKTOP_M_EDGE_ALPHA), with
+ *     the colour under it: checked at >= 3:1 against the darkest
+ *     backgrounds it can lie on ("logo exempt; button edge >= 3:1");
+ *   - UI_TRACE_UNDER: not a pair: a translucent fill (ui_fx.h's
+ *     ui_fill_alpha) tells the tool that the colour it wrote (fg) stands
+ *     for its token (bg), so a mark drawn on it later is recorded on the
+ *     token.
  */
 
 #include <stdint.h>
 
-enum { UI_TRACE_TEXT, UI_TRACE_ICON, UI_TRACE_STATE, UI_TRACE_CARRIED_BAR, UI_TRACE_CARRIED_POINTER };
+enum { UI_TRACE_TEXT, UI_TRACE_ICON, UI_TRACE_STATE, UI_TRACE_CARRIED_BAR, UI_TRACE_CARRIED_POINTER,
+       UI_TRACE_LOGO, UI_TRACE_EDGE, UI_TRACE_UNDER };
 
 #ifdef UI_TRACE
 void ui_trace(int kind, uint32_t fg, uint32_t bg);

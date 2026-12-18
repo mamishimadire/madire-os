@@ -7,6 +7,16 @@
  * desktop.c). tests/desktop_ref.py draws the same pictures from the rules
  * below, independently.
  *
+ * 1.6a R1 (decisions Q1, Q2, Q6): the background is the Glow wallpaper
+ * with the logo faint (WP_GLOW_LOGO_OPACITY) at wp_glow_logo_place's place;
+ * the taskbar is translucent: below its 1 dp edge row the bar mixed
+ * towards `surface.bar` by DESKTOP_BAR_ALPHA over what is under it, the
+ * edge row towards `surface.bar.edge` likewise (ui_fx.h's translucent
+ * fill); the M button gets a smooth 1 dp frame (ui_fx.h), radius 12 dp,
+ * in white at DESKTOP_M_EDGE_ALPHA, around the cell below the edge row
+ * shrunk by 4 dp on every side (m_edge), drawn after the state fills and
+ * before the M; the M in the logo's six colours (ui_icon.h). The rules
+ * below (stage 3b to 1.5) otherwise hold.
  * The background (the owner's decision in stage 3b, in place of the Design
  * Guide v0.2's section 6 composition): the wallpaper (wallpaper_core.h)
  * with the M logo alone, at the splash's place and size (splash_layout
@@ -53,11 +63,18 @@
 
 #define DESKTOP_CLOCK_SIZE 6        /* "HH:MM" + NUL */
 
+/* 1.6a R1: the taskbar's transparency (Medium, 0.88 of 256) and the M
+ * button's edge (white at 0.40, decision Q6). */
+#define DESKTOP_BAR_ALPHA    225
+#define DESKTOP_M_EDGE_RGB   0xFFFFFFu
+#define DESKTOP_M_EDGE_ALPHA 102
+
 struct desktop_layout {
     uint32_t width, height, scale;
     const struct font *font;        /* the console's (regular) */
-    int64_t ls, lox, loy;           /* the logo, as the splash places it */
+    int64_t ls, lox, loy;           /* the faint logo (wallpaper_core.h's wp_glow_logo_place) */
     struct rect bar, bar_edge, m_cell, clock_box;
+    struct rect m_edge;             /* 1.6a R1: the M button's edge */
     int32_t m_px;                   /* the M's box */
     int32_t m_x, m_y;
 };

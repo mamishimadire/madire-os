@@ -103,7 +103,7 @@ void splash_start(void)
     bool laid = back && cl && splash_layout(&lay, fi->width, fi->height, cl->scale, cl->cell_w, cl->cell_h);
     if (laid) {
         font = cl->font;
-        wallpaper_setup(&wp, fi->width, fi->height, cl->scale);
+        wallpaper_setup_glow(&wp, fi->width, fi->height, cl->scale);   /* 1.6a R1 (decision Q1): the Glow */
         uint32_t bpp = back->bytes_per_pixel, w = (uint32_t)lay.dots_box.w, h = (uint32_t)lay.dots_box.h;
         laid = splash_scratch_entries(&lay, fi->width, fi->height) <= SCRATCH_ENTRIES &&
                (uint64_t)w * h * bpp <= SAVED_BYTES && surface_init(&saved, saved_px, w, h, w * bpp, bpp);

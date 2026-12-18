@@ -2,6 +2,7 @@
  * Windows and the window manager (1.3 stage 4a); see ui_window.h.
  */
 #include "kernel/display/ui_window.h"
+#include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
@@ -76,10 +77,47 @@ static int32_t win_buttons_left(const struct ui_window *w, struct rect r, uint32
     return r.x + r.w - k * ui_window_title_h(s);
 }
 
+static void win_draw(const struct ui_canvas *c, const struct ui_window *w, struct rect r, bool active,
+                     enum ui_button_state close, uint32_t s, const struct ui_fonts *f, int32_t R);
+
 void ui_window_draw(const struct ui_canvas *c, const struct ui_window *w, struct rect r, bool active,
                     enum ui_button_state close, uint32_t s, const struct ui_fonts *f)
 {
-    int32_t R = ui_window_radius(s), tb = ui_window_title_h(s);
+    win_draw(c, w, r, active, close, s, f, w->fx ? 0 : ui_window_radius(s));     /* 1.6a R1: fx square */
+}
+
+int32_t ui_window_fx_radius(uint32_t s)
+{
+    return ui_px(14, s);
+}
+
+struct rect ui_window_extent(const struct ui_window *w, struct rect r, uint32_t s)
+{
+    return w->fx ? ui_rect_union(r, ui_shadow_extent(r, &ui_shadow_window, s)) : r;
+}
+
+void ui_window_draw_fx(const struct ui_canvas *c, const struct ui_window *w, struct rect r, const struct surface *src,
+                       bool active, enum ui_button_state close, uint32_t s, const struct ui_fonts *f)
+{
+    int32_t R = ui_window_fx_radius(s);
+    uint32_t border = active ? ui_col(UI_C_BORDER_WINDOW) : ui_col(UI_C_BORDER_INACTIVE);
+    if (ui_rect_empty(ui_rect_intersect(c->clip, ui_window_extent(w, r, s))))
+        return;
+    ui_shadow(c, r, R, &ui_shadow_window, s);
+    if (src) {
+        ui_fx_round_compose(c, r, R, ui_window_edge(s), border, src);
+    } else if (ui_fx_round_save(c, r, R)) {
+        win_draw(c, w, r, active, close, s, f, 0);
+        ui_fx_round_compose(c, r, R, ui_window_edge(s), border, 0);
+    } else {
+        win_draw(c, w, r, active, close, s, f, ui_window_radius(s));    /* no scratch: as before */
+    }
+}
+
+static void win_draw(const struct ui_canvas *c, const struct ui_window *w, struct rect r, bool active,
+                     enum ui_button_state close, uint32_t s, const struct ui_fonts *f, int32_t R)
+{
+    int32_t tb = ui_window_title_h(s);
     if (ui_rect_empty(ui_rect_intersect(c->clip, r)))
         return;
     ui_fill_round(c, r, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_WINDOW));
@@ -204,6 +242,13 @@ static void damage(struct ui_wm *m, struct rect r)
         ui_damage_add(m->damage, r);
 }
 
+/* 1.6a R1: a window's own pixels changed or moved: with fx, its shadow's
+ * too (ui_window_extent). */
+static void win_damage(struct ui_wm *m, const struct ui_window *w)
+{
+    damage(m, ui_window_extent(w, w->r, m->scale));
+}
+
 /* 1.5 stage 8: the taskbar buttons changed (their number, a state, the
  * focus, the Alt+Tab mark): the whole strip is drawn again. */
 static void task_damage(struct ui_wm *m)
@@ -236,7 +281,7 @@ static struct ui_window *win_top_shown(const struct ui_wm *m)
 static void look_changed(struct ui_wm *m, struct ui_window *w)
 {
     w->dirty = true;
-    damage(m, w->r);
+    win_damage(m, w);
 }
 
 static int32_t win_clamp(int64_t v, int64_t lo, int64_t hi)
@@ -350,7 +395,7 @@ static void raise_window(struct ui_wm *m, struct ui_window *w)
     for (uint32_t k = (uint32_t)i; k + 1 < m->n; k++)
         m->z[k] = m->z[k + 1];
     m->z[m->n - 1] = w;
-    damage(m, w->r);
+    win_damage(m, w);
     event(m, UI_EV_RAISE, w);
 }
 
@@ -442,7 +487,7 @@ bool ui_wm_open(struct ui_wm *m, struct ui_window *w)
         m->order[m->n] = w;
         m->mru[m->n] = w;
         m->z[m->n++] = w;
-        damage(m, w->r);
+        win_damage(m, w);
         task_damage(m);
         event(m, UI_EV_OPEN, w);
     } else if (w->minimised) {
@@ -483,7 +528,7 @@ static void close_window(struct ui_wm *m, struct ui_window *w, enum ui_wm_event_
         m->switching = false;
         m->target = 0;
     }
-    damage(m, w->r);
+    win_damage(m, w);
     task_damage(m);
     event(m, why, w);
     if (m->focus == w) {
@@ -511,7 +556,7 @@ void ui_wm_minimise(struct ui_wm *m, struct ui_window *w)
         m->pressed = 0;
     if (m->click_w == w)
         m->click_w = 0;
-    damage(m, w->r);
+    win_damage(m, w);
     task_damage(m);
     event(m, UI_EV_MINIMISE, w);
     if (m->focus == w) {
@@ -533,7 +578,7 @@ void ui_wm_activate(struct ui_wm *m, struct ui_window *w)
         w->minimised = false;
         w->dirty = true;
         m->changes++;                       /* 1.5 stage 9b */
-        damage(m, w->r);
+        win_damage(m, w);
         task_damage(m);
         event(m, UI_EV_RESTORE, w);
     }
@@ -546,7 +591,7 @@ void ui_wm_toggle_maximise(struct ui_wm *m, struct ui_window *w)
 {
     if (!w->open || w->minimised || !(w->buttons & UI_WIN_MAXIMISE))
         return;
-    damage(m, w->r);
+    win_damage(m, w);
     if (w->maximised) {
         w->maximised = false;
         w->r = w->normal_r;
@@ -559,7 +604,7 @@ void ui_wm_toggle_maximise(struct ui_wm *m, struct ui_window *w)
     }
     w->dirty = true;
     m->changes++;                           /* 1.5 stage 9b */
-    damage(m, w->r);
+    win_damage(m, w);
     event(m, w->maximised ? UI_EV_MAXIMISE : UI_EV_UNMAXIMISE, w);
 }
 
@@ -645,11 +690,11 @@ static bool win_half_fits(const struct ui_wm *m, const struct ui_window *w, uint
 /* w takes rectangle r as snapped half `side` (UI_SNAP_NONE: as itself again). */
 static void win_place(struct ui_wm *m, struct ui_window *w, struct rect r, uint32_t side)
 {
-    damage(m, w->r);
+    win_damage(m, w);
     w->r = r;
     w->snapped = side;
     w->dirty = true;
-    damage(m, w->r);
+    win_damage(m, w);
     m->changes++;
 }
 
@@ -816,9 +861,9 @@ void ui_wm_pointer(struct ui_wm *m, int32_t x, int32_t y, bool down, bool up)
         r.y = win_clamp((int64_t)r.y + y - m->grab_y, INT32_MIN, INT32_MAX);
         r = ui_wm_clamp(m, r);
         if (r.x != w->r.x || r.y != w->r.y) {
-            damage(m, w->r);
+            win_damage(m, w);
             w->r = r;
-            damage(m, w->r);
+            win_damage(m, w);
         }
     }
     if (m->resize) {                        /* 1.5 stage 9 */
@@ -826,10 +871,10 @@ void ui_wm_pointer(struct ui_wm *m, int32_t x, int32_t y, bool down, bool up)
         struct rect r = ui_wm_resize_rect(m, w, m->grab_r, m->resize_edges, (int64_t)x - m->grab_x,
                                           (int64_t)y - m->grab_y);
         if (r.x != w->r.x || r.y != w->r.y || r.w != w->r.w || r.h != w->r.h) {
-            damage(m, w->r);
+            win_damage(m, w);
             w->r = r;
             w->dirty = true;                /* its surface painted again at the new size */
-            damage(m, w->r);
+            win_damage(m, w);
         }
     }
     if (down && !m->left) {

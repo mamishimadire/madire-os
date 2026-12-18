@@ -96,30 +96,35 @@ if _REF_CACHE:
     import hashlib
     with open(_spec.origin, "rb") as _f:
         _MW_SOURCE = hashlib.sha256(_f.read()).hexdigest()
-    _wallpaper_computed = MW.wallpaper
+    # 1.6a R1: the Glow (glow) and the desktop's background (the Glow with
+    # the faint logo, desktop_wallpaper) are kept the same way, each under
+    # its own name (the colours are fixed in make-wallpaper.py: tok unused).
+    def _kept(computed, name):
+        def kept(width, height, tok=None):
+            tok = tok or MW.read_tokens()
+            key = hashlib.sha256(("%s 2 %s %d %d %r" % (name, _MW_SOURCE, width, height,
+                                                        sorted(tok.items()))).encode()).hexdigest()
+            path = os.path.join(_REF_CACHE, "%s-%s.rgb" % (name, key))
+            n = width * height * 3
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()
+                if len(data) == n + 32 and hashlib.sha256(data[:n]).digest() == data[n:]:
+                    return bytearray(data[:n])
+            except OSError:
+                pass
+            out = computed(width, height, tok) if name == "wallpaper" else computed(width, height)
+            os.makedirs(_REF_CACHE, exist_ok=True)
+            tmp = "%s.%d.tmp" % (path, os.getpid())
+            with open(tmp, "wb") as f:
+                f.write(bytes(out) + hashlib.sha256(bytes(out)).digest())
+            os.replace(tmp, path)
+            return bytearray(out)
+        return kept
 
-    def _wallpaper_kept(width, height, tok=None):
-        tok = tok or MW.read_tokens()
-        key = hashlib.sha256(("wallpaper 2 %s %d %d %r" % (_MW_SOURCE, width, height,
-                                                           sorted(tok.items()))).encode()).hexdigest()
-        path = os.path.join(_REF_CACHE, "wallpaper-%s.rgb" % key)
-        n = width * height * 3
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-            if len(data) == n + 32 and hashlib.sha256(data[:n]).digest() == data[n:]:
-                return bytearray(data[:n])
-        except OSError:
-            pass
-        out = _wallpaper_computed(width, height, tok)
-        os.makedirs(_REF_CACHE, exist_ok=True)
-        tmp = "%s.%d.tmp" % (path, os.getpid())
-        with open(tmp, "wb") as f:
-            f.write(bytes(out) + hashlib.sha256(bytes(out)).digest())
-        os.replace(tmp, path)
-        return out
-
-    MW.wallpaper = _wallpaper_kept
+    MW.wallpaper = _kept(MW.wallpaper, "wallpaper")
+    MW.glow = _kept(MW.glow, "glow")
+    MW.desktop_wallpaper = _kept(MW.desktop_wallpaper, "desktop")
 
 FONTDIR = os.path.join(ROOT, "third_party", "terminus")
 FONT_PX = {4: 16, 5: 20, 6: 24, 8: 32}      # the font height per scale step (Design Guide, section 3)
@@ -454,12 +459,21 @@ def icon(scr, name, x, y, p, c):
         return cicon(scr, name, x, y, p)
     ox, oy, caps = x << 8, y << 8, []
     if name == "M":
+        # 1.6a R1 (R-4): the logo's rule (make-wallpaper.py's logo_paint)
+        # inside the box: each stroke in turn, in its steps' colours; c unused.
         m = K.fx(22 * p, 24 * 210)
         mid, half = K.fx(p, 2), K.fx(167, 2)
-        for x1, y1, x2, y2 in MW.STROKES:
-            caps.append((ox + mid + (x1 - 144) * m, oy + mid + K.mul(K.fx(y1 * MW.RX, MW.RY) - half, m),
-                         ox + mid + (x2 - 144) * m, oy + mid + K.mul(K.fx(y2 * MW.RX, MW.RY) - half, m),
-                         MW.RX * m))
+        lox = ox + mid - 144 * m
+        for k, (x1, y1, x2, y2) in enumerate(MW.STROKES):
+            cov = {}
+            MW.capsule(K, cov, ox + mid + (x1 - 144) * m, oy + mid + K.mul(K.fx(y1 * MW.RX, MW.RY) - half, m),
+                       ox + mid + (x2 - 144) * m, oy + mid + K.mul(K.fx(y2 * MW.RX, MW.RY) - half, m),
+                       MW.RX * m, scr.w, scr.h)
+            for (qx, qy), a in sorted(cov.items()):
+                if x <= qx < x + p and y <= qy < y + p:
+                    r_, g_, b_ = MW.LOGO_RGB[MW.logo_step(k, qx, lox, m)]
+                    scr.blend(qx, qy, r_ << 16 | g_ << 8 | b_, a)
+        return
     else:
         r = K.fx(8 * p, 192)
         for poly in ICONS[name]:
@@ -1052,9 +1066,11 @@ def layout(w, h):
     s = scale_of(w, h)
     f = font(s, False)
     bar = px(40, s)
+    top, inn = h - bar + px(1, s), px(4, s)
     return {
         "s": s, "font": f, "splash": MW.splash_layout(w, h),
         "bar": (0, h - bar, w, bar), "edge": (0, h - bar, w, px(1, s)),
+        "m_edge": (inn, top + inn, bar - 2 * inn, h - top - 2 * inn),         # 1.6a R1
         "m": ((bar - px(24, s)) // 2, h - bar + (bar - px(24, s)) // 2, px(24, s)),
         "clock": (w - px(16, s) - 5 * f[1], h - bar + (bar - f[2]) // 2),
     }
@@ -1070,34 +1086,180 @@ def paint_k(scr, cov, colour_at):
 
 
 def scene_background(scr, tok, s):
-    """The wallpaper with the M alone, at the splash's place and size, in
-    the splash's gradient (the owner's decision in stage 3b: no wordmark,
-    tagline or hint on the desktop)."""
+    """1.6a R1 (decisions Q1, Q5): the Glow wallpaper with the logo faint
+    (26/256) at 60 % of the height, its centre at 0.58 W (make-wallpaper.py's
+    desktop_wallpaper; until R1 the 1.2 wallpaper with the splash's M)."""
     W, H = scr.w, scr.h
-    lay = MW.splash_layout(W, H)
-    scr.pix = bytearray(MW.wallpaper(W, H))
-    ls, lox, loy = lay["ls"], lay["lox"], lay["loy"]
-    adeep, alight, deep = K.rgb(rgb3(tok["accent.deep"])), K.rgb(rgb3(tok["accent.light"])), K.rgb(rgb3(tok["bg.deep"]))
-    for i, (x1, y1, x2, y2) in enumerate(MW.STROKES):
-        cov = {}
-        MW.capsule(K, cov, lox + x1 * ls, loy + K.mul(K.fx(y1 * MW.RX, MW.RY), ls),
-                   lox + x2 * ls, loy + K.mul(K.fx(y2 * MW.RX, MW.RY), ls), MW.RX * ls, W, H)
+    scr.pix = bytearray(MW.desktop_wallpaper(W, H))
+    lox, loy, ls = MW.glow_logo_place(W, H)
+    return "the Glow with the faint logo (origin %d, %d in 1/256 px, %d per unit)" % (lox, loy, ls)
 
-        def col(x, back=i < 2):
-            t = max(0, min(K.one, K.div((x << 8) - (lox + MW.LX0 * ls), (MW.LX1 - MW.LX0) * ls)))
-            c = K.mix(adeep, alight, t)
-            return K.mix(c, deep, K.fx(35, 100)) if back else c
-        paint_k(scr, cov, col)
-    return "the M at the splash's place (origin %d, %d in 1/256 px)" % (lox, loy)
+
+# ---- 1.6a R1: the graphics foundations (kernel/display/ui_fx.h's rules) ----
+
+_sp = importlib.util.spec_from_file_location("make_shadow", os.path.join(ROOT, "scripts", "make-shadow.py"))
+MS = importlib.util.module_from_spec(_sp)
+_sp.loader.exec_module(MS)
+SHADOW_PROFILE = MS.table()
+BAR_ALPHA, M_EDGE_RGB, M_EDGE_ALPHA = 225, 0xFFFFFF, 102         # desktop_core.h
+SHADOW_WINDOW = (16, 40, 102)                                    # ui_fx.h's window style: dy, blur (dp), alpha
+
+
+def mix(below, top, a):
+    """ui_mix: 0xRRGGBB top over below by a (0-256)."""
+    if a <= 0:
+        return below
+    if a >= 256:
+        return top
+    out = 0
+    for sh in (16, 8, 0):
+        v, t = (below >> sh & 0xFF) << 8, (top >> sh & 0xFF) << 8
+        out = out << 8 | K.byte(v + K.mul(t - v, a))
+    return out
+
+
+def get(scr, x, y):
+    o = (y * scr.w + x) * 3
+    return scr.pix[o] << 16 | scr.pix[o + 1] << 8 | scr.pix[o + 2]
+
+
+def in_clip(scr, x, y):
+    k = scr.clip
+    return k is not None and k[0] <= x < k[0] + k[2] and k[1] <= y < k[1] + k[3]
+
+
+def fill_alpha(scr, r, c, a):
+    k = meet(scr.clip, r)
+    if k is None or a <= 0:
+        return
+    for y in range(k[1], k[1] + k[3]):
+        for x in range(k[0], k[0] + k[2]):
+            scr.put(x, y, mix(get(scr, x, y), c, a))
+
+
+_masks = {}
+
+
+def corner_cov(R, i, j):
+    """The smooth corner's coverage of pixel (i, j) of radius R: its 16 x 16
+    sample points inside the quarter circle."""
+    m = _masks.get(R)
+    if m is None:
+        rr = (32 * R) ** 2
+        m = [[sum(1 for l_ in range(16) for k_ in range(16)
+                  if (32 * R - 2 * (16 * i_ + k_) - 1) ** 2 + (32 * R - 2 * (16 * j_ + l_) - 1) ** 2 <= rr)
+              for i_ in range(R)] for j_ in range(R)]
+        _masks[R] = m
+    return m[j][i]
+
+
+def shape_cov(r, R, x, y):
+    """The smooth rounded rectangle (r, R clamped)'s coverage of (x, y)."""
+    if r[2] <= 0 or r[3] <= 0 or not (r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]):
+        return 0
+    i, j = min(x - r[0], r[0] + r[2] - 1 - x), min(y - r[1], r[1] + r[3] - 1 - y)
+    return corner_cov(R, i, j) if i < R and j < R else 256
+
+
+def frame_round_aa(scr, r, radius, width, c, a):
+    k = meet(scr.clip, r)
+    if k is None or a <= 0 or width <= 0:
+        return
+    R = radius_of(r, radius)
+    inner = inflate(r, -width)
+    Ri = radius_of(inner, R - width)
+    for y in range(k[1], k[1] + k[3]):
+        for x in range(k[0], k[0] + k[2]):
+            cov = shape_cov(r, R, x, y) - shape_cov(inner, Ri, x, y)
+            if a != 256:
+                cov = K.mul(cov, a)
+            if cov > 0:
+                scr.put(x, y, mix(get(scr, x, y), c, cov))
+
+
+def shadow_cdf(d, blur):
+    q = (32 << 16) + (d * 8192) // blur
+    if q <= 0:
+        return 0
+    if q >= 64 << 16:
+        return SHADOW_PROFILE[64]
+    i, f = q >> 16, q & 0xFFFF
+    return SHADOW_PROFILE[i] + ((SHADOW_PROFILE[i + 1] - SHADOW_PROFILE[i]) * f >> 16)
+
+
+def corner_at(r, R, x, y):
+    """(i, j) of (x, y) in one of r's corner squares (radius R), or None."""
+    if not (r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]):
+        return None
+    lft, top, rgt, bot = x - r[0], y - r[1], r[0] + r[2] - 1 - x, r[1] + r[3] - 1 - y
+    if (lft < R or rgt < R) and (top < R or bot < R):
+        return (lft if lft < R else rgt), (top if top < R else bot)
+    return None
+
+
+def shadow(scr, r, radius, style, s):
+    """ui_shadow: r's soft shadow, its corners (radius) left to it."""
+    dy, blur, alpha = px(style[0], s), px(style[1], s), style[2]
+    if blur <= 0 or r[2] <= 0 or r[3] <= 0:
+        return
+    ext = inflate((r[0], r[1] + dy, r[2], r[3]), blur)
+    k = meet(scr.clip, ext)
+    if k is None:
+        return
+    R = radius_of(r, radius)
+    x0, x1, y0, y1 = r[0] << 8, (r[0] + r[2]) << 8, (r[1] + dy) << 8, (r[1] + dy + r[3]) << 8
+    pxs = {x: shadow_cdf(x1 - ((x << 8) + 128), blur) - shadow_cdf(x0 - ((x << 8) + 128), blur)
+           for x in range(k[0], k[0] + k[2])}
+    for y in range(k[1], k[1] + k[3]):
+        yc = (y << 8) + 128
+        py = shadow_cdf(y1 - yc, blur) - shadow_cdf(y0 - yc, blur)
+        if py <= 0:
+            continue
+        for x in range(k[0], k[0] + k[2]):
+            if r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3] and corner_at(r, R, x, y) is None:
+                continue
+            a = (alpha * pxs[x] * py + (1 << 31)) >> 32
+            if a > 0:
+                scr.put(x, y, mix(get(scr, x, y), 0, a))
+
+
+def window_fx(scr, tok, s, r, active, paint_square):
+    """ui_window_draw_fx (a window with the v0.3 frame, About in R1): its
+    shadow, then the window painted square (paint_square(scr)), its
+    corners composed smooth at 14 dp with the frame's colour on the arc."""
+    R, E = radius_of(r, px(14, s)), px(1, s)
+    border = tok["border.window" if active else "border.inactive"]
+    shadow(scr, r, R, SHADOW_WINDOW, s)
+    k = meet(scr.clip, r)
+    saved = {}
+    if k is not None:
+        for y in range(k[1], k[1] + k[3]):
+            for x in range(k[0], k[0] + k[2]):
+                if corner_at(r, R, x, y) is not None:
+                    saved[(x, y)] = get(scr, x, y)
+    paint_square(scr)
+    inner = inflate(r, -E)
+    Ri = radius_of(inner, R - E)
+    for (x, y), below in saved.items():
+        i, j = corner_at(r, R, x, y)
+        outer = corner_cov(R, i, j)
+        v = mix(below, get(scr, x, y), outer)
+        if E > 0:
+            v = mix(v, border, outer - shape_cov(inner, Ri, x, y))
+        scr.put(x, y, v)
 
 
 def taskbar(scr, tok, clock, m="normal"):
     """The taskbar; 1.3 stage 5: the M button in state m (desktop_core.h:
     hover fills the cell below the edge line in surface.active; pressed and
-    open also draw a 2 dp accent bar along its bottom)."""
+    open also draw a 2 dp accent bar along its bottom). 1.6a R1: the bar
+    translucent (BAR_ALPHA) over what is under it, the M button's smooth
+    white edge at M_EDGE_ALPHA, the M in the logo's colours."""
     L = layout(scr.w, scr.h)
-    fill(scr, L["bar"], tok["surface.bar"])
-    fill(scr, L["edge"], tok["surface.bar.edge"])
+    edge = L["edge"]
+    fill_alpha(scr, (L["bar"][0], edge[1] + edge[3], L["bar"][2], L["bar"][3] - edge[3]), tok["surface.bar"],
+               BAR_ALPHA)
+    fill_alpha(scr, edge, tok["surface.bar.edge"], BAR_ALPHA)
     if m != "normal":
         top = L["edge"][1] + L["edge"][3]
         cell = (0, top, L["bar"][3], L["bar"][1] + L["bar"][3] - top)
@@ -1105,6 +1267,7 @@ def taskbar(scr, tok, clock, m="normal"):
         if m != "hover":
             b = px(2, L["s"])
             fill(scr, (cell[0], cell[1] + cell[3] - b, cell[2], b), tok["accent"])
+    frame_round_aa(scr, L["m_edge"], px(12, L["s"]), px(1, L["s"]), M_EDGE_RGB, M_EDGE_ALPHA)
     mx, my, mp = L["m"]
     icon(scr, "M", mx, my, mp, tok["accent"])
     text(scr, L["font"], L["clock"][0], L["clock"][1], clock, tok["text"])
@@ -1126,6 +1289,17 @@ def desktop(w, h, clock, desk=None):
     default the Trash alone, empty, nothing selected: the icons every
     desktop shows before its Desktop folder holds anything)."""
     tok = colours()
+    scr = Screen(w, h, tok["bg.deep"])
+    scr.pix = bytearray(desktop_base(w, h, desk))
+    taskbar(scr, tok, clock)
+    return bytes(scr.pix)
+
+
+def desktop_base(w, h, desk=None):
+    """1.6a R1: the layers under the windows (the background and the
+    desktop's icons), without the taskbar: the taskbar is translucent and
+    drawn once, over the windows too (the kernel's layer order)."""
+    tok = colours()
     if (w, h) not in _backgrounds:
         scr = Screen(w, h, tok["bg.deep"])
         scene_background(scr, tok, scale_of(w, h))
@@ -1140,10 +1314,7 @@ def desktop(w, h, clock, desk=None):
         scr.pix = bytearray(_backgrounds[(w, h)])
         desk_draw(scr, tok, desk)
         _desk_cache[key] = bytes(scr.pix)
-    scr = Screen(w, h, tok["bg.deep"])
-    scr.pix = bytearray(_desk_cache[key])
-    taskbar(scr, tok, clock)
-    return bytes(scr.pix)
+    return _desk_cache[key]
 
 
 _desk_cache = {}
@@ -1175,16 +1346,27 @@ def handover_boxes(w, h):
     # its cell) comes with the desktop's first frame; the M's box is
     # unchanged and must still not differ.
     trash = desk_cell(desk_layout(w, h, scale_of(w, h), 0), 0)
-    return {"m": m_box, "allowed": {"wordmark": word, "ready line": ready, "taskbar": L["bar"], "Trash icon": trash}}
+    # 1.6a R1 (CHANGED; a plain cut until R6, decision Q5 of the design
+    # report): the splash's M is no longer the desktop's (the desktop's logo
+    # is the faint one at the Glow's place), so the M's box is one of the
+    # allowed boxes, with the faint logo's box (its capsules, 2 px around).
+    fx, fy, fs = MW.glow_logo_place(w, h)
+    fr = MW.RX * fs
+    fys = [fy + K.mul(K.fx(y * MW.RX, MW.RY), fs) for s_ in MW.STROKES for y in (s_[1], s_[3])]
+    faint = ((fx + MW.LX0 * fs >> 8) - 2, (min(fys) - fr >> 8) - 2)
+    faint += (((fx + MW.LX1 * fs + 255) >> 8) + 2 - faint[0], ((max(fys) + fr + 255) >> 8) + 2 - faint[1])
+    return {"m": m_box, "allowed": {"splash M": m_box, "wordmark": word, "ready line": ready,
+                                    "faint logo": faint, "taskbar": L["bar"], "Trash icon": trash}}
 
 
 def handover_check(w, h, before, after):
     """The splash's ready state (`before`) against the desktop's first
     frame (`after`), both RGB bytes of a w x h screen: the pixels that
-    differ inside the M's box (none expected: the M stays still) and
-    outside every allowed box (none expected: only the splash's text goes,
-    the taskbar comes). Returns (m_differ, outside, boxes, the first
-    pixel outside or None)."""
+    differ inside the splash M's box (counted only: 1.6a R1, a plain cut,
+    the M's box is allowed) and outside every allowed box (none expected:
+    only the splash's M and text go, the faint logo, the Trash icon and
+    the taskbar come; the shared Glow stays). Returns (m_differ, outside,
+    boxes, the first pixel outside or None)."""
     b = handover_boxes(w, h)
     mx, my, mw, mh = b["m"]
 
@@ -1202,7 +1384,7 @@ def handover_check(w, h, before, after):
                 continue
             if mx <= x < mx + mw and my <= y < my + mh:
                 m_differ += 1
-            elif not any(inside(x, y, r) for r in b["allowed"].values()):
+            if not any(inside(x, y, r) for r in b["allowed"].values()):
                 outside += 1
                 if first is None:
                     first = (x, y)
@@ -1243,19 +1425,18 @@ def about_values(s, version, loader, display, memory):
     return [fit(f, v, col) for v in (version, loader, display, memory, ABOUT_MODE)]
 
 
-def logo(scr, tok, lox, loy, ls):
-    """The M in the splash's gradient, its origin and px per unit given."""
-    adeep, alight, deep = K.rgb(rgb3(tok["accent.deep"])), K.rgb(rgb3(tok["accent.light"])), K.rgb(rgb3(tok["bg.deep"]))
-    for i, (x1, y1, x2, y2) in enumerate(MW.STROKES):
+def logo(scr, tok, lox, loy, ls, opacity=None):
+    """The logo, its origin and px per unit given (1.6a R1, R-4:
+    make-wallpaper.py's logo_paint: logo.c's six colours, each stroke in
+    turn; `opacity` 0-256, None full)."""
+    for k, (x1, y1, x2, y2, r) in enumerate(MW.logo_caps(lox, loy, ls)):
         cov = {}
-        MW.capsule(K, cov, lox + x1 * ls, loy + K.mul(K.fx(y1 * MW.RX, MW.RY), ls),
-                   lox + x2 * ls, loy + K.mul(K.fx(y2 * MW.RX, MW.RY), ls), MW.RX * ls, scr.w, scr.h)
-
-        def col(x, back=i < 2):
-            t = max(0, min(K.one, K.div((x << 8) - (lox + MW.LX0 * ls), (MW.LX1 - MW.LX0) * ls)))
-            c = K.mix(adeep, alight, t)
-            return K.mix(c, deep, K.fx(35, 100)) if back else c
-        paint_k(scr, cov, col)
+        MW.capsule(K, cov, x1, y1, x2, y2, r, scr.w, scr.h)
+        for (qx, qy), a in cov.items():
+            if opacity is not None:
+                a = K.mul(a, opacity)
+            r_, g_, b_ = MW.LOGO_RGB[MW.logo_step(k, qx, lox, ls)]
+            scr.blend(qx, qy, r_ << 16 | g_ << 8 | b_, a)
 
 
 def about_client(scr, tok, s, r, values):
@@ -1309,7 +1490,12 @@ def window(scr, tok, s, r, title, icon_name, active, close, client, extra=None):
     painted in its own size, centred across the window, when maximised)."""
     extra = extra or {"buttons": set(), "min": "normal", "max": "normal", "maximised": False, "size": None}
     buttons = extra["buttons"]
-    R, tb = px(6, s), px(32, s)
+    if extra.get("fx"):                 # 1.6a R1: the v0.3 frame (window_fx), painted square first
+        ex = dict(extra, fx=False, square=True)
+        window_fx(scr, tok, s, r, active,
+                  lambda scr_: window(scr_, tok, s, r, title, icon_name, active, close, client, ex))
+        return
+    R, tb = (0 if extra.get("square") else px(6, s)), px(32, s)
     fill_round(scr, r, R, 15, tok["surface.window"])
     frame_round(scr, r, R, px(1, s), 15, tok["border.window" if active else "border.inactive"])
     # 1.5 stage 9: a resizable window's client too (its own size, centred
@@ -1431,6 +1617,9 @@ def task_buttons(scr, tok, s, task):
 
 
 def about_window(scr, tok, s, r, active, close, values, extra=None):
+    # 1.6a R1 (decision Q2): the About window has the v0.3 frame (fx).
+    extra = dict(extra or {"buttons": set(), "min": "normal", "max": "normal", "maximised": False, "size": None},
+                 fx=True)
     window(scr, tok, s, r, ABOUT_TITLE, "about", active, close,
            lambda scr_, r_: about_client(scr_, tok, s, r_, values), extra)
 
@@ -2289,7 +2478,7 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
     tok = colours()
     s = scale_of(w, h)
     scr = Screen(w, h, tok["bg.deep"])
-    scr.pix = bytearray(desktop(w, h, clock, desk))
+    scr.pix = bytearray(desktop_base(w, h, desk))
     for win in windows:
         if win.get("files") is not None:                            # 1.5 stage 12
             files_window(scr, tok, s, win["r"], win["active"], win["close"], win["files"], win.get("extra"))
@@ -2302,9 +2491,9 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
             console_window(scr, tok, s, win["r"], win["active"], win["close"], win["grid"], win.get("extra"))
         else:
             about_window(scr, tok, s, win["r"], win["active"], win["close"], win["values"], win.get("extra"))
+    # 1.6a R1: the taskbar once, above the windows (translucent).
+    taskbar(scr, tok, clock, shell["m"] if shell is not None else "normal")
     if shell is not None:
-        if shell["m"] != "normal":
-            taskbar(scr, tok, clock, shell["m"])
         task_buttons(scr, tok, s, shell.get("task", []))          # 1.5 stage 8
         if shell.get("tip") is not None:                # 1.5 stage 15f: under the menus
             task_tip(scr, tok, s, *shell["tip"])
@@ -5449,7 +5638,37 @@ def contrast_check(path):
     print("CONTRAST tables: %s; %d distinct pairs from %d scenes (%s)" % (
         ", ".join("%s %d rows" % (k, len(v)) for k, v in sorted(tables.items())), len(pairs), len(scenes),
         " ".join(sorted(scenes))))
+    # 1.6a R1 (decision Q6): "logo exempt; button edge >= 3:1". The logo's
+    # pixels (logo.c's colours, never changed: R-4) are counted, not judged;
+    # the M button's edge (white at M_EDGE_ALPHA) must reach 3:1 against the
+    # darkest it can lie on: the taskbar at each transparency strength
+    # (Subtle 0.96, Medium 0.88, Strong 0.80) over the Glow's three stops,
+    # and the pressed (or hover) cell, whatever the scenes recorded.
+    logo_n = sum(n for (kind, _, _), n in pairs.items() if kind == "logo")
+    edge = {k: n for k, n in pairs.items() if k[0] == "edge"}
+    if logo_n or edge:
+        bar, active = defs.get("UI_SURFACE_BAR"), defs.get("UI_SURFACE_ACTIVE")
+        under = [("surface.bar at %.2f over #%06X" % (a / 256, g), mix(g, bar, a))
+                 for a in (246, 225, 205) for g in (c[0] << 16 | c[1] << 8 | c[2] for _, c in MW.GLOW_STOPS)]
+        under.append(("surface.active (the pressed cell)", active))
+        # The backgrounds the scenes recorded under the edge count too (R1's
+        # fresh-eyes review: a lighter fill under it must fail here).
+        # A recorded one is named only when it is strictly worse.
+        worst = min((contrast(mix(b, M_EDGE_RGB, M_EDGE_ALPHA), b), 0, name) for name, b in under)
+        rec = [(contrast(mix(bg, M_EDGE_RGB, M_EDGE_ALPHA), bg), 1, "recorded #%06X" % bg) for (_, _, bg) in edge]
+        worst = min([worst] + rec)
+        worst = (worst[0], worst[2])
+        # A pairs file with the taskbar scene must hold the edge (its
+        # removal fails here); others (the About window's logo) need not.
+        ok = (bool(edge) or "taskbar" not in scenes) and worst[0] >= 3.0 and \
+            all(fg == M_EDGE_RGB for _, fg, _ in edge)
+        print("CONTRAST %s logo exempt; button edge >= 3:1: the logo's %d pixels counted (exempt as a logo); "
+              "the edge (white at %d/256, %d pixels) at worst %.2f on %s" % (
+                  "pass" if ok else "FAIL", logo_n, M_EDGE_ALPHA, sum(edge.values()), worst[0], worst[1]))
+        bad += not ok
     for (kind, fg, bg), n in sorted(pairs.items()):
+        if kind in ("logo", "edge"):
+            continue
         table = tables.get("Text" if kind == "text" else "Icons", [])
         found = None
         for fname in names.get(fg, []):

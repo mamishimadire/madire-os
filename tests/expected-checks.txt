@@ -656,5 +656,11 @@
 # boots. No unit suite added. Changed, not added: the S4a scan's text (its
 # fixed files narrowed to the 2 definitions and the 5 files that use a fixed
 # colour, S4a's review LOW 1).
-1.6 40
-unit-suites 125
+# 1.6a R1: the graphics foundations (part 8). 1 check: test=perf runs 2 and
+# 3 in R0's format with consistent figures, e) re-timed from three boots
+# (logged, not judged). Five unit suites added (test_ui_alpha,
+# test_ui_round_aa, test_shadow, test_logo_scale, test_perf_probe).
+# Changed, not added: the two handover checks (H1 in qemu-lib.sh, parts 2
+# and 3; H2 in part 8: a plain cut on the shared Glow).
+1.6 41
+unit-suites 130

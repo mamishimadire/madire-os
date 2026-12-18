@@ -191,10 +191,33 @@ boot_keys() {
     if [ -f "${log%.log}.irq1.txt" ]; then sed 's/^/      /' "${log%.log}.irq1.txt"; fi
 }
 
+# qemu_stop <pid> <log>: 1.6a R1 (the owner's decision on R1's pre-code
+# report, Q8): stops a QEMU started as `timeout <seconds> qemu-system-x86_64
+# ... &` (pid: the timeout's) within a bounded time: SIGTERM, then up to 5 s
+# for it to exit (polled every 0.1 s, no fixed delay), then SIGKILL to the
+# timeout's process group (timeout leads its own group, so QEMU goes with
+# it), logged "BOOT_STOP <log> forced". In R0's run 50341139385 one QEMU
+# kept running after a single SIGTERM until its 120 s timeout (part 7,
+# stage 15d); 30 runs in WSL did not reproduce it.
+qemu_stop() {
+    local pid=$1 i=0
+    kill "$pid" 2>/dev/null
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "BOOT_STOP ${2##*/} forced (still running 5 s after SIGTERM)"
+        kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+    fi
+    wait "$pid" 2>/dev/null
+}
+
 # boot_text <log> <seconds> <ready text> <text> <gap> <done text> <qemu args...>
 # Types <text> with qmp_keys.py --text once <ready text> is in the log, waits
 # until <done text> is in the log (the guest has processed every key), then
-# stops QEMU (instead of waiting for <seconds>).
+# stops QEMU (instead of waiting for <seconds>; 1.6a R1: with qemu_stop's
+# bounded stop).
 boot_text() {
     local log=$1 secs=$2 ready=$3 text=$4 gap=$5 done=$6 sock=$OUT/qmp.sock
     shift 6
@@ -208,8 +231,7 @@ boot_text() {
     echo "$out"
     case "$out" in *ERROR*) fail "[0.5] key injection into $log" ;; esac
     sleep 2
-    kill "$qpid" 2>/dev/null
-    wait "$qpid" 2>/dev/null
+    qemu_stop "$qpid" "$log"
     [ -f "$log" ] || : > "$log"
 }
 

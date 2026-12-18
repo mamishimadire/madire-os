@@ -7,6 +7,7 @@ wallpaper_core.c draws the same pictures with the same integer maths).
     make-wallpaper.py OUT.png --version X [--layout-json OUT.json]
     make-wallpaper.py --print-strokes
     make-wallpaper.py --emit-c OUT.h
+    make-wallpaper.py --logo-ref OUT.h
     make-wallpaper.py --splash WxH OUT.ppm [--phase P] [--fontdir DIR]
 
 OUT.png: the 1024x768 boot-menu wallpaper that Limine shows behind its menu
@@ -277,6 +278,13 @@ def polys_coverage(F, cov, polys, r, w, h):
 STROKES = [(95, 57, 139, 169), (182, 23, 229, 122), (59, 123, 95, 57), (139, 169, 182, 23)]
 RX, RY = 20, 23
 LX0, LX1 = 59 - RX, 229 + RX
+# 1.6a R1 (R-4): kernel/logo.c's six gradient steps, its 6-bit VGA DAC
+# values (part static checks them against logo.c), and the same as bytes,
+# converted (v << 2) | (v >> 4): #0041CB #0065FF #008EFF #14B2FF #28D3FF
+# #41EBFF. The logo is drawn in these six colours at every size.
+LOGO_DAC = [(0, 16, 50), (0, 25, 63), (0, 35, 63), (5, 44, 63), (10, 52, 63), (16, 58, 63)]
+LOGO_RGB = [tuple((v << 2) | (v >> 4) for v in c) for c in LOGO_DAC]
+LOGO_W, LOGO_H, LOGO_SUB, LOGO_STEPS = 36, 24, 8, 6
 
 
 # ---- The boot menu's wallpaper (1.1), at 32 fraction bits ----
@@ -595,6 +603,171 @@ def wallpaper(width, height, tok=None):
     return out
 
 
+# ---- 1.6a R1: the logo at every size, and the Glow wallpaper ----
+
+def logo_native():
+    """kernel/logo.c's own picture, integer for integer: [row][column] of
+    its gradient step (0-5) or None. Pixel centres at x 8 + 4, y 8 + 4 (in
+    1/8 pixel), y scaled by RX / RY with its truncation, the binary inside
+    test, the step (px - lo) 6 / (hi - lo + 1) with each stroke's own lo
+    and hi, the strokes back to front."""
+    pix = [[None] * LOGO_W for _ in range(LOGO_H)]
+    for x1, y1, x2, y2 in STROKES:          # every coordinate positive: // is C's division
+        lo, hi = min(x1, x2) - RX, max(x1, x2) + RX
+        for y in range(LOGO_H):
+            for x in range(LOGO_W):
+                px, py = x * LOGO_SUB + LOGO_SUB // 2, y * LOGO_SUB + LOGO_SUB // 2
+                ax1, ay1, ax2, ay2, qy = x1, y1 * RX // RY, x2, y2 * RX // RY, py * RX // RY
+                dx, dy, ax, ay = ax2 - ax1, ay2 - ay1, px - ax1, qy - ay1
+                dot, l2, r2 = ax * dx + ay * dy, dx * dx + dy * dy, RX * RX
+                if dot <= 0:
+                    inside = ax * ax + ay * ay <= r2
+                elif dot >= l2:
+                    inside = (px - ax2) ** 2 + (qy - ay2) ** 2 <= r2
+                else:
+                    cross = ax * dy - ay * dx
+                    inside = cross * cross <= r2 * l2
+                if inside:
+                    pix[y][x] = max(0, min(LOGO_STEPS - 1, (px - lo) * LOGO_STEPS // (hi - lo + 1)))
+    return pix
+
+
+def logo_step(k, x, lox, ls):
+    """Stroke k's gradient step at pixel column x of a logo placed at lox
+    (24.8) with ls px per unit: the pixel's centre in logo units (24.8),
+    then logo.c's step with the stroke's own lo and hi, clamped to 0-5."""
+    x1, _, x2, _ = STROKES[k]
+    lo, hi = min(x1, x2) - RX, max(x1, x2) + RX
+    u = K.div((x << K.fb) + K.half - lox, ls)
+    return max(0, min(LOGO_STEPS - 1, (u - (lo << K.fb)) * LOGO_STEPS // ((hi - lo + 1) << K.fb)))
+
+
+def logo_caps(lox, loy, ls):
+    """The four strokes' capsules (x1, y1, x2, y2, r), 24.8, back to front."""
+    return [(lox + x1 * ls, loy + K.mul(K.fx(y1 * RX, RY), ls), lox + x2 * ls,
+             loy + K.mul(K.fx(y2 * RX, RY), ls), RX * ls) for x1, y1, x2, y2 in STROKES]
+
+
+def logo_paint(scr, lox, loy, ls, opacity=None, box=None):
+    """The logo on a Screen: each stroke in turn (back to front), each
+    pixel its coverage (times opacity, 0-256) towards the step's colour.
+    `box` (x, y, w, h) limits it to a rectangle (an icon's box)."""
+    opacity = K.one if opacity is None else opacity
+    for k, (x1, y1, x2, y2, r) in enumerate(logo_caps(lox, loy, ls)):
+        cov = {}
+        capsule(K, cov, x1, y1, x2, y2, r, scr.w, scr.h)
+        if box:
+            cov = {p: a for p, a in cov.items()
+                   if box[0] <= p[0] < box[0] + box[2] and box[1] <= p[1] < box[1] + box[3]}
+        if opacity != K.one:
+            cov = {p: K.mul(a, opacity) for p, a in cov.items()}
+        scr.paint(cov, lambda x, k=k: K.rgb(LOGO_RGB[logo_step(k, x, lox, ls)]))
+
+
+# The Glow (the desktop's default since R1): its centre at (0.70 W, 0.30 H),
+# R the distance to the farthest corner (0, H); the colour by t = d / R
+# through three stops (t in 1/256), piecewise linear, the last beyond its
+# stop; an ordered 4 x 4 Bayer dither of (2 b - 15) 8 / 256 of a level.
+GLOW_STOPS = [(0, (0x16, 0x40, 0x6E)), (97, (0x0F, 0x2A, 0x4A)), (205, (0x0B, 0x12, 0x20))]
+BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+GLOW_LOGO_OPACITY = 26                      # the faint logo: 26/256 (about 10 %)
+
+
+def glow(width, height):
+    """The Glow wallpaper as RGB bytes (wallpaper_core.c's wp_glow rule)."""
+    cx, cy = K.fx(7 * width, 10), K.fx(3 * height, 10)
+    big = math.isqrt(cx * cx + ((height << K.fb) - cy) ** 2)
+    stops = [(t, K.rgb(c)) for t, c in GLOW_STOPS]
+    out = bytearray(width * height * 3)
+    o = 0
+    for y in range(height):
+        ey = (y << K.fb) + K.half - cy
+        brow = BAYER[y & 3]
+        for x in range(width):
+            ex = (x << K.fb) + K.half - cx
+            t = K.div(math.isqrt(ex * ex + ey * ey), big)
+            if t <= stops[1][0]:
+                c = K.mix(stops[0][1], stops[1][1], K.div(t, stops[1][0]))
+            elif t <= stops[2][0]:
+                c = K.mix(stops[1][1], stops[2][1], K.div(t - stops[1][0], stops[2][0] - stops[1][0]))
+            else:
+                c = stops[2][1]
+            d = (2 * brow[x & 3] - 15) * 8
+            out[o:o + 3] = bytes((K.byte(c[0] + d), K.byte(c[1] + d), K.byte(c[2] + d)))
+            o += 3
+    return out
+
+
+def glow_logo_place(width, height):
+    """(lox, loy, ls) of the desktop's faint logo: 60 % of the screen's
+    height (167 units), its centre at x = 0.58 W, vertically centred."""
+    ls = K.fx(6 * height, 10 * 167)
+    logo_h = K.mul(K.fx(167), ls)
+    top = ((height << K.fb) - logo_h) // 2
+    return (K.fx(58 * width, 100) - K.mul(K.fx(LX0 + LX1, 2), ls),
+            top - K.mul(K.fx(23 * RX, RY) - K.fx(RX), ls), ls)
+
+
+LOGO_REF_BG = (0x0B, 0x12, 0x20)            # the Glow's outer stop
+
+
+def logo_ref_cases():
+    """tests/unit/test_logo_scale.c's sizes: (name, ls): logos 16, 20, 24
+    and 64 px tall (167 units), the splash's at 1024 x 768 and the faint
+    wallpaper logo's at 800 x 600."""
+    cases = [("%d px" % h, K.fx(h, 167)) for h in (16, 20, 24, 64)]
+    cases.append(("the splash at 1024x768", splash_layout(1024, 768)["ls"]))
+    cases.append(("the wallpaper at 800x600", glow_logo_place(800, 600)[2]))
+    return cases
+
+
+def logo_ref_case(ls):
+    """One case: the logo at ls on LOGO_REF_BG, 3 px from the box's top
+    left corner; (w, h, lox, loy, FNV-1a 64 of its RGB bytes)."""
+    w, h = ((LX1 - LX0) * ls >> K.fb) + 6, (167 * ls >> K.fb) + 6
+    lox = (3 << K.fb) - LX0 * ls
+    loy = (3 << K.fb) - K.mul(K.fx(23 * RX, RY) - K.fx(RX), ls)
+    scr = Screen(w, h, bytearray(bytes(LOGO_REF_BG) * (w * h)))
+    logo_paint(scr, lox, loy, ls)
+    return w, h, lox, loy, fnv64(scr.pix)
+
+
+def fnv64(data):
+    """FNV-1a 64 of bytes."""
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def emit_logo_ref(path):
+    """The fixture of tests/unit/test_logo_scale.c and test_wallpaper.c's
+    Glow cases (generated, never committed)."""
+    lines = ["/* Generated by scripts/make-wallpaper.py --logo-ref (1.6a R1): never edited,",
+             " * never committed. The logo at each size on 0x0B1220, and the Glow at two",
+             " * sizes: their RGB bytes' FNV-1a 64. */",
+             "static const struct { uint32_t w, h; uint64_t fnv; } glow_ref[] = {"]
+    lines += ["    { %d, %d, 0x%016Xull }," % (w, h, fnv64(glow(w, h))) for w, h in ((800, 600), (1024, 768))]
+    lines += ["};",
+              "#define LOGO_REF_BG 0x%02X%02X%02Xu" % LOGO_REF_BG,
+              "static const struct { const char *name; int64_t ls, lox, loy; uint32_t w, h; uint64_t fnv; } logo_ref[] = {"]
+    for name, ls in logo_ref_cases():
+        w, h, lox, loy, fnv = logo_ref_case(ls)
+        lines.append('    { "%s", %d, %d, %d, %d, %d, 0x%016Xull },' % (name, ls, lox, loy, w, h, fnv))
+    lines.append("};")
+    with open(path, "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def desktop_wallpaper(width, height):
+    """The desktop's background: the Glow and the faint logo (cached
+    together, as the kernel caches them)."""
+    scr = Screen(width, height, bytearray(glow(width, height)))
+    lox, loy, ls = glow_logo_place(width, height)
+    logo_paint(scr, lox, loy, ls, GLOW_LOGO_OPACITY)
+    return scr.pix
+
+
 def splash_layout(width, height):
     """The splash's places, as wallpaper_core.c computes them."""
     s, cw, ch = scale_layout(width, height)
@@ -694,19 +867,10 @@ def splash_phases(width, height, phases, fontdir=None, tok=None):
     since 1.6 stage 2)."""
     tok = tok or read_tokens()
     lay = splash_layout(width, height)
-    scr = Screen(width, height, wallpaper(width, height, tok))
-    ls = lay["ls"]
-    adeep, alight, deep = K.rgb(tok["accent.deep"]), K.rgb(tok["accent.light"]), K.rgb(tok["bg.deep"])
-    for i, (x1, y1, x2, y2) in enumerate(STROKES):
-        cov = {}
-        capsule(K, cov, lay["lox"] + x1 * ls, lay["loy"] + K.mul(K.fx(y1 * RX, RY), ls),
-                lay["lox"] + x2 * ls, lay["loy"] + K.mul(K.fx(y2 * RX, RY), ls), RX * ls, width, height)
-
-        def col(x, back=i < 2):
-            t = max(0, min(K.one, K.div((x << K.fb) - (lay["lox"] + LX0 * ls), (LX1 - LX0) * ls)))
-            c = K.mix(adeep, alight, t)
-            return K.mix(c, deep, K.fx(35, 100)) if back else c
-        scr.paint(cov, col)
+    # 1.6a R1 (decision Q1): on the Glow (without the faint logo), the logo
+    # in logo.c's six colours.
+    scr = Screen(width, height, bytearray(glow(width, height)))
+    logo_paint(scr, lay["lox"], lay["loy"], lay["ls"])
     ts, track = lay["ts"], lay["track"]
     adv = sum(kernel_glyph(ch)[0] + track for ch in WORDMARK)
     pen = K.fx(width, 2) - (K.mul(adv, ts) - K.mul(track, ts)) // 2
@@ -745,6 +909,10 @@ def emit_c(path):
              "static const int32_t splash_logo_strokes[4][4] = {"]
     lines += [f"    {{ {x1}, {y1}, {x2}, {y2} }}," for x1, y1, x2, y2 in STROKES]
     lines.append("};")
+    lines.append("/* 1.6a R1: logo.c's six DAC triplets (a copy; part static checks it). */")
+    lines.append("static const uint8_t splash_logo_dac[6][3] = {")
+    lines += [f"    {{ {r}, {g}, {b} }}," for r, g, b in LOGO_DAC]
+    lines.append("};")
     pts, poly_tab, glyph_tab = [], [], []
     for ch in WORDMARK:
         adv, polys = kernel_glyph(ch)
@@ -774,6 +942,7 @@ def main():
     ap.add_argument("--layout-json", help="also write the layout boxes to this JSON file")
     ap.add_argument("--print-strokes", action="store_true", help="print the M's strokes and exit")
     ap.add_argument("--emit-c", metavar="OUT_H", help="write the splash's generated data and exit")
+    ap.add_argument("--logo-ref", metavar="OUT_H", help="write test_logo_scale.c's fixture and exit")
     ap.add_argument("--splash", metavar="WxH", help="render the kernel's splash (a PPM)")
     ap.add_argument("--phase", default="0", choices=["0", "1", "2", "3", "ready"],
                     help="the splash's lit dots, or its ready state")
@@ -785,6 +954,9 @@ def main():
         return
     if a.emit_c:
         emit_c(a.emit_c)
+        return
+    if a.logo_ref:
+        emit_logo_ref(a.logo_ref)
         return
     if a.splash:
         m = re.fullmatch(r"([0-9]+)x([0-9]+)", a.splash)

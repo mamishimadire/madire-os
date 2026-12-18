@@ -114,6 +114,7 @@
 #include "kernel/display/ui_deskicons.h"
 #include "kernel/display/ui_dialog.h"
 #include "kernel/display/ui_draw.h"
+#include "kernel/display/ui_fx.h"             /* 1.6a R1 */
 #include "kernel/display/ui_files.h"
 #include "kernel/display/ui_font.h"
 #include "kernel/display/ui_icon.h"
@@ -137,10 +138,29 @@ static struct pair pairs[512];
 static int n_pairs, pairs_lost;
 static bool trace_off;                  /* 1.3 stage 5: the tiled scenes record nothing */
 
+/* 1.6a R1: the colours a translucent fill wrote, each with its token
+ * (UI_TRACE_UNDER), an open-addressed table (one scene per run). */
+#define UNDER_SLOTS 16384
+static struct { uint32_t written, token; bool used; } under[UNDER_SLOTS];
+
 void ui_trace(int kind, uint32_t fg, uint32_t bg)
 {
     if (trace_off)
         return;
+    uint32_t h = (fg * 2654435761u) % UNDER_SLOTS;
+    if (kind == UI_TRACE_UNDER) {
+        while (under[h].used && under[h].written != fg)
+            h = (h + 1) % UNDER_SLOTS;
+        under[h].used = true;           /* the table never fills: a bar is at most a few thousand colours */
+        under[h].written = fg;
+        under[h].token = bg;
+        return;
+    }
+    for (uint32_t k = (bg * 2654435761u) % UNDER_SLOTS; under[k].used; k = (k + 1) % UNDER_SLOTS)
+        if (under[k].written == bg) {
+            bg = under[k].token;
+            break;
+        }
     for (int i = 0; i < n_pairs; i++)
         if (pairs[i].kind == kind && pairs[i].fg == fg && pairs[i].bg == bg) {
             pairs[i].n++;
@@ -156,7 +176,8 @@ void ui_trace(int kind, uint32_t fg, uint32_t bg)
 static int write_pairs(const char *scene)
 {
     const char *path = getenv("DESKTOP_PAIRS");
-    static const char *const kinds[5] = { "text", "icon", "state", "carried-bar", "carried-pointer" };
+    static const char *const kinds[7] = { "text", "icon", "state", "carried-bar", "carried-pointer", "logo",
+                                          "edge" };
     if (!path)
         return 0;
     FILE *f = fopen(path, "a");
@@ -167,6 +188,26 @@ static int write_pairs(const char *scene)
     if (pairs_lost)
         fprintf(f, "PAIRS LOST %d %s\n", pairs_lost, scene);
     return fclose(f) != 0 || pairs_lost;
+}
+
+/* 1.6a R1: the effects' memory, as the kernel maps it (desktop.c's
+ * DESK_FX_*: 4 pages of masks, 4 of corner scratch). */
+static uint16_t dump_fx_masks[4 * 4096 / 2];
+static uint32_t dump_fx_scratch[4 * 4096 / 4];
+static struct ui_fx dump_fx;
+
+/* A window as desktop.c's windows layer draws it: with fx through
+ * ui_window_draw_fx (from its surface `src`, or painted here), else from
+ * its surface through its rounded shape, or painted here. */
+static void dump_window(const struct ui_canvas *c, const struct ui_window *w, const struct surface *src, bool active,
+                        enum ui_button_state st, uint32_t sc, const struct ui_fonts *f)
+{
+    if (w->fx)
+        ui_window_draw_fx(c, w, w->r, src, active, st, sc, f);
+    else if (src)
+        ui_blit_round(c, w->r, src, ui_window_radius(sc), UI_CORNERS_ALL);
+    else
+        ui_window_draw(c, w, w->r, active, st, sc, f);
 }
 
 struct flow {
@@ -426,7 +467,7 @@ static int scene_background(struct surface *s, const struct fbcon_layout *cl)
     struct wallpaper wp;
     if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font))
         return 1;
-    wallpaper_setup(&wp, s->width, s->height, cl->scale);
+    wallpaper_setup_glow(&wp, s->width, s->height, cl->scale);     /* 1.6a R1: the Glow */
     uint32_t tiles = 0;
     for (int32_t y = -13; y < (int32_t)s->height; y += 61)
         for (int32_t x = -7; x < (int32_t)s->width; x += 97, tiles++)
@@ -438,13 +479,18 @@ static int scene_background(struct surface *s, const struct fbcon_layout *cl)
 
 /* 1.3 stage 3b: the taskbar on bg.deep with the clock "88:88", then its
  * clock's box alone again with the fixed time "09:41" (a minute changed):
- * the result must be the taskbar with "09:41". */
+ * the result must be the taskbar with "09:41". 1.6a R1: the bar is
+ * translucent, so bg.deep is painted again in the clock's box first, as the
+ * compositor repaints every layer below a damaged rect. */
 static int scene_taskbar(struct surface *s, const struct fbcon_layout *cl)
 {
     struct desktop_layout l;
     if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font))
         return 1;
     desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "88:88");
+    struct ui_canvas bc;
+    ui_canvas_init(&bc, s);
+    ui_fill(&bc, l.clock_box, UI_BG_DEEP);
     desktop_draw_taskbar(s, &l, l.clock_box, "09:41");
     printf("SCENE taskbar: scale %u %%, the bar at y %d (%d high), the clock's box at (%d, %d) %dx%d\n",
            cl->scale * 25, l.bar.y, l.bar.h, l.clock_box.x, l.clock_box.y, l.clock_box.w, l.clock_box.h);
@@ -479,7 +525,7 @@ static int scene_windows(struct surface *s, const struct fbcon_layout *cl, enum 
             ui_about_set_mode(&about[i], dump_mode);
         ui_about_size(sc, &w, &h);
         win[i] = (struct ui_window){ .name = "About", .title = UI_ABOUT_TITLE, .icon = UI_ICON_ABOUT, .w = w, .h = h,
-                                     .esc_closes = true, .paint = ui_about_paint, .ctx = &about[i] };
+                                     .esc_closes = true, .fx = true, .paint = ui_about_paint, .ctx = &about[i] };
         if (!ui_wm_open(&wm, &win[i]))
             return 1;
     }
@@ -491,9 +537,10 @@ static int scene_windows(struct surface *s, const struct fbcon_layout *cl, enum 
                 for (int i = 0; i < 2; i++) {
                     struct ui_canvas c;
                     ui_canvas_init(&c, s);
-                    ui_canvas_clip(&c, ui_rect_intersect((struct rect){ x, y, 97, 61 }, win[i].r));
+                    ui_canvas_clip(&c, ui_rect_intersect((struct rect){ x, y, 97, 61 },
+                                                         ui_window_extent(&win[i], win[i].r, sc)));
                     if (!ui_rect_empty(c.clip))
-                        ui_window_draw(&c, &win[i], win[i].r, i == 1, st[i], sc, &f);
+                        dump_window(&c, &win[i], 0, i == 1, st[i], sc, &f);
                 }
     } else {
         for (int i = 0; i < 2; i++) {
@@ -506,7 +553,7 @@ static int scene_windows(struct surface *s, const struct fbcon_layout *cl, enum 
             ui_canvas_init(&c, &ws);
             ui_window_draw(&c, &win[i], (struct rect){ 0, 0, win[i].w, win[i].h }, i == 1, st[i], sc, &f);
             ui_canvas_init(&c, s);
-            ui_blit_round(&c, win[i].r, &ws, ui_window_radius(sc), UI_CORNERS_ALL);
+            dump_window(&c, &win[i], &ws, i == 1, st[i], sc, &f);
             free(px);
         }
     }
@@ -569,7 +616,7 @@ static int scene_console(struct surface *s, const struct fbcon_layout *cl, int k
         ui_about_setup(&about, sc, &f, "1.3", dump_loader, display, "127 MB", about_scratch[0], UI_ABOUT_SCRATCH);
         ui_about_size(sc, &w, &h);
         win[1] = (struct ui_window){ .name = "About", .title = UI_ABOUT_TITLE, .icon = UI_ICON_ABOUT, .w = w,
-                                     .h = h, .esc_closes = true, .paint = ui_about_paint, .ctx = &about };
+                                     .h = h, .esc_closes = true, .fx = true, .paint = ui_about_paint, .ctx = &about };
         if (!ui_wm_open(&wm, &win[1]))
             return 1;
     }
@@ -580,9 +627,10 @@ static int scene_console(struct surface *s, const struct fbcon_layout *cl, int k
                 for (int i = 0; i < n; i++) {
                     struct ui_canvas c;
                     ui_canvas_init(&c, s);
-                    ui_canvas_clip(&c, ui_rect_intersect((struct rect){ x, y, 97, 61 }, win[i].r));
+                    ui_canvas_clip(&c, ui_rect_intersect((struct rect){ x, y, 97, 61 },
+                                                         ui_window_extent(&win[i], win[i].r, sc)));
                     if (!ui_rect_empty(c.clip))
-                        ui_window_draw(&c, &win[i], win[i].r, active[i], UI_BUTTON_NORMAL, sc, &f);
+                        dump_window(&c, &win[i], 0, active[i], UI_BUTTON_NORMAL, sc, &f);
                 }
     } else {
         for (int i = 0; i < n; i++) {
@@ -596,7 +644,7 @@ static int scene_console(struct surface *s, const struct fbcon_layout *cl, int k
             ui_window_draw(&c, &win[i], (struct rect){ 0, 0, win[i].w, win[i].h }, active[i], UI_BUTTON_NORMAL, sc,
                            &f);
             ui_canvas_init(&c, s);
-            ui_blit_round(&c, win[i].r, &ws, ui_window_radius(sc), UI_CORNERS_ALL);
+            dump_window(&c, &win[i], &ws, active[i], UI_BUTTON_NORMAL, sc, &f);
             free(px);
         }
     }
@@ -652,7 +700,7 @@ static int scene_chrome(struct surface *s, const struct fbcon_layout *cl, int va
     ui_about_setup(&about, sc, &f, "1.3", dump_loader, display, "127 MB", about_scratch[0], UI_ABOUT_SCRATCH);
     ui_about_size(sc, &w, &h);
     win[n] = (struct ui_window){ .name = "About", .title = UI_ABOUT_TITLE, .icon = UI_ICON_ABOUT, .w = w, .h = h,
-                                 .esc_closes = true, .buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE,
+                                 .esc_closes = true, .buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE, .fx = true,
                                  .paint = ui_about_paint, .ctx = &about };
     if (!ui_wm_open(&wm, &win[n++]))
         return 1;
@@ -667,8 +715,8 @@ static int scene_chrome(struct surface *s, const struct fbcon_layout *cl, int va
     for (int i = 0; i < n; i++) {
         struct ui_canvas c;
         ui_canvas_init(&c, s);
-        ui_canvas_clip(&c, win[i].r);
-        ui_window_draw(&c, &win[i], win[i].r, &win[i] == a, UI_BUTTON_NORMAL, sc, &f);
+        ui_canvas_clip(&c, ui_window_extent(&win[i], win[i].r, sc));
+        dump_window(&c, &win[i], 0, &win[i] == a, UI_BUTTON_NORMAL, sc, &f);
     }
     printf("SCENE chrome: scale %u %%, %s; the About window at (%d, %d) %dx%d%s\n", sc * 25,
            variant == 0 ? "every button normal" : variant == 1 ? "minimise on hover, maximise pressed" : "maximised",
@@ -1722,6 +1770,9 @@ int main(int argc, char **argv)
     struct fbcon_layout cl;
     struct surface s;
     struct ui_canvas c;
+    ui_fx_init(&dump_fx, dump_fx_masks, sizeof(dump_fx_masks) / sizeof(dump_fx_masks[0]), dump_fx_scratch,
+               sizeof(dump_fx_scratch) / sizeof(dump_fx_scratch[0]));
+    ui_fx_use(&dump_fx);                /* 1.6a R1 */
     uint8_t *pix = calloc((size_t)w * h, bpp);
     if (!pix || !surface_init(&s, pix, w, h, w * bpp, bpp) || !fbcon_layout(w, h, fonts, &cl)) {
         fprintf(stderr, "desktopdump: no screen %ux%ux%u\n", w, h, bpp * 8);

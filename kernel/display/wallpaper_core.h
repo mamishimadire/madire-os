@@ -90,16 +90,33 @@ int64_t wp_div(int64_t a, int64_t b);
 uint64_t wp_isqrt(uint64_t n);
 uint8_t wp_byte(int64_t v);
 
+enum { WP_STYLE_CURVES, WP_STYLE_GLOW };
+
 struct wallpaper {
     uint32_t width, height;
+    int style;                  /* 1.6a R1: WP_STYLE_CURVES or WP_STYLE_GLOW */
     struct wp_rgb deep, low, base, glow, light;
     int64_t halo_w, core_r;     /* 24.8 */
     int64_t ccx, ccy, rx, ry;   /* whole pixels */
     int64_t cx[WP_CURVES], cy[WP_CURVES], r[WP_CURVES];   /* 24.8 */
+    int64_t gx, gy, gr;         /* the Glow's centre and R, 24.8 */
 };
 
-/* The wallpaper of a width x height screen at scale step `scale`. */
+/* The wallpaper of a width x height screen at scale step `scale` (the 1.2
+ * curves). */
 void wallpaper_setup(struct wallpaper *wp, uint32_t width, uint32_t height, uint32_t scale);
+
+/*
+ * 1.6a R1: the Glow (the desktop's and the splash's wallpaper since R1;
+ * make-wallpaper.py's glow()). Pixel (x, y): its centre's distance d from
+ * (0.70 W, 0.30 H) (24.8), t = d / R with R the distance from that point
+ * to the farthest corner (0, H) (wp_isqrt, the floor); the colour from
+ * three stops (wallpaper_core.c's table: #16406E at t 0, #0F2A4A at
+ * 97/256, #0B1220 at 205/256), mixed linearly between them and the last
+ * beyond it; then (2 b - 15) x 8 (24.8) added to each channel before the
+ * byte, b the 4 x 4 Bayer value of (x & 3, y & 3).
+ */
+void wallpaper_setup_glow(struct wallpaper *wp, uint32_t width, uint32_t height, uint32_t scale);
 
 /* Draws the part of the wallpaper inside `r` on `s` (a screen of the
  * wallpaper's size; r clipped to it). */
@@ -179,8 +196,41 @@ size_t wp_line_scratch(const struct wp_line *l, uint32_t width, uint32_t height)
 bool wp_line_draw(struct surface *s, struct rect clip, const struct wp_line *l, uint32_t rgb,
                   uint16_t *scratch, size_t entries);
 
-/* Paints the logo (the splash's gradient, its origin and px per 1/8-pixel
- * unit as in struct splash_layout) inside clip. */
+/*
+ * 1.6a R1 (R-4): the logo at every size, from kernel/logo.c's own geometry
+ * and colours (splash_data.h's copies, part static checks them). Its
+ * origin lox, loy and px per 1/8-pixel unit ls as in struct splash_layout.
+ * Each stroke in turn, back to front (logo.c's order): every pixel of its
+ * capsule (coverage_core.h) mixed by its coverage (times `opacity`,
+ * 0-256) towards the colour of its step: the pixel's centre in logo
+ * units, u = ((x 256 + 128) - lox) / ls, then logo.c's step
+ * (u - lo) 6 / (hi - lo + 1) with the stroke's own lo and hi (its x
+ * extent with the radius), clamped to 0-5. A fully covered pixel is one
+ * of the six colours exactly. No other colour, gradient or darkening.
+ */
+void wp_logo_paint(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls,
+                   int64_t opacity);
+
+/* wp_logo_paint at full opacity. */
 void wp_logo_draw(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls);
+
+/* Stroke k's step (0-5) at pixel column x (the rule above). */
+int wp_logo_step(int k, int64_t x, int64_t lox, int64_t ls);
+
+/* Step k's colour, 0xRRGGBB: logo.c's DAC value v as (v << 2) | (v >> 4). */
+uint32_t wp_logo_rgb(int step);
+
+/* logo.c's own 36 x 24 picture, integer for integer (its scale_y, binary
+ * inside test and steps): each entry its step 0-5 or WP_LOGO_EMPTY. */
+#define WP_LOGO_COLS  36
+#define WP_LOGO_ROWS  24
+#define WP_LOGO_EMPTY 0xFF
+void wp_logo_native(uint8_t out[WP_LOGO_ROWS][WP_LOGO_COLS]);
+
+/* The desktop's faint logo on the Glow: 60 % of the screen's height
+ * (167 units), its centre at x = 0.58 W, vertically centred; drawn at
+ * WP_GLOW_LOGO_OPACITY. */
+#define WP_GLOW_LOGO_OPACITY 26
+void wp_glow_logo_place(uint32_t width, uint32_t height, int64_t *lox, int64_t *loy, int64_t *ls);
 
 #endif

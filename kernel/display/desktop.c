@@ -21,6 +21,7 @@
 #include "kernel/display/splash.h"
 #include "kernel/display/ui_about.h"
 #include "kernel/display/ui_console.h"
+#include "kernel/display/ui_fx.h"         /* 1.6a R1 */
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_menus.h"
 #include "kernel/display/ui_textclip.h"   /* 1.5 stage 15d: the text clipboard (Files' memory) */
@@ -243,13 +244,17 @@ static void windows_layer(void *ctx, struct surface *b, struct rect r)
         struct desk_window *d = (struct desk_window *)wm.z[i];
         if (d->w.minimised)                 /* 1.5 stage 8: a minimised window is not drawn */
             continue;
-        struct ui_canvas c = { b, ui_rect_intersect(r, d->w.r) };
+        struct ui_canvas c = { b, ui_rect_intersect(r, ui_window_extent(&d->w, d->w.r, scale)) };
         if (ui_rect_empty(c.clip))
             continue;
         /* 1.5 stage 9: from its surface whenever it fits there (a
          * resizable window's surface is screen-wide, so maximised and
-         * resized windows too; stage 8 drew a maximised one on exposure). */
-        if (desk_from_surface(d))
+         * resized windows too; stage 8 drew a maximised one on exposure).
+         * 1.6a R1: a window with the v0.3 frame (fx) through ui_fx. */
+        if (d->w.fx)
+            ui_window_draw_fx(&c, &d->w, d->w.r, desk_from_surface(d) ? &d->surf : 0, wm.focus == &d->w,
+                              d->w.close, scale, &fonts);
+        else if (desk_from_surface(d))
             ui_blit_round(&c, d->w.r, &d->surf, ui_window_radius(scale), UI_CORNERS_ALL);
         else
             ui_window_draw(&c, &d->w, d->w.r, wm.focus == &d->w, d->w.close, scale, &fonts);
@@ -1021,6 +1026,7 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     about_win.w.resizable = true;       /* 1.5 stage 9 (C4): it grows; its own size is the smallest */
     about_win.w.min_w = w;
     about_win.w.min_h = h;
+    about_win.w.fx = true;              /* 1.6a R1 (decision Q2): the v0.3 frame */
     about_win.w.paint = ui_about_paint;
     about_win.w.ctx = &about;
     size_t need = ui_about_scratch(scale, fi->width, fi->height);
@@ -1510,10 +1516,57 @@ static void desk_perf_run(void)
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)back->width, (int32_t)back->height });
 }
 
+/* 1.6a R1: the graphics effects' memory (ui_fx.h) at VM_FX_BASE, mapped
+ * once: the masks' pages, then the corner scratch's. Without it the
+ * effects still draw (masks counted per pixel), but a window painted in
+ * place keeps ui_draw.h's corners. */
+#define DESK_FX_MASK_PAGES    4u
+#define DESK_FX_SCRATCH_PAGES 4u
+#define DESK_FX_PAGES         (DESK_FX_MASK_PAGES + DESK_FX_SCRATCH_PAGES)
+_Static_assert(DESK_FX_PAGES <= VM_FX_PAGES, "R1's effects fit VM_FX's area");
+static struct ui_fx desk_fx;
+
+static void desk_fx_start(void)
+{
+    uint32_t before = paging_stats()->page_tables, i = 0;
+    const char *why = 0;
+    for (; i < DESK_FX_PAGES; i++) {
+        uint32_t frame = memory_alloc_page();
+        if (!frame) {
+            why = "no free page";
+            break;
+        }
+        if (paging_map(VM_FX_BASE + (uint64_t)i * VM_PAGE_SIZE, frame, PTE_WRITE | paging_nx_flag()) != VMM_OK) {
+            memory_free_page(frame);
+            why = "a page could not be mapped";
+            break;
+        }
+    }
+    if (why) {
+        for (uint32_t k = 0; k < i; k++) {
+            uint64_t phys = 0;
+            if (paging_unmap(VM_FX_BASE + (uint64_t)k * VM_PAGE_SIZE, &phys) == VMM_OK)
+                memory_free_page((uint32_t)phys);
+        }
+        ui_fx_init(&desk_fx, 0, 0, 0, 0);
+        ui_fx_use(&desk_fx);
+        klogf("Desktop: fx: no memory for the smooth corners' masks and scratch (page %u of %u: %s); drawn "
+              "without them\n", i + 1, DESK_FX_PAGES, why);
+        return;
+    }
+    ui_fx_init(&desk_fx, (uint16_t *)(uintptr_t)VM_FX_BASE, DESK_FX_MASK_PAGES * VM_PAGE_SIZE / 2,
+               (uint32_t *)(uintptr_t)(VM_FX_BASE + DESK_FX_MASK_PAGES * VM_PAGE_SIZE),
+               DESK_FX_SCRATCH_PAGES * VM_PAGE_SIZE / 4);
+    ui_fx_use(&desk_fx);
+    klogf("Desktop: fx: effects memory at 0x%016llx (%u pages: masks %u, corner scratch %u), %u page tables\n",
+          (ull)VM_FX_BASE, DESK_FX_PAGES, DESK_FX_MASK_PAGES, DESK_FX_SCRATCH_PAGES,
+          paging_stats()->page_tables - before);
+}
+
 /* The desktop takes the screen (after the checks of either start). */
 static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
 {
-    wallpaper_setup(&wp, fi->width, fi->height, cl->scale);
+    wallpaper_setup_glow(&wp, fi->width, fi->height, cl->scale);   /* 1.6a R1: the Glow, the default */
     read_clock(clock);
     clock_second = timer_uptime_seconds();
     klogf("Desktop: shown on %ux%ux%u (scale %u %%): the wallpaper with the M, the taskbar, the clock %s; "
@@ -1578,7 +1631,8 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     files_app_start();
     if (!ext2_disk_mounted() && (desk_default || desk_livehome))
         files_app_live_home();
-    pointer_desktop();                  /* 1.3 stage 8: the default path's pointer (on already otherwise) */
+    desk_fx_start();                    /* 1.6a R1: after Files' areas (their figures stay) */
+    pointer_desktop();                 /* 1.3 stage 8: the default path's pointer (on already otherwise) */
     showing = true;
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)fi->width, (int32_t)fi->height });
     if (about_at_start) {

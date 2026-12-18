@@ -96,6 +96,29 @@ bool ui_icon_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int
     struct rect box = ui_rect_intersect(c->clip, (struct rect){ x, y, px, px });
     if (box.w <= 0 || box.h <= 0)
         return true;
+    if (icon == UI_ICON_M) {
+        /* 1.6a R1 (R-4): the logo's rule (wallpaper_core.h's wp_logo_paint)
+         * inside the box: each stroke in turn, back to front, in its
+         * steps' colours; rgb unused. */
+        int64_t lox = p.ox + wp_fx(px, 2) - LOGO_CX * p.m;
+        for (int k = 0; k < 4; k++) {
+            struct cov_capsule cap;
+            if (!capsule(&p, k, &cap))
+                continue;
+            for (int64_t py = box.y; py < (int64_t)box.y + box.h; py++)
+                for (int64_t qx = box.x; qx < (int64_t)box.x + box.w; qx++) {
+                    if (py < cap.by0 || py > cap.by1 || qx < cap.bx0 || qx > cap.bx1)
+                        continue;
+                    int64_t a = cov_capsule_at(&cap, qx, py);
+                    if (!a)
+                        continue;
+                    uint32_t col = wp_logo_rgb(wp_logo_step(k, qx, lox, p.m));
+                    UI_TRACE_PAIR(UI_TRACE_LOGO, col, surface_get(c->s, (uint32_t)qx, (uint32_t)py));
+                    ui_blend(c, qx, py, col, a);
+                }
+        }
+        return true;
+    }
     uint16_t row[UI_ICON_MAX_PX];
     for (int64_t py = box.y; py < (int64_t)box.y + box.h; py++) {
         for (int32_t i = 0; i < box.w; i++)

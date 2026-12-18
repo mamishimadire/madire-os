@@ -6,7 +6,10 @@
  * layout at the five test modes; the scratch the wordmark needs; the dots'
  * colours; the generated data (kernel/logo.c's strokes). The pixel-exact
  * comparison with scripts/make-wallpaper.py is part static's (the host tool
- * tests/splashdump.c). The modules are included directly. */
+ * tests/splashdump.c). The modules are included directly. 1.6a R1: the
+ * Glow (its centre and radius, its stops, its dither, and its pixels equal
+ * to scripts/make-wallpaper.py's at 800x600 and 1024x768: build/gen/
+ * logo_ref.h, generated, never committed). */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +17,7 @@
 #include "kernel/display/surface_core.c"
 #include "kernel/display/coverage_core.c"
 #include "kernel/display/wallpaper_core.c"
+#include "logo_ref.h"                       /* generated: build/gen/ (make-wallpaper.py --logo-ref) */
 
 #define GUARD 0xA5
 #define PAD   64
@@ -303,6 +307,70 @@ static void test_generated(void)
     CHECK_EQ(splash_wm_glyphs[6].polys, 0);                 /* the space */
 }
 
+/* 1.6a R1: the Glow. Its centre (0.7 W, 0.3 H) and radius (to the corner
+ * (0, H)): at 800x600 (560, 180) and 700 px exactly. At the far corner the
+ * outer stop: there t > 205/256 and the dither (at most 120/256 of a
+ * level) leaves #0B1220 whole. Next to the centre the inner stop's colour
+ * moved by at most one level. In a 4 x 4 block of the gradient each pixel
+ * equals the rule with its Bayer entry, and the pattern differs from the
+ * same block with no dither. Whole, at two sizes, equal to make-wallpaper.py. */
+static void test_glow(void)
+{
+    struct wallpaper wp;
+    wallpaper_setup_glow(&wp, 800, 600, 4);
+    CHECK_EQ(wp.style, WP_STYLE_GLOW);
+    CHECK_EQ(wp.gx, 560 * 256);
+    CHECK_EQ(wp.gy, 180 * 256);
+    CHECK_EQ(wp.gr, 700 * 256);
+    uint8_t *pix = malloc(1024 * 768 * 4);
+    struct surface s;
+    CHECK(surface_init(&s, pix, 800, 600, 800 * 4, 4));
+    wallpaper_render(&s, &wp, (struct rect){ 0, 0, 800, 600 });
+    CHECK_EQ(surface_get(&s, 0, 599), 0x0B1220u);
+    uint32_t c = surface_get(&s, 560, 180);
+    int near = 1;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        int d = (int)(c >> sh & 0xFF) - (int)(0x16406Eu >> sh & 0xFF);
+        near &= d >= -1 && d <= 1;
+    }
+    CHECK(near);
+    /* A 4 x 4 block at (200, 300): the rule here, with and without the
+     * dither. */
+    int rule = 0, dithered = 0;
+    struct wp_rgb c0 = rgb(0x16406E), c1 = rgb(0x0F2A4A), c2 = rgb(0x0B1220);
+    static const int bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+    for (int64_t y = 300; y < 304; y++)
+        for (int64_t x = 200; x < 204; x++) {
+            int64_t ex = (x << 8) + 128 - wp.gx, ey = (y << 8) + 128 - wp.gy;
+            int64_t t = wp_div((int64_t)wp_isqrt((uint64_t)(ex * ex + ey * ey)), wp.gr);
+            struct wp_rgb g = t <= 97 ? mix(c0, c1, wp_div(t, 97)) : t <= 205 ? mix(c1, c2, wp_div(t - 97, 108)) : c2;
+            int64_t d = (2 * bayer[y & 3][x & 3] - 15) * 8;
+            uint32_t want = (uint32_t)wp_byte(g.c[0] + d) << 16 | (uint32_t)wp_byte(g.c[1] + d) << 8 | wp_byte(g.c[2] + d);
+            uint32_t flat = (uint32_t)wp_byte(g.c[0]) << 16 | (uint32_t)wp_byte(g.c[1]) << 8 | wp_byte(g.c[2]);
+            uint32_t v = surface_get(&s, (uint32_t)x, (uint32_t)y);
+            rule += v == want;
+            dithered += v != flat;
+        }
+    CHECK_EQ(rule, 16);
+    CHECK(dithered > 0);
+    for (size_t k = 0; k < sizeof(glow_ref) / sizeof(glow_ref[0]); k++) {
+        uint32_t w = glow_ref[k].w, h = glow_ref[k].h;
+        CHECK(surface_init(&s, pix, w, h, w * 4, 4));
+        wallpaper_setup_glow(&wp, w, h, 4);
+        wallpaper_render(&s, &wp, (struct rect){ 0, 0, (int32_t)w, (int32_t)h });
+        uint64_t fnv = 0xCBF29CE484222325ull;
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t v = surface_get(&s, x, y);
+                fnv = (fnv ^ (v >> 16 & 0xFF)) * 0x100000001B3ull;
+                fnv = (fnv ^ (v >> 8 & 0xFF)) * 0x100000001B3ull;
+                fnv = (fnv ^ (v & 0xFF)) * 0x100000001B3ull;
+            }
+        CHECK_EQ(fnv, glow_ref[k].fnv);
+    }
+    free(pix);
+}
+
 int main(void)
 {
     RUN(test_rounding);
@@ -312,5 +380,6 @@ int main(void)
     RUN(test_layout);
     RUN(test_draw);
     RUN(test_generated);
+    RUN(test_glow);
     return unit_report("wallpaper");
 }

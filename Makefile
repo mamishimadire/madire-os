@@ -104,6 +104,13 @@ $(BUILD)/kernel/display/wallpaper_core.o: $(GEN)/splash_data.h
 $(BUILD)/kernel/display/wallpaper_core.o: CFLAGS += -I$(GEN)
 $(BUILD)/kernel/display/ui_icon.o: $(GEN)/splash_data.h
 $(BUILD)/kernel/display/ui_icon.o: CFLAGS += -I$(GEN)
+# 1.6a R1: the shadows' Gaussian profile (scripts/make-shadow.py, integers
+# only; never committed), read by ui_fx.c.
+$(GEN)/shadow_profile.h: scripts/make-shadow.py
+	@mkdir -p $(dir $@)
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/make-shadow.py --emit-c $@
+$(BUILD)/kernel/display/ui_fx.o: $(GEN)/shadow_profile.h
+$(BUILD)/kernel/display/ui_fx.o: CFLAGS += -I$(GEN)
 
 # 1.3 stage 2: the toolkit's objects, compiled with the kernel's own flags
 # but not linked (OBJS leaves them out; since 1.3 stage 3b they are), and the bold fonts they use; part
@@ -307,7 +314,8 @@ $(BUILD)/unit/%: tests/unit/%.c tests/unit/unit.h $(UNIT_MODULES) $(wildcard ker
                  $(wildcard drivers/mouse/*.h drivers/mouse/*_core.c) \
                  $(wildcard kernel/proc/*.h kernel/fs/*.h kernel/display/*.h kernel/display/*_core.c) \
                  $(wildcard kernel/storage/*.h kernel/storage/*_core.c) \
-                 $(TOOLKIT_SRCS) kernel/display/compositor.c $(GEN)/splash_data.h
+                 $(TOOLKIT_SRCS) kernel/display/compositor.c $(GEN)/splash_data.h $(GEN)/shadow_profile.h \
+                 $(GEN)/logo_ref.h
 	@mkdir -p $(dir $@)
 	$(UNIT_CC) $(UNIT_CFLAGS) -I$(GEN) $< $(UNIT_MODULES) -o $@
 
@@ -317,7 +325,25 @@ $(BUILD)/unit/%: tests/unit/%.c tests/unit/unit.h $(UNIT_MODULES) $(wildcard ker
 # wallpaper_core.c now calls.
 $(BUILD)/unit/test_ui_%: tests/unit/test_ui_%.c tests/unit/unit.h $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) \
                          kernel/display/wallpaper_core.c kernel/display/surface_core.c kernel/display/coverage_core.c \
-                         kernel/display/desktop_core.c $(GEN)/splash_data.h
+                         kernel/display/desktop_core.c $(GEN)/splash_data.h $(GEN)/shadow_profile.h
+	@mkdir -p $(dir $@)
+	$(UNIT_CC) $(UNIT_CFLAGS) -I$(GEN) $< kernel/display/wallpaper_core.c kernel/display/surface_core.c \
+	    kernel/display/coverage_core.c -o $@
+
+# 1.6a R1: three suites that include parts of the toolkit (and, for the
+# probe, perf_probe.c, and for the logo, the unmodified kernel/logo.c, their
+# kernel calls stubbed) link the cores as the toolkit's suites do.
+# test_logo_scale reads make-wallpaper.py's rendering of the logo at six
+# sizes (generated, never committed).
+$(GEN)/logo_ref.h: scripts/make-wallpaper.py kernel/logo.c
+	@mkdir -p $(dir $@)
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/make-wallpaper.py --logo-ref $@
+R1_UNITS := $(BUILD)/unit/test_perf_probe $(BUILD)/unit/test_shadow $(BUILD)/unit/test_logo_scale
+$(R1_UNITS): $(BUILD)/unit/%: tests/unit/%.c tests/unit/unit.h $(TOOLKIT_SRCS) kernel/display/perf_probe.c \
+                              kernel/logo.c kernel/logo.h $(wildcard kernel/display/*.h) \
+                              kernel/display/wallpaper_core.c kernel/display/surface_core.c \
+                              kernel/display/coverage_core.c $(GEN)/splash_data.h $(GEN)/shadow_profile.h \
+                              $(GEN)/logo_ref.h
 	@mkdir -p $(dir $@)
 	$(UNIT_CC) $(UNIT_CFLAGS) -I$(GEN) $< kernel/display/wallpaper_core.c kernel/display/surface_core.c \
 	    kernel/display/coverage_core.c -o $@
@@ -381,7 +407,7 @@ DESKTOPDUMP := $(BUILD)/desktopdump
 $(DESKTOPDUMP): tests/desktopdump.c $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) kernel/display/wallpaper_core.c \
                 kernel/display/surface_core.c kernel/display/fbcon_core.c kernel/display/coverage_core.c \
                 kernel/display/desktop_core.c kernel/files/files_core.c kernel/files/files_core.h \
-                $(GEN)/splash_data.h $(FONT_C)
+                $(GEN)/splash_data.h $(GEN)/shadow_profile.h $(FONT_C)
 	@mkdir -p $(dir $@)
 	$(UNIT_CC) $(UNIT_CFLAGS) -DUI_TRACE -I$(GEN) tests/desktopdump.c $(TOOLKIT_SRCS) kernel/display/wallpaper_core.c \
 	    kernel/display/surface_core.c kernel/display/fbcon_core.c kernel/display/coverage_core.c \
@@ -484,7 +510,7 @@ REPRO := $(BUILD)/repro
 repro: $(KERNEL)
 	rm -rf $(REPRO) && mkdir -p $(REPRO)/a $(REPRO)/b $(REPRO)/bin
 	find Makefile boot kernel drivers linker user scripts/user-images.sh scripts/make-font.py \
-	    scripts/make-wallpaper.py third_party/terminus \
+	    scripts/make-wallpaper.py scripts/make-shadow.py third_party/terminus \
 	    -type f | LC_ALL=C sort > $(REPRO)/files
 	tar -cf - -T $(REPRO)/files | tar -xf - -C $(REPRO)/a
 	tar -cf - -T $(REPRO)/files | tar -xf - -C $(REPRO)/b

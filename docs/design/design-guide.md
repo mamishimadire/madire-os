@@ -281,6 +281,7 @@ Every text and icon colour against each background it appears on. Ratios are WCA
 | `accent` | `surface.window` | the focus ring on dialog buttons and Calculator keys; a focused text field's edge, the ring on a focused list row or grid cell (1.5 stage 10) | 5.17:1 | N | pass |
 | `danger` | `surface.window` | the close button's hover fill (a state) | 5.33:1 | N | pass |
 | `danger.pressed` | `surface.window` | the close button's pressed fill (a state) | 3.60:1 | N | pass |
+| white at 0.40 (102/256) over the bar | the taskbar at alpha 246, 225 and 205 over each Glow stop, and `surface.active` (the pressed cell) | the M button's 1 px edge (1.6a R1, decision Q6; every app tile's edge from R4): the worst case, the pressed cell #112447. **Logo exempt; button edge >= 3:1:** the logo itself, logo.c's six colours at every size, is exempt as a logo and never recoloured; the button carries the edge, which the static contrast check and `tests/unit/test_ui_desktop.c` require | 3.60:1 | N | pass |
 | `accent.hover` | `surface.window` | the Restart button's hover fill (a state) | 7.23:1 | N | pass |
 | `accent.pressed` | `surface.window` | a dialog button's pressed fill (a state) | 3.52:1 | N | pass |
 | `surface.hover` | `surface.window` | the Cancel button's hover fill | 1.70:1 | N | **fail alone**: hover is shown by the pointer over the button (as the M button's hover); no action depends on it |

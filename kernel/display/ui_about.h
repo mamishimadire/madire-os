@@ -11,7 +11,7 @@
  * close button; the title "About Madire OS", the about icon). Inside it,
  * at scale s, every place in dp from the window's top-left corner, made
  * pixels as ui_px(dp, s), all drawn in the canvas's clip:
- *   - the M in the logo's gradient (wallpaper_core.h's wp_logo_draw, as on
+ *   - the M in the logo's six colours (wallpaper_core.h's wp_logo_draw, as on
  *     the splash) in a box of P = 64 dp at x = (window width - P) / 2,
  *     y = 56 dp (the 32 dp title bar and 24 dp of padding): the logo's
  *     210-unit width spans 56 of the 64 dp, m = fx(56 P, 64 x 210) pixels

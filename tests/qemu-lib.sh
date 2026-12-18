@@ -1115,9 +1115,10 @@ desktop_menu_case() {
 # With desktoplog the kernel holds the splash's ready state 3 s after its own
 # frame marker before the cut. tests/qmp_desktop.py takes that screen
 # (splash, against scripts/make-wallpaper.py's ready state), the desktop's
-# first frame (screen), and compares the two (handover: the M's box
-# identical, every other difference inside the wordmark, the ready line or
-# the taskbar; tests/desktop_ref.py's handover_check); then the pointer
+# first frame (screen), and compares the two (handover: every difference
+# inside the splash's M, the wordmark, the ready line, the desktop's faint
+# logo or the taskbar, since 1.6a R1 a plain cut on the shared Glow;
+# tests/desktop_ref.py's handover_check); then the pointer
 # after relative moves (parked at 0, 0 first), and a key that opens the
 # Console window without being typed (its frame drawn from vga_shadow;
 # since 1.6 stage 2: x, which opens nothing, then Ctrl+Alt+T). The
@@ -1155,8 +1156,8 @@ desktop_handover_case() {
     else
         fail "[1.3] $label: no default-path Desktop: shown line with the first logged clock, or the first frame differs ($(grep -E '^(SCREEN 1|MARKER|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
     fi
-    if grep -qE "^HANDOVER m_box=[0-9]+,[0-9]+,[0-9]+x[0-9]+ m_differ=0 outside=0 " <<< "$DT_OUT"; then
-        pass "[1.3] $label: across the cut the M stays still (its box identical pixel for pixel) and the screens differ only where the splash's text was (the wordmark, the ready line) and on the taskbar"
+    if grep -qE "^HANDOVER m_box=[0-9]+,[0-9]+,[0-9]+x[0-9]+ m_differ=[0-9]+ outside=0 " <<< "$DT_OUT"; then
+        pass "[1.3] $label: across the cut (a plain cut until R6, decision Q5) the screens differ only in the splash's M, the wordmark and the ready line, the desktop's faint logo and the taskbar; every other pixel (the shared Glow wallpaper) identical"
     else
         fail "[1.3] $label: the handover: $(grep -E '^(HANDOVER|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
@@ -1195,4 +1196,44 @@ desktop_handover_case() {
     else
         fail "[1.3] $label: no System ready, or a FAILED status line, panic, mismatch or drop (see $log)"
     fi
+}
+
+# boot_line_steps <log> <seconds> <ready line> <n> <keys 1> <line 1> ... <keys n> <line n> <qemu args...>
+# 1.6a R1 (the owner's decision on R1's pre-code report, Q8; used by part
+# 7's stage-15d section): boots QEMU like boot_text, waits for the line
+# starting with <ready line>, then for each step takes the log's size, types
+# <keys i> (qmp_keys.py --text) and waits for the exact line <line i> after
+# that size (tests/wait_line.py: whole lines only, read every 50 ms, no
+# fixed delay). A step whose line is missing ends the steps. Every wait
+# shares the <seconds> budget. QEMU is then stopped by qemu_stop (bounded).
+boot_line_steps() {
+    local log=$1 secs=$2 ready=$3 n=$4 sock=$OUT/qmp.sock i out off left
+    local wl t0=$SECONDS
+    shift 4
+    local -a keys=() lines=()
+    for ((i = 0; i < n; i++)); do
+        keys+=("$1")
+        lines+=("$2")
+        shift 2
+    done
+    wl=$(dirname "$0")/wait_line.py
+    rm -f "$log" "$sock"
+    timeout "$secs" qemu-system-x86_64 -display none -no-reboot -serial file:"$log" \
+        -qmp unix:"$sock",server=on,wait=off "$@" >/dev/null 2>&1 &
+    local qpid=$!
+    out=$(python3 "$wl" "$log" 0 "$ready" "$secs" --prefix)
+    echo "      $out"
+    for ((i = 0; i < n; i++)); do
+        case "$out" in "WAIT_LINE missing"*) break ;; esac
+        off=$(stat -c %s "$log" 2>/dev/null || echo 0)
+        out=$(python3 "$QMPKEYS" "$sock" "$log" "$ready" --text "${keys[$i]}" --gap 0.05 2>&1)
+        echo "$out"
+        case "$out" in *ERROR*) fail "[0.5] key injection into $log"; break ;; esac
+        left=$((secs - (SECONDS - t0)))
+        [ "$left" -gt 0 ] || left=1
+        out=$(python3 "$wl" "$log" "$off" "${lines[$i]}" "$left")
+        echo "      $out"
+    done
+    qemu_stop "$qpid" "$log"
+    [ -f "$log" ] || : > "$log"
 }

@@ -43,7 +43,7 @@ int main(int argc, char **argv)
     }
     size_t entries = splash_scratch_entries(&l, w, h);
     uint16_t *scratch = malloc(entries * sizeof(uint16_t));
-    wallpaper_setup(&wp, w, h, cl.scale);
+    wallpaper_setup_glow(&wp, w, h, cl.scale);     /* 1.6a R1: the splash on the Glow */
     wallpaper_render(&s, &wp, (struct rect){ 0, 0, (int32_t)w, (int32_t)h });
     if (!scratch || !splash_draw(&s, &l, cl.font, scratch, entries)) {
         fprintf(stderr, "splashdump: the wordmark was not drawn\n");

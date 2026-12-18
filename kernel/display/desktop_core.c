@@ -5,6 +5,7 @@
 #include "kernel/display/desktop_core.h"
 #include "kernel/display/fbinfo_core.h"
 #include "kernel/display/ui_draw.h"
+#include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_theme.h"
@@ -23,13 +24,14 @@ bool desktop_layout(struct desktop_layout *l, uint32_t width, uint32_t height, u
     l->scale = scale;
     l->font = f;
     bool laid = splash_layout(&sl, width, height, scale, f->width, f->height);
-    l->ls = sl.ls;
-    l->lox = sl.lox;
-    l->loy = sl.loy;
+    wp_glow_logo_place(width, height, &l->lox, &l->loy, &l->ls);    /* 1.6a R1: the faint logo */
 
     l->bar = (struct rect){ 0, (int32_t)height - bar, (int32_t)width, bar };
     l->bar_edge = (struct rect){ 0, (int32_t)height - bar, (int32_t)width, ui_px(1, scale) };
     l->m_cell = (struct rect){ 0, (int32_t)height - bar, bar, bar };
+    int32_t in = ui_px(4, scale), top = l->bar_edge.y + l->bar_edge.h;
+    l->m_edge = (struct rect){ l->m_cell.x + in, top + in, l->m_cell.w - 2 * in,
+                               l->m_cell.y + l->m_cell.h - top - 2 * in };
     l->m_px = ui_px(24, scale);
     l->m_x = l->m_cell.x + (bar - l->m_px) / 2;
     l->m_y = l->m_cell.y + (bar - l->m_px) / 2;
@@ -52,7 +54,7 @@ void desktop_draw_background(struct surface *s, const struct desktop_layout *l, 
     if (ui_rect_empty(c.clip))
         return;
     wallpaper_render(s, wp, c.clip);
-    wp_logo_draw(s, c.clip, l->lox, l->loy, l->ls);
+    wp_logo_paint(s, c.clip, l->lox, l->loy, l->ls, WP_GLOW_LOGO_OPACITY);     /* 1.6a R1: faint */
 }
 
 void desktop_draw_taskbar(struct surface *s, const struct desktop_layout *l, struct rect clip,
@@ -85,8 +87,10 @@ void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, s
     ui_canvas_clip(&c, clip);
     if (ui_rect_empty(c.clip))
         return;
-    ui_fill(&c, l->bar, ui_col(UI_C_SURFACE_BAR));
-    ui_fill(&c, l->bar_edge, ui_col(UI_C_SURFACE_BAR_EDGE));
+    /* 1.6a R1 (decision Q2): translucent, over what the layers below drew. */
+    struct rect body = { l->bar.x, l->bar_edge.y + l->bar_edge.h, l->bar.w, l->bar.h - l->bar_edge.h };
+    ui_fill_alpha(&c, body, ui_col(UI_C_SURFACE_BAR), DESKTOP_BAR_ALPHA);
+    ui_fill_alpha(&c, l->bar_edge, ui_col(UI_C_SURFACE_BAR_EDGE), DESKTOP_BAR_ALPHA);
     if (m != UI_M_NORMAL) {
         int32_t top = l->bar_edge.y + l->bar_edge.h;
         struct rect cell = { l->m_cell.x, top, l->m_cell.w, l->m_cell.y + l->m_cell.h - top };
@@ -100,6 +104,9 @@ void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, s
             ui_fill(&c, bar, ui_col(UI_C_ACCENT));
         }
     }
+    /* 1.6a R1 (decision Q6): the button's 1 dp white edge at 0.40. */
+    ui_frame_round_aa(&c, l->m_edge, ui_px(12, l->scale), ui_px(1, l->scale), DESKTOP_M_EDGE_RGB,
+                      DESKTOP_M_EDGE_ALPHA);
     ui_icon_draw(&c, UI_ICON_M, l->m_x, l->m_y, l->m_px, ui_col(UI_C_ACCENT));
     ui_text(&c, l->font, l->clock_box.x, l->clock_box.y, clock, ui_col(UI_C_TEXT));
 }
