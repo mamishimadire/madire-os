@@ -643,5 +643,9 @@
 # refusals while a copy runs and while Files asks) 3. One unit suite added
 # (test_undo_core). Changed, not added: test_ui_fileswire's desktop
 # full-list case (the names that fit, the owner's W3 wording).
-1.6 34
+# 1.6a stage 3b: the forward move across filesystems (U5, part 8). 2 checks:
+# the Console's write during the move's copy (the item skipped, nothing
+# lost) and a clean nested-folder move with the disk afterwards. No unit
+# suite added (new cases in test_ui_fileswire and test_undo_core).
+1.6 36
 unit-suites 124

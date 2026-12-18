@@ -3191,6 +3191,799 @@ static void test_undo_xfs_kept_whole(void)
     fw_fk_clean(false);
 }
 
+/* ---- 1.6a S3b: the forward move across filesystems and F3 (written
+ * first and run on a60b173's kernel, where they lose or damage data) ---- */
+
+/* Files' window taken out of the window manager's lists, every entry of
+ * it (as ui_window.c's close_window takes one out; the earlier cases that
+ * close Files by its flag alone leave theirs, so the lists fill up). */
+static void fw_wm_forget_files(void)
+{
+    struct ui_window **l[3] = { fw_wm.z, fw_wm.order, fw_wm.mru };
+    uint32_t n = 0;
+    for (int k = 0; k < 3; k++) {
+        n = 0;
+        for (uint32_t i = 0; i < fw_wm.n; i++)
+            if (l[k][i] != &fw_files_win)
+                l[k][n++] = l[k][i];
+    }
+    fw_wm.n = n;
+    fw_wm.changes++;
+}
+
+/* Files closed by the window manager (while its action runs, say). */
+static void fw_files_close(void)
+{
+    fw_wm_forget_files();
+    fw_files_win.open = false;
+    files_app_closed(&fw_files_win);
+}
+
+/* Files opened again at Home (fw_files_home), with room in the lists. */
+static void fw_files_fresh(void)
+{
+    if (fw_files_win.open)
+        fw_files_close();
+    else
+        fw_wm_forget_files();
+    fw_files_home();
+    CHECK(fw_files_win.open);
+}
+
+/* Every item of x1 selected, cut, and Paste into x2 begun (not settled). */
+static void fw_xmove_begin(void)
+{
+    fw_go("/home/user/x1");
+    fw_ctrl('a');
+    fw_ctrl('x');
+    fw_go("/home/user/x2");
+    fw_ctrl('v');
+}
+
+/* Polls (one step each) until Paste's copy has bytes in a file (at most k passes). */
+static bool fw_poll_paste_copying(int k)
+{
+    for (int i = 0; i <= k; i++) {
+        if (fa_job == FA_JOB_PASTE && (fa_step == FA_ST_WALK || fa_step == FA_ST_MCOPY) &&
+            fa_m->walk.op == FILES_WALK_COPY && fa_m->walk.copying && fa_m->walk.offset > 0)
+            return true;
+        files_app_poll(++fw_now);
+    }
+    return false;
+}
+
+/* S3b (written first): another program (the Console) writes into the item while its
+ * move into another filesystem copies it: the item is skipped and stays
+ * where it was with the new bytes, nothing under its name in x2, no
+ * temporary copy left; the message and the log say so; nothing recorded.
+ * Then the same for a file inside a moved folder. */
+static void test_move_xfs_changed_copy(void)
+{
+    char head[4];
+    fw_xfs_mount();
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/mc.txt", 9000);
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_paste_copying(40));
+    fw_overwrite("/home/user/x1/mc.txt", 'c', 9000);
+    fw_settle();
+    bool kept = fw_cat("/home/user/x1/mc.txt", head, sizeof(head)) == 3 && head[0] == 'c';
+    CHECK(kept);
+    if (!kept)
+        printf("  S3b: mc.txt: the write made during its move's copy was lost\n");
+    CHECK_EQ(fw_size("/home/user/x1/mc.txt"), 9000);
+    CHECK(!fw_exists("/home/user/x2/mc.txt") && !fw_exists("/home/user/x2/.madire-move-1"));
+    CHECK(fw_klog_has("Files: move: 'mc.txt' skipped: it changed during the copy; it stays where it was"));
+    CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask1, "'mc.txt' was not moved: it changed during the move.") == 0);
+    CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask2, "It stays where it was; nothing was deleted.") == 0);
+    CHECK(fa_ask == FA_ASK_MESSAGE &&
+          strcmp(fa_m->ask3, "The full list is in the system log: type dmesg in the Console.") == 0);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);     /* nothing moved: nothing recorded */
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/mc.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/mc.txt");
+
+    /* A folder: a file inside it written while the folder is copied. */
+    fw_undo_empty();
+    fw_dir("/home/user/x1/Mbox");
+    fw_dir("/home/user/x1/Mbox/In");
+    fw_bigfile("/home/user/x1/Mbox/In/q.txt", 9000);
+    fw_file("/home/user/x1/Mbox/top.txt", "top");
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_paste_copying(40));
+    fw_overwrite("/home/user/x1/Mbox/In/q.txt", 'd', 9000);
+    fw_settle();
+    kept = fw_cat("/home/user/x1/Mbox/In/q.txt", head, sizeof(head)) == 3 && head[0] == 'd';
+    CHECK(kept);
+    if (!kept)
+        printf("  S3b: Mbox/In/q.txt: the write made during its folder's move was lost\n");
+    CHECK(fw_exists("/home/user/x1/Mbox/top.txt"));
+    CHECK(!fw_exists("/home/user/x2/Mbox") && !fw_exists("/home/user/x2/.madire-move-1"));
+    CHECK(fw_klog_has("Files: move: 'Mbox' skipped: it changed during the copy"));
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/Mbox/In/q.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/Mbox/In");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/Mbox/top.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/Mbox");
+    fw_fk_top = "Mbox";
+    fw_fk_rm("/home/user/x2/Mbox", true);
+}
+
+/* S3b (written first): another program writes into the moved item at each hold in
+ * turn after its copy ended (before the end's check, between the check and
+ * the renames, and during the source's delete): its new bytes are never
+ * lost (left in place before the check; else the delete stops and what is
+ * left of the source is kept as "<name> (partial copy by move)": it may
+ * hold the change; the owner's decision 1, 18 Dec 2026). A file, then a
+ * folder. */
+static int fw_mk_at, fw_mk_n, fw_mk_writes, fw_mk_stops;
+static bool fw_mk_wrote, fw_mk_began;
+static const char *fw_mk_top, *fw_mk_rest;
+
+/* The holds after this paste's copy walk ended (fw_mk_began: it began). */
+static bool fw_mk_armed(void)
+{
+    if (!fa_m || fa_job != FA_JOB_PASTE || !fa_jmove)
+        return false;
+    if (fa_m->walk.op == FILES_WALK_COPY && fa_m->walk.started && !fa_m->walk.finished)
+        fw_mk_began = true;
+    return fw_mk_began &&
+           ((fa_m->walk.op == FILES_WALK_COPY && fa_m->walk.finished) || fa_m->walk.op == FILES_WALK_DELETE);
+}
+
+/* 'c' over the start of the source's file, by its name or the move's hidden one. */
+static void fw_mk_hook(void)
+{
+    static char cs[64];
+    char p[320];
+    if (!fw_mk_armed() || fw_mk_wrote || ++fw_mk_n != fw_mk_at)
+        return;
+    memset(cs, 'c', sizeof(cs));
+    for (int i = 0; i < 2 && !fw_mk_wrote; i++) {
+        struct vnode *n = NULL;
+        snprintf(p, sizeof(p), "/home/user/x1/%s%s", i ? ".madire-move-del-1" : fw_mk_top, fw_mk_rest);
+        if (vfs_lookup(&fw_vfs, fw_vfs.root, p, &n) == 0 && n && n->type == VNODE_FILE)
+            fw_mk_wrote = vfs_write(&fw_vfs, n, 0, cs, sizeof(cs)) == (int64_t)sizeof(cs);
+    }
+}
+
+/* The new bytes are somewhere: x1's item, what is kept of it, or x2's copy. */
+static bool fw_mk_kept(void)
+{
+    static const char *const at[4] = { "/home/user/x1/%s%s", "/home/user/x1/%s (partial copy by move)%s",
+                                       "/home/user/x1/%s (partial copy by move 2)%s", "/home/user/x2/%s%s" };
+    char p[640], head[4];
+    for (int i = 0; i < 4; i++) {
+        snprintf(p, sizeof(p), at[i], fw_mk_top, fw_mk_rest);
+        if (fw_cat(p, head, sizeof(head)) == 3 && head[0] == 'c')
+            return true;
+    }
+    return false;
+}
+
+static void fw_mk_clean(bool box)
+{
+    static const char *const rel[5] = { "", " (kept by move)", " (partial copy by move 2)", " (partial copy by move)",
+                                        " (kept by move 2)" };
+    char p[320];
+    fw_fk_top = fw_mk_top;
+    for (int i = 0; i < 5; i++) {
+        snprintf(p, sizeof(p), "/home/user/x1/%s%s", fw_mk_top, rel[i]);
+        fw_fk_rm(p, box);
+        snprintf(p, sizeof(p), "/home/user/x2/%s%s", fw_mk_top, rel[i]);
+        fw_fk_rm(p, box);
+    }
+    fw_fk_rm("/home/user/x1/.madire-move-del-1", box);
+    fw_fk_rm("/home/user/x2/.madire-move-1", box);
+}
+
+static bool fw_mk_case(bool box, int at)
+{
+    char p[320];
+    fw_undo_empty();
+    fw_files_fresh();
+    snprintf(p, sizeof(p), "/home/user/x1/%s", fw_mk_top);
+    if (box) {
+        fw_dir(p);
+        snprintf(p, sizeof(p), "/home/user/x1/%s/In", fw_mk_top);
+        fw_dir(p);
+        snprintf(p, sizeof(p), "/home/user/x1/%s/In/q.txt", fw_mk_top);
+        fw_bigfile(p, 9000);
+        snprintf(p, sizeof(p), "/home/user/x1/%s/top.txt", fw_mk_top);
+        fw_file(p, "top");
+    } else {
+        fw_bigfile(p, 9000);
+    }
+    fw_klog_clear();
+    fw_mk_at = at;
+    fw_mk_n = 0;
+    fw_mk_wrote = fw_mk_began = false;
+    fw_hold_hook = fw_mk_hook;
+    fw_xmove_begin();
+    for (int i = 0; i < 4000 && fa_job == FA_JOB_PASTE; i++)
+        files_app_poll(++fw_now);
+    fw_hold_hook = NULL;
+    CHECK(fa_job == FA_JOB_NONE);
+    fw_settle();
+    bool lost = fw_mk_wrote && !fw_mk_kept();
+    fw_mk_writes += fw_mk_wrote;
+    CHECK(!fw_exists("/home/user/x1/.madire-move-del-1") && !fw_exists("/home/user/x2/.madire-move-1"));
+    snprintf(p, sizeof(p), "/home/user/x1/%s (kept by move)", fw_mk_top);
+    CHECK(!fw_exists(p));               /* a stop at a change: never "kept" (whole and unchanged) */
+    snprintf(p, sizeof(p), "/home/user/x1/%s (partial copy by move)", fw_mk_top);
+    if (fw_mk_wrote && fw_exists(p)) {
+        /* Stopped deleting: the log names what is kept; the message says
+         * where; the item counts as moved (its copy whole in x2). */
+        fw_mk_stops++;
+        snprintf(p, sizeof(p), "Files: move: stopped deleting '%s': it changed (", fw_mk_top);
+        CHECK(fw_klog_has(p));
+        snprintf(p, sizeof(p), "kept '/home/user/x1/%s (partial copy by move)': it may hold changes made during "
+                 "the move. Check it before deleting it.", fw_mk_top);
+        CHECK(fw_klog_has(p));
+        snprintf(p, sizeof(p), "Moved '%s', but its old copy was kept.", fw_mk_top);
+        CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask1, p) == 0);
+        snprintf(p, sizeof(p), "Kept '%s (partial copy by move)' in /home/user/x1: it may hold changes made during "
+                 "the move. Check it before deleting it.", fw_mk_top);
+        CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask2, p) == 0);
+        CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask3, "It changed during the move, so it was not deleted.") == 0);
+        snprintf(p, sizeof(p), "/home/user/x2/%s", fw_mk_top);
+        CHECK(fw_exists(p));
+        CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    }
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    if (lost)
+        printf("  S3b: %s: the write at hold %d after the move's copy was lost\n", fw_mk_top, at);
+    fw_mk_clean(box);
+    return lost;
+}
+
+static void test_move_xfs_changed_end(void)
+{
+    int lost = 0;
+    fw_xfs_mount();
+    fw_mk_top = "mw.txt";
+    fw_mk_rest = "";
+    fw_mk_writes = fw_mk_stops = 0;
+    for (int at = 1; at <= 12; at++)
+        lost += fw_mk_case(false, at);
+    CHECK(fw_mk_writes >= 2 && fw_mk_stops >= 1);   /* not vacuous */
+    fw_mk_top = "MWbox";
+    fw_mk_rest = "/In/q.txt";
+    fw_mk_writes = fw_mk_stops = 0;
+    for (int at = 1; at <= 24; at++)
+        lost += fw_mk_case(true, at);
+    CHECK(fw_mk_writes >= 6 && fw_mk_stops >= 3);
+    CHECK_EQ(lost, 0);
+}
+
+/* Polls (one step each) until the move deletes its source (at most k passes). */
+static bool fw_poll_move_del(int k)
+{
+    for (int i = 0; i <= k; i++) {
+        if (fa_job == FA_JOB_PASTE && fa_step == FA_ST_MDEL)
+            return true;
+        files_app_poll(++fw_now);
+    }
+    return false;
+}
+
+/* The name-taken hold: another program makes x2/nt.txt at the hold of the
+ * move's end check; fw_nt_blind: the copy's filesystem count is then set
+ * as if the guard had not seen it (only the final rename's own free-name
+ * rule is left to protect it). */
+static bool fw_nt_done, fw_nt_blind, fw_nt_short;
+static void fw_nt_hook(void)
+{
+    if (fw_nt_done || fa_job != FA_JOB_PASTE || fa_step != FA_ST_MCOPY || !fa_m->walk.finished)
+        return;
+    fw_nt_done = true;
+    struct vnode *n = NULL;
+    /* fw_nt_short: the temporary copy replaced by a short file instead. */
+    const char *at = fw_nt_short ? "/home/user/x2/.madire-move-1" : "/home/user/x2/nt.txt";
+    if (fw_nt_short)
+        (void)vfs_unlink(&fw_vfs, fw_vfs.root, at);
+    if (vfs_create(&fw_vfs, fw_vfs.root, at, VNODE_FILE, 0644, &n) == 0 && n)
+        (void)vfs_write(&fw_vfs, n, 0, "mine", 4);
+    if (fw_nt_blind)
+        fa_u->gexp = vfs_changes(&fw_vfs, fa_u->gfs);
+}
+
+/* The source-grown hold: another program appends to x1/sg.txt at the hold
+ * of the move's end check, and the source filesystem's count is set as if
+ * it had not changed (only the item's own identity is left to see it). */
+static bool fw_sg_done;
+static void fw_sg_hook(void)
+{
+    if (fw_sg_done || fa_job != FA_JOB_PASTE || fa_step != FA_ST_MCOPY || !fa_m->walk.finished)
+        return;
+    fw_sg_done = true;
+    struct vnode *n = NULL;
+    if (vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/x1/sg.txt", &n) == 0 && n)
+        (void)vfs_write(&fw_vfs, n, n->size, "more", 4);
+    fa_u->changes = vfs_changes(&fw_vfs, fa_u->before.fs_id);
+}
+
+/* S3b: the move's other paths.
+ *  - a quiet move (a file and a folder): moved, nothing left behind, one
+ *    record; while its source is deleted, the source is under its hidden
+ *    name only (the move's own deletes never count as another program's:
+ *    the own-op exclusion, else the delete would stop at its first step);
+ *  - another program writes into the temporary copy: skipped, the source
+ *    untouched, the temporary copy kept as "<name> (partial copy by move)";
+ *  - another program takes the item's name in the target folder just before
+ *    the end's check: its file is never touched (seen as a change: the copy
+ *    kept); with the guard blinded, the final rename's own rule (only if the
+ *    name is free) still never renames over it;
+ *  - Files closed during the copy: the temporary copy removed, the source
+ *    untouched; closed during the source's delete: the source kept whole as
+ *    "<name> (kept by move)", the log says where. */
+static void test_move_xfs_paths(void)
+{
+    char head[8];
+    fw_xfs_mount();
+    /* The quiet move. */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/cf.txt", 9000);
+    fw_dir("/home/user/x1/CF");
+    fw_dir("/home/user/x1/CF/In");
+    fw_file("/home/user/x1/CF/In/a.txt", "aaa");
+    fw_file("/home/user/x1/CF/b.txt", "bb");
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_move_del(200));
+    const char *first = strstr(fa_m->jsrc, "/CF") ? "CF" : "cf.txt";
+    char p[320];
+    snprintf(p, sizeof(p), "/home/user/x1/%s", first);
+    CHECK(!fw_exists(p) && fw_exists("/home/user/x1/.madire-move-del-1"));
+    snprintf(p, sizeof(p), "/home/user/x2/%s", first);
+    CHECK(fw_exists(p) && !fw_exists("/home/user/x2/.madire-move-1"));
+    fw_settle();
+    CHECK(fa_ask != FA_ASK_MESSAGE);
+    CHECK(!fw_exists("/home/user/x1/cf.txt") && !fw_exists("/home/user/x1/CF"));
+    CHECK_EQ(fw_size("/home/user/x2/cf.txt"), 9000);
+    CHECK(fw_cat("/home/user/x2/CF/In/a.txt", head, sizeof(head)) == 3 && strcmp(head, "aaa") == 0);
+    CHECK(fw_cat("/home/user/x2/CF/b.txt", head, sizeof(head)) == 2 && strcmp(head, "bb") == 0);
+    CHECK(!fw_exists("/home/user/x1/.madire-move-del-1") && !fw_exists("/home/user/x2/.madire-move-1"));
+    CHECK(fw_klog_has("Files: move: copied 'cf.txt' under a temporary name, then renamed"));
+    CHECK(fw_klog_has("Files: move: copied 'CF' under a temporary name, then renamed"));
+    CHECK(!fw_klog_has("stopped deleting"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 1);
+    struct undo_rec *r = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_UNDO));
+    CHECK(r && r->action == UNDO_A_MOVE && r->n == 2);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/cf.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/CF/In/a.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x2/CF/In");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/CF/b.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x2/CF");
+
+    /* Another program writes into the temporary copy. */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/tc.txt", 9000);
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_paste_copying(40));
+    fw_overwrite("/home/user/x2/.madire-move-1", 'z', 4);
+    fw_settle();
+    CHECK(fw_cat("/home/user/x1/tc.txt", head, sizeof(head)) == 7 && head[0] == 'b');
+    CHECK_EQ(fw_size("/home/user/x1/tc.txt"), 9000);
+    CHECK(!fw_exists("/home/user/x2/tc.txt") && !fw_exists("/home/user/x2/.madire-move-1"));
+    CHECK(fw_cat("/home/user/x2/tc.txt (partial copy by move)", head, sizeof(head)) >= 4 && head[0] == 'z');
+    CHECK(fw_klog_has("Files: move: 'tc.txt' skipped: it changed during the copy"));
+    CHECK(fa_ask == FA_ASK_MESSAGE && strcmp(fa_m->ask1, "'tc.txt' was not moved: it changed during the move.") == 0);
+    CHECK(fa_ask == FA_ASK_MESSAGE &&
+          strcmp(fa_m->ask2, "Kept 'tc.txt (partial copy by move)' in /home/user/x2: it may hold changes made "
+                             "during the move. Check it before deleting it.") == 0);
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/tc.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/tc.txt (partial copy by move)");
+
+    /* The name taken just before the end's check: seen, then blinded. */
+    for (int blind = 0; blind < 2; blind++) {
+        fw_undo_empty();
+        fw_files_fresh();
+        fw_bigfile("/home/user/x1/nt.txt", 9000);
+        fw_klog_clear();
+        fw_nt_done = false;
+        fw_nt_blind = blind != 0;
+        fw_hold_hook = fw_nt_hook;
+        fw_xmove_begin();
+        fw_settle();
+        fw_hold_hook = NULL;
+        CHECK(fw_nt_done);
+        bool mine = fw_cat("/home/user/x2/nt.txt", head, sizeof(head)) == 4 && strcmp(head, "mine") == 0;
+        CHECK(mine);
+        if (!mine)
+            printf("  S3b: the other program's nt.txt was replaced by the move (blind %d)\n", blind);
+        CHECK_EQ(fw_size("/home/user/x1/nt.txt"), 9000);
+        CHECK(!fw_exists("/home/user/x2/.madire-move-1") && !fw_exists("/home/user/x1/.madire-move-del-1"));
+        CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);
+        if (blind) {
+            /* Only the free-name rule saw it: an item with its name appeared;
+             * the copy removed (its filesystem's count is the copy's own). */
+            CHECK(fw_klog_has("Files: paste: 'nt.txt' skipped: an item with its name appeared during the copy"));
+            CHECK(!fw_exists("/home/user/x2/nt.txt (partial copy by move)"));
+        } else {
+            CHECK(fw_klog_has("Files: move: 'nt.txt' skipped: it changed during the copy"));
+            CHECK(fw_exists("/home/user/x2/nt.txt (partial copy by move)"));
+        }
+        if (fa_ask == FA_ASK_MESSAGE)
+            fw_key(KEY_ESC, 0, 0);
+        fw_settle();
+        (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/nt.txt");
+        (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/nt.txt");
+        (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/nt.txt (partial copy by move)");
+    }
+
+    /* The temporary copy replaced by a short file just before the end's
+     * check, the guard blinded: the copy's own check (a file of the item's
+     * size) still skips it; the source untouched, nothing under its name. */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/sh.txt", 9000);
+    fw_klog_clear();
+    fw_nt_done = false;
+    fw_nt_blind = fw_nt_short = true;
+    fw_hold_hook = fw_nt_hook;
+    fw_xmove_begin();
+    fw_settle();
+    fw_hold_hook = NULL;
+    fw_nt_short = false;
+    CHECK(fw_nt_done);
+    CHECK_EQ(fw_size("/home/user/x1/sh.txt"), 9000);
+    CHECK(!fw_exists("/home/user/x2/sh.txt") && !fw_exists("/home/user/x1/.madire-move-del-1"));
+    CHECK(fw_klog_has("Files: move: 'sh.txt' skipped: it changed during the copy"));
+    CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/sh.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/sh.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/.madire-move-1");
+
+    /* The source grown just before the end's check, its filesystem's count
+     * blinded: its identity (its size) still skips it; nothing lost. */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/sg.txt", 9000);
+    fw_klog_clear();
+    fw_sg_done = false;
+    fw_hold_hook = fw_sg_hook;
+    fw_xmove_begin();
+    fw_settle();
+    fw_hold_hook = NULL;
+    CHECK(fw_sg_done);
+    CHECK_EQ(fw_size("/home/user/x1/sg.txt"), 9004);
+    CHECK(!fw_exists("/home/user/x2/sg.txt") && !fw_exists("/home/user/x1/.madire-move-del-1"));
+    CHECK(!fw_exists("/home/user/x2/.madire-move-1"));
+    CHECK(fw_klog_has("Files: move: 'sg.txt' skipped: it changed during the copy"));
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/sg.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/sg.txt");
+
+    /* Another program puts its own file at the temporary copy's name
+     * between two chunks (F3 in a move): the copy stops there; the item is
+     * skipped, not the action failed; the source untouched, the other file
+     * never written into and never removed (kept as it is or under a
+     * visible name: F2's rule). */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/sw.txt", 9000);
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_paste_copying(40));
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/.madire-move-1"), 0);
+    fw_file("/home/user/x2/.madire-move-1", "mine");
+    fw_settle();
+    CHECK_EQ(fw_size("/home/user/x1/sw.txt"), 9000);
+    CHECK(!fw_exists("/home/user/x2/sw.txt") && !fw_exists("/home/user/x1/.madire-move-del-1"));
+    /* The review's finding 1: the other program's file is left exactly as
+     * it is, never renamed or called a partial copy. */
+    bool other = fw_cat("/home/user/x2/.madire-move-1", head, sizeof(head)) == 4 && strcmp(head, "mine") == 0;
+    CHECK(other);
+    CHECK(!fw_exists("/home/user/x2/sw.txt (partial copy by move)"));
+    CHECK(fw_klog_has("Files: move: the temporary name /home/user/x2/.madire-move-1 holds an item this move did "
+                      "not make; left as it is"));
+    CHECK(fw_klog_has("Files: move: 'sw.txt' skipped: it changed during the copy"));
+    if (fa_ask == FA_ASK_MESSAGE)
+        fw_key(KEY_ESC, 0, 0);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/sw.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/.madire-move-1");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/sw.txt (partial copy by move)");
+
+    /* The copy fails for its own reason (no room left: x2 filled up, then
+     * one 4 KiB file removed, two or three pages free; a 9000-byte file
+     * needs four, its index page and three): the action stops with that
+     * reason (said before the temporary copy's removal reuses the walk);
+     * the source untouched; no temporary copy left: a file's failed copy
+     * is removed by the walk itself (nothing else said), a folder's
+     * temporary copy by the move. A file, then a folder holding it. */
+    static char page[4096];
+    memset(page, 'f', sizeof(page));
+    for (int nbox = 0; nbox < 2; nbox++) {
+        const char *item = nbox ? "NSbox" : "ns.txt";
+        fw_undo_empty();
+        fw_files_fresh();
+        if (nbox) {
+            fw_dir("/home/user/x1/NSbox");
+            fw_bigfile("/home/user/x1/NSbox/ns.txt", 9000);
+        } else {
+            fw_bigfile("/home/user/x1/ns.txt", 9000);
+        }
+        uint32_t nfill = 0;
+        for (bool room = true; room && nfill < 4 * FW_POOL2; nfill++) {
+            struct vnode *fn = NULL;
+            snprintf(p, sizeof(p), "/home/user/x2/fill%u", nfill);
+            room = vfs_create(&fw_vfs, fw_vfs.root, p, VNODE_FILE, 0644, &fn) == 0 && fn &&
+                   vfs_write(&fw_vfs, fn, 0, page, sizeof(page)) == (int64_t)sizeof(page);
+        }
+        for (uint32_t k = 1; k <= 2 && k <= nfill; k++) {   /* the failed one, and one file back: 2 pages */
+            snprintf(p, sizeof(p), "/home/user/x2/fill%u", nfill - k);
+            CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, p), 0);
+        }
+        nfill = nfill >= 2 ? nfill - 2 : 0;
+        fw_klog_clear();
+        fw_xmove_begin();
+        fw_settle();
+        snprintf(p, sizeof(p), "Can't paste '%s': there is no room left in memory.", item);
+        CHECK(strcmp(fa_m->status, p) == 0);
+        CHECK_EQ(fw_size(nbox ? "/home/user/x1/NSbox/ns.txt" : "/home/user/x1/ns.txt"), 9000);
+        snprintf(p, sizeof(p), "/home/user/x2/%s", item);
+        CHECK(!fw_exists(p) && !fw_exists("/home/user/x2/.madire-move-1"));
+        CHECK(!fw_exists("/home/user/x1/.madire-move-del-1"));
+        CHECK(!fw_klog_has("could not be removed") && !fw_klog_has("skipped"));
+        CHECK_EQ(undo_count(&fa_u->hist, UNDO_L_UNDO), 0);
+        for (uint32_t i = 0; i < nfill; i++) {
+            snprintf(p, sizeof(p), "/home/user/x2/fill%u", i);
+            (void)vfs_unlink(&fw_vfs, fw_vfs.root, p);
+        }
+        (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/ns.txt");
+        (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/NSbox/ns.txt");
+        (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/NSbox");
+    }
+
+    /* One move, one record from one folder: a clipboard holding items of
+     * two folders (built by hand; Files' own cut takes one folder's): both
+     * moved, only the first folder's recorded. */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_file("/home/user/x1/o1.txt", "o1");
+    fw_dir("/home/user/x1/OSub");
+    fw_file("/home/user/x1/OSub/o2.txt", "o2");
+    fw_go("/home/user/x2");
+    files_clip_begin(&fa_m->clip, true);
+    CHECK_EQ(files_clip_add(&fa_m->clip, "/home/user/x1/o1.txt", 20), FILES_CLIP_OK);
+    CHECK_EQ(files_clip_add(&fa_m->clip, "/home/user/x1/OSub/o2.txt", 25), FILES_CLIP_OK);
+    fw_ctrl('v');
+    fw_settle();
+    CHECK(fw_exists("/home/user/x2/o1.txt") && fw_exists("/home/user/x2/o2.txt"));
+    CHECK(!fw_exists("/home/user/x1/o1.txt") && !fw_exists("/home/user/x1/OSub/o2.txt"));
+    r = undo_rec_at(&fa_u->hist, undo_top(&fa_u->hist, UNDO_L_UNDO));
+    CHECK(r && r->action == UNDO_A_MOVE && r->n == 1);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/o1.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/o2.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/OSub");
+
+    /* A folder with a link inside (rule SL): copied without the link,
+     * renamed to its name, its source never deleted (the link kept). */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_dir("/home/user/x1/LK");
+    fw_file("/home/user/x1/LK/f.txt", "fff");
+    fw_file("/home/user/x1/LK/l", "/x");
+    struct vnode *ln = NULL;
+    CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/x1/LK/l", &ln), 0);
+    if (ln)
+        ln->mode |= VNODE_MODE_LINK;
+    fw_xmove_begin();
+    fw_settle();
+    CHECK(fw_cat("/home/user/x2/LK/f.txt", head, sizeof(head)) == 3 && !fw_exists("/home/user/x2/LK/l"));
+    CHECK(fw_exists("/home/user/x1/LK/l") && fw_exists("/home/user/x1/LK/f.txt"));
+    CHECK(!fw_exists("/home/user/x2/.madire-move-1") && !fw_exists("/home/user/x1/.madire-move-del-1"));
+    CHECK(strcmp(fa_m->status, "Can't copy 'l': it is a link, and links can't be copied yet.") == 0);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/LK/l");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/LK/f.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/LK");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/LK/f.txt");
+    (void)vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x2/LK");
+
+    /* Files closed during the copy. */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/sc.txt", 9000);
+    fw_xmove_begin();
+    CHECK(fw_poll_paste_copying(40));
+    fw_files_close();
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK_EQ(fw_size("/home/user/x1/sc.txt"), 9000);
+    CHECK(!fw_exists("/home/user/x2/sc.txt") && !fw_exists("/home/user/x2/.madire-move-1"));
+    CHECK(!fw_exists("/home/user/x2/sc.txt (partial copy by move)"));
+    files_app_open();
+    fw_settle();
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/sc.txt");
+
+    /* Files closed during the source's delete, before any of it went. */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_dir("/home/user/x1/SD");
+    fw_dir("/home/user/x1/SD/In");
+    fw_file("/home/user/x1/SD/In/q.txt", "qqq");
+    fw_file("/home/user/x1/SD/top.txt", "top");
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_move_del(200) && fa_m->walk.done == 0);
+    fw_files_close();
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_cat("/home/user/x1/SD (kept by move)/In/q.txt", head, sizeof(head)) == 3 && strcmp(head, "qqq") == 0);
+    CHECK(fw_cat("/home/user/x1/SD (kept by move)/top.txt", head, sizeof(head)) == 3);
+    CHECK(fw_cat("/home/user/x2/SD/In/q.txt", head, sizeof(head)) == 3 && strcmp(head, "qqq") == 0);
+    CHECK(!fw_exists("/home/user/x1/SD") && !fw_exists("/home/user/x1/.madire-move-del-1"));
+    CHECK(fw_klog_has("Files: move: 'SD' is moved, but its old copy could not be removed ("));
+    CHECK(fw_klog_has("it is kept as '/home/user/x1/SD (kept by move)'"));
+    files_app_open();
+    fw_settle();
+    fw_fk_top = "SD";
+    fw_mk_top = "SD";
+    fw_fk_rm("/home/user/x1/SD (kept by move)", true);
+    fw_fk_rm("/home/user/x2/SD", true);
+
+    /* Another program puts its own file under the source's hidden name
+     * during the delete, then Files is closed: that file is never renamed
+     * to a visible "kept" name (it is not the move's source; finding 1). */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_file("/home/user/x1/sa.txt", "sa");
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_move_del(200) && fa_m->walk.done == 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/.madire-move-del-1"), 0);
+    fw_file("/home/user/x1/.madire-move-del-1", "mine");
+    fw_files_close();
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_cat("/home/user/x1/.madire-move-del-1", head, sizeof(head)) == 4 && strcmp(head, "mine") == 0);
+    CHECK(!fw_exists("/home/user/x1/sa.txt (kept by move)") && !fw_exists("/home/user/x1/sa.txt (partial copy by move)"));
+    CHECK(fw_cat("/home/user/x2/sa.txt", head, sizeof(head)) == 2);
+    files_app_open();
+    fw_settle();
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/.madire-move-del-1");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/sa.txt");
+
+    /* Closed after part of the source was deleted: what is left is partial
+     * (the owner's decision 1): "(partial copy by move)", the log says to
+     * check it before deleting it. */
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_dir("/home/user/x1/SP");
+    fw_dir("/home/user/x1/SP/In");
+    fw_file("/home/user/x1/SP/In/q.txt", "qqq");
+    fw_file("/home/user/x1/SP/top.txt", "top");
+    fw_klog_clear();
+    fw_xmove_begin();
+    CHECK(fw_poll_move_del(200));
+    for (int i = 0; i < 50 && fa_job == FA_JOB_PASTE && fa_step == FA_ST_MDEL && fa_m->walk.done == 0; i++)
+        files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_PASTE && fa_step == FA_ST_MDEL && fa_m->walk.done > 0);
+    fw_files_close();
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_exists("/home/user/x1/SP (partial copy by move)") && !fw_exists("/home/user/x1/SP (kept by move)"));
+    CHECK(fw_cat("/home/user/x2/SP/In/q.txt", head, sizeof(head)) == 3 && fw_exists("/home/user/x2/SP/top.txt"));
+    CHECK(!fw_exists("/home/user/x1/SP") && !fw_exists("/home/user/x1/.madire-move-del-1"));
+    CHECK(fw_klog_has("Files: move: 'SP' is moved, but its old copy could not be removed ("));
+    CHECK(fw_klog_has("kept '/home/user/x1/SP (partial copy by move)': it may hold changes made during the move. "
+                      "Check it before deleting it."));
+    files_app_open();
+    fw_settle();
+    fw_fk_top = "SP";
+    fw_mk_top = "SP";
+    fw_fk_rm("/home/user/x1/SP (partial copy by move)", true);
+    fw_fk_rm("/home/user/x2/SP", true);
+}
+
+/* S3b, no window open: a Files item cut, Files closed, Ctrl+V on the
+ * desktop (a move from x1 into the Desktop folder, another filesystem);
+ * another program writes into the item during the copy: skipped, the item
+ * untouched, the desktop's dialog says so. */
+static void test_move_xfs_desk(void)
+{
+    char head[4];
+    fw_xfs_mount();
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/dk.txt", 9000);
+    fw_go("/home/user/x1");
+    CHECK(fw_select("dk.txt"));
+    fw_ctrl('x');
+    fw_files_close();
+    files_app_desk_focus();
+    fw_desk_settle();
+    fw_klog_clear();
+    CHECK(fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+    CHECK(fa_job == FA_JOB_PASTE && fa_jdesk_dst);
+    CHECK(fw_poll_paste_copying(40));
+    fw_overwrite("/home/user/x1/dk.txt", 'c', 9000);
+    for (int k = 0; k < 4000 && fa_job != FA_JOB_NONE; k++)
+        files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_NONE);
+    CHECK(fw_cat("/home/user/x1/dk.txt", head, sizeof(head)) == 3 && head[0] == 'c');
+    CHECK(!fw_exists("/home/user/Desktop/dk.txt") && !fw_exists("/home/user/Desktop/.madire-move-1"));
+    CHECK(fw_klog_has("Files: move: 'dk.txt' skipped: it changed during the copy"));
+    /* The dialog's three lines hold the item and its fate (the log line is
+     * cut there, as undo's: a backlog row). */
+    CHECK(files_app_dialog_open() && fa_dlg == FA_DLG_MESSAGE &&
+          strcmp(fa_dlg_l1, "'dk.txt' was not moved: it changed") == 0 &&
+          strcmp(fa_dlg_l2, "during the move. It stays where it") == 0 &&
+          strncmp(fa_dlg_l3, "was; nothing was deleted.", 25) == 0);
+    if (files_app_dialog_open()) {
+        CHECK(files_app_dialog_key(KEY_ENTER, true));
+        files_app_dialog_key(KEY_ENTER, false);
+    }
+    CHECK(!files_app_dialog_open());
+    fw_desk_settle();
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/dk.txt");
+    files_app_open();
+    fw_settle();
+}
+
+/* F3 (written first): a plain copy into x2;
+ * between two of its chunks another program puts its own file under the
+ * copy's name: the copy never writes into that file and never removes it
+ * (the copy stops, said); then the same swap followed by Files closed (the
+ * partial copy's removal): the other file stays. */
+static void test_copy_swapped_file(void)
+{
+    char buf[16];
+    fw_xfs_mount();
+    fw_undo_empty();
+    fw_files_fresh();
+    fw_bigfile("/home/user/x1/f3.txt", 9000);
+    fw_go("/home/user/x1");
+    CHECK(fw_select("f3.txt"));
+    fw_ctrl('c');
+    fw_go("/home/user/x2");
+    fw_ctrl('v');
+    CHECK(fw_poll_paste_copying(40));
+    CHECK(strcmp(fa_m->walk.dst, "/home/user/x2/f3.txt") == 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/f3.txt"), 0);
+    fw_file("/home/user/x2/f3.txt", "mine");
+    fw_settle();
+    bool same = fw_cat("/home/user/x2/f3.txt", buf, sizeof(buf)) == 4 && strcmp(buf, "mine") == 0;
+    CHECK(same);
+    if (!same)
+        printf("  F3: the other program's f3.txt was written into or removed by the copy (size %lld)\n",
+               (long long)fw_size("/home/user/x2/f3.txt"));
+    CHECK(strcmp(fa_m->status, "Can't paste 'f3.txt': another program changed it.") == 0);
+    CHECK_EQ(fw_size("/home/user/x1/f3.txt"), 9000);
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/f3.txt");
+    /* Files closed right after the swap. */
+    fw_go("/home/user/x1");
+    CHECK(fw_select("f3.txt"));
+    fw_ctrl('c');
+    fw_go("/home/user/x2");
+    fw_ctrl('v');
+    CHECK(fw_poll_paste_copying(40));
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/f3.txt"), 0);
+    fw_file("/home/user/x2/f3.txt", "mine");
+    fw_files_close();                   /* the window manager closed it */
+    CHECK(fa_job == FA_JOB_NONE);
+    same = fw_cat("/home/user/x2/f3.txt", buf, sizeof(buf)) == 4 && strcmp(buf, "mine") == 0;
+    CHECK(same);
+    if (!same)
+        printf("  F3: Files closed: the other program's f3.txt was removed as the partial copy\n");
+    files_app_open();
+    fw_settle();
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x2/f3.txt");
+    (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/f3.txt");
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -3233,5 +4026,10 @@ int main(void)
     RUN(test_undo_xfs_tmp_foreign);     /* F2 (written first) */
     RUN(test_undo_xfs_tmp_changed);     /* the second review's R1 (written first) */
     RUN(test_undo_xfs_kept_whole);      /* the owner's naming decision, 2026-12-17 */
+    RUN(test_move_xfs_changed_copy);    /* 1.6a S3b (written first) */
+    RUN(test_move_xfs_changed_end);     /* 1.6a S3b (written first) */
+    RUN(test_copy_swapped_file);        /* 1.6a S3b: F3 (written first) */
+    RUN(test_move_xfs_paths);           /* 1.6a S3b */
+    RUN(test_move_xfs_desk);            /* 1.6a S3b: no window open */
     return unit_report("test_ui_fileswire");
 }

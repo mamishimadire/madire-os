@@ -137,6 +137,16 @@ void undo_abandon(struct undo_hist *h)
     h->b_off = h->used;
 }
 
+const char *undo_building_src(const struct undo_hist *h, uint32_t *len)
+{
+    *len = 0;
+    if (!h->building || h->too_large)
+        return 0;
+    const struct undo_rec *r = (const struct undo_rec *)(const void *)(h->arena + h->b_off);
+    *len = r->src_len;
+    return undo_rec_src(r);
+}
+
 void undo_begin(struct undo_hist *h, enum undo_action a, const char *src, uint32_t src_len,
                 const struct undo_ident *src_id, const char *dst, uint32_t dst_len, const struct undo_ident *dst_id,
                 struct undo_dropped *dropped)

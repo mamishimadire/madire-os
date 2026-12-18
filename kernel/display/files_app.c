@@ -37,6 +37,10 @@
 typedef unsigned long long ull;
 
 #define FA_STATUS_MAX 320u
+/* 1.6a S3b: -FS_EBUSY's reason: in Files it comes only from its own guards
+ * (a copy's file replaced by another program, F3; a change count that
+ * moved under a guarded delete). */
+#define FA_WHY_CHANGED "another program changed it"
 #define FA_HOLD_ENTRIES 16u
 #define FA_CHUNK 4096u
 #define FA_LOC_MAX 48u                  /* 1.5 stage 13: an Original location text and its NUL */
@@ -199,6 +203,23 @@ struct fa_ustate {
     uint32_t kept_n;
     uint64_t gexp;
     char kept_line[FILES_OPS_LINE_MAX];
+    /* 1.6a S3b: F3, the file a copy made (its identity, taken in the hold
+     * that made it): every chunk is written only into it, and a partial
+     * copy is removed only if it is still it (con: one is being copied);
+     * the forward move across filesystems (the same machinery as undo's
+     * copy back, these fields reused): its items skipped because they
+     * changed during the copy (the first one's name in nb). */
+    struct undo_ident cfile;
+    bool con;
+    uint32_t mchanged;
+    /* 1.6a S3b (the fresh-eyes review's finding 1): the temporary copy's
+     * top item (fa_u->tmp), its identity taken in the hold that made it
+     * (ctop_on: made): fa_undo_rm_tmp deletes or keeps only that item,
+     * never another program's put under the temporary name. mkept: old
+     * copies a move kept (fa_move_kept), for fa_move_finish's wording. */
+    struct undo_ident ctop;
+    bool ctop_on;
+    uint32_t mkept;
 };
 #define FA_UNDO_ARENA ((uint32_t)(VM_UNDO_PAGES * VM_PAGE_SIZE - ((sizeof(struct fa_ustate) + 63u) & ~63u)))
 struct fa_umem {
@@ -257,7 +278,10 @@ enum fa_step { FA_ST_ITEM, FA_ST_DIRS, FA_ST_SLOT, FA_ST_WRITE, FA_ST_MOVE, FA_S
                /* 1.6 stage 3: an undo's item: its Trash info file read, its copy back across
                 * filesystems under the temporary name, the moved item deleted after it, the
                 * temporary copy removed after a skip or a failure */
-               FA_ST_UINFO, FA_ST_UCOPY, FA_ST_UDEL, FA_ST_UCLEAN };
+               FA_ST_UINFO, FA_ST_UCOPY, FA_ST_UDEL, FA_ST_UCLEAN,
+               /* 1.6a S3b: a move across filesystems: its copy under a hidden temporary name in
+                * the target folder, then its source deleted under a hidden name of its own */
+               FA_ST_MCOPY, FA_ST_MDEL };
 enum fa_ask { FA_ASK_NONE, FA_ASK_DELETE, FA_ASK_NOTRASH, FA_ASK_EMPTY, FA_ASK_EXISTS,
               FA_ASK_MESSAGE };         /* 1.6 stage 3: a message (OK alone), until OK, Enter or Esc */
 static enum fa_job fa_job;
@@ -664,8 +688,11 @@ static void fa_ug_on_locked(uint16_t fs_id, bool strict)
     fa_u->gexp = vfs_changes(vfs_root(), fs_id);
 }
 
-/* The walks' mkdir and a copied file's making (fa_create), guarded. */
-static int fa_ug_create(const char *path, bool folder)
+static void fa_ident_locked(const char *path, struct undo_ident *out);
+
+/* The walks' mkdir and a copied file's making (fa_create), guarded; made:
+ * if not null, what was made, its identity taken in the same hold (F3). */
+static int fa_ug_create(const char *path, bool folder, struct undo_ident *made)
 {
     uint32_t tries = 0;
     int r;
@@ -676,6 +703,12 @@ static int fa_ug_create(const char *path, bool folder)
             r = -FS_EBUSY;
         } else {
             r = vfs_create(v, v->root, path, folder ? VNODE_DIR : VNODE_FILE, folder ? 0755u : 0644u, 0);
+            if (r == 0 && made)
+                fa_ident_locked(path, made);
+            if (r == 0 && fa_m && fa_same(path, fa_u->tmp)) {
+                fa_ident_locked(path, &fa_u->ctop);     /* the temporary copy's top (finding 1) */
+                fa_u->ctop_on = true;
+            }
             fa_ug_did_locked();
         }
         fd_vfs_release();
@@ -686,18 +719,36 @@ static int fa_ug_create(const char *path, bool folder)
 static int fa_fs_mkdir(void *ctx, const char *path)
 {
     (void)ctx;
-    return fa_ug_create(path, true);
+    return fa_ug_create(path, true, 0);
+}
+
+/* 1.6a S3b, F3 (S3's fresh-eyes review; from 1.5): the path is the file a
+ * copy is making: the walk's own buffer (walk.dst: its partial copy
+ * removed by the walk, by copy_chunk at its first chunk, or by
+ * fa_job_clean). Such a removal is made only if the file there is still
+ * the one the copy made (fa_u->cfile, in the same hold): never a file
+ * another program put under that name meanwhile. */
+static bool fa_is_copy_file(const char *path)
+{
+    return fa_m && path == fa_m->walk.dst;
 }
 
 static int fa_fs_unlink(void *ctx, const char *path)
 {
     (void)ctx;
+    bool copy = fa_is_copy_file(path), other = false;
     uint32_t tries = 0;
     int r;
     do {
         fd_vfs_acquire();
         struct vfs *v = vfs_root();
-        if (!fa_ug_may_locked()) {
+        struct undo_ident at;
+        if (copy)
+            fa_ident_locked(path, &at);
+        other = copy && (!fa_u->con || !undo_same(&at, &fa_u->cfile));
+        if (other) {
+            r = -FS_EBUSY;              /* not the copy's own file: left as it is */
+        } else if (!fa_ug_may_locked()) {
             r = -FS_EBUSY;
         } else {
             r = vfs_unlink(v, v->root, path);
@@ -705,6 +756,11 @@ static int fa_fs_unlink(void *ctx, const char *path)
         }
         fd_vfs_release();
     } while (ext2_disk_retry(&r, &tries));
+    if (copy) {
+        if (other && fa_u->con)
+            klogf("Files: the partial copy %s is not removed: another program put a file under its name\n", path);
+        fa_u->con = false;
+    }
     return r;
 }
 
@@ -740,9 +796,11 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
     if (!fa_m)
         return -FS_EINVAL;
     if (offset == 0) {
-        int c = fa_ug_create(dst, false);
+        fa_u->con = false;
+        int c = fa_ug_create(dst, false, &fa_u->cfile);
         if (c < 0)
             return c;
+        fa_u->con = true;               /* F3: the file this copy made */
     }
     uint32_t tries = 0;
     int r;
@@ -750,6 +808,7 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
     do {
         struct vfs *v = vfs_root();
         struct vnode *s = 0, *d = 0;
+        struct undo_ident at;
         fd_vfs_acquire();
         r = fa_lookup_locked(src, &s);
         if (r == 0 && (s->type != VNODE_FILE || vnode_is_link(s)))
@@ -758,6 +817,14 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
             r = fa_lookup_locked(dst, &d);
         if (r == 0 && (d->type != VNODE_FILE || vnode_is_link(d)))
             r = -FS_EINVAL;
+        /* 1.6a S3b, F3: written only into the file this copy made (another
+         * program may have put its own file under the name since the last
+         * chunk: it is never written into; the copy stops). */
+        if (r == 0) {
+            fa_ident_locked(dst, &at);
+            if (!fa_u->con || !undo_same(&at, &fa_u->cfile))
+                r = -FS_EBUSY;
+        }
         if (r == 0 && !fa_ug_may_locked())
             r = -FS_EBUSY;              /* never while counting (F2: only seen) */
         if (r == 0) {
@@ -788,7 +855,7 @@ static int64_t fa_fs_copy_chunk(void *ctx, const char *src, const char *dst, uin
      * file whose first chunk was copied; an existing name returned
      * -FS_EEXIST above and is never removed). */
     if (offset == 0 && r < 0)
-        fa_fs_unlink(0, dst);
+        fa_fs_unlink(0, dst);           /* F3: only the file it made (fa_is_copy_file) */
     return r < 0 ? r : got;
 }
 
@@ -1068,6 +1135,32 @@ static int fa_rename_free(const char *from, const char *to)
     return r;
 }
 
+/* 1.6a S3b (finding 1): fa_rename_free, and only if from is still the item
+ * want names (undo_same, in the same hold; want null: any). */
+static int fa_rename_free_same(const char *from, const char *to, const struct undo_ident *want)
+{
+    uint32_t tries = 0;
+    int r;
+    do {
+        fd_vfs_acquire();
+        struct vfs *v = vfs_root();
+        struct vnode *n = 0;
+        struct undo_ident at;
+        fa_ident_locked(from, &at);
+        if (want && !undo_same(&at, want)) {
+            r = -FS_EBUSY;              /* not the item it was: left as it is */
+        } else {
+            r = fa_lookup_locked(to, &n);
+            if (r == 0)
+                r = -FS_EEXIST;
+            else if (r == -FS_ENOENT)
+                r = vfs_rename(v, v->root, from, v->root, to);
+        }
+        fd_vfs_release();
+    } while (ext2_disk_retry(&r, &tries));
+    return r;
+}
+
 /* The filesystem numbers of a and b's folders are the same (both found). */
 static bool fa_same_fs(const char *a, const char *b)
 {
@@ -1153,6 +1246,8 @@ static void fa_error_text(char *out, uint32_t size, const char *what, const char
         why = "/home is read-only";
     } else if (r == -FS_EIO) {
         why = "a disk error occurred";
+    } else if (r == -FS_EBUSY) {
+        why = FA_WHY_CHANGED;           /* 1.6a S3b: Files' own guards only (F3, the change counts) */
     } else {
         ksnprintf(reason, sizeof(reason), "error %d", r < 0 ? -r : r);
         why = reason;
@@ -2165,6 +2260,8 @@ static const char *fa_reason(int r, char *buf, uint32_t size)
         return "/home is read-only";
     if (r == -FS_EIO)
         return "a disk error occurred";
+    if (r == -FS_EBUSY)
+        return FA_WHY_CHANGED;          /* 1.6a S3b: Files' own guards only (F3, the change counts) */
     ksnprintf(buf, size, "error %d", r < 0 ? -r : r);
     return buf;
 }
@@ -2236,6 +2333,12 @@ static void fa_job_begin(enum fa_job j, bool all)
     fa_jall = all;
     fa_jinfo_made = false;
     fa_jdrag = false;                   /* 1.5 stage 14b: a drop sets it after this */
+    if (j == FA_JOB_PASTE && fa_m) {    /* 1.6a S3b: a move's guard and counts start clear */
+        fa_u->mchanged = fa_u->kept_n = fa_u->mkept = 0;
+        fa_u->na[0] = '\0';           /* finding 2: no name from an earlier action */
+        fa_u->kept_changed = fa_u->kept_partial = false;
+        fa_u->gon = fa_u->gstrict = fa_u->gforeign = fa_u->aside = fa_u->tmp_made = false;
+    }
     fa_working();
 }
 
@@ -2588,8 +2691,11 @@ static bool fa_taken_in(void *ctx, const char *name)
 
 /* 1.6 stage 3: a move's item done (jsrc moved to jdst, named fa_m->slot):
  * recorded; the record begun at the first item, from the item's folder
- * to Paste's target (fa_u->tmp keeps that folder: every item of one
- * move comes from one folder; one that does not is not recorded). */
+ * to Paste's target (every item of one move comes from one folder; one
+ * that does not is not recorded). 1.6a S3b: the record's own source
+ * folder is compared (undo_building_src; fa_u->tmp is the move's
+ * temporary name now); a record too large to keep compares nothing (it
+ * is not recorded). */
 static void fa_undo_moved(void)
 {
     uint32_t sl = fa_len(fa_m->jsrc), parl = files_ops_parent_len(fa_m->jsrc, sl);
@@ -2599,15 +2705,24 @@ static void fa_undo_moved(void)
     const char *s = parl ? fa_m->jsrc : "/";
     bool ok = true;
     if (!fa_u->hist.building) {
-        fa_copy(fa_u->tmp, sizeof(fa_u->tmp), s);
         fa_undo_begin(UNDO_A_MOVE, s, fa_m->jdir);
     } else {
-        ok = fa_same(fa_u->tmp, s);
+        uint32_t bl = 0, l = fa_len(s);
+        const char *b = undo_building_src(&fa_u->hist, &bl);
+        ok = !b || bl == l;             /* no record (too large to keep): nothing is kept anyway */
+        for (uint32_t i = 0; b && ok && i < l; i++)
+            ok = b[i] == s[i];
     }
     fa_m->jsrc[parl] = saved;
     if (ok)
         fa_undo_add(fa_m->jsrc + off, fa_m->slot, fa_m->jdst);
 }
+
+/* 1.6a S3b: a move across filesystems (below, with undo's machinery). */
+static void fa_move_start(const char *name);
+static void fa_move_copy(const char *name);
+static void fa_move_del(const char *name);
+static void fa_move_finish(void);
 
 static void fa_step_paste(void)
 {
@@ -2623,6 +2738,10 @@ static void fa_step_paste(void)
                   fa_jmove ? "move" : "copy");
             if (fa_jmove && !fa_jdrag)
                 files_clip_clear(&fa_m->clip);      /* a cut is pasted once */
+            if (fa_u->mchanged || fa_u->kept_n) {
+                fa_move_finish();       /* 1.6a S3b: items skipped or copies kept: a message until OK */
+                return;
+            }
             if (fa_jtaken) {            /* 1.6 stage 3 (the owner's decision A): said when the action ends */
                 char msg[FILES_OPS_LINE_MAX];
                 ksnprintf(msg, sizeof(msg), "%u %s skipped: an item with the same name appeared during the copy.",
@@ -2691,8 +2810,16 @@ static void fa_step_paste(void)
             fa_job_fail();
             return;
         }
-        if (!fa_join(fa_m->jdst, fa_m->jdir, fa_m->slot) ||
-            !files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_COPY, fa_m->jsrc, fa_m->jdst)) {
+        if (!fa_join(fa_m->jdst, fa_m->jdir, fa_m->slot)) {
+            fa_status("This path is too long.", true);
+            fa_job_fail();
+            return;
+        }
+        if (fa_jmove) {
+            fa_move_start(name);        /* 1.6a S3b: copied under a hidden name, checked, then the source */
+            return;
+        }
+        if (!files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_COPY, fa_m->jsrc, fa_m->jdst)) {
             fa_status("This path is too long.", true);
             fa_job_fail();
             return;
@@ -2747,38 +2874,22 @@ static void fa_step_paste(void)
             return;
         }
         if (fa_m->walk.links_skipped) {
-            /* Links inside were left (rule SL): a move keeps its source. */
+            /* Links inside were left (rule SL). */
             fa_name_msg("Can't copy", fa_m->walk.link_name, ": it is a link, and links can't be copied yet.");
             fa_keep_status = true;
             fa_jdone++;
             fa_step = FA_ST_ITEM;
             return;
         }
-        if (fa_jmove) {
-            if (!files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_DELETE, fa_m->jsrc, fa_m->jsrc)) {
-                fa_status("This path is too long.", true);
-                fa_job_fail();
-                return;
-            }
-            fa_step = FA_ST_WALK2;
-            return;
-        }
-        fa_jdone++;
+        fa_jdone++;                     /* a copy (1.6a S3b: a move across filesystems is FA_ST_MCOPY's) */
         fa_working();
         fa_step = FA_ST_ITEM;
         return;
-    case FA_ST_WALK2:                      /* the source of a move across filesystems */
-        if (!fa_walk_step(&w))
-            return;
-        if (w != FILES_WALK_DONE) {
-            fa_walk_failed(w, "Can't delete", name);
-            fa_job_fail();
-            return;
-        }
-        fa_jdone++;
-        fa_undo_moved();                /* 1.6 stage 3: the copy complete, its source deleted */
-        fa_working();
-        fa_step = FA_ST_ITEM;
+    case FA_ST_MCOPY:                      /* 1.6a S3b: the move's copy under its hidden name */
+        fa_move_copy(name);
+        return;
+    case FA_ST_MDEL:                       /* 1.6a S3b: its source, under its hidden name, after the checked copy */
+        fa_move_del(name);
         return;
     default:
         fa_job_fail();
@@ -3014,7 +3125,33 @@ static void fa_step_empty(void)
 
 #define FA_UNDO_TMP ".madire-undo-"
 #define FA_UNDO_DEL ".madire-undo-del-"     /* F1: the moved item, renamed aside for its delete */
+/* 1.6a S3b: a forward move across filesystems uses the same machinery,
+ * with names of its own: its copy under ".madire-move-<k>" in the target
+ * folder, its source renamed aside to ".madire-move-del-<k>" in its own. */
+#define FA_MOVE_TMP ".madire-move-"
+#define FA_MOVE_DEL ".madire-move-del-"
+/* The owner's decision 1 (18 Dec 2026): what a move's partial copy may hold. */
+#define FA_MOVE_CHECK "it may hold changes made during the move. Check it before deleting it."
 enum fa_uop { FA_UOP_RENAME, FA_UOP_REMOVE, FA_UOP_MAKE };
+
+/* 1.6a S3b: the machinery's word in the log: "move" (a Paste that moves),
+ * "undo" or "redo". */
+static const char *fa_x_verb(void)
+{
+    if (fa_job == FA_JOB_PASTE)
+        return "move";
+    return fa_u->redo ? "redo" : "undo";
+}
+
+/* The words of a kept copy's visible name: a temporary copy's (partial),
+ * else an old copy's ("kept by undo" for undo and redo; "kept by move"
+ * for what is left of a move's source, the owner's S3b brief). */
+static const char *fa_x_words(bool partial)
+{
+    if (fa_job == FA_JOB_PASTE)
+        return partial ? "partial copy by move" : "kept by move";
+    return partial ? "partial copy by undo" : "kept by undo";
+}
 
 /* path is /home or under it. */
 static bool fa_in_home(const char *p)
@@ -3202,7 +3339,8 @@ static void fa_undo_outcome(enum undo_skip v, int r, const struct undo_ident *no
  * cut first (whole characters). True: dir is now the path it is kept as;
  * false: from keeps its name, dir as it was. Never deleted later. words:
  * "kept by undo", or "partial copy by undo" (R3: a temporary copy). */
-static bool fa_undo_keep(const char *from, char *dir, const char *name, const char *words)
+static bool fa_undo_keep(const char *from, char *dir, const char *name, const char *words,
+                         const struct undo_ident *want)
 {
     uint32_t dl = fa_len(dir), nl = fa_len(name);
     for (uint32_t k = 1; k <= FILES_VARIANT_MAX; k++) {
@@ -3224,7 +3362,7 @@ static bool fa_undo_keep(const char *from, char *dir, const char *name, const ch
             dir[dl + 1u + i] = name[i];
         for (uint32_t i = 0; i <= sl; i++)
             dir[dl + 1u + cut + i] = sfx[i];
-        int r = fa_rename_free(from, dir);
+        int r = fa_rename_free_same(from, dir, want);   /* 1.6a S3b: only the item it was */
         if (r == 0)
             return true;
         dir[dl] = '\0';
@@ -3248,6 +3386,20 @@ static void fa_undo_kept_note(const char *path, bool partial, bool changed)
     const char *what = partial ? "A partial copy" : "The old copy";
     char shown[FILES_NAME_MAX + 1], fold[FILES_OPS_LINE_MAX];
     ui_name_shown(path + no, shown, sizeof(shown));
+    if (partial && fa_job == FA_JOB_PASTE) {
+        /* 1.6a S3b (the owner's decision 1, 18 Dec 2026): a move's partial
+         * copy may hold another program's change: check it before deleting. */
+        uint32_t mneed = fa_len("Kept '' in : " FA_MOVE_CHECK) + fa_len(shown) + fl;
+        if (fl && mneed < sizeof(fa_u->kept_line)) {
+            for (uint32_t i = 0; i < fl; i++)
+                fold[i] = path[i];
+            fold[fl] = '\0';
+            ksnprintf(fa_u->kept_line, sizeof(fa_u->kept_line), "Kept '%s' in %s: " FA_MOVE_CHECK, shown, fold);
+        } else {
+            ksnprintf(fa_u->kept_line, sizeof(fa_u->kept_line), "Kept '%s': " FA_MOVE_CHECK, shown);
+        }
+        return;
+    }
     uint32_t need = fa_len(what) + fa_len(" is kept as '' in .") + fa_len(shown) + fl;
     if (fl && need < sizeof(fa_u->kept_line)) {
         for (uint32_t i = 0; i < fl; i++)
@@ -3273,6 +3425,21 @@ static void fa_undo_rm_tmp(void)
     if (!fa_m || !fa_u->tmp_made)
         return;
     fa_u->tmp_made = false;
+    /* 1.6a S3b: already gone (a file's failed copy removes itself): nothing
+     * to do; not the item the copy made (finding 1: another program put
+     * its own under the temporary name): left as it is, never deleted,
+     * renamed or called a partial copy. */
+    struct undo_ident at;
+    fd_vfs_acquire();
+    fa_ident_locked(fa_u->tmp, &at);
+    fd_vfs_release();
+    if (at.kind == FILES_K_NONE || !fa_u->ctop_on || !undo_same(&at, &fa_u->ctop)) {
+        fa_u->gon = false;
+        if (at.kind != FILES_K_NONE)
+            klogf("Files: %s: the temporary name %s holds an item this %s did not make; left as it is\n", fa_x_verb(),
+                  fa_u->tmp, fa_x_verb());
+        return;
+    }
     enum files_walk_result w = FILES_WALK_ERROR;
     if (!fa_u->gforeign) {
         fa_u->gstrict = true;
@@ -3285,13 +3452,20 @@ static void fa_undo_rm_tmp(void)
     fa_u->gon = false;
     if (w == FILES_WALK_DONE)
         return;
-    const char *verb = fa_u->redo ? "redo" : "undo";
+    const char *verb = fa_x_verb();
     if (foreign) {
+        /* 1.6a S3b: the kept name built in scratch (a move's jdir, its
+         * target folder, is needed for its next items). */
         uint32_t dl = fa_len(fa_m->jdst), no = files_ops_name_off(fa_m->jdst, dl);
-        if (fa_undo_keep(fa_u->tmp, fa_m->jdir, fa_m->jdst + no, "partial copy by undo")) {
-            klogf("Files: %s: the temporary copy is kept as '%s' (its filesystem changed meanwhile)\n", verb,
-                  fa_m->jdir);
-            fa_undo_kept_note(fa_m->jdir, true, true);
+        fa_copy(fa_m->scratch, sizeof(fa_m->scratch), fa_m->jdir);
+        if (fa_undo_keep(fa_u->tmp, fa_m->scratch, fa_m->jdst + no, fa_x_words(true), &fa_u->ctop)) {
+            if (fa_job == FA_JOB_PASTE)     /* the owner's decision 1: the move's wording */
+                klogf("Files: move: the temporary copy is kept as '%s' (its filesystem changed meanwhile): %s\n",
+                      fa_m->scratch, FA_MOVE_CHECK);
+            else
+                klogf("Files: %s: the temporary copy is kept as '%s' (its filesystem changed meanwhile)\n", verb,
+                      fa_m->scratch);
+            fa_undo_kept_note(fa_m->scratch, true, true);
             return;
         }
         klogf("Files: %s: the temporary copy %s is left as it is (its filesystem changed meanwhile)\n", verb,
@@ -3369,7 +3543,7 @@ static void fa_undo_xfs_start(const struct undo_ident *item)
         ksnprintf(fa_m->slot, sizeof(fa_m->slot), FA_UNDO_TMP "%u", k);
         found = fa_join(fa_u->tmp, fa_m->jdir, fa_m->slot) && !fa_exists(0, fa_u->tmp);
     }
-    fa_u->tmp_made = false;
+    fa_u->tmp_made = fa_u->ctop_on = false;
     if (!found || !files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_COPY, fa_m->jsrc, fa_u->tmp)) {
         fa_undo_stop(found ? "the path is too long" : "no temporary name is free");
         return;
@@ -3392,13 +3566,14 @@ static void fa_undo_xfs_kept(const char *why, bool changed);
 static int fa_undo_aside_locked(void)
 {
     uint32_t sl = fa_len(fa_m->jsrc), pl = files_ops_parent_len(fa_m->jsrc, sl);
-    if (pl == 0 || pl + 1u + sizeof(FA_UNDO_DEL) + 4u > FILES_PATH_MAX)
+    const char *pre = fa_job == FA_JOB_PASTE ? FA_MOVE_DEL : FA_UNDO_DEL;   /* 1.6a S3b: a move's own name */
+    if (pl == 0 || pl + 1u + fa_len(pre) + 1u + 4u > FILES_PATH_MAX)
         return -FS_ENAMETOOLONG;
     for (uint32_t i = 0; i < pl; i++)
         fa_u->tmp[i] = fa_m->jsrc[i];
     struct vfs *v = vfs_root();
     for (uint32_t k = 1; k <= TRASH_SLOT_MAX; k++) {
-        ksnprintf(fa_u->tmp + pl, FILES_PATH_MAX + 1u - pl, "/" FA_UNDO_DEL "%u", k);
+        ksnprintf(fa_u->tmp + pl, FILES_PATH_MAX + 1u - pl, "/%s%u", pre, k);
         struct vnode *n = 0;
         int r = fa_lookup_locked(fa_u->tmp, &n);
         if (r == -FS_ENOENT)
@@ -3548,7 +3723,8 @@ static void fa_undo_xfs_kept(const char *why, bool changed)
         for (uint32_t i = 0; i < pl; i++)
             fa_m->jdir[i] = fa_m->jsrc[i];  /* the copy's folder is no longer needed */
         fa_m->jdir[pl] = '\0';
-        if (pl && fa_undo_keep(fa_u->tmp, fa_m->jdir, name, partial ? "partial copy by undo" : "kept by undo"))
+        if (pl && fa_undo_keep(fa_u->tmp, fa_m->jdir, name, partial ? "partial copy by undo" : "kept by undo",
+                               &fa_u->before))
             kept = fa_m->jdir;
     }
     char shown[FILES_NAME_MAX + 1];
@@ -3565,6 +3741,334 @@ static void fa_undo_xfs_kept(const char *why, bool changed)
     struct undo_ident now;
     fa_fs_ident(0, fa_m->jdst, &now);
     fa_undo_done(&now);
+}
+
+/* ---- 1.6a S3b: the forward move across filesystems (a Paste of a cut
+ * item, or a drop that moves, into another filesystem; Disk mode's /tmp
+ * and /home), with the machinery of undo's copy back (the owner's S3b
+ * brief; F1, F2 and R1 of S3):
+ *  1. the item (fa_m->jsrc) is copied under a hidden temporary name in the
+ *     target folder, ".madire-move-<k>" (fa_u->tmp), the copy's own
+ *     filesystem guarded (counting: another program's change there is
+ *     seen, fa_ug_may_locked); its identity and its filesystem's change
+ *     count are taken in one hold before the copy begins;
+ *  2. then in ONE hold: the item unchanged since (its identity exact, and
+ *     its filesystem's count the same: the copy only reads there, so the
+ *     move's own steps never move it), the copy of the item's kind (a
+ *     file of its size) and untouched (its filesystem's count the one the
+ *     copy's own last change left), the copy renamed to the item's name
+ *     (fa_m->jdst) only if that name is still free (never over another
+ *     item: the owner's EEXIST rule), and the item renamed aside to a
+ *     hidden name in its own folder, ".madire-move-del-<k>";
+ *  3. only then the item is deleted, under that hidden name only, each
+ *     step guarded (refusing at the first change not its own: the move's
+ *     own unlinks and rmdirs never count, fa_ug_did_locked).
+ * A change by another program during the copy: the item skipped (it stays
+ * where it was, untouched), its temporary copy removed (or kept as "<name>
+ * (partial copy by move)" when its filesystem changed meanwhile: F2's
+ * rule); a delete stopped: what is left of the item kept as "<name> (kept
+ * by move)" if whole and unchanged, else "<name> (partial copy by move)"
+ * (numbered "... 2" when taken, never over anything), the item counts
+ * as moved (its copy is whole under its name); the message and the log
+ * say where. ---- */
+
+/* The next item; working: the status line says how many are done (not
+ * when a message there must stay). */
+static void fa_move_next(bool working)
+{
+    if (working)
+        fa_working();
+    fa_step = FA_ST_ITEM;
+}
+
+/* The item skipped: it (or its copy) changed during the copy; the source
+ * untouched (its temporary copy already removed or kept). */
+static void fa_move_skip_changed(const char *name)
+{
+    char shown[FILES_NAME_MAX + 1];
+    if (!fa_u->mchanged++)
+        fa_copy(fa_u->nb, sizeof(fa_u->nb), name);
+    ui_name_shown(name, shown, sizeof(shown));
+    klogf("Files: move: '%s' skipped: it changed during the copy; it stays where it was (nothing deleted)\n", shown);
+    fa_move_next(true);
+}
+
+/* The item's copy is under its name, but what is left of the item could
+ * not be deleted (changed: its delete stopped at another program's
+ * change, else it failed for why): kept under a visible name in its own
+ * folder, "<name> (kept by move)" or "<name> (partial copy by move)"
+ * (never over anything; the hidden name
+ * only if none could be given), or under its own name if it was never
+ * renamed aside. Two copies, nothing lost; the item counts as moved. */
+static void fa_move_kept(const char *name, const char *why, bool changed)
+{
+    uint32_t sl = fa_len(fa_m->jsrc), pl = files_ops_parent_len(fa_m->jsrc, sl);
+    const char *kept = fa_m->jsrc;          /* never renamed aside: under its own name */
+    /* The owner's decision 1 (18 Dec 2026), undo's scheme: whole and
+     * unchanged (nothing of it deleted yet) "(kept by move)", else
+     * "(partial copy by move)" (it may hold another program's change). */
+    bool partial = changed;
+    fa_u->gon = false;
+    if (fa_u->aside) {
+        partial = partial || (fa_m->walk.op == FILES_WALK_DELETE && fa_m->walk.done > 0);
+        fa_u->aside = false;
+        kept = fa_u->tmp;                   /* no visible name given: the hidden one */
+        for (uint32_t i = 0; i < pl; i++)
+            fa_m->scratch[i] = fa_m->jsrc[i];
+        fa_m->scratch[pl] = '\0';
+        if (pl && fa_undo_keep(fa_u->tmp, fa_m->scratch, name, fa_x_words(partial), &fa_u->before))
+            kept = fa_m->scratch;
+    }
+    char shown[FILES_NAME_MAX + 1];
+    ui_name_shown(name, shown, sizeof(shown));
+    if (changed)
+        klogf("Files: move: stopped deleting '%s': it changed (%s); kept '%s': %s\n", shown, why, kept, FA_MOVE_CHECK);
+    else if (partial)
+        klogf("Files: move: '%s' is moved, but its old copy could not be removed (%s); kept '%s': %s\n", shown, why,
+              kept, FA_MOVE_CHECK);
+    else
+        klogf("Files: move: '%s' is moved, but its old copy could not be removed (%s); it is kept as '%s'\n", shown,
+              why, kept);
+    if (!fa_u->mkept++)
+        fa_copy(fa_u->na, sizeof(fa_u->na), name);
+    fa_undo_kept_note(kept, partial, changed);
+    fa_jdone++;
+    fa_undo_moved();
+    fa_move_next(true);
+}
+
+/* Step 1: the copy begins under the first free hidden name in the target
+ * folder (fa_m->slot keeps the item's name there). */
+static void fa_move_start(const char *name)
+{
+    fd_vfs_acquire();
+    fa_ident_locked(fa_m->jsrc, &fa_u->before);
+    fa_u->changes = vfs_changes(vfs_root(), fa_u->before.fs_id);
+    fd_vfs_release();
+    bool found = false;
+    for (uint32_t k = 1; k <= TRASH_SLOT_MAX && !found; k++) {
+        char tn[32];
+        ksnprintf(tn, sizeof(tn), FA_MOVE_TMP "%u", k);
+        found = fa_join(fa_u->tmp, fa_m->jdir, tn) && !fa_exists(0, fa_u->tmp);
+    }
+    fa_u->tmp_made = fa_u->aside = fa_u->ctop_on = false;
+    if (!found) {
+        fa_name_msg("Can't move", name, ": no temporary name is free in the target folder.");
+        fa_job_fail();
+        return;
+    }
+    if (!files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_COPY, fa_m->jsrc, fa_u->tmp)) {
+        fa_status("This path is too long.", true);
+        fa_job_fail();
+        return;
+    }
+    struct undo_ident at;
+    fa_fs_ident(0, fa_m->jdir, &at);
+    fd_vfs_acquire();
+    fa_ug_on_locked(at.fs_id, false);       /* the copy's own changes counted (F2, R1) */
+    fd_vfs_release();
+    fa_step = FA_ST_MCOPY;
+}
+
+/* Step 1 goes on; at its end, step 2. */
+static void fa_move_copy(const char *name)
+{
+    enum files_walk_result w;
+    bool end = fa_walk_step(&w);
+    /* The copy is the move's own once the walk made its top item: a
+     * folder at its first step, a file once it has bytes or ends. */
+    if (fa_m->walk.depth > 0 || fa_m->walk.made || (end && w == FILES_WALK_DONE))
+        fa_u->tmp_made = true;
+    if (!end)
+        return;
+    char shown[FILES_NAME_MAX + 1];
+    ui_name_shown(name, shown, sizeof(shown));
+    if (w == FILES_WALK_ERROR && fa_m->walk.err == -FS_EEXIST) {
+        /* The owner's decision A: a name the copy was to make exists (made
+         * by another program meanwhile): nothing removed, not even the
+         * move's own temporary folder around it; the item skipped, kept. */
+        if (fa_u->tmp_made)
+            klogf("Files: move: the temporary copy %s is left as it is (another program made an item in it)\n",
+                  fa_u->tmp);
+        klogf("Files: paste: '%s' skipped: an item with its name appeared during the copy; left as it is\n", shown);
+        fa_u->tmp_made = fa_u->gon = false;
+        fa_jtaken++;
+        fa_move_next(true);
+        return;
+    }
+    if (w != FILES_WALK_DONE) {
+        /* F3's refusal (the copy's file replaced) or another program's
+         * change seen: skipped; any other failure stops the action, as a
+         * copy's does. Never the source deleted. */
+        bool changed = fa_u->gforeign || (w == FILES_WALK_ERROR && fa_m->walk.err == -FS_EBUSY);
+        if (!changed)
+            fa_walk_failed(w, "Can't paste", name);     /* said before fa_undo_rm_tmp reuses the walk */
+        fa_undo_rm_tmp();
+        fa_u->gon = false;
+        if (changed) {
+            fa_move_skip_changed(name);
+            return;
+        }
+        fa_job_end(true);
+        return;
+    }
+    bool links = fa_m->walk.links_skipped != 0, same_copy = false, still = false, copy_ok = false;
+    uint32_t tries = 0;
+    int r, ra = -FS_EINVAL;
+    do {
+        struct vfs *v = vfs_root();
+        struct undo_ident at, copy;
+        struct vnode *n = 0;
+        fd_vfs_acquire();
+        fa_ident_locked(fa_m->jsrc, &at);
+        fa_ident_locked(fa_u->tmp, &copy);
+        same_copy = copy.kind == fa_u->before.kind && (copy.kind != FILES_K_FILE || copy.size == fa_u->before.size);
+        still = undo_same_exact(&at, &fa_u->before) && vfs_changes(v, fa_u->before.fs_id) == fa_u->changes;
+        copy_ok = fa_u->gon && !fa_u->gforeign && vfs_changes(v, fa_u->gfs) == fa_u->gexp;
+        if (!copy_ok)
+            fa_u->gforeign = true;
+        r = 0;
+        /* Links left out (rule SL): the copy is a copy, the source is
+         * never deleted, so it only needs a free name. */
+        if (links || (same_copy && still && copy_ok)) {
+            r = fa_lookup_locked(fa_m->jdst, &n);
+            if (r == 0)
+                r = -FS_EEXIST;
+            else if (r == -FS_ENOENT)
+                r = vfs_rename(v, v->root, fa_u->tmp, v->root, fa_m->jdst);
+            if (r == 0 && !links) {
+                ra = fa_undo_aside_locked();
+                fa_ug_on_locked(fa_u->before.fs_id, true);  /* from here: the source's, refusing */
+            }
+        }
+        fd_vfs_release();
+    } while (ext2_disk_retry(&r, &tries));
+    if (!links && (!same_copy || !still || !copy_ok)) {
+        fa_undo_rm_tmp();
+        fa_move_skip_changed(name);
+        return;
+    }
+    if (r == -FS_EEXIST) {
+        fa_undo_rm_tmp();
+        klogf("Files: paste: '%s' skipped: an item with its name appeared during the copy; left as it is\n", shown);
+        fa_jtaken++;
+        fa_move_next(true);
+        return;
+    }
+    if (r < 0) {
+        fa_undo_rm_tmp();
+        fa_error("Can't paste", name, r);
+        fa_job_end(true);
+        return;
+    }
+    fa_u->tmp_made = false;
+    if (links) {
+        fa_u->gon = false;
+        fa_name_msg("Can't copy", fa_m->walk.link_name, ": it is a link, and links can't be copied yet.");
+        fa_keep_status = true;
+        fa_jdone++;
+        fa_move_next(false);
+        return;
+    }
+    klogf("Files: move: copied '%s' under a temporary name, then renamed\n", shown);
+    if (ra < 0) {
+        char rb[24];
+        fa_move_kept(name, ra == -FS_EEXIST           ? "no temporary name is free"
+                           : ra == -FS_ENAMETOOLONG ? "the path is too long"
+                                                    : fa_undo_reason(ra, rb, sizeof(rb)),
+                     false);
+        return;
+    }
+    /* Step 3: only now the source is deleted, under its hidden name only. */
+    fa_u->aside = true;
+    if (!files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_DELETE, fa_u->tmp, fa_u->tmp)) {
+        fa_move_kept(name, "the path is too long", false);
+        return;
+    }
+    fa_step = FA_ST_MDEL;
+}
+
+/* Step 3 goes on: the source's delete, each step guarded. */
+static void fa_move_del(const char *name)
+{
+    enum files_walk_result w;
+    if (!fa_walk_step(&w))
+        return;
+    if (w != FILES_WALK_DONE) {
+        char rb[24];
+        if (fa_u->gforeign)             /* refused at another program's change */
+            fa_move_kept(name, "its filesystem changed meanwhile", true);
+        else
+            fa_move_kept(name, w == FILES_WALK_ERROR ? fa_undo_reason((int)fa_m->walk.err, rb, sizeof(rb))
+                                                     : "it could not be walked",
+                         false);
+        return;
+    }
+    fa_u->gon = fa_u->aside = false;
+    fa_jdone++;
+    fa_undo_moved();                    /* the copy checked and under its name, its source deleted */
+    fa_move_next(true);
+}
+
+/* Files' window closed during its own move, or Shut down (files_app_stop):
+ * a temporary copy removed (or kept, F2's rule); a source renamed aside
+ * for its delete kept under a visible name, the item done (its copy is
+ * under its name already). */
+static void fa_move_stopped(const char *why)
+{
+    if (fa_step == FA_ST_MCOPY) {
+        fa_undo_rm_tmp();
+    } else if (fa_step == FA_ST_MDEL) {
+        uint32_t sl = fa_len(fa_m->jsrc);
+        fa_move_kept(fa_m->jsrc + files_ops_name_off(fa_m->jsrc, sl), why, false);
+    }
+    fa_u->gon = fa_u->aside = false;
+}
+
+static void fa_undo_say(const char *l1, const char *l2, const char *l3);
+
+/* The move's end with items skipped (they changed during the copy) or
+ * copies kept: Files' message with OK, or the desktop's dialog (as undo's
+ * messages: fa_undo_say); the log names each. */
+static void fa_move_finish(void)
+{
+    char l1[FILES_OPS_LINE_MAX], l2[FILES_OPS_LINE_MAX], l3[FILES_OPS_LINE_MAX], shown[FILES_NAME_MAX + 1];
+    l2[0] = l3[0] = '\0';
+    if (fa_u->mchanged) {
+        ui_name_shown(fa_u->nb, shown, sizeof(shown));
+        if (fa_u->mchanged == 1)
+            ksnprintf(l1, sizeof(l1), "'%s' was not moved: it changed during the move.", shown);
+        else
+            ksnprintf(l1, sizeof(l1), "%u items were not moved: they changed during the move.", fa_u->mchanged);
+        if (fa_u->kept_n)
+            fa_copy(l2, sizeof(l2), fa_u->kept_line);     /* where a copy is kept */
+        else
+            fa_copy(l2, sizeof(l2), fa_u->mchanged == 1 ? "It stays where it was; nothing was deleted."
+                                                        : "They stay where they were; nothing was deleted.");
+        fa_copy(l3, sizeof(l3), "The full list is in the system log: type dmesg in the Console.");
+    } else if (fa_u->mkept == 0) {
+        /* No old copy kept, a temporary copy kept (its name taken
+         * meanwhile, and its filesystem changed): the item stays where it
+         * was (finding 2: never "Moved ..., but its old copy was kept"). */
+        ksnprintf(l1, sizeof(l1), "%u %s skipped: an item with the same name appeared during the copy.", fa_jtaken,
+                  fa_jtaken == 1 ? "item" : "items");
+        fa_copy(l2, sizeof(l2), fa_u->kept_line);
+    } else {
+        ui_name_shown(fa_u->na, shown, sizeof(shown));
+        if (fa_jdone == 1)
+            ksnprintf(l1, sizeof(l1), "Moved '%s', but its old copy was kept.", shown);
+        else
+            ksnprintf(l1, sizeof(l1), "Moved %u items, but an old copy was kept.", fa_jdone);
+        fa_copy(l2, sizeof(l2), fa_u->kept_line);
+        if (fa_u->kept_n > 1)
+            ksnprintf(l3, sizeof(l3), "%u copies were kept: each is named in the system log (dmesg).", fa_u->kept_n);
+        else
+            fa_copy(l3, sizeof(l3), fa_u->kept_changed ? "It changed during the move, so it was not deleted."
+                                                        : "It could not be removed.");
+    }
+    fa_u->desk = fa_jdesk || fa_jdesk_dst;
+    fa_job_end(false);
+    fa_undo_say(l1, l2, l3);
 }
 
 /* The next item: its names and paths, then by its action: one hold
@@ -4840,6 +5344,8 @@ void files_app_stop(const char *why)
     if (!fa_m || fa_job == FA_JOB_NONE)
         return;
     bool undoing = fa_job == FA_JOB_UNDO;
+    if (fa_job == FA_JOB_PASTE)
+        fa_move_stopped(why);           /* 1.6a S3b: a move across filesystems: its own copies */
     bool partial = fa_job_clean();
     if (partial)
         klogf("Files: action stopped (%s): the partial copy removed\n", why);

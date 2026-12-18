@@ -492,6 +492,47 @@ static void test_slots_full_commit_direct(void)
         CHECK(uc_h.off[j] + undo_rec_at(&uc_h, (int32_t)j)->bytes <= uc_h.used);
 }
 
+/* 1.6a S3b: undo_building_src names the record being built (the move's
+ * source folder, which the cross-filesystem move compares instead of a copy
+ * of its own in the undo area): its folder while building, still right after
+ * older records are dropped for room (the record moves down the arena); no
+ * folder when nothing is built, once the record is larger than the arena,
+ * and after the commit. */
+static void test_building_src(void)
+{
+    struct undo_ident s = uc_id(1, 0, 10, 0);
+    struct undo_dropped dr = { 0, 0, 0 };
+    uint32_t cleared = 0, bytes = 0, len = 9;
+    undo_init(&uc_h, uc_arena, 1024);
+    CHECK(undo_building_src(&uc_h, &len) == 0 && len == 0);
+    for (uint32_t k = 0; k < 6; k++)
+        CHECK_EQ(uc_record(UNDO_A_MOVE, 2, "g", 100 + 10 * k, &cleared), UNDO_C_RECORDED);
+    undo_begin(&uc_h, UNDO_A_MOVE, "/Src-folder", 11, &s, "/D", 2, &s, &dr);
+    len = 0;
+    const char *p = undo_building_src(&uc_h, &len);
+    CHECK(p && len == 11 && memcmp(p, "/Src-folder", 11) == 0);
+    for (uint32_t i = 0; i < 6; i++) {
+        struct undo_ident id = uc_id(2, 0, 700 + i, 0);
+        CHECK(undo_add(&uc_h, "name-of-some-length", 19, "name-of-some-length", 19, &id, &dr));
+    }
+    CHECK(dr.count > 0);                /* older records dropped: the record moved */
+    len = 0;
+    p = undo_building_src(&uc_h, &len);
+    CHECK(p && len == 11 && memcmp(p, "/Src-folder", 11) == 0);
+    CHECK_EQ(undo_commit(&uc_h, &cleared, &bytes, &dr), UNDO_C_RECORDED);
+    len = 9;
+    CHECK(undo_building_src(&uc_h, &len) == 0 && len == 0);
+    /* Larger than the arena: no folder. */
+    undo_begin(&uc_h, UNDO_A_MOVE, "/Src-folder", 11, &s, "/D", 2, &s, &dr);
+    for (uint32_t i = 0; i < 40; i++) {
+        struct undo_ident id = uc_id(2, 0, 2000 + i, 0);
+        CHECK(undo_add(&uc_h, "a-long-name-here", 16, "a-long-name-here", 16, &id, &dr));
+    }
+    len = 9;
+    CHECK(undo_building_src(&uc_h, &len) == 0 && len == 0);
+    CHECK_EQ(undo_commit(&uc_h, &cleared, &bytes, &dr), UNDO_C_TOO_LARGE);
+}
+
 int main(void)
 {
     printf("undo_core tests\n");
@@ -511,5 +552,6 @@ int main(void)
     RUN(test_slots_full_finish);        /* F4, the owner's decision of 2026-12-17 */
     RUN(test_slots_full_commit);        /* F4 */
     RUN(test_slots_full_commit_direct); /* F4, S3-m28 */
+    RUN(test_building_src);             /* 1.6a S3b */
     return unit_report("undo_core");
 }

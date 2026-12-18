@@ -172,6 +172,10 @@ bool undo_add(struct undo_hist *h, const char *before, uint32_t before_len, cons
 enum undo_commit undo_commit(struct undo_hist *h, uint32_t *cleared, uint32_t *bytes, struct undo_dropped *dropped);
 /* The record being built thrown away (nothing recorded, nothing cleared). */
 void undo_abandon(struct undo_hist *h);
+/* 1.6a S3b: the record being built: its source folder (*len bytes, not
+ * NUL-terminated), or null (none is being built, or it is too large to be
+ * kept, so its paths are not in the arena). */
+const char *undo_building_src(const struct undo_hist *h, uint32_t *len);
 
 /* The records in list l. */
 uint32_t undo_count(const struct undo_hist *h, enum undo_list l);
