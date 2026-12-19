@@ -1249,6 +1249,93 @@ def window_fx(scr, tok, s, r, active, paint_square):
         scr.put(x, y, v)
 
 
+# 1.6a R1b (the owner's decision Q5, 18 Dec 2026): the two rules that cost
+# most per scene since R1, shadow (the About window's) and fill_alpha (the
+# translucent taskbar), are kept on disk beside the Glow (MADIRE_REF_CACHE),
+# each result under the SHA-256 of everything that decides it: this file's,
+# make-wallpaper.py's and make-shadow.py's bytes, the rule's name and
+# arguments, the region it may touch (the clip met with its rectangle, or
+# its shadow's extent) and that region's pixels before it runs. Each rule
+# reads and writes only inside that region, so the same key can only stand
+# for the same result; the rule's code is not changed, only not run again
+# for inputs it has already seen. A stored file holds the region's pixels
+# after the rule and their own SHA-256 (damaged or of the wrong length:
+# computed again), written under a temporary name and renamed. Regions under
+# REF_MEMO_MIN pixels are always computed. MADIRE_REF_NOMEMO=1 turns the
+# memo off (part static's check renders scenes both ways and compares them).
+REF_MEMO_MIN = 4096
+_REF_MEMO = None if os.environ.get("MADIRE_REF_NOMEMO") else os.environ.get("MADIRE_REF_CACHE")
+_ref_memo_src = []
+_ref_memo_n = {"hits": 0, "stored": 0}
+if os.environ.get("MADIRE_REF_MEMO_REPORT"):     # part static's check: was each result a stored one?
+    import atexit
+    atexit.register(lambda: print("REF MEMO hits=%d stored=%d" % (_ref_memo_n["hits"], _ref_memo_n["stored"])))
+
+
+def _ref_memo_source():
+    if not _ref_memo_src:
+        import hashlib
+        h = hashlib.sha256()
+        for path in (os.path.abspath(__file__), _spec.origin, _sp.origin):
+            with open(path, "rb") as f:
+                h.update(f.read())
+        _ref_memo_src.append(h.hexdigest())
+    return _ref_memo_src[0]
+
+
+def _ref_memoised(name, region_of, rule):
+    def run(scr, *args):
+        k = region_of(scr, *args) if _REF_MEMO else None
+        if k is None or k[2] * k[3] < REF_MEMO_MIN:
+            return rule(scr, *args)
+        import hashlib
+        x, y, w, h = k
+
+        def region():
+            return b"".join(bytes(scr.pix[((y + j) * scr.w + x) * 3:((y + j) * scr.w + x + w) * 3])
+                            for j in range(h))
+
+        key = hashlib.sha256(("%s %s %r %r " % (name, _ref_memo_source(), args, k)).encode() +
+                             region()).hexdigest()
+        path = os.path.join(_REF_MEMO, "memo-%s-%s.rgb" % (name, key))
+        n = w * h * 3
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            if len(data) == n + 32 and hashlib.sha256(data[:n]).digest() == data[n:]:
+                for j in range(h):
+                    o = ((y + j) * scr.w + x) * 3
+                    scr.pix[o:o + w * 3] = data[j * w * 3:(j + 1) * w * 3]
+                _ref_memo_n["hits"] += 1
+                return None
+        except OSError:
+            pass
+        out = rule(scr, *args)
+        after = region()
+        try:
+            os.makedirs(_REF_MEMO, exist_ok=True)
+            tmp = "%s.%d.tmp" % (path, os.getpid())
+            with open(tmp, "wb") as f:
+                f.write(after + hashlib.sha256(after).digest())
+            os.replace(tmp, path)
+            _ref_memo_n["stored"] += 1
+        except OSError:
+            pass
+        return out
+    return run
+
+
+def _shadow_region(scr, r, radius, style, s):
+    dy, blur = px(style[0], s), px(style[1], s)
+    if blur <= 0 or r[2] <= 0 or r[3] <= 0:
+        return None
+    return meet(scr.clip, inflate((r[0], r[1] + dy, r[2], r[3]), blur))
+
+
+shadow = _ref_memoised("shadow", _shadow_region, shadow)
+fill_alpha = _ref_memoised("fill", lambda scr, r, c, a: meet(scr.clip, r) if a > 0 else None, fill_alpha)
+
+
 def taskbar(scr, tok, clock, m="normal"):
     """The taskbar; 1.3 stage 5: the M button in state m (desktop_core.h:
     hover fills the cell below the edge line in surface.active; pressed and

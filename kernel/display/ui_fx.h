@@ -11,6 +11,14 @@
  * clip are written, nothing outside a surface is read; 4- and 3-byte
  * surfaces alike.
  *
+ * 1.6a R1b: the same rules drawn by row and span loops (one row pointer
+ * per row, separate loops for 4- and 3-byte pixels, per-call and
+ * per-column work done once, only the corner squares and edges visited
+ * where the rest is known); a source of the other pixel format than the
+ * canvas keeps R1's general per-pixel path. Every pixel is identical to
+ * R1's: tests/unit/test_ui_fx_fast.c compares each operation with R1's
+ * own loops (tests/unit/ui_fx_r1.h), byte for byte.
+ *
  * The rules:
  *   - mixing by a (0 to 256): each channel v becomes
  *     byte(v * 256 + mul((c - v) * 256, a)), ui_draw.h's blending rule;
@@ -92,8 +100,34 @@ int64_t ui_fx_corner_count(int32_t R, int32_t i, int32_t j);
  * room), else counted. */
 int64_t ui_fx_corner(int32_t R, int32_t i, int32_t j);
 
-/* rgb `top` mixed over `below` by a (the rule above). */
-uint32_t ui_mix(uint32_t below, uint32_t top, int64_t a);
+/* rgb `top` mixed over `below` by a (the rule above). 1.6a R1b: inline,
+ * in closed form. The rule's mul((c - v) 256, a) is exact, so channel v
+ * becomes byte(v (256 - a) + c a) with byte(x) = round half to even of
+ * x / 256 = (x + 127 + bit 8 of x) >> 8 (x is 0 to 65,280: never clamped);
+ * red and blue are computed together in the lanes of 0x00FF00FF (each lane
+ * stays below 65,536, so no carry crosses), green alone.
+ * tests/unit/test_ui_fx_fast.c checks it against R1's wp_mul and wp_byte
+ * for every pair of channel values at every a. ui_mix_pre is the mix for
+ * 0 < a < 256 with na = 256 - a and the top colour's lanes times a
+ * (trb = (top & 0xFF00FF) a, tg = (top & 0xFF00) a) given: the fast
+ * paths compute those once per call or per pixel of a source. */
+static inline uint32_t ui_mix_pre(uint32_t below, uint32_t na, uint32_t trb, uint32_t tg)
+{
+    uint32_t rb = (below & 0x00FF00FFu) * na + trb, g = (below & 0x0000FF00u) * na + tg;
+    rb = (rb + 0x007F007Fu + (rb >> 8 & 0x00010001u)) >> 8 & 0x00FF00FFu;
+    g = (g + 0x00007F00u + (g >> 8 & 0x00000100u)) >> 8 & 0x0000FF00u;
+    return rb | g;
+}
+
+static inline uint32_t ui_mix(uint32_t below, uint32_t top, int64_t a)
+{
+    if (a <= 0)
+        return below;
+    if (a >= 256)
+        return top;
+    uint32_t ua = (uint32_t)a;
+    return ui_mix_pre(below, 256u - ua, (top & 0x00FF00FFu) * ua, (top & 0x0000FF00u) * ua);
+}
 
 void ui_fill_alpha(const struct ui_canvas *c, struct rect r, uint32_t rgb, int64_t a);
 void ui_blit_alpha(const struct ui_canvas *c, struct rect r, const struct surface *src, int64_t a);

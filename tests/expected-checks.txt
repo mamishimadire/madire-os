@@ -662,5 +662,9 @@
 # test_ui_round_aa, test_shadow, test_logo_scale, test_perf_probe).
 # Changed, not added: the two handover checks (H1 in qemu-lib.sh, parts 2
 # and 3; H2 in part 8: a plain cut on the shared Glow).
-1.6 41
-unit-suites 130
+# 1.6a R1b: the drawing's fast paths (pixel-identical). 1 check (part
+# static): desktop_ref.py's stored shadows and translucent fills equal a
+# fresh rendering (the owner's decision Q5). One unit suite added
+# (test_ui_fx_fast: the fast paths against R1's own loops). No check changed.
+1.6 42
+unit-suites 131

@@ -323,7 +323,7 @@ $(BUILD)/unit/%: tests/unit/%.c tests/unit/unit.h $(UNIT_MODULES) $(wildcard ker
 # wallpaper_core.c and surface_core.c as separate files (their statics
 # would clash with the toolkit's). 1.3 stage 3: and coverage_core.c, which
 # wallpaper_core.c now calls.
-$(BUILD)/unit/test_ui_%: tests/unit/test_ui_%.c tests/unit/unit.h $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) \
+$(BUILD)/unit/test_ui_%: tests/unit/test_ui_%.c tests/unit/unit.h tests/unit/ui_fx_r1.h $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) \
                          kernel/display/wallpaper_core.c kernel/display/surface_core.c kernel/display/coverage_core.c \
                          kernel/display/desktop_core.c $(GEN)/splash_data.h $(GEN)/shadow_profile.h
 	@mkdir -p $(dir $@)

@@ -1951,3 +1951,41 @@ else
     fail "[1.5] contrast: a colour pair of the S15f taskbar scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
 fi
 echo "      [1.5] the S15f static section: $(( $(date +%s) - W15F_T0 )) s (report only)"
+
+# ---- 1.6a R1b: the references' cache of the shadow and the translucent fill ----
+
+section "[1.6] R1b: tests/desktop_ref.py's stored shadows and translucent fills against a fresh rendering"
+# 1.6a R1b (the owner's decision Q5, 18 Dec 2026): desktop_ref.py keeps the
+# results of its shadow and fill_alpha rules on disk (MADIRE_REF_CACHE), each
+# under the SHA-256 of the rule's code, its arguments and the pixels under
+# it, so a scene drawn again reads them instead of running the rule. Each of
+# three scenes (an About window pair at 1024x768 and at 1920x1080, the
+# taskbar at 1280x800) is drawn twice with the cache (the first draw stores
+# any result still missing; the second must take every one from the store:
+# REF MEMO hits >= 1, stored 0) and once with the cache off
+# (MADIRE_REF_NOMEMO=1: every rule run afresh); the second and the fresh
+# rendering must be the same bytes. A stored result that differed from its
+# rule's (T2: an entry altered, its own SHA-256 recomputed) fails here.
+R1B_T0=$(date +%s)
+R1B_LOG=$OUT/r1b-memo.txt
+: > "$R1B_LOG"
+r1b_sha() {   # r1b_sha <file>: its SHA-256's first 16 hex digits, or "none"
+    if [ -s "$1" ]; then sha256sum < "$1" | cut -c1-16; else echo none; fi
+}
+while IFS= read -r r1b_sc; do
+    # shellcheck disable=SC2086
+    set -- $r1b_sc
+    rm -f "$OUT/r1b-c1.ppm" "$OUT/r1b-c2.ppm" "$OUT/r1b-f.ppm"
+    MADIRE_REF_MEMO_REPORT=1 python3 "$DREF" "$1" "$2" "$3" "$OUT/r1b-c1.ppm" > /dev/null 2>&1
+    r1b_warm=$(MADIRE_REF_MEMO_REPORT=1 python3 "$DREF" "$1" "$2" "$3" "$OUT/r1b-c2.ppm" 2>&1 | grep -E '^REF MEMO ')
+    MADIRE_REF_NOMEMO=1 python3 "$DREF" "$1" "$2" "$3" "$OUT/r1b-f.ppm" > /dev/null 2>&1
+    echo "R1B MEMO $3 $1x$2: ${r1b_warm:-REF MEMO none} cached=$(r1b_sha "$OUT/r1b-c2.ppm") fresh=$(r1b_sha "$OUT/r1b-f.ppm")" >> "$R1B_LOG"
+done < <(printf '%s\n' "1024 768 windows_hover" "1920 1080 windows_pressed" "1280 800 taskbar")
+sed 's/^/      /' "$R1B_LOG"
+R1B_OK=$(grep -cE '^R1B MEMO [a-z_]+ [0-9]+x[0-9]+: REF MEMO hits=[1-9][0-9]* stored=0 cached=([0-9a-f]{16}) fresh=\1$' "$R1B_LOG")
+if [ "$R1B_OK" -eq 3 ] && [ "$(grep -c . "$R1B_LOG")" -eq 3 ]; then
+    pass "[1.6] R1b: the reference cache gives the fresh rendering: 3 scenes (windows_hover 1024x768, windows_pressed 1920x1080, taskbar 1280x800) drawn with every shadow and translucent fill of 4096 pixels or more taken from the store equal the same scenes drawn with the cache off, byte for byte"
+else
+    fail "[1.6] R1b: the reference cache: $R1B_OK of 3 scenes drawn from the store equal their fresh rendering ($(grep -vE 'hits=[1-9][0-9]* stored=0 cached=([0-9a-f]{16}) fresh=\1$' "$R1B_LOG" | head -n 3 | tr '\n' ' '))"
+fi
+echo "      [1.6] the R1b static section: $(( $(date +%s) - R1B_T0 )) s (report only)"
