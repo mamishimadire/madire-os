@@ -55,7 +55,7 @@ static int blits_4to4_odd, blits_4to3, blits_same;
 
 static void one_blit(void)
 {
-    struct surface src, dn, dold;
+    struct surface src = { 0 }, dn = { 0 }, dold = { 0 };   /* zeroed for gcc 13 */
     random_surface(&src, src_mem, 0);
     noise(src_mem, sizeof(src_mem));
     noise(dst_new, sizeof(dst_new));
@@ -81,7 +81,7 @@ static void one_blit(void)
  * the rectangles overlapping or not. */
 static void one_blit_same(void)
 {
-    struct surface sn, so;
+    struct surface sn = { 0 }, so = { 0 };   /* zeroed for gcc 13 */
     noise(dst_new, sizeof(dst_new));
     memcpy(dst_old, dst_new, sizeof(dst_new));
     uint32_t keep = seed;
@@ -99,7 +99,7 @@ static void one_blit_same(void)
 
 static void one_fill(void)
 {
-    struct surface sn, so;
+    struct surface sn = { 0 }, so = { 0 };   /* zeroed for gcc 13 */
     noise(dst_new, sizeof(dst_new));
     memcpy(dst_old, dst_new, sizeof(dst_new));
     uint32_t keep = seed;
@@ -145,7 +145,8 @@ static void test_blit_widths(void)
     for (uint32_t bpp = 3; bpp <= 4; bpp++)
         for (uint32_t off = 0; off < 4; off++)
             for (int32_t w = 1; w <= 13; w++) {
-                struct surface src, dn, dold;
+                /* Zeroed: gcc 13 (Actions) cannot see surface_init set them. */
+                struct surface src = { 0 }, dn = { 0 }, dold = { 0 };
                 noise(src_mem, sizeof(src_mem));
                 noise(dst_new, sizeof(dst_new));
                 memcpy(dst_old, dst_new, sizeof(dst_new));
