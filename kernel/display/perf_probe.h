@@ -51,4 +51,11 @@ struct perf_env {
  * composes the whole screen afterwards. */
 void perf_probe_run(const struct perf_env *e);
 
+/* 1.6a R2: the fonts of the text ops (text-aa-line: the interface font's
+ * regular; text-bitmap-line: a bitmap font of the same step), set before
+ * perf_probe_run; an op whose font is not set (or not of its kind) logs
+ * "skipped (no interface font)" or "skipped (no bitmap font)". */
+struct font;
+void perf_probe_fonts(const struct font *aa, const struct font *bitmap);
+
 #endif

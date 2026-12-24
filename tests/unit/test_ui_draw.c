@@ -16,6 +16,7 @@
 #include "tests/unit/unit.h"
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
+#include "kernel/display/ui_font_aa.c"
 
 #define W     40
 #define H     30
@@ -264,6 +265,67 @@ static void test_text(void)
     CHECK(guards_ok());
 }
 
+/* 1.6a R2: measuring by boundaries (ui_draw.h). A small interface-font face:
+ * 'A' 640/64 px, 'V' 448, 'i' 200, every other byte the box (640); A then V
+ * kerned -205 units (-83/64 at em64 832), V then A +100 (+41). "AVi": pens
+ * 0, 557, 1005, 1205, so B = 0, 9, 16, 19; "VA": B = 0, 8, 18. The bitmap
+ * font's results are the fixed-width arithmetic of before. */
+static uint8_t tdraw_map[256];
+static const uint8_t tdraw_glyphs[48] = {
+    0x80, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0xC0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xC8, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+};
+static const uint8_t tdraw_kern[8] = { 1, 2, 0x33, 0xFF, 2, 1, 100, 0 };
+static const uint8_t tdraw_ink[1];
+
+static void test_measure(void)
+{
+    tdraw_map['A'] = 1;
+    tdraw_map['V'] = 2;
+    tdraw_map['i'] = 3;
+    static struct uifont_face face;
+    static struct uifont_font aa;
+    face = (struct uifont_face){ tdraw_glyphs, tdraw_map, tdraw_ink, tdraw_kern, 2, 4, 832, 12, 16, 0, 13, 400, 100 };
+    uifont_as_font(&face, &one, &aa);
+    const struct font *f = &aa.f;
+    CHECK_EQ(ui_text_width(f, "AVi"), 19);
+    CHECK_EQ(ui_text_width(f, "VA"), 18);
+    CHECK_EQ(ui_text_width(f, ""), 0);
+    CHECK_EQ(ui_text_width_n(f, "AVi", 1), 10);         /* "A" alone: no kerning after the last */
+    CHECK_EQ(ui_text_width_n(f, "AVi", 2), 16);
+    static const int32_t bx[5] = { 0, 9, 16, 19, 19 };
+    for (uint32_t i = 0; i < 5; i++)
+        CHECK_EQ(ui_text_x(f, "AVi", 3, i), bx[i]);     /* i past n: n */
+    CHECK_EQ(ui_text_x(f, "VA", 2, 1), 8);
+    /* fits: the most leading bytes whose own width is at most max. */
+    static const struct { int64_t max; uint32_t k; } fits[8] = {
+        { -1, 0 }, { 0, 0 }, { 9, 0 }, { 10, 1 }, { 15, 1 }, { 16, 2 }, { 18, 2 }, { 19, 3 } };
+    for (int i = 0; i < 8; i++)
+        CHECK_EQ(ui_text_fits(f, "AVi", 3, fits[i].max), fits[i].k);
+    /* hit: bytes i with 2x >= B(i) + B(i + 1); under: bytes with B(i + 1) <= x. */
+    static const struct { int64_t x; uint32_t hit, under; } at[11] = {
+        { -3, 0, 0 }, { 0, 0, 0 }, { 4, 0, 0 }, { 5, 1, 0 }, { 8, 1, 0 }, { 9, 1, 1 },
+        { 12, 1, 1 }, { 13, 2, 1 }, { 16, 2, 2 }, { 18, 3, 2 }, { 99, 3, 3 } };
+    for (int i = 0; i < 11; i++) {
+        CHECK_EQ(ui_text_hit(f, "AVi", 3, at[i].x), at[i].hit);
+        CHECK_EQ(ui_text_under(f, "AVi", 3, at[i].x), at[i].under);
+    }
+    /* Exactly on a byte's middle: "AV.i" ('.' the box, 640): B = 0, 9, 16,
+     * 26, 29; 2 x 21 = 16 + 26, so x 21 is past byte 2's middle (3), 20 not. */
+    CHECK_EQ(ui_text_hit(f, "AV.i", 4, 21), 3);
+    CHECK_EQ(ui_text_hit(f, "AV.i", 4, 20), 2);
+    /* The bitmap font (8 px): n x 8, and the cells' rules. */
+    CHECK_EQ(ui_text_width_n(&one, "abcd", 3), 24);
+    CHECK_EQ(ui_text_x(&one, "abcd", 4, 2), 16);
+    CHECK_EQ(ui_text_fits(&one, "abcd", 4, 23), 2);
+    CHECK_EQ(ui_text_fits(&one, "abcd", 4, 99), 4);
+    CHECK_EQ(ui_text_hit(&one, "abcd", 4, 11), 1);
+    CHECK_EQ(ui_text_hit(&one, "abcd", 4, 12), 2);      /* the middle of byte 1: the next boundary */
+    CHECK_EQ(ui_text_under(&one, "abcd", 4, 15), 1);
+    CHECK_EQ(ui_text_under(&one, "abcd", 4, 16), 2);
+    CHECK_EQ(ui_text_under(&one, "abcd", 4, 99), 4);
+}
+
 int main(void)
 {
     printf("test_ui_draw\n");
@@ -273,5 +335,6 @@ int main(void)
     RUN(test_frame);
     RUN(test_blend);
     RUN(test_text);
+    RUN(test_measure);
     return unit_report("test_ui_draw");
 }

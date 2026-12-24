@@ -373,10 +373,11 @@ done
 expect "$LOG" "^Program modules: 7 accepted, 0 refused \(at most 8\)$" "[0.11] normal boot: 7 program modules accepted, none refused"
 expect "$KLOG" "^Program modules: 7 accepted, 0 refused \(at most 8\)$" "[0.11] keylog test ISO: the same 7 program modules accepted"
 RR=$(sed -nE 's/^Memory initialization: .*\(([0-9]+) reserved ranges.*/\1/p' "$LOG" | head -1)
-if [ "${RR:-0}" -eq $(( 5 + 1 + 2 * 7 )) ]; then
-    pass "[0.11] normal boot: 20 reserved ranges (5 without modules + the module table + 2 x 7)"
+# 1.6a R2 (CHANGED, C4): 8 modules, the interface font's as well (22, was 20).
+if [ "${RR:-0}" -eq $(( 5 + 1 + 2 * 8 )) ]; then
+    pass "[0.11] normal boot: 22 reserved ranges (5 without modules + the module table + 2 x 8: 7 programs and the interface font)"
 else
-    fail "[0.11] normal boot: ${RR:-?} reserved ranges, expected 20"
+    fail "[0.11] normal boot: ${RR:-?} reserved ranges, expected 22"
 fi
 LOG=$OUT/serial-iso-screen.log
 SOCK=$OUT/qmp.sock

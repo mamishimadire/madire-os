@@ -35,25 +35,31 @@ void ui_text_fit(const struct font *f, const char *text, int32_t max_px, char *o
         return;
     while (text[n] && n < size - 1)
         n++;
-    if ((int64_t)n * f->width <= max_px && !text[n]) {
+    /* 1.6a R2: measured (ui_draw.h; for a bitmap font the fixed-width
+     * arithmetic of before: n x width, and max_px / width - 3 bytes kept). */
+    if (ui_text_width_n(f, text, (uint32_t)n) <= max_px && !text[n]) {
         keep = n;
     } else {
         /* The longest beginning that leaves room for "..." (and the NUL). */
-        int64_t room = (int64_t)max_px / f->width - 3;
-        keep = room < 0 ? 0 : (size_t)room;
-        if (keep > n)
-            keep = n;
+        keep = ui_text_fits(f, text, (uint32_t)n, (int64_t)max_px - ui_text_width(f, "..."));
         if (keep + 3 > size - 1)
             keep = size - 1 >= 3 ? size - 1 - 3 : 0;
     }
-    for (size_t i = 0; i < keep; i++)
-        out[i] = text[i];
-    size_t end = keep;
-    if (keep < n || text[n]) {
-        for (int i = 0; i < 3 && end < size - 1; i++)
-            out[end++] = '.';
+    for (;;) {
+        for (size_t i = 0; i < keep; i++)
+            out[i] = text[i];
+        size_t end = keep;
+        if (keep < n || text[n]) {
+            for (int i = 0; i < 3 && end < size - 1; i++)
+                out[end++] = '.';
+        }
+        out[end] = 0;
+        /* The interface font: the cut text as drawn (the kerning before
+         * the dots included) must fit too. */
+        if (keep == 0 || keep == n || !uifont_face_of(f) || ui_text_width(f, out) <= max_px)
+            return;
+        keep--;
     }
-    out[end] = 0;
 }
 
 static void set_value(struct ui_about *a, int row, const char *v)
@@ -124,6 +130,9 @@ void ui_about_paint(const struct ui_canvas *c, struct rect r, void *ctx)
     }
     ui_fill(c, (struct rect){ r.x + ui_px(24, s), r.y + ui_px(320, s), ui_px(328, s) - ui_px(24, s), ui_px(1, s) },
             ui_col(UI_C_BORDER));
-    ui_text(c, f, r.x + (r.w - ui_text_width(f, UI_ABOUT_FOOTER)) / 2, r.y + ui_px(337, s), UI_ABOUT_FOOTER,
+    /* 1.6a R2: the footer in the monospace font (its 0xFA is code page
+     * 437's middle dot; Design Guide, section 3). */
+    const struct font *fm = ui_fonts_mono(&a->fonts);
+    ui_text(c, fm, r.x + (r.w - ui_text_width(fm, UI_ABOUT_FOOTER)) / 2, r.y + ui_px(337, s), UI_ABOUT_FOOTER,
             ui_col(UI_C_TEXT_MUTED));
 }

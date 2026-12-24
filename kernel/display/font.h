@@ -14,6 +14,11 @@
 
 #include <stdint.h>
 
+/* 1.6a R2: a font with row_bytes 0 is no bitmap font but the first member
+ * of a struct uifont_font (ui_font_aa.h, made by uifont_as_font): the
+ * interface font's face, proportional and anti-aliased; its width is only
+ * a representative one, and its text is measured with ui_draw.h's
+ * helpers. Every bitmap font has row_bytes 1 or more. */
 struct font {
     uint8_t width;              /* pixels */
     uint8_t height;             /* pixels (rows) */

@@ -50,11 +50,12 @@
  *     it; the label at d(36) in `text`;
  *   - the path bar: a rounded rectangle of radius d(4) filled `surface`;
  *     the home icon (16 dp, the Home place's) in `accent` at path.x + d(8),
- *     centred down; the parts (files_core.h's files_pathbar, max_cells from
- *     ui_files_path_cells) from x = path.x + d(32), one font cell per byte,
- *     centred down: the parts in `text`, "..." (clipped) and the " > "
- *     before every part but the first (and before the first part when it
- *     starts at cell 6: after "...") in `text.muted`;
+ *     centred down; the parts (1.6a R2: files_core.h's files_pathbar_px
+ *     laid out by ui_files_pathbar in the font's pixels; for a bitmap font
+ *     files_pathbar's cells x the font width, as before) from x = path.x +
+ *     d(32), centred down: the parts in `text`, "..." (clipped) and the
+ *     " > " before every part but the first (and before the first part
+ *     when it starts after "..." and " > ") in `text.muted`;
  *   - a d(1) `border` line above the body (across iw), one along the
  *     sidebar's right (its height) and one above the status line;
  *   - the sidebar: filled `surface`; item k (the nine places of
@@ -315,6 +316,12 @@ void ui_files_layout(struct rect r, uint32_t s, const struct font *f, bool bar, 
 
 /* The path bar's cells for files_pathbar (0 or more). */
 uint32_t ui_files_path_cells(const struct ui_files_layout *lay, uint32_t s, const struct font *f);
+
+/* 1.6a R2: the path bar's parts for the view, path[0..len), laid out in
+ * font f's pixels (files_pathbar_px; the room is the path bar's width less
+ * d(32) and d(8)), as ui_files_draw and ui_files_hit read them. */
+void ui_files_pathbar(const struct ui_files_layout *lay, uint32_t s, const struct font *f, enum files_view view,
+                      const char *path, uint32_t len, struct files_pathbar *pb);
 
 /* The rename field's rectangle over item i of the list (its row or cell). */
 struct rect ui_files_field_rect(const struct ui_list *l, uint32_t i);

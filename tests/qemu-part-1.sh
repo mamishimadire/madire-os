@@ -1122,15 +1122,16 @@ if [ -z "$BDBAD" ]; then
 else
     fail "[0.13] Limine boot: boot data outside the low 1 MiB: ${BDBAD//$'\n'/; }"
 fi
-# The 7 program modules lie above the kernel image and below 4 GiB.
+# The 8 modules (7 programs and the interface font) lie above the kernel
+# image and below 4 GiB (1.6a R2, CHANGED: 8, was 7).
 MODBAD=$(awk 'function hex(h,   i, v) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
               /^reserve: start=0x[0-9a-f]+ end=0x[0-9a-f]+ kernel image / { k = $3; sub(/end=0x/, "", k); kend = hex(k) }
               /^reserve: start=0x[0-9a-f]+ end=0x[0-9a-f]+ boot module$/ {
                   s = $2; e = $3; sub(/start=0x/, "", s); sub(/end=0x/, "", e); n++
                   if (kend == 0 || hex(s) < kend || hex(e) > 4294967296) print $0 }
-              END { if (n != 7) print n " boot modules, expected 7" }' "$LOG")
+              END { if (n != 8) print n " boot modules, expected 8" }' "$LOG")
 if [ -z "$MODBAD" ]; then
-    pass "[0.13] Limine boot: the 7 modules lie above the kernel image and below 4 GiB"
+    pass "[0.13] Limine boot: the 8 modules (7 programs and the interface font) lie above the kernel image and below 4 GiB"
 else
     fail "[0.13] Limine boot: module placement: ${MODBAD//$'\n'/; }"
 fi

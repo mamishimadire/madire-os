@@ -3,6 +3,7 @@
  * ui_textfield.h.
  */
 #include "kernel/display/ui_textfield.h"
+#include "kernel/display/ui_font_aa.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
@@ -212,11 +213,52 @@ void ui_textfield_fit(struct ui_textfield *t, int32_t cols)
     }
 }
 
+/* 1.6a R2: the bytes of t from byte `from` as the field shows them ('?' for
+ * a byte outside 0x20-0x7E), NUL-terminated; their count. */
+static uint32_t tf_shown(const struct ui_textfield *t, uint32_t from, char out[UI_TEXTFIELD_MAX + 1])
+{
+    uint32_t n = 0;
+    for (uint32_t i = from; i < t->len && n < UI_TEXTFIELD_MAX; i++) {
+        char ch = t->buf[i];
+        out[n++] = ch >= 0x20 && ch <= 0x7E ? ch : '?';
+    }
+    out[n] = '\0';
+    return n;
+}
+
+void ui_textfield_fit_font(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f)
+{
+    if (!uifont_face_of(f)) {
+        ui_textfield_fit(t, ui_textfield_cols(r, s, f));
+        return;
+    }
+    /* The text area less the cursor's width after the last byte. */
+    int64_t room = (int64_t)r.w - 2 * (int64_t)ui_px(8, s) - ui_px(2, s);
+    char shown[UI_TEXTFIELD_MAX + 1];
+    if (t->pos < t->first)
+        t->first = t->pos;
+    while (t->first < t->pos) {         /* the bytes up to the cursor in view */
+        tf_shown(t, t->first, shown);
+        if (ui_text_width_n(f, shown, (uint32_t)(t->pos - t->first)) <= room)
+            break;
+        t->first++;
+    }
+    while (t->first > 0) {              /* no room left unused at the end */
+        uint32_t n = tf_shown(t, t->first - 1u, shown);
+        if (ui_text_width_n(f, shown, n) > room)
+            break;
+        t->first--;
+    }
+}
+
+/* 1.6a R2: click, drag and word measure by ui_draw.h's boundaries (the
+ * bitmap fonts' results are the fixed-width rules' before). */
 void ui_textfield_click(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f, int32_t x)
 {
-    int64_t rel = (int64_t)x - r.x - ui_px(8, s), w = f->width;
-    int64_t col = rel <= 0 || w == 0 ? 0 : (rel + w / 2) / w;
-    int64_t pos = (int64_t)t->first + col;
+    char shown[UI_TEXTFIELD_MAX + 1];
+    uint32_t n = tf_shown(t, t->first, shown);
+    int64_t rel = (int64_t)x - r.x - ui_px(8, s);
+    int64_t pos = (int64_t)t->first + ui_text_hit(f, shown, n, rel);
     t->pos = (uint16_t)(pos > t->len ? t->len : pos);
     t->sel = false;
     t->anchor = t->pos;                 /* 1.5 stage 15d: a drag selects from here */
@@ -225,9 +267,10 @@ void ui_textfield_click(struct ui_textfield *t, struct rect r, uint32_t s, const
 void ui_textfield_drag(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f, int32_t x)
 {
     uint16_t an = t->anchor > t->len ? t->len : t->anchor;    /* set by the click */
-    int64_t rel = (int64_t)x - r.x - ui_px(8, s), w = f->width;
-    int64_t col = rel <= 0 || w == 0 ? 0 : (rel + w / 2) / w;
-    int64_t pos = (int64_t)t->first + col;
+    char shown[UI_TEXTFIELD_MAX + 1];
+    uint32_t n = tf_shown(t, t->first, shown);
+    int64_t rel = (int64_t)x - r.x - ui_px(8, s);
+    int64_t pos = (int64_t)t->first + ui_text_hit(f, shown, n, rel);
     t->pos = (uint16_t)(pos > t->len ? t->len : pos);
     t->anchor = an;
     t->sel = t->pos != t->anchor;
@@ -235,9 +278,10 @@ void ui_textfield_drag(struct ui_textfield *t, struct rect r, uint32_t s, const 
 
 void ui_textfield_word(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f, int32_t x)
 {
-    int64_t rel = (int64_t)x - r.x - ui_px(8, s), w = f->width;
-    int64_t col = rel <= 0 || w == 0 ? 0 : rel / w;
-    int64_t at = (int64_t)t->first + col;
+    char shown[UI_TEXTFIELD_MAX + 1];
+    uint32_t n = tf_shown(t, t->first, shown);
+    int64_t rel = (int64_t)x - r.x - ui_px(8, s);
+    int64_t at = (int64_t)t->first + ui_text_under(f, shown, n, rel);
     if (t->len == 0) {
         ui_textfield_click(t, r, s, f, x);
         return;
@@ -307,14 +351,14 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
 #endif
     ui_fill_round(c, r, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
     ui_frame_round(c, r, R, edge, UI_CORNERS_ALL, edge_rgb);
-    int32_t cols = ui_textfield_cols(r, s, fr);
+    /* 1.6a R2: the bytes that fit, measured (the bitmap fonts' count is
+     * ui_textfield_cols's, as before); `all` of them from `first` kept for
+     * the cursor's place. */
     int32_t tx = r.x + ui_px(8, s), ty = (int32_t)((int64_t)r.y + tf_half_down((int64_t)r.h - fr->height));
     char shown[UI_TEXTFIELD_MAX + 1];
-    int32_t n = 0;
-    for (int32_t i = t->first; i < t->len && n < cols; i++) {
-        char ch = t->buf[i];
-        shown[n++] = ch >= 0x20 && ch <= 0x7E ? ch : '?';
-    }
+    uint32_t all = tf_shown(t, t->first, shown);
+    int32_t n = (int32_t)ui_text_fits(fr, shown, all, (int64_t)r.w - 2 * (int64_t)ui_px(8, s));
+    char after = shown[n];
     shown[n] = '\0';
     uint16_t sa = 0, sb = 0;
     bool any = ui_textfield_selection(t, &sa, &sb);
@@ -326,7 +370,7 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
     if (any && n > 0 && s0 == 0 && s1 == n) {
         /* 1.5 stage 15d: every byte shown selected: stage 13's picture. */
         /* 1.5 stage 13: the selected bytes on `accent`, in text.on.accent. */
-        struct rect box = { tx, ty, (int32_t)((int64_t)n * fr->width), (int32_t)fr->height };
+        struct rect box = { tx, ty, ui_text_width_n(fr, shown, (uint32_t)n), (int32_t)fr->height };
         struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, ui_rect_inflate(r, -ui_px(2, s))) };
         UI_TRACE_PAIR(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_SURFACE));
         UI_TRACE_PAIR(UI_TRACE_TEXT, ui_col(UI_C_TEXT_ON_ACCENT), ui_col(UI_C_ACCENT));
@@ -339,23 +383,30 @@ void ui_textfield_draw(const struct ui_canvas *c, const struct ui_textfield *t, 
     if (any && s1 > s0) {
         /* 1.5 stage 15d: a part selected: its bytes shown on the `accent`
          * box, in text.on.accent, over the text. */
-        struct rect box = { (int32_t)((int64_t)tx + (int64_t)s0 * fr->width), ty,
-                            (int32_t)((int64_t)(s1 - s0) * fr->width), (int32_t)fr->height };
+        int32_t x0 = ui_text_x(fr, shown, (uint32_t)n, (uint32_t)s0), x1 = ui_text_x(fr, shown, (uint32_t)n, (uint32_t)s1);
+        struct rect box = { tx + x0, ty, x1 - x0, (int32_t)fr->height };
         struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, ui_rect_inflate(r, -ui_px(2, s))) };
         UI_TRACE_PAIR(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_SURFACE));
         UI_TRACE_PAIR(UI_TRACE_TEXT, ui_col(UI_C_TEXT_ON_ACCENT), ui_col(UI_C_ACCENT));
         if (!ui_rect_empty(in.clip)) {
             ui_fill(&in, box, ui_col(UI_C_ACCENT));
-            shown[s1] = '\0';
-            ui_text(&in, fr, box.x, ty, shown + s0, ui_col(UI_C_TEXT_ON_ACCENT));
+            /* 1.6a R2: every byte shown drawn again at tx, clipped to the
+             * box, so the selected glyphs keep their pixels and kerning
+             * (the bitmap fonts' picture as before: their glyphs keep to
+             * their cells). */
+            struct ui_canvas sel = { c->s, ui_rect_intersect(in.clip, box) };
+            if (!ui_rect_empty(sel.clip))
+                ui_text(&sel, fr, tx, ty, shown, ui_col(UI_C_TEXT_ON_ACCENT));
         }
         return;
     }
     if (any && n > 0)
         return;                         /* a selection not shown: no cursor */
     if (focused) {
-        struct rect caret = { (int32_t)((int64_t)tx + ((int64_t)t->pos - t->first) * fr->width), ty, ui_px(2, s),
-                              (int32_t)fr->height };
+        shown[n] = after;               /* every byte from first again, for the cursor's place */
+        int64_t k = (int64_t)t->pos - t->first;
+        int64_t cx = k <= 0 ? k * fr->width : ui_text_x(fr, shown, all, (uint32_t)k);
+        struct rect caret = { (int32_t)((int64_t)tx + cx), ty, ui_px(2, s), (int32_t)fr->height };
         struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, ui_rect_inflate(r, -ui_px(2, s))) };
         /* The cursor against the field's fill (a state mark). */
         UI_TRACE_PAIR(UI_TRACE_STATE, ui_col(UI_C_TEXT), ui_col(UI_C_SURFACE));

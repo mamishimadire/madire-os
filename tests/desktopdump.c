@@ -127,6 +127,74 @@
 #include "kernel/display/ui_widget.h"
 #include "kernel/display/ui_window.h"
 
+/* ---- 1.6a R2: the interface font (Inter, the module madire-ui.font) ----
+ *
+ * With the environment variable DESKTOP_FONT set to the module's file, the
+ * scenes are drawn as the kernel draws them with the module loaded: the
+ * module checked (uifont_check), the faces 13/400 and 13/600 of the
+ * screen's scale step registered (ui_fonts_use_aa) for that step only, as
+ * desktop.c's desk_uifont_open does; the other steps keep the bitmap font.
+ * Without it, the bitmap font everywhere (the pictures of before R2). A
+ * module refused is an error (exit status 1). */
+static struct uifont_face dump_uf_face[2];
+static struct uifont_font dump_uf_font[2];
+static const uint8_t *dump_uf_data;     /* the module read, for the text sampler's other faces */
+static uint32_t dump_uf_size;
+
+static int dump_font_load(uint32_t step)
+{
+    const char *path = getenv("DESKTOP_FONT");
+    if (!path || !*path)
+        return 0;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        fprintf(stderr, "desktopdump: DESKTOP_FONT %s: cannot open\n", path);
+        return 1;
+    }
+    static uint8_t *data;
+    long size = fseek(fp, 0, SEEK_END) == 0 ? ftell(fp) : -1;
+    if (size > 0 && fseek(fp, 0, SEEK_SET) == 0 && (data = malloc((size_t)size)) != NULL &&
+        fread(data, 1, (size_t)size, fp) != (size_t)size)
+        size = -1;
+    fclose(fp);
+    if (size <= 0 || !data) {
+        fprintf(stderr, "desktopdump: DESKTOP_FONT %s: cannot read\n", path);
+        return 1;
+    }
+    struct uifont_check ck;
+    char why[96];
+    struct ui_fonts bitmap;
+    if (size > 0xFFFFFFFFL || uifont_check(data, (uint32_t)size, &ck) != UIFONT_OK ||
+        !ui_fonts_for_scale(step, &bitmap)) {
+        uifont_reason(&ck, why, sizeof(why));
+        fprintf(stderr, "desktopdump: DESKTOP_FONT %s refused (%s)\n", path, why);
+        return 1;
+    }
+    if (!uifont_find(data, (uint32_t)size, 13, 400, step * 25, &dump_uf_face[0]) ||
+        !uifont_find(data, (uint32_t)size, 13, 600, step * 25, &dump_uf_face[1])) {
+        fprintf(stderr, "desktopdump: DESKTOP_FONT %s: no 13/400 and 13/600 at %u %%\n", path, step * 25);
+        return 1;
+    }
+    uifont_as_font(&dump_uf_face[0], bitmap.regular, &dump_uf_font[0]);
+    uifont_as_font(&dump_uf_face[1], bitmap.regular, &dump_uf_font[1]);
+    ui_fonts_use_aa(step, &dump_uf_font[0].f, &dump_uf_font[1].f);
+    dump_uf_data = data;
+    dump_uf_size = (uint32_t)size;
+    return 0;
+}
+
+/* The desktop's layout as desktop.c's desk_begin makes it: the console's
+ * font first, then the clock's box measured in the interface's regular
+ * font (desktop_layout_clock). */
+static bool dump_layout(struct desktop_layout *l, const struct surface *s, const struct fbcon_layout *cl)
+{
+    struct ui_fonts f;
+    if (!desktop_layout(l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+        return false;
+    desktop_layout_clock(l, f.regular);
+    return true;
+}
+
 /* ---- The colour pairs drawn (ui_trace.h) ---- */
 
 struct pair {
@@ -419,6 +487,52 @@ static const struct button_case buttons[16] = {
     { &ui_style_key_equals, 52, 40, "=", UI_ICON_NONE, 0, UI_BUTTON_PRESSED, false },
 };
 
+/* 1.6a R2: the text sampler (part static's S8, S9 and S11). Each of the
+ * module's seven faces at the screen's scale, on surface.window: the text
+ * in `text`, again in `text.muted`, then cut to 200 dp (ui_text_fit). With
+ * no module, or a face missing, the bitmap font of the scale (bold for 600
+ * and more) stands in, as the kernel's fallback does. The text holds kerned
+ * pairs (AV, To, Wa, Ty). The 44/300 face holds the clock's glyphs only, so
+ * it draws a clock's text twice and the digits (not cut). */
+static const struct { uint16_t px, weight; } dump_sampler_faces[7] = {
+    { 11, 600 }, { 12, 400 }, { 12, 500 }, { 13, 400 }, { 13, 500 }, { 13, 600 }, { 44, 300 } };
+static const char dump_sampler_text[] = "Madire OS: Files, Trash, This PC - AV To Wa Ty 0123456789 (5 items)";
+
+static int scene_textsampler(struct ui_canvas *c, int32_t W, int32_t H)
+{
+    struct ui_fonts bitmap;
+    static struct uifont_face face[7];
+    static struct uifont_font aa[7];
+    if (!ui_fonts_for_scale(S, &bitmap))
+        return 1;
+    ui_fill(c, (struct rect){ 0, 0, W, H }, UI_SURFACE_WINDOW);
+    int32_t y = d(8);
+    int faces = 0;
+    for (int i = 0; i < 7; i++) {
+        const struct font *f = dump_sampler_faces[i].weight >= 600 ? bitmap.bold : bitmap.regular;
+        if (dump_uf_data && uifont_find(dump_uf_data, dump_uf_size, dump_sampler_faces[i].px,
+                                        dump_sampler_faces[i].weight, S * 25, &face[i])) {
+            uifont_as_font(&face[i], bitmap.regular, &aa[i]);
+            f = &aa[i].f;
+            faces++;
+        }
+        char cut[96];
+        const char *t = i == 6 ? "12:34 05:06" : dump_sampler_text;
+        ui_text(c, f, d(16), y, t, UI_TEXT);
+        y += (int32_t)f->height + d(2);
+        ui_text(c, f, d(16), y, t, UI_TEXT_MUTED);
+        y += (int32_t)f->height + d(2);
+        if (i == 6)
+            strcpy(cut, "0123456789");
+        else
+            ui_text_fit(f, t, d(200), cut, sizeof(cut));
+        ui_text(c, f, d(16), y, cut, UI_TEXT);
+        y += (int32_t)f->height + d(6);
+    }
+    printf("sampler: %d interface faces, bottom %d\n", faces, (int)y);
+    return 0;
+}
+
 static int scene_widgets(struct ui_canvas *c, int32_t W)
 {
     struct ui_fonts mode;
@@ -465,7 +579,7 @@ static int scene_background(struct surface *s, const struct fbcon_layout *cl)
 {
     struct desktop_layout l;
     struct wallpaper wp;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font))
+    if (!dump_layout(&l, s, cl))
         return 1;
     wallpaper_setup_glow(&wp, s->width, s->height, cl->scale);     /* 1.6a R1: the Glow */
     uint32_t tiles = 0;
@@ -485,7 +599,7 @@ static int scene_background(struct surface *s, const struct fbcon_layout *cl)
 static int scene_taskbar(struct surface *s, const struct fbcon_layout *cl)
 {
     struct desktop_layout l;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font))
+    if (!dump_layout(&l, s, cl))
         return 1;
     desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "88:88");
     struct ui_canvas bc;
@@ -510,7 +624,7 @@ static int scene_windows(struct surface *s, const struct fbcon_layout *cl, enum 
 {
     struct desktop_layout l;
     struct ui_fonts f;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
     static const char display[] = "2560x1440x32";      /* a fixed value (desktop_ref.py's DUMP_DISPLAY) */
@@ -581,9 +695,9 @@ static void dump_console_paint(const struct ui_canvas *c, struct rect r, void *c
 {
     const struct ui_fonts *f = ctx;
     struct ui_console_grid g = { dump_cells, dump_palette, true, 24, 0 };
-    ui_console_paint(c, r, S, f->regular, &g);
+    ui_console_paint(c, r, S, ui_fonts_mono(f), &g);      /* 1.6a R2: monospace, as desktop.c */
     if (dump_sel_b > dump_sel_a)        /* 1.5 stage 15d: as desktop.c draws it above the cells */
-        ui_console_paint_sel(c, r, S, f->regular, &g, dump_sel_a, dump_sel_b);
+        ui_console_paint_sel(c, r, S, ui_fonts_mono(f), &g, dump_sel_a, dump_sel_b);
 }
 
 /* kind 0: console (active), 1: console_inactive, 2: console_about. */
@@ -591,7 +705,7 @@ static int scene_console(struct surface *s, const struct fbcon_layout *cl, int k
 {
     struct desktop_layout l;
     struct ui_fonts f;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
     for (uint32_t i = 0; i < UI_CONSOLE_COLS * UI_CONSOLE_ROWS; i++) {
@@ -606,7 +720,7 @@ static int scene_console(struct surface *s, const struct fbcon_layout *cl, int k
     struct ui_wm wm;
     int32_t w, h;
     ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
-    ui_console_size(sc, f.regular, &w, &h);
+    ui_console_size(sc, ui_fonts_mono(&f), &w, &h);
     win[0] = (struct ui_window){ .name = "Console", .title = "Console", .icon = UI_ICON_CONSOLE, .w = w, .h = h,
                                  .paint = dump_console_paint, .ctx = &f };
     if (!ui_wm_open(&wm, &win[0]))
@@ -674,7 +788,7 @@ static int scene_chrome(struct surface *s, const struct fbcon_layout *cl, int va
 {
     struct desktop_layout l;
     struct ui_fonts f;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
     for (uint32_t i = 0; i < UI_CONSOLE_COLS * UI_CONSOLE_ROWS; i++) {
@@ -691,7 +805,7 @@ static int scene_chrome(struct surface *s, const struct fbcon_layout *cl, int va
     int n = 0;
     ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
     if (variant != 2) {
-        ui_console_size(sc, f.regular, &w, &h);
+        ui_console_size(sc, ui_fonts_mono(&f), &w, &h);
         win[n] = (struct ui_window){ .name = "Console", .title = "Console", .icon = UI_ICON_CONSOLE, .w = w, .h = h,
                                      .buttons = UI_WIN_MINIMISE, .paint = dump_console_paint, .ctx = &f };
         if (!ui_wm_open(&wm, &win[n++]))
@@ -732,7 +846,7 @@ static int scene_taskbuttons(struct surface *s, const struct fbcon_layout *cl)
 {
     struct desktop_layout l;
     struct ui_fonts f;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
     static const char *const titles[6] = { UI_ABOUT_TITLE, "Console", "A title much longer than its button",
@@ -779,7 +893,7 @@ static int scene_taskpins(struct surface *s, const struct fbcon_layout *cl, int 
 {
     struct desktop_layout l;
     struct ui_fonts f;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
     static const struct ui_task_pin pins[4] = {
@@ -843,7 +957,7 @@ static int scene_menus(struct surface *s, const struct fbcon_layout *cl, const c
 {
     struct desktop_layout l;
     struct ui_fonts f;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
     int32_t W = (int32_t)s->width;
@@ -997,7 +1111,7 @@ static int scene_textfield(struct ui_canvas *c, int32_t W, int32_t H)
         ui_textfield_set(&t, cases[i].text);
         if (cases[i].pos >= 0)
             t.pos = (uint16_t)cases[i].pos;
-        ui_textfield_fit(&t, ui_textfield_cols(r, S, f.regular));
+        ui_textfield_fit_font(&t, r, S, f.regular);     /* 1.6a R2 */
         ui_textfield_draw(c, &t, r, S, &f, cases[i].focused);
     }
     printf("SCENE textfield: scale %u %%, 8 fields, bottom %d\n", S * 25, flow_bottom(&fl));
@@ -1041,7 +1155,7 @@ static int scene_textfield_sel(struct ui_canvas *c, int32_t W, int32_t H)
         t.anchor = (uint16_t)(cases[i].anchor < 0 ? t.len : cases[i].anchor);
         t.pos = (uint16_t)(cases[i].pos < 0 ? t.len : cases[i].pos);
         t.sel = t.anchor != t.pos;
-        ui_textfield_fit(&t, ui_textfield_cols(r, S, f.regular));
+        ui_textfield_fit_font(&t, r, S, f.regular);     /* 1.6a R2 */
         ui_textfield_draw(c, &t, r, S, &f, cases[i].focused);
     }
     printf("SCENE textfield_sel: scale %u %%, 8 fields, bottom %d\n", S * 25, flow_bottom(&fl));
@@ -1251,9 +1365,8 @@ static int scene_files(struct ui_canvas *c, int variant)
     list.cursor = grid ? 3 : 4;
     list.ring = grid;
     ui_textfield_set(&field, "Plan-2026.md");
-    ui_textfield_fit(&field, ui_textfield_cols(ui_files_field_rect(&list, 4), S, files_scene_fonts.regular));
-    files_pathbar(FILES_VIEW_FOLDER, "/home/user/Documents", 20, ui_files_path_cells(&lay, S, files_scene_fonts.regular),
-                  &pb);
+    ui_textfield_fit_font(&field, ui_files_field_rect(&list, 4), S, files_scene_fonts.regular);     /* 1.6a R2 */
+    ui_files_pathbar(&lay, S, files_scene_fonts.regular, FILES_VIEW_FOLDER, "/home/user/Documents", 20, &pb);
     struct ui_files_view *v = &files_scene_view;
     v->mode = UI_FILES_LIST;
     v->bar = UI_FILES_BAR_LIVE;
@@ -1295,7 +1408,7 @@ static int scene_files(struct ui_canvas *c, int variant)
         ui_list_init(&list, UI_LIST_DETAILS, items, 4, dump_trash_titles, lay.content, S);
         list.wide = true;
         list.cursor = 1;
-        files_pathbar(FILES_VIEW_TRASH, "", 0, ui_files_path_cells(&lay, S, files_scene_fonts.regular), &pb);
+        ui_files_pathbar(&lay, S, files_scene_fonts.regular, FILES_VIEW_TRASH, "", 0, &pb);
         v->trash = true;
         v->place = 7;
         v->renaming = false;
@@ -1316,7 +1429,7 @@ static int scene_files(struct ui_canvas *c, int variant)
     } else if (variant >= DUMP_RENAME_SEL) {
         ui_textfield_set(&field, "Plan.md");
         ui_textfield_select_all(&field);
-        ui_textfield_fit(&field, ui_textfield_cols(ui_files_field_rect(&list, 4), S, files_scene_fonts.regular));
+        ui_textfield_fit_font(&field, ui_files_field_rect(&list, 4), S, files_scene_fonts.regular);
         v->renaming = variant == DUMP_RENAME_SEL;
         v->hover = variant == DUMP_RENAME_SEL ? UF_PASTE : UF_NONE;
         v->pressed = UF_NONE;
@@ -1421,7 +1534,7 @@ static int scene_files_s14(struct ui_canvas *c, int variant)
     v->list = &list;
     v->panel_icon = UI_ICON_NONE;
     v->status = "7 items, 300.0 MiB free";
-    files_pathbar(FILES_VIEW_FOLDER, "/home/user/Documents", 20, ui_files_path_cells(&lay, S, fr), &pb);
+    ui_files_pathbar(&lay, S, fr, FILES_VIEW_FOLDER, "/home/user/Documents", 20, &pb);     /* 1.6a R2 */
     int32_t badge_x = 0, badge_y = 0;
     if (thispc) {
         static const struct {
@@ -1462,7 +1575,7 @@ static int scene_files_s14(struct ui_canvas *c, int variant)
         v->place = 8;
         v->status = "";
         v->tip = variant == 2 ? UF_OPEN : UF_NONE;
-        files_pathbar(FILES_VIEW_THISPC, "/", 1, ui_files_path_cells(&lay, S, fr), &pb);
+        ui_files_pathbar(&lay, S, fr, FILES_VIEW_THISPC, "/", 1, &pb);
         if (variant == 6) {             /* 1.5 stage 15c: the tree unfolded (every card, note (17)(b)) */
             static const char *const tnames[3] = { "Memory", "madire-test", "CD drive" };
             v->tree_open = true;
@@ -1620,7 +1733,7 @@ static int scene_desk(struct ui_canvas *c, int32_t W, int32_t H, int variant)
         di.cursor = 2;
         ui_textfield_set(&field, items[1].name);
         ui_textfield_select_all(&field);
-        ui_textfield_fit(&field, ui_textfield_cols(ui_desk_field_rect(&di, 2), S, fonts.regular));
+        ui_textfield_fit_font(&field, ui_desk_field_rect(&di, 2), S, fonts.regular);     /* 1.6a R2 */
         v.renaming = 2;
         v.field = &field;
     } else if (variant == 5) {          /* the Trash full, selected, the ring on */
@@ -1670,7 +1783,7 @@ static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const 
 {
     struct desktop_layout l;
     struct ui_fonts f;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
     int32_t W = (int32_t)s->width;
@@ -1706,7 +1819,7 @@ static int scene_panel(struct surface *s, const struct fbcon_layout *cl, const c
 {
     struct desktop_layout l;
     struct ui_fonts f;
-    if (!desktop_layout(&l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
     int32_t W = (int32_t)s->width;
@@ -1779,6 +1892,8 @@ int main(int argc, char **argv)
         return 1;
     }
     S = cl.scale;
+    if (dump_font_load(S))              /* 1.6a R2 */
+        return 1;
     ui_canvas_init(&c, &s);
     ui_fill(&c, (struct rect){ 0, 0, (int32_t)w, (int32_t)h }, UI_BG_DEEP);
     int rc = 0;
@@ -1804,6 +1919,8 @@ int main(int argc, char **argv)
         scene_icons(&c, (int32_t)w);
     } else if (strcmp(argv[4], "widgets") == 0) {
         rc = scene_widgets(&c, (int32_t)w);
+    } else if (strcmp(argv[4], "textsampler") == 0) {              /* 1.6a R2 */
+        rc = scene_textsampler(&c, (int32_t)w, (int32_t)h);
     } else if (strcmp(argv[4], "background") == 0) {
         rc = scene_background(&s, &cl);
     } else if (strcmp(argv[4], "taskbar") == 0) {

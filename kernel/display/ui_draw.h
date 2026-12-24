@@ -21,7 +21,13 @@
  *     radius max(R - W, 0) (R the clamped radius), with the same corners;
  *   - text: each byte a code page 437 glyph of the font, the glyphs side
  *     by side from (x, y), each set pixel in the colour (opaque), clear
- *     pixels untouched;
+ *     pixels untouched; 1.6a R2: with the interface font (a font made by
+ *     ui_font_aa.h's uifont_as_font), ui_font_aa.h's rules instead (a pen
+ *     in 1/64 px with kerning, each pixel mixed by its coverage). Text is
+ *     measured by boundaries: B(i), the x of byte i of a text of n bytes
+ *     from the text's start, is i x width for a bitmap font, and the
+ *     rounded pen before byte i (the kerning towards byte i included) for
+ *     the interface font; B(n) is the text's width;
  *   - blending by coverage a (0 to 256): each channel v of the pixel becomes
  *     byte(v * 256 + mul((c - v) * 256, a)), with wallpaper_core's rounding
  *     (mul to nearest, halves away from zero; byte halves to even).
@@ -86,5 +92,23 @@ void ui_text(const struct ui_canvas *c, const struct font *f, int32_t x, int32_t
 
 /* The width of text in font f, in pixels. */
 int32_t ui_text_width(const struct font *f, const char *text);
+
+/* 1.6a R2: measuring by the boundaries above, in any font (the bitmap
+ * fonts' results are the fixed-width arithmetic's: n x width, and so on).
+ * ui_text_width_n: the width of the first n bytes as a text of their own
+ * (no kerning after the last). ui_text_x: B(i) of the text text[0..n)
+ * (i <= n). ui_text_fits: the most leading bytes k <= n whose
+ * ui_text_width_n is at most max_px (0 if max_px < 0; widths never fall,
+ * since uifont_advance never steps back). ui_text_hit: the
+ * boundary nearest x (x from the text's start): the count of bytes i < n
+ * with 2x >= B(i) + B(i + 1), that is x at or past the byte's middle
+ * (0 if x <= 0). ui_text_under: the byte under x: the count of bytes i < n
+ * with B(i + 1) <= x (n if x is past the text). A bitmap font of width 0
+ * gives 0 for hit and under, and n for fits. */
+int32_t ui_text_width_n(const struct font *f, const char *text, uint32_t n);
+int32_t ui_text_x(const struct font *f, const char *text, uint32_t n, uint32_t i);
+uint32_t ui_text_fits(const struct font *f, const char *text, uint32_t n, int64_t max_px);
+uint32_t ui_text_hit(const struct font *f, const char *text, uint32_t n, int64_t x);
+uint32_t ui_text_under(const struct font *f, const char *text, uint32_t n, int64_t x);
 
 #endif

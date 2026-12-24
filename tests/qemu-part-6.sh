@@ -947,6 +947,9 @@ section "[1.5] The desktop's icons, menus and dialog: Live boots J1-J3, K (no me
 # dropped on Files showing /tmp, copied), Shut down; then
 # debugfs and e2fsck -fn on the disk image.
 # Every value below was worked out from the rules.
+# 1.6a R2 (CHANGED, C5): the rename field's "files: desk field" lines give
+# the first byte shown; in Inter "New Folder" and "New File.txt" fit the
+# 92 px field (first 0; in the bitmap font 2 and 4).
 D15_T0=$(date +%s)
 D15_D=/home/user/Desktop
 D15_DOC=/home/user/Documents
@@ -971,7 +974,7 @@ if [ -n "$DT_ISO" ]; then
         to:dicon@3 rpress rrelease fmenu:mouse fsync wshot "kseq:esc" fsync \
         to:dicon@0 rpress rrelease fmenu:mouse fsync "kseq:esc" fsync \
         to:dspace rpress rrelease fsync wshot "to:row@New Folder" click \
-        "wait:Files: desktop: folder 'New Folder' made in $D15_D" "wait:files: desk field 10 2 1 New Folder" \
+        "wait:Files: desktop: folder 'New Folder' made in $D15_D" "wait:files: desk field 10 0 1 New Folder" \
         "type:Work{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Work'" "wait:$(d15_read 4 empty)" fsync \
         to:dicon@4 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: desktop: 1 items copied from $D15_D" \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
@@ -1035,7 +1038,7 @@ else
 fi
 if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x287, greyed 0001000 ticked 0000000$" "$D15_J1" &&
    f14_order "$D15_J1" "desktop: menu desktop: New Folder chosen" "Files: desktop: folder 'New Folder' made in $D15_D" \
-       "files: desk field 10 2 1 New Folder" "Files: desktop: 'New Folder' renamed to 'Work'" "$(d15_read 4 empty)" \
+       "files: desk field 10 0 1 New Folder" "Files: desktop: 'New Folder' renamed to 'Work'" "$(d15_read 4 empty)" \
        "files: desk item 2 D Work" && f14_ws 7 "$D15_O1"; then
     pass "[1.5] Desktop (C6b): a right press on the desktop's space opens the desktop menu (New Folder, New File, Paste, Refresh, Open Console, About Madire OS; Paste greyed with nothing cut or copied; 1.6 S3: after the rename above, Undo Rename on top: the screen pixel for pixel); New Folder makes 'New Folder' in the Desktop folder with its rename field open; Work and Enter rename it"
 else
@@ -1299,10 +1302,10 @@ if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
     DT_DISK="$D15_W/disk.img" desktop_boot_end "$D15_L" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
         "wait:$(d15_read 2 empty)" fsync to:dspace fsync wshot \
         to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $D15_D" \
-        "wait:files: desk field 10 2 1 New Folder" "type:Kept{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Kept'" \
+        "wait:files: desk field 10 0 1 New Folder" "type:Kept{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Kept'" \
         "utop:Undo Rename|" "wait:$(d15_read 3 empty)" fsync \
         to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
-        "wait:files: desk field 12 4 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
+        "wait:files: desk field 12 0 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
         "wait:$(d15_read 4 empty)" fsync \
         to:dicon@2 click "kseq:f2" fsync "type:memo.txt{ret}" "wait:Files: desktop: 'note.txt' renamed to 'memo.txt'" \
         "wait:$(d15_read 4 empty)" fsync \
@@ -1344,7 +1347,7 @@ echo "      L on disk: Desktop [$D15_LDESK] Kept [$D15_LKEPT] Documents [$D15_LD
 if [ "$D15_LOK" -eq 1 ] && f14_order "$D15_L" "$(d15_read 2 empty)" "files: desk items 2 2 exists=1 writable=1 trash=0" \
        "files: desk item 1 F note.txt" "files: desk item 2 F old.txt" \
        "Files: desktop: folder 'New Folder' made in $D15_D" "Files: desktop: 'New Folder' renamed to 'Kept'" \
-       "Files: desktop: file 'New File.txt' made in $D15_D" "files: desk field 12 4 1 New File.txt" \
+       "Files: desktop: file 'New File.txt' made in $D15_D" "files: desk field 12 0 1 New File.txt" \
        "Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
        "Files: desktop: 'note.txt' renamed to 'memo.txt'" "Files: 1 item dropped into $D15_DOC (move)" \
        "Files: dropped 1 items into $D15_DOC (move)" "Files: 'old.txt' moved to the Trash as 'old.txt' (info file first)" \
@@ -1415,6 +1418,8 @@ section "[1.5] The desktop's focus and drops into the folder Files shows: Live b
 # PC's empty space (nowhere). No second filesystem in a Live boot (one RAM
 # filesystem for / and /tmp), so no cross-filesystem copy here. Every
 # value below was worked out from the rules.
+# 1.6a R2 (CHANGED, C5): "New File.txt" fits the rename field in Inter
+# (first 0; in the bitmap font 4).
 D17_T0=$(date +%s)
 D17_N=$OUT/serial-desk17-n.log
 D17_PIC=/home/user/Pictures
@@ -1431,7 +1436,7 @@ if [ -n "$DT_ISO" ]; then
     DT_UNTIL="" desktop_boot "$D17_N" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$D17_SET" \
         to:min@Console click "wait:$(d15_read 5 empty)" fsync to:task@Console click fsync \
         to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
-        "wait:files: desk field 12 4 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
+        "wait:files: desk field 12 0 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
         "wait:$(d15_read 6 empty)" fsync \
         to:task@Console click fsync \
         to:dicon@3 rpress rrelease fmenu:mouse "to:row@Rename" click fsync "type:memo.txt{ret}" \
@@ -1465,7 +1470,7 @@ if [ "$(d17_last "$D17_N" '^desktop: focus ' "$D17_NF")" = "desktop: focus none"
 else
     fail "[1.5] Desktop: the right press's focus: $(grep -E '^(desktop: focus |desktop: menu desktop opened )' "$D17_N" | tail -n 6 | tr '\n' ' ')"
 fi
-if f14_order "$D17_N" "$D17_NF" "files: desk field 12 4 1 New File.txt" "Files: desktop: 'New File.txt' renamed to 'plan.txt'" &&
+if f14_order "$D17_N" "$D17_NF" "files: desk field 12 0 1 New File.txt" "Files: desktop: 'New File.txt' renamed to 'plan.txt'" &&
    ! grep -qxF "madire> plan.txt" "$D17_N" && ! grep -qE "^plan\.txt: (Unknown|unknown) command" "$D17_N"; then
     pass "[1.5] Desktop (note (19)(a)): with the Console focused, the desktop menu's New File, plan.txt and Enter rename the new file; nothing typed into the Console (no \"madire> plan.txt\")"
 else
@@ -2453,6 +2458,12 @@ rm -rf "${F15_W:?}" && mkdir -p "$F15_W"
 printf 'hello\n' > "$F15_W/note.txt"
 f15_read() { printf 'Files: desktop: %s read: %s items (%s shown), the Trash empty' "$F15_D" "$1" "$1"; }
 F15_SET1="type:mkdir $F15_D/Work{ret}{wait:1}echo hello > $F15_D/note.txt{ret}{wait:1}"
+# (1.6a R2, CHANGED: the tooltips' rectangles below and in boot D2 are
+# those of Inter 13/400: each is its text's width + 2 x 8 px, centred on
+# the same button as before (desktop_ref.py tip_show): Files 44x28 at 42
+# (was 56x28 at 36), note.txt 63x28 at 121 (was 80x28 at 112), Console
+# 66x28 at 163 (was 72x28 at 160) and at 31 (was 72x28 at 28), Documents
+# 86x28 at 65 (was 88x28 at 64); Work stays 48x28 at 84.)
 desktop_iso "taskbar15f" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
@@ -2467,11 +2478,11 @@ if [ -n "$DT_ISO" ]; then
         to:tbtn@1 "wait:desktop: tooltip 'Work' shown at (84, 692) 48x28" fsync wshot \
         click "wait:Taskbar: '$F15_D/Work' opened" fopen "wait:Files: read $F15_D/Work: 0 entries in 1 holds of at most 16, 0 shown" \
         fsync wshot to:desktop fsync \
-        "kseq:meta_l:down,t,meta_l:up" "wait:desktop: tooltip 'Files' shown at (36, 692) 56x28" \
+        "kseq:meta_l:down,t,meta_l:up" "wait:desktop: tooltip 'Files' shown at (42, 692) 44x28" \
         "kseq:right" "wait:desktop: tooltip 'Work' shown at (84, 692) 48x28" \
-        "kseq:right" "wait:desktop: tooltip 'note.txt' shown at (112, 692) 80x28" fsync wshot \
+        "kseq:right" "wait:desktop: tooltip 'note.txt' shown at (121, 692) 63x28" fsync wshot \
         "kseq:ret" vopen:note.txt fsync wshot \
-        "kseq:meta_l:down,t,meta_l:up" "kseq:right,right,right" "wait:desktop: tooltip 'Console' shown at (160, 692) 72x28" \
+        "kseq:meta_l:down,t,meta_l:up" "kseq:right,right,right" "wait:desktop: tooltip 'Console' shown at (163, 692) 66x28" \
         "kseq:compose" fsync wshot "kseq:up,ret" "wait:$F15_SAVED (unpinned): 3 pins, 58 bytes" tpins \
         to:tbtn@1 rpress rrelease fsync wshot "to:row@Unpin from taskbar" click \
         "wait:$F15_SAVED (unpinned): 2 pins, 34 bytes" tpins fsync wshot \
@@ -2524,9 +2535,9 @@ if f14_order "$F15_T1" "desktop: tooltip 'Work' shown at (84, 692) 48x28" "deskt
 else
     fail "[1.5] Pin to taskbar: a pin clicked: $(grep -E "^(desktop: (taskbar pin Work|tooltip)|Taskbar: '$F15_D/Work')" "$F15_T1" | head -n 6 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
 fi
-if f14_order "$F15_T1" "desktop: shortcut Super+T" "desktop: taskbar focus 0 'Files'" "desktop: tooltip 'Files' shown at (36, 692) 56x28" \
+if f14_order "$F15_T1" "desktop: shortcut Super+T" "desktop: taskbar focus 0 'Files'" "desktop: tooltip 'Files' shown at (42, 692) 44x28" \
        "desktop: taskbar focus 1 'Work'" "desktop: tooltip 'Work' shown at (84, 692) 48x28" \
-       "desktop: taskbar focus 2 'note.txt'" "desktop: tooltip 'note.txt' shown at (112, 692) 80x28" && f14_ws 4 "$F15_O1"; then
+       "desktop: taskbar focus 2 'note.txt'" "desktop: tooltip 'note.txt' shown at (121, 692) 63x28" && f14_ws 4 "$F15_O1"; then
     pass "[1.5] Pin to taskbar (note 17): Super+T gives the taskbar the keyboard focus (the first button); Right moves it; the selected button shows the ring and its tooltip, so every name can be read without a mouse (the screen pixel for pixel)"
 else
     fail "[1.5] Pin to taskbar: Super+T: $(grep -E '^desktop: (shortcut Super\+T|taskbar focus|tooltip)' "$F15_T1" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
@@ -2538,7 +2549,7 @@ if f14_order "$F15_T1" "desktop: taskbar focus 2 'note.txt'" "desktop: taskbar f
 else
     fail "[1.5] Pin to taskbar: Enter on a pin: $(grep -E "^(desktop: taskbar (focus|pin note)|Taskbar: '$F15_D/note|Text Viewer: opened)" "$F15_T1" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 5 |qmp_desktop)' <<< "$F15_O1" | tr '\n' ' ')"
 fi
-if f14_rorder "$F15_T1" "^desktop: taskbar focus 3 'Console'\$" "^desktop: tooltip 'Console' shown at \\(160, 692\\) 72x28\$" \
+if f14_rorder "$F15_T1" "^desktop: taskbar focus 3 'Console'\$" "^desktop: tooltip 'Console' shown at \\(163, 692\\) 66x28\$" \
        "^desktop: menu Taskbar button minimised no maximise opened by the keyboard at $F15_XY 264x134, greyed 000 ticked 000 alt 001, Restore selected\$" \
        "^desktop: taskbar focus left\$" \
        "^Taskbar: 'Console' unpinned \\(a menu\\), 3 pins now\$" "^$F15_SAVED \\(unpinned\\): 3 pins, 58 bytes\$" &&
@@ -2625,8 +2636,8 @@ DT_OUT=""
 if [ -n "${F14_DISO:-}" ] && [ "$F15_DOK" -eq 1 ]; then
     DT_DISK="$F15_W/disk.img" DT_UNTIL="" desktop_boot "$F15_D2" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
         "wait:Taskbar: 3 pins read from $F15_FILE" tpins fsync wshot \
-        "kseq:meta_l:down,t,meta_l:up" "wait:desktop: tooltip 'Console' shown at (28, 692) 72x28" \
-        "kseq:right" "wait:desktop: tooltip 'Documents' shown at (64, 692) 88x28" fsync wshot \
+        "kseq:meta_l:down,t,meta_l:up" "wait:desktop: tooltip 'Console' shown at (31, 692) 66x28" \
+        "kseq:right" "wait:desktop: tooltip 'Documents' shown at (65, 692) 86x28" fsync wshot \
         "kseq:ret" "wait:Taskbar: '/home/user/Documents' opened" fopen \
         "wait:Files: read /home/user/Documents: 0 entries in 1 holds of at most 16, 0 shown" fsync wshot --diskmode rw
 else : > "$F15_D2"; fi
@@ -2641,8 +2652,8 @@ else
     fail "[1.5] Pin to taskbar: the pins after the restart: $(grep -E '^(Taskbar: |files: tpins? )' "$F15_D2" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$F15_OD2" | tr '\n' ' ')"
 fi
 if f14_order "$F15_D2" "desktop: shortcut Super+T" "desktop: taskbar focus 0 'Console'" \
-       "desktop: tooltip 'Console' shown at (28, 692) 72x28" "desktop: taskbar focus 1 'Documents'" \
-       "desktop: tooltip 'Documents' shown at (64, 692) 88x28" "desktop: taskbar focus left" \
+       "desktop: tooltip 'Console' shown at (31, 692) 66x28" "desktop: taskbar focus 1 'Documents'" \
+       "desktop: tooltip 'Documents' shown at (65, 692) 86x28" "desktop: taskbar focus left" \
        "desktop: taskbar pin Documents clicked" "Taskbar: '/home/user/Documents' opened" \
        "Files: read /home/user/Documents: 0 entries in 1 holds of at most 16, 0 shown" &&
    f14_ws 2 "$F15_OD2" && f14_ws 3 "$F15_OD2"; then

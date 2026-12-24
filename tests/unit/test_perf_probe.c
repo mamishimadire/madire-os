@@ -14,7 +14,16 @@
  *      unbounded wait" instead.
  *   3. With a moving timer, every one of R0's 27 lines once (the
  *      operations' and loops' names unchanged, so that part 8's R0 checks
- *      read R1's figures), no "skipped" line. */
+ *      read R1's figures), no "skipped" line. 1.6a R2: 29 lines, with the
+ *      two text operations (text-aa-line, text-bitmap-line) given both
+ *      fonts.
+ *   4. 1.6a R2, the hook (perf_probe_fonts, as desktop.c's desk_perf_run
+ *      calls it: the interface's regular font and its monospace partner,
+ *      ui_fonts_mono): each text operation draws its line in its own
+ *      font (the interface font's ink where its line lies, the bitmap
+ *      font's in its own row); a font not given (or of the wrong kind)
+ *      logs "skipped (no interface font)" or "(no bitmap font)" and still
+ *      counts as an operation. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +34,7 @@
 #include "kernel/display/ui_theme.c"
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
+#include "kernel/display/ui_font_aa.c"
 #include "kernel/display/ui_fx.c"
 #include "kernel/display/perf_probe.c"
 
@@ -181,15 +191,96 @@ static void test_timer_stopped(void)
     CHECK_EQ(tpp_count("perf: flow-minimise 720x520 360 ms skipped (timer stopped)\n"), 1);
     CHECK_EQ(tpp_count("perf: drag-opaque 720x520 16 steps: "), 1);
     CHECK_EQ(tpp_count("perf: wobbly-drag 720x520 16 steps: "), 1);
-    CHECK_EQ(tpp_count("perf: done: 19 operations, 5 frame loops\n"), 1);
+    CHECK_EQ(tpp_count("perf: done: 21 operations, 5 frame loops\n"), 1);
     CHECK_EQ(tpp_count("perf: jelly-maximise 720x520 540 ms: "), 0);
+    free(pix);
+}
+
+/* 1.6a R2: the fonts of the text operations. tpp_bitmap: an 8x16 bitmap
+ * font, every glyph's top row full (0xFF), the rest empty. tpp_aa: an
+ * interface font face, every byte the one glyph (10 px advance) of 2x2
+ * full coverage, its top 2 px above the baseline (12 of a 16 px line). */
+static uint8_t tpp_bits[256 * 16];
+static const struct font tpp_bitmap = { 8, 16, 1, tpp_bits };
+static uint8_t tpp_map[256];
+static const uint8_t tpp_glyph[12] = { 0x80, 0x02, 2, 2, 0, (uint8_t)-2, 0, 0, 0, 0, 0, 0 };
+static const uint8_t tpp_ink[2] = { 0xFF, 0xFF };
+static const struct uifont_face tpp_face = { tpp_glyph, tpp_map, tpp_ink, 0, 0, 1, 832, 12, 16, 0, 13, 400, 100 };
+static struct uifont_font tpp_aa;
+
+static void tpp_fonts(void)
+{
+    for (int i = 0; i < 256; i++)
+        tpp_bits[i * 16] = 0xFF;
+    uifont_as_font(&tpp_face, &tpp_bitmap, &tpp_aa);
+    perf_probe_fonts(&tpp_aa.f, uifont_mono(&tpp_aa.f));     /* desk_perf_run's call */
+}
+
+static uint32_t tpp_px(const struct surface *s, uint32_t x, uint32_t y)
+{
+    const uint8_t *p = s->pixels + (size_t)y * s->pitch + (size_t)x * 4;
+    return (uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0];
+}
+
+static void test_fonts_hook(void)
+{
+    struct surface s;
+    uint8_t *pix = tpp_screen(&s);
+    struct perf_env e = tpp_env(&s);
+    uint32_t text = ui_col(UI_C_TEXT);
+    tpp_fonts();
+    CHECK_EQ(uifont_mono(&tpp_aa.f) == &tpp_bitmap, 1);
+    tpp_reset(1);
+    perf_probe_run(&e);
+    CHECK_EQ(tpp_count("perf: text-aa-line 60-chars: 5 reps, min "), 1);
+    CHECK_EQ(tpp_count("perf: text-bitmap-line 60-chars: 5 reps, min "), 1);
+    CHECK(strstr(tpp_log, "skipped") == 0);
+    /* The ink (the operations after them paint over the screen, so the two
+     * operations again on a clear one, with the fonts the hook keeps, as
+     * perf_probe_run hands them over): the interface font's 2x2 squares at
+     * y 24 + 12 - 2 (the first at x 24, the next 10 px on), the bitmap
+     * font's top rows at y 24 + 2 x 16 (8 px each, side by side). */
+    struct pp p;
+    memset(&p, 0, sizeof(p));
+    memset(pix, 0, (size_t)s.pitch * s.height);
+    ui_canvas_init(&p.c, &s);
+    p.text_aa = pp_font_aa;
+    p.text_bitmap = pp_font_bitmap;
+    CHECK_EQ(p.text_aa == &tpp_aa.f && p.text_bitmap == &tpp_bitmap, 1);
+    pp_do_text_aa(&p);
+    pp_do_text_bitmap(&p);
+    CHECK_EQ(tpp_px(&s, 24, 34), text);
+    CHECK_EQ(tpp_px(&s, 25, 35), text);
+    CHECK_EQ(tpp_px(&s, 34, 34), text);
+    CHECK_EQ(tpp_px(&s, 26, 34) != text, 1);
+    CHECK_EQ(tpp_px(&s, 24, 56), text);
+    CHECK_EQ(tpp_px(&s, 31, 56), text);
+    CHECK_EQ(tpp_px(&s, 24, 57) != text, 1);
+
+    /* No interface font (the bitmap font given in its place, as on a boot
+     * without the module, where both are the bitmap font): the AA line
+     * skipped; no bitmap font (the interface font given): that line. */
+    perf_probe_fonts(&tpp_bitmap, &tpp_bitmap);
+    tpp_reset(1);
+    perf_probe_run(&e);
+    CHECK_EQ(tpp_count("perf: text-aa-line 60-chars skipped (no interface font)\n"), 1);
+    CHECK_EQ(tpp_count("perf: text-bitmap-line 60-chars: 5 reps, min "), 1);
+    CHECK_EQ(tpp_count("perf: done: 21 operations, 5 frame loops\n"), 1);
+    perf_probe_fonts(&tpp_aa.f, &tpp_aa.f);
+    tpp_reset(1);
+    perf_probe_run(&e);
+    CHECK_EQ(tpp_count("perf: text-aa-line 60-chars: 5 reps, min "), 1);
+    CHECK_EQ(tpp_count("perf: text-bitmap-line 60-chars skipped (no bitmap font)\n"), 1);
+    CHECK_EQ(tpp_count("perf: done: 21 operations, 5 frame loops\n"), 1);
+    perf_probe_fonts(0, 0);
     free(pix);
 }
 
 static void test_all_lines(void)
 {
-    static const char *const ops[19] = {
-        "redraw-desktop 1024x768", "redraw-files 1024x768", "present 1024x768", "alpha-fill-strip 1024x58",
+    static const char *const ops[21] = {
+        "redraw-desktop 1024x768", "redraw-files 1024x768", "present 1024x768", "text-aa-line 60-chars",
+        "text-bitmap-line 60-chars", "alpha-fill-strip 1024x58",
         "alpha-fill-panel 560x420", "alpha-blit-panel 560x420", "round-mask-r9 9x9", "round-mask-r14 14x14",
         "round-mask-r16 16x16", "round-mask-r20 20x20", "round-aa-r9 34x34x8", "round-aa-r14 720x520",
         "round-aa-r16 600x58", "round-aa-r20 96x96x24", "shadow-profile 80x80", "shadow-9slice 720x520",
@@ -201,11 +292,13 @@ static void test_all_lines(void)
     struct surface s;
     uint8_t *pix = tpp_screen(&s);
     struct perf_env e = tpp_env(&s);
+    tpp_fonts();
     tpp_reset(1);
     perf_probe_run(&e);
+    perf_probe_fonts(0, 0);
     char want[96];
     int found = 0;
-    for (int i = 0; i < 19; i++) {
+    for (int i = 0; i < 21; i++) {
         snprintf(want, sizeof(want), "perf: %s: 5 reps, min ", ops[i]);
         found += tpp_count(want) == 1;
     }
@@ -215,11 +308,11 @@ static void test_all_lines(void)
     }
     found += tpp_count("perf: start 1024x768x32 scale 100 %: tsc_per_tick 1000 over 1 ticks; 5 repetitions per operation\n");
     found += tpp_count("perf: total ");
-    found += tpp_count("perf: done: 19 operations, 5 frame loops\n");
-    CHECK_EQ(found, 27);
-    CHECK_EQ(tpp_count("perf: "), 27);
+    found += tpp_count("perf: done: 21 operations, 5 frame loops\n");
+    CHECK_EQ(found, 29);
+    CHECK_EQ(tpp_count("perf: "), 29);
     CHECK(strstr(tpp_log, "skipped") == 0);
-    if (found != 27)
+    if (found != 29)
         printf("    the log: %.2000s\n", tpp_log);
     free(pix);
 }
@@ -230,5 +323,6 @@ int main(void)
     RUN(test_bpp_guard);
     RUN(test_timer_stopped);
     RUN(test_all_lines);
+    RUN(test_fonts_hook);
     return unit_report("test_perf_probe");
 }

@@ -35,14 +35,26 @@ bool desktop_layout(struct desktop_layout *l, uint32_t width, uint32_t height, u
     l->m_px = ui_px(24, scale);
     l->m_x = l->m_cell.x + (bar - l->m_px) / 2;
     l->m_y = l->m_cell.y + (bar - l->m_px) / 2;
-    int32_t clock_w = 5 * f->width;
-    l->clock_box = (struct rect){ (int32_t)width - ui_px(16, scale) - clock_w,
-                                  (int32_t)height - bar + (bar - f->height) / 2, clock_w, f->height };
+    desktop_layout_clock(l, f);
 
     /* The logo's bottom (its height, 167 units) above the taskbar. */
     int64_t logo_bottom = sl.title_y - ((int64_t)ui_px(28, scale) << FB);
     return laid && logo_bottom <= ((int64_t)l->bar.y << FB) &&
            l->clock_box.x > l->m_cell.x + l->m_cell.w && l->clock_box.y >= l->bar_edge.y + l->bar_edge.h;
+}
+
+void desktop_layout_clock(struct desktop_layout *l, const struct font *f)
+{
+    int32_t digit = 0, bar = l->bar.h;
+    for (char d = '0'; d <= '9'; d++) {
+        int32_t w = ui_text_width_n(f, &d, 1);
+        if (w > digit)
+            digit = w;
+    }
+    int32_t clock_w = 4 * digit + ui_text_width_n(f, ":", 1);
+    l->font = f;
+    l->clock_box = (struct rect){ (int32_t)l->width - ui_px(16, l->scale) - clock_w,
+                                  (int32_t)l->height - bar + (bar - f->height) / 2, clock_w, f->height };
 }
 
 void desktop_draw_background(struct surface *s, const struct desktop_layout *l, const struct wallpaper *wp,
@@ -108,7 +120,10 @@ void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, s
     ui_frame_round_aa(&c, l->m_edge, ui_px(12, l->scale), ui_px(1, l->scale), DESKTOP_M_EDGE_RGB,
                       DESKTOP_M_EDGE_ALPHA);
     ui_icon_draw(&c, UI_ICON_M, l->m_x, l->m_y, l->m_px, ui_col(UI_C_ACCENT));
-    ui_text(&c, l->font, l->clock_box.x, l->clock_box.y, clock, ui_col(UI_C_TEXT));
+    /* 1.6a R2: right-aligned in its box (the interface font's digits are
+     * proportional; the bitmap font fills the box exactly, as before). */
+    ui_text(&c, l->font, l->clock_box.x + l->clock_box.w - ui_text_width(l->font, clock), l->clock_box.y, clock,
+            ui_col(UI_C_TEXT));
 }
 
 bool desktop_plan_cache(uint32_t width, uint32_t height, uint32_t bytes_per_pixel, uint32_t display_pages,

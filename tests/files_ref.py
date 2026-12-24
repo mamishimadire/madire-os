@@ -310,6 +310,14 @@ PB_MAX = 32
 
 def pathbar(view, path, cells):
     """(n, clipped, used cells, [(text, x, target)])."""
+    return pathbar_px(view, path, cells, len)
+
+
+def pathbar_px(view, path, cells, measure):
+    """1.6a R2 (files_pathbar_px): pathbar's rules with every width from
+    measure(bytes) ("..." and " > " measured as text); cells is the room
+    in that unit, each x and the used width in it too."""
+    ell, sep = measure(b"..."), measure(b" > ")
     if view in (V_TRASH, V_THISPC):
         root = (b"Trash" if view == V_TRASH else b"This PC", 0)
         comps = []
@@ -324,31 +332,33 @@ def pathbar(view, path, cells):
                 comps.append((c, at + len(c)))
                 at += len(c) + 1
     parts = [root] + comps
-    total = sum(len(t) for t, _ in parts) + 3 * (len(parts) - 1)
+    total = sum(measure(t) for t, _ in parts) + sep * (len(parts) - 1)
     if total <= cells and len(parts) <= PB_MAX:
         out, x = [], 0
         for i, (t, g) in enumerate(parts):
             out.append((t, x, g))
-            x += len(t) + 3
+            x += measure(t) + sep
         return len(parts), 0, total, out
-    k, w = 0, 3
+    k, w = 0, ell
     while k + 1 < len(parts) and k < PB_MAX:
         t = parts[-1 - k][0]
-        if w + 3 + len(t) > cells:
+        if w + sep + measure(t) > cells:
             break
-        w += 3 + len(t)
+        w += sep + measure(t)
         k += 1
     if k:
-        out, x = [], 6
+        out, x = [], ell + sep
         for t, g in parts[len(parts) - k:]:
             out.append((t, x, g))
-            x += len(t) + 3
+            x += measure(t) + sep
         return k, 1, w, out
-    if cells < 4:
-        return 0, 1, 0, []
     t, g = parts[-1]
-    shown = min(len(t), cells - 3)
-    return 1, 1, 3 + shown, [(t[len(t) - shown:], 3, g)]
+    if cells < ell + measure(t[-1:] if t else b"."):     # 1.6a R2 review: the part's last byte
+        return 0, 1, 0, []
+    shown = 0
+    while shown < len(t) and ell + measure(t[len(t) - shown - 1:]) <= cells:
+        shown += 1
+    return 1, 1, ell + measure(t[len(t) - shown:]), [(t[len(t) - shown:], ell, g)]
 
 
 # ---------------------------------------------------------------- Files: names

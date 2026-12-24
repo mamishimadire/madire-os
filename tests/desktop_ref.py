@@ -347,6 +347,14 @@ _fonts = {}
 
 
 def font(s, bold):
+    """The interface's font of step s (1.6a R2: the interface font where
+    use_uifont registered it, else the bitmap font)."""
+    if UIFONT["step"] == s:
+        return UIFONT["faces"][bool(bold)]
+    return _bitmap_font(s, bold)
+
+
+def _bitmap_font(s, bold):
     key = (s, bold)
     if key not in _fonts:
         h = FONT_PX[s]
@@ -358,6 +366,9 @@ def font(s, bold):
 
 
 def text(scr, f, x, y, s, c):
+    if isinstance(f, UIFace):           # 1.6a R2: the interface font
+        f.draw(scr, x, y, s, c)
+        return
     glyphs, w, h = f
     for i, byte in enumerate(s):
         rows = glyphs[fbcon_ref.code_point(byte)]
@@ -365,6 +376,191 @@ def text(scr, f, x, y, s, c):
             for gx in range(w):
                 if (rows[gy] >> (w - 1 - gx)) & 1:
                     scr.put(x + i * w + gx, y + gy, c)
+
+
+# ---- 1.6a R2: the interface font (Inter, the boot module madire-ui.font) ----
+#
+# The module's format and drawing rules are kernel/display/ui_font_aa.h's
+# comment, read here from the module file itself (the faces' glyphs, maps
+# and kerning; never the C code). use_uifont(path, step) registers the faces
+# 13/400 and 13/600 of one scale step, as desktop.c's desk_uifont_open does
+# for the boot's step; font(s, bold) then returns them at that step (the
+# bitmap fonts at every other). mono(s) is the bitmap regular (the Console,
+# the Text Viewer's body and the About footer stay monospace). Text is
+# measured by boundaries (ui_draw.h): B(i) is i x width for a bitmap font
+# and the rounded pen before byte i for the interface font.
+
+UIFONT = {"step": 0, "faces": {}}
+
+
+class UIFace:
+    """One face at one scale of the module (ui_font_aa.h's format 1.0)."""
+
+    def __init__(self, m, rec):
+        self.size, self.weight, self.scale, count = struct.unpack_from("<HHHH", m, rec)
+        _, _, self.h, self.base, self.track, kt = struct.unpack_from("<hhHHhH", m, rec + 8)
+        self.em64, moff, goff = struct.unpack_from("<III", m, rec + 20)
+        data = struct.unpack_from("<I", m, 48)[0]
+        self.map = m[moff:moff + 256]
+        self.glyphs = []
+        for g in range(count):
+            adv, w, h, xo, yo, _, off = struct.unpack_from("<HBBbbHI", m, goff + 12 * g)
+            self.glyphs.append((adv, w, h, xo, yo, m[data + off:data + off + (w + 1) // 2 * h]))
+        self.kern = {}
+        if kt != 0xFFFF:
+            koff, pairs = struct.unpack_from("<II", m, struct.unpack_from("<I", m, 40)[0] + 8 * kt)
+            for i in range(pairs):
+                a, b, units = struct.unpack_from("<BBh", m, koff + 4 * i)
+                v = units * self.em64          # round(units x em64 / 2048), halves away from zero
+                self.kern[(a, b)] = (v + 1024) // 2048 if v >= 0 else -((-v + 1024) // 2048)
+        self.width = max(1, min(255, (self.step(0x30, None) + 32) >> 6))    # uifont_as_font: the digit 0
+
+    def step(self, byte, nxt):
+        """uifont_advance: the pen's step (1/64 px) at byte, the kerning
+        towards nxt (None: the last byte) included."""
+        g = self.map[byte]
+        st = self.glyphs[g][0] + self.track
+        if nxt is not None:
+            st += self.kern.get((g, self.map[nxt]), 0)
+        return max(st, 0)               # 1.6a R2 review: never back (Inter's least step: 104)
+
+    def pens(self, s):
+        """The pens before each byte and after the last (len(s) + 1 values)."""
+        out, pen = [0], 0
+        for i, b in enumerate(s):
+            pen += self.step(b, s[i + 1] if i + 1 < len(s) else None)
+            out.append(pen)
+        return out
+
+    def draw(self, scr, x, y, s, c):
+        k = scr.clip
+        if k is None:
+            return
+        pens = self.pens(s)
+        for i, b in enumerate(s):
+            _, w, h, xo, yo, bits = self.glyphs[self.map[b]]
+            gx, gy, stride = x + ((pens[i] + 32) >> 6) + xo, y + self.base + yo, (w + 1) // 2
+            for r in range(h):
+                py = gy + r
+                if not k[1] <= py < k[1] + k[3]:
+                    continue
+                for col in range(w):
+                    px_ = gx + col
+                    if not k[0] <= px_ < k[0] + k[2]:
+                        continue
+                    q = bits[r * stride + col // 2] >> (0 if col & 1 else 4) & 15
+                    if q == 15:
+                        scr.put(px_, py, c)
+                    elif q:
+                        scr.put(px_, py, mix(get(scr, px_, py), c, (q * 256 + 7) // 15))
+
+
+def use_uifont(path, step):
+    """Registers the module's 13/400 and 13/600 faces at step (0: none,
+    the bitmap fonts everywhere, as with no module)."""
+    UIFONT["step"], UIFONT["faces"], UIFONT["module"] = 0, {}, None
+    if not path or not step:
+        return
+    with open(path, "rb") as fh:
+        m = fh.read()
+    if m[:8] != b"MADIREUF" or struct.unpack_from("<HH", m, 8) != (1, 0) or struct.unpack_from("<I", m, 16)[0] != len(m):
+        raise ValueError("%s: not a madire-ui.font 1.0 module" % path)
+    faces, foff = struct.unpack_from("<H", m, 24)[0], struct.unpack_from("<I", m, 36)[0]
+    got = {}
+    for i in range(faces):
+        rec = foff + 32 * i
+        size, weight, scale = struct.unpack_from("<HHH", m, rec)
+        if size == 13 and weight in (400, 600) and scale == step * 25:
+            got[weight == 600] = UIFace(m, rec)
+    if len(got) != 2:
+        raise ValueError("%s: no 13/400 and 13/600 at %d %%" % (path, step * 25))
+    UIFONT["step"], UIFONT["faces"] = step, got
+    UIFONT["module"] = m
+
+
+def uifont_face(size, weight, step):
+    """uifont_find: the registered module's face size/weight at step, or
+    None (no module, or no such face)."""
+    m = UIFONT.get("module")
+    if not m or UIFONT["step"] != step:
+        return None
+    faces, foff = struct.unpack_from("<H", m, 24)[0], struct.unpack_from("<I", m, 36)[0]
+    for i in range(faces):
+        if struct.unpack_from("<HHH", m, foff + 32 * i) == (size, weight, step * 25):
+            return UIFace(m, foff + 32 * i)
+    return None
+
+
+def mono(s):
+    """The bitmap regular font of step s (ui_fonts_mono)."""
+    return _bitmap_font(s, False)
+
+
+def fwidth(f):
+    """The font's width (struct font's: a bitmap font's cell, the interface
+    font's digit 0)."""
+    return f.width if isinstance(f, UIFace) else f[1]
+
+
+def fheight(f):
+    return f.h if isinstance(f, UIFace) else f[2]
+
+
+def text_w(f, s, n=None):
+    """ui_text_width_n: the width of s[:n] as a text of its own."""
+    s = s if n is None else s[:n]
+    if isinstance(f, UIFace):
+        return (f.pens(s)[-1] + 32) >> 6
+    return len(s) * f[1]
+
+
+def text_x(f, s, i):
+    """ui_text_x: B(i) of the text s (i clamped to len(s))."""
+    i = min(i, len(s))
+    if isinstance(f, UIFace):
+        return (f.pens(s)[i] + 32) >> 6
+    return i * f[1]
+
+
+def text_fits(f, s, most):
+    """ui_text_fits: the most leading bytes whose own width is at most most."""
+    if most < 0:
+        return 0
+    if not isinstance(f, UIFace):
+        return len(s) if f[1] == 0 else min(most // f[1], len(s))
+    pen, k = 0, 0
+    while k < len(s):
+        if (pen + f.step(s[k], None) + 32) >> 6 > most:
+            break
+        pen += f.step(s[k], s[k + 1] if k + 1 < len(s) else None)
+        k += 1
+    return k
+
+
+def text_hit(f, s, x):
+    """ui_text_hit: the boundary nearest x (bytes i with 2x >= B(i) + B(i + 1))."""
+    if x <= 0:
+        return 0
+    if not isinstance(f, UIFace):
+        return 0 if f[1] == 0 else min((2 * x + f[1]) // (2 * f[1]), len(s))
+    b = [(p + 32) >> 6 for p in f.pens(s)]
+    i = 0
+    while i < len(s) and 2 * x >= b[i] + b[i + 1]:
+        i += 1
+    return i
+
+
+def text_under(f, s, x):
+    """ui_text_under: the byte under x (bytes i with B(i + 1) <= x)."""
+    if x < 0:
+        return 0
+    if not isinstance(f, UIFace):
+        return 0 if f[1] == 0 else min(x // f[1], len(s))
+    b = [(p + 32) >> 6 for p in f.pens(s)]
+    i = 0
+    while i < len(s) and b[i + 1] <= x:
+        i += 1
+    return i
 
 
 # ---- Icons (Design Guide, section 5) ----
@@ -850,9 +1046,8 @@ class Damage:
 # ---- Widgets (ui_widget.h) ----
 
 def label(scr, r, f, s, c, align):
-    glyphs, w, h = f
-    tw = len(s) * w
-    x = r[0] if align == "left" else r[0] + (r[2] - tw) // 2 if align == "centre" else r[0] + r[2] - tw
+    h, w_ = fheight(f), text_w(f, s)
+    x = r[0] if align == "left" else r[0] + (r[2] - w_) // 2 if align == "centre" else r[0] + r[2] - w_
     keep = scr.clip
     scr.clip = meet(keep, r)
     if scr.clip is not None:
@@ -1031,6 +1226,33 @@ BUTTONS = [   # style, w and h in dp, label, icon, icon dp, state, focused (test
 ]
 
 
+# 1.6a R2: the text sampler (desktopdump.c's scene_textsampler; part
+# static's S8, S9 and S11): every face of the module at the screen's scale,
+# the bitmap font of the scale standing in for a face missing.
+SAMPLER_FACES = ((11, 600), (12, 400), (12, 500), (13, 400), (13, 500), (13, 600), (44, 300))
+SAMPLER_TEXT = b"Madire OS: Files, Trash, This PC - AV To Wa Ty 0123456789 (5 items)"
+
+
+def scene_textsampler(scr, tok, s):
+    d = lambda n: px(n, s)  # noqa: E731
+    fill(scr, (0, 0, scr.w, scr.h), tok["surface.window"])
+    y, faces = d(8), 0
+    for size, weight in SAMPLER_FACES:
+        f = uifont_face(size, weight, s)
+        if f is None:
+            f = _bitmap_font(s, weight >= 600)
+        else:
+            faces += 1
+        t = b"12:34 05:06" if size == 44 else SAMPLER_TEXT     # the clock's face: its glyphs only
+        text(scr, f, d(16), y, t, tok["text"])
+        y += fheight(f) + d(2)
+        text(scr, f, d(16), y, t, tok["text.muted"])
+        y += fheight(f) + d(2)
+        text(scr, f, d(16), y, b"0123456789" if size == 44 else fit(f, t, d(200), 96), tok["text"])
+        y += fheight(f) + d(6)
+    return "sampler: %d interface faces, bottom %d" % (faces, y)
+
+
 def scene_widgets(scr, tok, s):
     W = scr.w
     d = lambda n: px(n, s)  # noqa: E731
@@ -1072,8 +1294,17 @@ def layout(w, h):
         "bar": (0, h - bar, w, bar), "edge": (0, h - bar, w, px(1, s)),
         "m_edge": (inn, top + inn, bar - 2 * inn, h - top - 2 * inn),         # 1.6a R1
         "m": ((bar - px(24, s)) // 2, h - bar + (bar - px(24, s)) // 2, px(24, s)),
-        "clock": (w - px(16, s) - 5 * f[1], h - bar + (bar - f[2]) // 2),
+        "clock": clock_box(w, h, s, f),
     }
+
+
+def clock_box(w, h, s, f):
+    """desktop_layout_clock (1.6a R2): four of the widest digit and a colon
+    wide (5 x width for a bitmap font), 16 dp from the right, centred in the
+    taskbar; the clock is drawn right-aligned in it."""
+    bar = px(40, s)
+    cw = 4 * max(text_w(f, bytes([d])) for d in b"0123456789") + text_w(f, b":")
+    return (w - px(16, s) - cw, h - bar + (bar - fheight(f)) // 2, cw, fheight(f))
 
 
 def paint_k(scr, cov, colour_at):
@@ -1357,13 +1588,14 @@ def taskbar(scr, tok, clock, m="normal"):
     frame_round_aa(scr, L["m_edge"], px(12, L["s"]), px(1, L["s"]), M_EDGE_RGB, M_EDGE_ALPHA)
     mx, my, mp = L["m"]
     icon(scr, "M", mx, my, mp, tok["accent"])
-    text(scr, L["font"], L["clock"][0], L["clock"][1], clock, tok["text"])
+    ck = L["clock"]
+    text(scr, L["font"], ck[0] + ck[2] - text_w(L["font"], clock), ck[1], clock, tok["text"])
     return L
 
 
 def scene_taskbar(scr, tok, s):
     L = taskbar(scr, tok, FIXED_CLOCK)
-    return "the bar at y %d (%d high), the clock at (%d, %d)" % (L["bar"][1], L["bar"][3], *L["clock"])
+    return "the bar at y %d (%d high), the clock at (%d, %d)" % (L["bar"][1], L["bar"][3], *L["clock"][:2])
 
 
 _backgrounds = {}
@@ -1495,15 +1727,20 @@ def about_size(s):
 
 def fit(f, s, max_px, size=VALUE_MAX):
     """ui_text_fit: s unchanged if it fits (and its buffer), else its
-    longest beginning that leaves room for "..." and the dots."""
-    w = f[1]
-    held = s[:size - 1]
-    if len(s) <= size - 1 and len(s) * w <= max_px:
+    longest beginning that leaves room for "..." and the dots (1.6a R2:
+    measured; in the interface font the cut text with its dots must fit
+    too, the kerning before them included)."""
+    n = min(len(s), size - 1)
+    if len(s) <= n and text_w(f, s) <= max_px:
         return s
-    keep = min(max(max_px // w - 3, 0), len(held))
+    keep = text_fits(f, s[:n], max_px - text_w(f, b"..."))
     if keep + 3 > size - 1:
         keep = max(size - 1 - 3, 0)
-    return held[:keep] + b"..."
+    while True:
+        out = s[:keep] + (b"..."[:max(size - 1 - keep, 0)] if keep < n or len(s) > n else b"")
+        if keep == 0 or keep == n or not isinstance(f, UIFace) or text_w(f, out) <= max_px:
+            return out
+        keep -= 1
 
 
 def about_values(s, version, loader, display, memory):
@@ -1550,7 +1787,8 @@ def about_client(scr, tok, s, r, values):
         text(scr, f, r[0] + px(24, s), y, ABOUT_LABELS[i], tok["text.muted"])
         text(scr, f, r[0] + px(136, s), y, values[i], tok["text"])
     fill(scr, (r[0] + px(24, s), r[1] + px(320, s), px(328, s) - px(24, s), px(1, s)), tok["border"])
-    text(scr, f, r[0] + (r[2] - len(ABOUT_FOOTER) * f[1]) // 2, r[1] + px(337, s), ABOUT_FOOTER, tok["text.muted"])
+    fm = mono(s)                        # 1.6a R2: the footer monospace (its 0xFA is code page 437's)
+    text(scr, fm, r[0] + (r[2] - text_w(fm, ABOUT_FOOTER)) // 2, r[1] + px(337, s), ABOUT_FOOTER, tok["text.muted"])
 
 
 def part_rect(r, s, buttons, part):
@@ -1648,9 +1886,9 @@ def tip_fit(title, s):
     """1.5 stage 15f (win_tip_fit): the tooltip's text: title (at most 127
     bytes) if it fits 320 dp, else its longest beginning that fits with
     "..." after it."""
-    cw, most = font(s, False)[1], px(320, s)
+    f, most = font(s, False), px(320, s)
     shown = title[:127]
-    if len(shown) == len(title) and len(shown) * cw <= most:
+    if len(shown) == len(title) and text_w(f, shown) <= most:
         return shown
     n = len(shown)
     while n > 0:
@@ -1658,7 +1896,7 @@ def tip_fit(title, s):
         if n + 4 > 128:
             continue
         shown = title[:n] + b"..."
-        if len(shown) * cw <= most:
+        if text_w(f, shown) <= most:
             break
     return shown
 
@@ -1670,7 +1908,7 @@ def task_tip(scr, tok, s, r, shown):
     f = font(s, False)
     fill_round(scr, r, px(4, s), 15, tok["surface"])
     frame_round(scr, r, px(4, s), px(1, s), 15, tok["border.panel"])
-    text(scr, f, r[0] + px(8, s), r[1] + (r[3] - f[2]) // 2, shown, tok["text"])
+    text(scr, f, r[0] + px(8, s), r[1] + (r[3] - fheight(f)) // 2, shown, tok["text"])
 
 
 def task_buttons(scr, tok, s, task):
@@ -1723,7 +1961,7 @@ VGA_PALETTE = [(0, 0, 0), (0, 0, 42), (0, 42, 0), (0, 42, 42), (42, 0, 0), (42, 
 def console_size(s):
     """The Console window: the 80 x 25 grid, the edge at both sides and
     the bottom, the title bar above."""
-    f = font(s, False)
+    f = mono(s)                         # 1.6a R2: the Console stays monospace
     return 80 * f[1] + 2 * px(1, s), px(32, s) + 25 * f[2] + px(1, s)
 
 
@@ -1755,7 +1993,7 @@ def console_client(scr, s, r, grid):
     cells, pal, (cur_on, cur_row, cur_col) = grid[:3]
     # 1.5 stage 15d: the selection's cells [a, b) reversed, no cursor (ui_console_paint_sel)
     sel = grid[3] if len(grid) > 3 and grid[3] and grid[3][0] < grid[3][1] else None
-    glyphs, cw, ch = font(s, False)
+    glyphs, cw, ch = mono(s)
     e = px(1, s)
     inner = inflate(r, -e)
     Ri = radius_of(inner, px(6, s) - e)
@@ -2025,9 +2263,9 @@ class WM:
         title, b = self.slot_title(k), task_rect(self, k)
         if title is None or b[2] <= 0:
             return
-        cw, shown = font(self.s, False)[1], tip_fit(title, self.s)
+        shown = tip_fit(title, self.s)
         pad, h = px(8, self.s), px(28, self.s)
-        w = len(shown) * cw + 2 * pad
+        w = text_w(font(self.s, False), shown) + 2 * pad
         x = b[0] + b[2] // 2 - w // 2
         x = max(min(x, self.w - px(8, self.s) - w), px(8, self.s))
         self.tip = ((x, self.bar - px(8, self.s) - h, w, h), shown)
@@ -2743,7 +2981,38 @@ def field_selection(t):
 
 def field_cols(r, s, f):
     room = r[2] - 2 * px(8, s)
-    return room // f[1] if room > 0 else 0
+    return room // fwidth(f) if room > 0 else 0
+
+
+def field_shown(t, start):
+    """tf_shown: the field's bytes from start ('?' outside 0x20-0x7E)."""
+    return bytes(c if 0x20 <= c <= 0x7E else 0x3F for c in t.buf[start:])
+
+
+def field_fit_font(t, r, s, f):
+    """ui_textfield_fit_font (1.6a R2): a bitmap font's cells as before;
+    the interface font: the bytes up to the cursor in view in the room less
+    the cursor's 2 dp, and no room left unused at the end."""
+    if not isinstance(f, UIFace):
+        field_fit(t, field_cols(r, s, f))
+        return
+    room = r[2] - 2 * px(8, s) - px(2, s)
+    if t.pos < t.first:
+        t.first = t.pos
+    while t.first < t.pos and text_w(f, field_shown(t, t.first), t.pos - t.first) > room:
+        t.first += 1
+    while t.first > 0 and text_w(f, field_shown(t, t.first - 1)) <= room:
+        t.first -= 1
+
+
+def field_hit(t, r, s, f, x):
+    """ui_textfield_click's and _drag's place: first + the boundary nearest x."""
+    return min(t.first + text_hit(f, field_shown(t, t.first), x - r[0] - px(8, s)), len(t.buf))
+
+
+def field_under(t, r, s, f, x):
+    """ui_textfield_word's byte: first + the byte under x."""
+    return t.first + text_under(f, field_shown(t, t.first), x - r[0] - px(8, s))
 
 
 def field_fit(t, cols):
@@ -2761,9 +3030,10 @@ def field_draw(scr, tok, t, r, s, focused):
     R = px(4, s)
     fill_round(scr, r, R, 15, tok["surface"])
     frame_round(scr, r, R, px(2, s) if focused else px(1, s), 15, tok["accent"] if focused else tok["text.muted"])
-    cols = field_cols(r, s, f)
-    tx, ty = r[0] + px(8, s), r[1] + (r[3] - f[2]) // 2
-    shown = shown_name(t.buf[t.first:t.first + max(cols, 0)])
+    fh = fheight(f)
+    tx, ty = r[0] + px(8, s), r[1] + (r[3] - fh) // 2
+    every = field_shown(t, t.first)     # 1.6a R2: the bytes that fit, measured
+    shown = every[:text_fits(f, every, r[2] - 2 * px(8, s))]
     sel = field_selection(t)
     n = len(shown)
     s0 = max(sel[0] - t.first, 0) if sel else 0
@@ -2773,7 +3043,7 @@ def field_draw(scr, tok, t, r, s, focused):
         keep = scr.clip
         scr.clip = meet(keep, inflate(r, -px(2, s)))
         if scr.clip is not None:
-            fill(scr, (tx, ty, len(shown) * f[1], f[2]), tok["accent"])
+            fill(scr, (tx, ty, text_w(f, shown), fh), tok["accent"])
         scr.clip = keep
         text(scr, f, tx, ty, shown, tok["text.on.accent"])
         return
@@ -2783,8 +3053,13 @@ def field_draw(scr, tok, t, r, s, focused):
         keep = scr.clip
         scr.clip = meet(keep, inflate(r, -px(2, s)))
         if scr.clip is not None:
-            fill(scr, (tx + s0 * f[1], ty, (s1 - s0) * f[1], f[2]), tok["accent"])
-            text(scr, f, tx + s0 * f[1], ty, shown[s0:s1], tok["text.on.accent"])
+            x0, x1 = text_x(f, shown, s0), text_x(f, shown, s1)
+            box = (tx + x0, ty, x1 - x0, fh)
+            fill(scr, box, tok["accent"])
+            # 1.6a R2: every byte shown drawn again at tx, clipped to the box.
+            scr.clip = meet(scr.clip, box)
+            if scr.clip is not None:
+                text(scr, f, tx, ty, shown, tok["text.on.accent"])
         scr.clip = keep
         return
     if sel and n:
@@ -2793,7 +3068,8 @@ def field_draw(scr, tok, t, r, s, focused):
         keep = scr.clip
         scr.clip = meet(keep, inflate(r, -px(2, s)))
         if scr.clip is not None:
-            fill(scr, (tx + (t.pos - t.first) * f[1], ty, px(2, s), f[2]), tok["text"])
+            k = t.pos - t.first
+            fill(scr, (tx + (k * fwidth(f) if k <= 0 else text_x(f, every, k)), ty, px(2, s), fh), tok["text"])
         scr.clip = keep
 
 
@@ -2859,7 +3135,7 @@ def list_text(scr, f, x, y, room, t, c, right):
     if t is None:
         return
     cut = fit(f, shown_name(t), max(room, 0), LIST_TEXT_MAX)
-    text(scr, f, x - len(cut) * f[1] if right else x, y, cut, c)
+    text(scr, f, x - text_w(f, cut) if right else x, y, cut, c)
 
 
 def list_marks(scr, tok, lv, i, r):
@@ -2918,7 +3194,7 @@ def list_band_rect(lv, ax, ay, bx, by):
 def list_draw(scr, tok, lv):
     s, r, b = lv.s, lv.r, lv.body()
     f = font(s, False)
-    fw, fh = f[1], f[2]
+    fh = fheight(f)
     fill(scr, r, tok["surface.window"])
     keep = scr.clip
     body = meet(keep, b)
@@ -2934,7 +3210,7 @@ def list_draw(scr, tok, lv):
             t = lv.titles
             text(scr, f, r[0] + px(36, s), hy, t[0], tok["text.muted"])
             if not lv.wide:
-                text(scr, f, xs + px(80, s) - d8 - len(t[1]) * fw, hy, t[1], tok["text.muted"])
+                text(scr, f, xs + px(80, s) - d8 - text_w(f, t[1]), hy, t[1], tok["text.muted"])
             text(scr, f, x3 + d8, hy, t[2], tok["text.muted"])
             text(scr, f, xm + d8, hy, t[3], tok["text.muted"])
         fill(scr, (r[0], r[1] + hd - px(1, s), b[2], px(1, s)), tok["border"])
@@ -2970,7 +3246,7 @@ def list_draw(scr, tok, lv):
                 icon(scr, ic, cell[0] + (cw - ip) // 2, cell[1] + px(8, s), ip, tok["text"])
             if name is not None:
                 cut = fit(f, shown_name(name), px(96, s) - 4 * px(2, s), LIST_TEXT_MAX)
-                text(scr, f, cell[0] + (cw - len(cut) * fw) // 2, cell[1] + px(64, s), cut, tok["text"])
+                text(scr, f, cell[0] + (cw - text_w(f, cut)) // 2, cell[1] + px(64, s), cut, tok["text"])
         scr.clip = keep
     scrollbar_draw(scr, tok, lv.sb_rect(), lv.lines(), lv.page(), lv.top, lv.sb, s)
 
@@ -3014,7 +3290,7 @@ def scene_textfield(scr, tok, s):
         t = Field(t_)
         if pos is not None:
             t.pos = pos
-        field_fit(t, field_cols(r, s, f))
+        field_fit_font(t, r, s, f)
         field_draw(scr, tok, t, r, s, focused)
     return "8 fields, bottom %d" % fl.bottom()
 
@@ -3038,7 +3314,7 @@ def scene_textfield_sel(scr, tok, s):
         t.anchor = len(t.buf) if anchor is None else anchor
         t.pos = len(t.buf) if pos is None else pos
         t.sel = t.anchor != t.pos
-        field_fit(t, field_cols(r, s, f))
+        field_fit_font(t, r, s, f)
         field_draw(scr, tok, t, r, s, focused)
     return "8 fields, bottom %d" % fl.bottom()
 
@@ -3163,7 +3439,7 @@ VIEWER_CUT = b"Only the first 64 KiB are shown."
 
 
 def files_button_w(f, part, s):
-    return px(36, s) + len(FILES_BUTTONS[part]) * f[1] + px(12, s)
+    return px(36, s) + text_w(f, FILES_BUTTONS[part]) + px(12, s)
 
 
 def files_layout(r, s, bar):
@@ -3216,10 +3492,10 @@ def files_layout(r, s, bar):
     L["content"] = (cx, by, max(x1 - cx, 0), bh)
     c = L["content"]
     my = c[1] + d(24) + 4 * d(28) + d(8)
-    b[UF_CLOSE] = (c[0] + d(96), my + d(28) + d(8), len(FILES_BUTTONS[UF_CLOSE]) * f[1] + 2 * d(12), d(32))
+    b[UF_CLOSE] = (c[0] + d(96), my + d(28) + d(8), text_w(f, FILES_BUTTONS[UF_CLOSE]) + 2 * d(12), d(32))
     L["panel_close"] = b[UF_CLOSE]
     cy = c[1] + d(24) + 6 * d(28) + d(8)     # 1.5 stage 15c: a card's panel: six rows and the bar's row
-    L["panel_close_card"] = (c[0] + d(96), cy + d(28) + d(8), len(FILES_BUTTONS[UF_CLOSE]) * f[1] + 2 * d(12), d(32))
+    L["panel_close_card"] = (c[0] + d(96), cy + d(28) + d(8), text_w(f, FILES_BUTTONS[UF_CLOSE]) + 2 * d(12), d(32))
     ay, ax = c[1] + d(88), c[0] + d(24)     # 1.5 stage 13: the question panel's buttons
     b[UF_ASK_CANCEL] = (ax, ay, d(96), d(32))
     b[UF_ASK_OK] = (ax + d(96) + d(8), ay, d(128), d(32))
@@ -3248,7 +3524,7 @@ def files_badge_text(t, s):
 def files_badge_rect(x, y, s, t):
     """1.5 stage 14b: ui_files_badge_rect."""
     f = font(s, False)
-    return (x + px(16, s), y + px(20, s), px(40, s) + len(files_badge_text(t, s)) * f[1], px(28, s))
+    return (x + px(16, s), y + px(20, s), px(40, s) + text_w(f, files_badge_text(t, s)), px(28, s))
 
 
 def files_badge_draw(scr, tok, r, s, ic, t):
@@ -3259,7 +3535,7 @@ def files_badge_draw(scr, tok, r, s, ic, t):
     frame_round(scr, r, d4, px(1, s), 15, tok["border.panel"])
     if ic:
         icon(scr, ic, r[0] + px(8, s), r[1] + (r[3] - ip) // 2, ip, tok["text"])
-    text(scr, f, r[0] + px(32, s), r[1] + (r[3] - f[2]) // 2, files_badge_text(t, s), tok["text"])
+    text(scr, f, r[0] + px(32, s), r[1] + (r[3] - fheight(f)) // 2, files_badge_text(t, s), tok["text"])
 
 
 FILES_CARD_PANEL_LABELS = [b"Name", b"Type", b"Mounted at", b"Used", b"Free", b"Total"]   # 1.5 stage 15c
@@ -3279,7 +3555,7 @@ def files_cards(scr, tok, L, s, v):
     """1.5 stage 14b: the This PC view's cards (ui_files.c's files_cards)."""
     import files_ref
     f = font(s, False)
-    fh, d8, x68, bw = f[2], px(8, s), px(68, s), px(200, s)
+    fh, d8, x68, bw = fheight(f), px(8, s), px(68, s), px(200, s)
     fill(scr, L["content"], tok["surface.window"])
     for k, cd in enumerate(v.get("cards", [])[:3]):
         r = files_card_rect(L, s, k)
@@ -3299,7 +3575,30 @@ def files_cards(scr, tok, L, s, v):
 
 def files_path_cells(L, s):
     room = L["path"][2] - px(32, s) - px(8, s)
-    return room // font(s, False)[1] if room > 0 else 0
+    return room // fwidth(font(s, False)) if room > 0 else 0
+
+
+def files_pb_measure(f, t):
+    """1.6a R2 (ui_files.c's files_pb_measure): the width of t as the path
+    bar shows it (ui_name_shown's bytes, at most 255)."""
+    return max(text_w(f, bytes(c if 0x20 <= c <= 0x7E else 0x3F for c in t[:255])), 0)
+
+
+def files_pb_x(f, units):
+    """files_pb_x: a path bar unit in pixels: a cell for a bitmap font, a
+    pixel for the interface font."""
+    return units if isinstance(f, UIFace) else units * f[1]
+
+
+def files_pathbar(L, s, view, path):
+    """ui_files_pathbar (1.6a R2): the parts in cells (a bitmap font, as
+    before) or in the interface font's pixels."""
+    import files_ref
+    f = font(s, False)
+    if not isinstance(f, UIFace):
+        return files_ref.pathbar(view, path, files_path_cells(L, s))
+    room = L["path"][2] - px(32, s) - px(8, s)
+    return files_ref.pathbar_px(view, path, max(room, 0), lambda t: files_pb_measure(f, t))
 
 
 def files_place_rect(L, s, k):
@@ -3334,12 +3633,12 @@ def files_hit(L, v, s, x, y):
         if files_shown(v, i) and inside(files_brect(L, v, i)):
             return i, -1
     if inside(L["path"]):
-        tx, fw = L["path"][0] + px(32, s), font(s, False)[1]
+        tx, f = L["path"][0] + px(32, s), font(s, False)
         pb = v.get("pb")
-        if pb and x >= tx:
-            cell = (x - tx) // fw
+        if pb and x >= tx:              # 1.6a R2: in the bar's units (files_pb_x), each part measured
             for k, (t, cx, _) in enumerate(pb[3]):
-                if cx <= cell < cx + len(t):
+                x_ = files_pb_x(f, cx)
+                if x_ <= x - tx < x_ + files_pb_measure(f, t):
                     return "path", k
         return None, -1
     if inside(L["side"]):
@@ -3394,13 +3693,13 @@ def files_button(scr, tok, v, b, part, s, f):
         frame_round(scr, b, R, E, 15, tok["accent" if chosen and not pressed and not hover else "border"])
     fg = tok["text" if on else "text.muted"]
     ip = d(16)
-    iy, ty = b[1] + (b[3] - ip) // 2, b[1] + (b[3] - f[2]) // 2
+    iy, ty = b[1] + (b[3] - ip) // 2, b[1] + (b[3] - fheight(f)) // 2
     if files_square(part):
         icon(scr, FILES_BUTTON_ICONS[part], b[0] + (b[2] - ip) // 2, iy, ip, fg)
         return
     label = FILES_BUTTONS[part]
     if part == UF_CLOSE:
-        text(scr, f, b[0] + (b[2] - len(label) * f[1]) // 2, ty, label, fg)
+        text(scr, f, b[0] + (b[2] - text_w(f, label)) // 2, ty, label, fg)
         return
     ix = b[0] + d(12)
     if check:
@@ -3434,7 +3733,7 @@ def files_draw(scr, tok, r, s, v):
     panel_icon, panel_values, status, status_error)."""
     f = font(s, False)
     d = lambda n: px(n, s)  # noqa: E731
-    E, fh = d(1), f[2]
+    E, fh = d(1), fheight(f)
     inner = (r[0] + E, r[1] + d(32), r[2] - 2 * E, r[3] - d(32) - E)
     keep = scr.clip
     scr.clip = meet(keep, inner)
@@ -3468,13 +3767,17 @@ def files_draw(scr, tok, r, s, v):
                  tok["accent"])            # 1.5 stage 13: the Trash view's icon; 14b: This PC's
             pb = v.get("pb")
             if pb:
-                tx, ty, fw = p[0] + d(32), p[1] + (p[3] - fh) // 2, f[1]
+                # 1.6a R2: the parts' x in the bar's units (files_pb_x), " > " and "..." measured
+                tx, ty = p[0] + d(32), p[1] + (p[3] - fh) // 2
+                sep = text_w(f, b" > ")
+                after = text_w(f, b"...") + sep
                 if pb[1]:
                     text(scr, f, tx, ty, b"...", tok["text.muted"])
                 for k, (t, cx, _) in enumerate(pb[3]):
-                    if k > 0 or (pb[1] and cx >= 6):
-                        text(scr, f, tx + (cx - 3) * fw, ty, b" > ", tok["text.muted"])
-                    text(scr, f, tx + cx * fw, ty, shown_name_n(t[:255], 256), tok["text"])
+                    x_ = files_pb_x(f, cx)
+                    if k > 0 or (pb[1] and x_ >= after):
+                        text(scr, f, tx + x_ - sep, ty, b" > ", tok["text.muted"])
+                    text(scr, f, tx + x_, ty, shown_name_n(t[:255], 256), tok["text"])
         scr.clip = cv
     for i in range(UF_LIST, UF_BUTTONS):        # 1.5 stage 13: the view's command row
         if files_shown(v, i):
@@ -3583,7 +3886,7 @@ def files_draw(scr, tok, r, s, v):
     if files_square(tip) and files_shown(v, tip):
         b = files_brect(L, v, tip)
         name = FILES_TIPS[tip]
-        box = (b[0], b[1] + b[3] + d(4), len(name) * f[1] + 2 * d(8), d(24))
+        box = (b[0], b[1] + b[3] + d(4), text_w(f, name) + 2 * d(8), d(24))
         fill_round(scr, box, d(4), 15, tok["surface"])
         frame_round(scr, box, d(4), E, 15, tok["border.panel"])
         text(scr, f, box[0] + d(8), box[1] + (box[3] - fh) // 2, name, tok["text"])
@@ -3675,16 +3978,16 @@ def viewer_sb(cut, r, s):
 
 def viewer_cols(cut, r, s):
     room = viewer_area(cut, r, s)[2] - 2 * px(8, s)
-    return max(room // font(s, False)[1] if room > 0 else 0, 1)
+    return max(room // mono(s)[1] if room > 0 else 0, 1)      # 1.6a R2: the body monospace
 
 
 def viewer_page(cut, r, s):
     room = viewer_area(cut, r, s)[3] - 2 * px(8, s)
-    return room // font(s, False)[2] if room > 0 else 0
+    return room // mono(s)[2] if room > 0 else 0
 
 
 def viewer_draw(scr, tok, r, s, buf, cut, top, sb, sel=None):
-    f = font(s, False)
+    f, fr = mono(s), font(s, False)     # 1.6a R2: the body monospace, the cut bar in the interface font
     d = lambda n: px(n, s)  # noqa: E731
     E, fh, fw = d(1), f[2], f[1]
     inner = (r[0] + E, r[1] + d(32), r[2] - 2 * E, r[3] - d(32) - E)
@@ -3697,7 +4000,7 @@ def viewer_draw(scr, tok, r, s, buf, cut, top, sb, sel=None):
         scr.clip = meet(cv, bar)
         if scr.clip is not None:
             fill(scr, bar, tok["surface"])
-            text(scr, f, bar[0] + d(12), bar[1] + (bar[3] - fh) // 2, VIEWER_CUT, tok["text"])
+            text(scr, fr, bar[0] + d(12), bar[1] + (bar[3] - fheight(fr)) // 2, VIEWER_CUT, tok["text"])
             fill(scr, (bar[0], bar[1] + bar[3] - E, bar[2], E), tok["border"])
     a = viewer_area(cut, r, s)
     cols, page = viewer_cols(cut, r, s), viewer_page(cut, r, s)
@@ -3794,13 +4097,13 @@ def scene_files_view(r, s):
     lv = ListView("list", items, LIST_TITLES, L["content"], s)
     lv.cursor = 4
     field = Field(b"Plan-2026.md")
-    field_fit(field, field_cols(files_field_rect(lv, 4), s, font(s, False)))
+    field_fit_font(field, files_field_rect(lv, 4), s, font(s, False))
     enabled = [True] * UF_BUTTONS
     enabled[UF_FORWARD] = False
     chosen = [False] * UF_BUTTONS
     chosen[UF_LIST] = chosen[UF_HIDDEN] = True
     import files_ref
-    pb = files_ref.pathbar(files_ref.V_FOLDER, b"/home/user/Documents", files_path_cells(L, s))
+    pb = files_pathbar(L, s, files_ref.V_FOLDER, b"/home/user/Documents")
     return {"mode": "list", "bar": "live", "enabled": enabled, "chosen": chosen, "hover": UF_NEWFILE,
             "pressed": UF_OPEN, "tip": UF_BACK, "place": 2, "pb": pb, "list": lv, "renaming": True,
             "field": field, "status": b"7 items, 300.0 MiB free", "status_error": False}
@@ -3924,7 +4227,7 @@ def scene_files_s14(scr, tok, s, name):
                             for n, ic, b, ro, u, t in cards],
                   "list": ListView("list", [], LIST_TITLES, L["content"], s),
                   "tip": UF_OPEN if name == "files_thispc_ro" else 0,
-                  "pb": files_ref.pathbar(files_ref.V_THISPC, b"/", files_path_cells(L, s))})
+                  "pb": files_pathbar(L, s, files_ref.V_THISPC, b"/")})
         extra += ", %d cards" % len(cards)
         if name == "files_tree":            # 1.5 stage 15c: the tree unfolded (every card, note (17)(b))
             v.update({"tree_open": True,
@@ -3998,7 +4301,7 @@ def scene_files_s13(scr, tok, s, name):
         lv.wide, lv.cursor = True, 1
         v.update({"list": lv, "trash": True, "place": 7, "renaming": False, "pressed": 0, "tip": 0,
                   "hover": UF_RESTORE_ALL if name == "files_trash" else 0, "status": b"4 items, 300.0 MiB free",
-                  "pb": files_ref.pathbar(files_ref.V_TRASH, b"", files_path_cells(L, s))})
+                  "pb": files_pathbar(L, s, files_ref.V_TRASH, b"")})
         if name == "files_ask":
             v.update({"mode": "ask", "ask_line1": b"Empty the Trash?",
                       "ask_line2": b"4 items will be deleted permanently.", "ask_label": b"Empty Trash",
@@ -4006,7 +4309,7 @@ def scene_files_s13(scr, tok, s, name):
     else:
         field = Field(b"Plan.md")
         field.sel = True
-        field_fit(field, field_cols(files_field_rect(v["list"], 4), s, font(s, False)))
+        field_fit_font(field, files_field_rect(v["list"], 4), s, font(s, False))
         sel = name == "files_rename_sel"
         v.update({"field": field, "renaming": sel, "hover": UF_PASTE if sel else 0, "pressed": 0,
                   "tip": UF_PASTE if sel else 0})
@@ -4495,14 +4798,14 @@ def panel_label(scr, tok, f, t, y, most, label):
     """1.5 stage 15e: a tile's label centred across, cut to fit `most`
     pixels with "..." (ui_menu.c's panel_label)."""
     show = label
-    if len(label) * f[1] > most:
+    if text_w(f, label) > most:
         k = min(len(label), 36)
         while True:
             show = label[:k] + b"..."
-            if k == 0 or len(show) * f[1] <= most:
+            if k == 0 or text_w(f, show) <= most:
                 break
             k -= 1
-    w = len(show) * f[1]
+    w = text_w(f, show)
     text(scr, f, t[0] + (t[2] - w) // 2, y, show, tok["text"])
 
 
@@ -4521,7 +4824,7 @@ def panel_draw(scr, tok, m):
     f, fb = font(s, False), font(s, True)
     ip = px(PANEL_ICON, s)
     hy, hh = r[1] + px(PANEL_HEAD_Y, s), px(PANEL_HEAD_Y + 40, s) - px(PANEL_HEAD_Y, s)
-    text(scr, fb, r[0] + px(PANEL_GRID_X, s), hy + (hh - fb[2]) // 2, PANEL_HEADING, tok["text"])
+    text(scr, fb, r[0] + px(PANEL_GRID_X, s), hy + (hh - fheight(fb)) // 2, PANEL_HEADING, tok["text"])
     for k in range(m["tiles"]):
         tr = panel_tile_rect(m, k)
         if tr[2] <= 0 or tr[3] <= 0:
@@ -4544,7 +4847,7 @@ def panel_draw(scr, tok, m):
     pw = panel_rect(m, m["tiles"])
     if m["sel"] == m["tiles"]:
         panel_selected(scr, tok, m, pw, True)
-    sp, ty = px(16, s), pw[1] + (pw[3] - f[2]) // 2
+    sp, ty = px(16, s), pw[1] + (pw[3] - fheight(f)) // 2
     icon(scr, "power", pw[0] + px(16, s), pw[1] + (pw[3] - sp) // 2, sp, tok["text"])
     text(scr, f, pw[0] + px(44, s), ty, d["labels"][MENU_APPS], tok["text"])
     frame_round(scr, r, R, e, 15, tok["border.panel"])
@@ -4588,11 +4891,11 @@ def menu_draw(scr, tok, m):
             ic = a[2]
         if ic:
             icon(scr, ic, r[0] + px(16, s), row[1] + (row[3] - ip) // 2, ip, fg)
-        ty = row[1] + (row[3] - f[2]) // 2
+        ty = row[1] + (row[3] - fheight(f)) // 2
         text(scr, f, r[0] + px(44, s), ty, menu_label(m, i), fg)        # 1.5 stage 15e: its alternative's
         hint = d.get("hints", [None] * 9)[i]
         if hint:
-            text(scr, f, r[0] + px(d["w"] - 16, s) - len(hint) * f[1], ty, hint, tok["text.muted"])
+            text(scr, f, r[0] + px(d["w"] - 16, s) - text_w(f, hint), ty, hint, tok["text.muted"])
     frame_round(scr, r, R, e, 15, tok["border.panel"])
 
 
@@ -4813,8 +5116,7 @@ class Menus:
         self.panel, self.menu_tile, self.done_tile = None, -1, -1
         self.menu_pin, self.done_pin, self.done_win = -1, -1, None     # 1.5 stage 15f
         L = layout(wm.w, wm.h)
-        f = L["font"]
-        self.clock = (L["clock"][0], L["clock"][1], 5 * f[1], f[2])
+        self.clock = L["clock"]         # 1.6a R2: desktop_layout_clock's box
 
     def ev(self, line):
         self.events.append("desktop: " + line)
@@ -5545,10 +5847,10 @@ def desk_draw(scr, tok, v):
             field_draw(scr, tok, v["field"], desk_field_rect(d, i), s, True)
         else:
             cut = fit(f, shown_name(name), cell[2] - 4 * g, LIST_TEXT_MAX)
-            tw = len(cut) * f[1]
-            tx, ty = cell[0] + (cell[2] - tw) // 2, cell[1] + px(64, s)
+            cw_ = text_w(f, cut)
+            tx, ty = cell[0] + (cell[2] - cw_) // 2, cell[1] + px(64, s)
             if not selected:
-                fill_round(scr, (tx - in4, ty - g, tw + 2 * in4, f[2] + 2 * g), in4, 15, tok["bg.deep"])
+                fill_round(scr, (tx - in4, ty - g, cw_ + 2 * in4, fheight(f) + 2 * g), in4, 15, tok["bg.deep"])
             text(scr, f, tx, ty, cut, tok["text"])
     scr.clip = keep
     if v["band"] is not None:
@@ -5621,7 +5923,7 @@ def scene_desk(scr, tok, s, name):
     elif name == "desk_rename":
         fl = Field(items[1][0])
         fl.sel = True
-        field_fit(fl, field_cols(desk_field_rect(v["layout"], 2), s, font(s, False)))
+        field_fit_font(fl, desk_field_rect(v["layout"], 2), s, font(s, False))
         v.update({"sel": {2}, "cursor": 2, "renaming": 2, "field": fl})
         desc += ", icon 2 renamed (its whole name selected)"
     elif name == "desk_full":
@@ -5812,6 +6114,7 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           **{n: (lambda scr, tok, s, n=n: scene_rmenus(scr, tok, s, n)) for n in RMENU_SCENES},          # 15c
           **{n: (lambda scr, tok, s, n=n: scene_desk(scr, tok, s, n)) for n in DESK_SCENES},       # 15b
           "prims": scene_prims, "icons": scene_icons, "widgets": scene_widgets, "background": scene_background,
+          "textsampler": scene_textsampler,                                                       # 1.6a R2
           "taskbar": scene_taskbar, "windows": scene_windows, "windows_exposed": scene_windows,
           "windows_hover": lambda scr, tok, s: scene_windows(scr, tok, s, "hover"),
           "windows_pressed": lambda scr, tok, s: scene_windows(scr, tok, s, "pressed"),
@@ -6020,6 +6323,7 @@ def main():
         print(__doc__)
         return 1
     w, h, scene, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+    use_uifont(os.environ.get("DESKTOP_FONT") or None, scale_of(w, h))      # 1.6a R2, as desktopdump
     pix, desc = render(w, h, scene)
     with open(out, "wb") as f:
         f.write(b"P6\n%d %d\n255\n" % (w, h) + pix)

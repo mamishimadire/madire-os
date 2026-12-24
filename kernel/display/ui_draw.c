@@ -2,6 +2,7 @@
  * The toolkit's drawing (1.3 stage 2); see ui_draw.h.
  */
 #include "kernel/display/ui_draw.h"
+#include "kernel/display/ui_font_aa.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_trace.h"
 #include "kernel/display/wallpaper_core.h"
@@ -189,9 +190,22 @@ void ui_blend(const struct ui_canvas *c, int64_t x, int64_t y, uint32_t rgb, int
     canvas_put(c, x, y, out);
 }
 
+static uint32_t udraw_len(const char *text)
+{
+    uint32_t n = 0;
+    while (text[n])
+        n++;
+    return n;
+}
+
 void ui_text(const struct ui_canvas *c, const struct font *f, int32_t x, int32_t y, const char *text,
              uint32_t rgb)
 {
+    const struct uifont_face *aa = uifont_face_of(f);
+    if (aa) {
+        uifont_draw(c->s, c->clip, aa, x, y, text, udraw_len(text), rgb);
+        return;
+    }
     const struct rect *k = &c->clip;
     for (uint32_t i = 0; text[i]; i++) {
         const uint8_t *glyph = f->bits + (uint32_t)(uint8_t)text[i] * f->height * f->row_bytes;
@@ -214,8 +228,103 @@ void ui_text(const struct ui_canvas *c, const struct font *f, int32_t x, int32_t
 
 int32_t ui_text_width(const struct font *f, const char *text)
 {
-    int64_t n = 0;
-    while (text[n])
-        n++;
-    return (int32_t)(n * f->width);
+    return ui_text_width_n(f, text, udraw_len(text));
+}
+
+/* The pen's step (1/64 px) at byte i of text[0..n) in the interface font:
+ * the kerning towards byte i + 1 included, none after the last. */
+static int64_t udraw_step(const struct uifont_face *aa, const char *text, uint32_t i, uint32_t n)
+{
+    return uifont_advance(aa, (uint8_t)text[i], i + 1 < n ? (int32_t)(uint8_t)text[i + 1] : -1);
+}
+
+/* A pen (1/64 px) as whole pixels (ui_font_aa.h's rounding). */
+static int64_t udraw_px(int64_t pen)
+{
+    return (pen + 32) >> 6;
+}
+
+int32_t ui_text_width_n(const struct font *f, const char *text, uint32_t n)
+{
+    const struct uifont_face *aa = uifont_face_of(f);
+    if (aa)
+        return (int32_t)udraw_px(uifont_pen(aa, text, n));
+    return (int32_t)((int64_t)n * f->width);
+}
+
+int32_t ui_text_x(const struct font *f, const char *text, uint32_t n, uint32_t i)
+{
+    const struct uifont_face *aa = uifont_face_of(f);
+    if (i > n)
+        i = n;
+    if (!aa)
+        return (int32_t)((int64_t)i * f->width);
+    int64_t pen = 0;
+    for (uint32_t j = 0; j < i; j++)
+        pen += udraw_step(aa, text, j, n);
+    return (int32_t)udraw_px(pen);
+}
+
+uint32_t ui_text_fits(const struct font *f, const char *text, uint32_t n, int64_t max_px)
+{
+    const struct uifont_face *aa = uifont_face_of(f);
+    if (max_px < 0)
+        return 0;
+    if (!aa) {
+        if (f->width == 0)
+            return n;
+        int64_t k = max_px / f->width;
+        return k < (int64_t)n ? (uint32_t)k : n;
+    }
+    int64_t pen = 0;
+    uint32_t k = 0;
+    for (; k < n; k++) {
+        if (udraw_px(pen + uifont_advance(aa, (uint8_t)text[k], -1)) > max_px)
+            break;
+        pen += udraw_step(aa, text, k, n);
+    }
+    return k;
+}
+
+uint32_t ui_text_hit(const struct font *f, const char *text, uint32_t n, int64_t x)
+{
+    const struct uifont_face *aa = uifont_face_of(f);
+    if (x <= 0)
+        return 0;
+    if (!aa) {
+        if (f->width == 0)
+            return 0;
+        int64_t c = (2 * x + f->width) / (2 * (int64_t)f->width);
+        return c < (int64_t)n ? (uint32_t)c : n;
+    }
+    int64_t pen = 0;
+    uint32_t i = 0;
+    for (; i < n; i++) {
+        int64_t b0 = udraw_px(pen);
+        pen += udraw_step(aa, text, i, n);
+        if (2 * x < b0 + udraw_px(pen))
+            break;
+    }
+    return i;
+}
+
+uint32_t ui_text_under(const struct font *f, const char *text, uint32_t n, int64_t x)
+{
+    const struct uifont_face *aa = uifont_face_of(f);
+    if (x < 0)
+        return 0;
+    if (!aa) {
+        if (f->width == 0)
+            return 0;
+        int64_t c = x / f->width;
+        return c < (int64_t)n ? (uint32_t)c : n;
+    }
+    int64_t pen = 0;
+    uint32_t i = 0;
+    for (; i < n; i++) {
+        pen += udraw_step(aa, text, i, n);
+        if (udraw_px(pen) > x)
+            break;
+    }
+    return i;
 }

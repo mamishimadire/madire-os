@@ -31,7 +31,13 @@ differences, each named in the output:
              since 1.6 stage 3 also the line "Files: undo history: ..."
              (the undo history's memory is mapped with Files' when the
              desktop starts, docs/plans/1.6.md, Q1; run 50171640931's
-             twin found it);
+             twin found it); since 1.6a R2 also the desktop's line
+             "uifont: no module ..." or "uifont: madire-ui.font ..."
+             (the interface font is opened, or its absence logged, when
+             the desktop starts; kernel.c's "uifont: module N is
+             another ..." is not fb-only; the twins' ISO has no modules, so it
+             reads "uifont: no module madire-ui.font; the bitmap font
+             used"; R2's WSL pre-check twin found it);
   frames     the walk-check's free-frame items ("Paging check: PML4 frame
              (free RAM) ..." and "Paging check: page table frame (free
              RAM) ..."), one pair per page table: slot 506 adds page
@@ -79,7 +85,7 @@ import sys
 FB_ONLY = re.compile(r"^(Display: slot 506: |Display: console on the framebuffer: |Paging check: display |Mouse: |"
                      r"Desktop: |home: Live mode: |Files: memory for Files and the desktop's icons |"
                      r"Files: not enough memory for Files and the desktop's icons |Files: desktop: |M panel: |Taskbar: |"
-                     r"Files: undo history: )")
+                     r"Files: undo history: |uifont: (no module |madire-ui\.font ))")
 FRAMES = re.compile(r"^Paging check: (PML4 frame|page table frame) \(free RAM\) ")
 DISPLAY = re.compile(r"^Display: (framebuffer |VGA text )")
 FIGURES = re.compile(r"^(Paging|Kernel heap self-test: no page leak|Scheduler self-test: everything returned|"

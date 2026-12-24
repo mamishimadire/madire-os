@@ -218,6 +218,15 @@ struct files_pathbar {
 void files_pathbar(enum files_view view, const char *path, uint32_t len, uint32_t max_cells,
                    struct files_pathbar *pb);
 
+/* 1.6a R2: the same rules with every width from `measure` (the width of
+ * text[0..n) in any unit; the kernel's: the interface font's pixels), so
+ * each part's x and `cells` are in that unit and "..." and " > " are
+ * measured as text; max_cells is the room in that unit. files_pathbar is
+ * this with one unit per byte. */
+typedef uint32_t (*files_measure_fn)(void *ctx, const char *text, uint32_t n);
+void files_pathbar_px(enum files_view view, const char *path, uint32_t len, uint32_t max_cells,
+                      files_measure_fn measure, void *ctx, struct files_pathbar *pb);
+
 /* ---- The clipboard ---- */
 
 struct files_clip {

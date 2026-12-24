@@ -221,15 +221,12 @@ void ui_desk_dialog_draw(const struct ui_canvas *c, const struct ui_desk_dialog 
 static const char *dd_wrap_line(const struct font *f, const char *text, int32_t max_px, char *line, uint32_t size)
 {
     uint32_t n = 0, cut = 0, space = 0;
-    /* The longest start that fits (in bytes), and its last space. */
-    char probe[2] = { 0, 0 };
-    int32_t w = 0;
+    /* The longest start that fits (in bytes), and its last space. 1.6a R2:
+     * each start measured whole (kerning; for a bitmap font the sum of
+     * its bytes' widths, as before). */
     while (text[n] && n + 1 < size) {
-        probe[0] = text[n];
-        int32_t cw = ui_text_width(f, probe);
-        if (w + cw > max_px)
+        if (ui_text_width_n(f, text, n + 1) > max_px)
             break;
-        w += cw;
         if (text[n] == ' ')
             space = n;
         n++;

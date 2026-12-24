@@ -11,7 +11,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "kernel/display/font.h"
+#include "kernel/display/ui_font_aa.h"
 
+/* 1.6a R2: regular and bold are the interface font's 13/400 and 13/600
+ * (ui_font_aa.h; the owner's decision Q9) once ui_fonts_use_aa named them
+ * for the scale step, Terminus's otherwise (the fallback, 1.6's picture). */
 struct ui_fonts {
     const struct font *regular;
     const struct font *bold;
@@ -19,5 +23,19 @@ struct ui_fonts {
 
 /* The fonts of scale step s; false (and *out unchanged) for any s but 4, 5, 6 or 8. */
 bool ui_fonts_for_scale(uint32_t s, struct ui_fonts *out);
+
+/* The interface font's regular and bold for scale step s from now on (both
+ * non-zero; they must outlive their use); with either 0, none (Terminus
+ * at every step again). */
+void ui_fonts_use_aa(uint32_t s, const struct font *regular, const struct font *bold);
+
+/* The monospace font for f's text: Terminus regular of the same step (the
+ * Console window, the Text Viewer's body and About's footer; Design Guide,
+ * section 3): the interface font's partner (ui_font_aa.h's uifont_mono),
+ * or f->regular itself when it is a bitmap font. */
+static inline const struct font *ui_fonts_mono(const struct ui_fonts *f)
+{
+    return uifont_mono(f->regular);
+}
 
 #endif

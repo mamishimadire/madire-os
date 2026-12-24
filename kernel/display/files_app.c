@@ -1411,7 +1411,7 @@ static void fa_update_view(void)
     }
     struct ui_files_layout lay;
     ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v->bar != UI_FILES_BAR_NONE, &lay);
-    files_pathbar(hv, p, pl, ui_files_path_cells(&lay, fa_env.scale, fa_env.fonts->regular), &fa_m->pb);
+    ui_files_pathbar(&lay, fa_env.scale, fa_env.fonts->regular, hv, p, pl, &fa_m->pb);     /* 1.6a R2 */
     v->pb = &fa_m->pb;
     v->list = &fa_m->list;
     v->field = &fa_m->field;
@@ -1765,6 +1765,16 @@ static void fa_tinfo_step(void)
             cells = FA_LOC_MAX - 1u;
         uint32_t pl = files_ops_parent_len(fa_m->info.path, fa_m->info.path_len);
         files_ops_location(fa_m->info.path, pl, cells, fa_m->locs[i], FA_LOC_MAX);
+        /* 1.6a R2: in the interface font, the most cells whose text fits
+         * the room in pixels (proportional: no fixed cell). */
+        if (uifont_face_of(fa_env.fonts->regular)) {
+            cells = FA_LOC_MAX - 1u;
+            files_ops_location(fa_m->info.path, pl, cells, fa_m->locs[i], FA_LOC_MAX);
+            while (cells > 0 && ui_text_width(fa_env.fonts->regular, fa_m->locs[i]) > room) {
+                cells--;
+                files_ops_location(fa_m->info.path, pl, cells, fa_m->locs[i], FA_LOC_MAX);
+            }
+        }
     } else {
         fa_copy(fa_m->locs[i], FA_LOC_MAX, "(unknown original location)");
         if (r == 0 || named) {
@@ -5643,7 +5653,7 @@ void files_app_menu(enum ui_menu_action a)
         struct rect fr = desk ? ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor)
                               : ui_files_field_rect(&fa_m->list, fa_m->list.cursor);
         if (fa_field_do(tf, a) != UI_TF_NONE)
-            ui_textfield_fit(tf, ui_textfield_cols(fr, fa_env.scale, fa_env.fonts->regular));
+            ui_textfield_fit_font(tf, fr, fa_env.scale, fa_env.fonts->regular);
         if (desk)
             fa_desk_changed();
         else
@@ -6357,7 +6367,7 @@ static void fa_files_pointer(bool on, int32_t x, int32_t y, bool down, bool up, 
             struct rect fr = ui_files_field_rect(&fa_m->list, fa_m->list.cursor);
             uint16_t pos = fa_m->field.pos;
             ui_textfield_drag(&fa_m->field, fr, s, f, x);
-            ui_textfield_fit(&fa_m->field, ui_textfield_cols(fr, s, f));
+            ui_textfield_fit_font(&fa_m->field, fr, s, f);
             if (fa_m->field.pos != pos)
                 changed = true;
         }
@@ -6435,7 +6445,7 @@ static void fa_viewer_pointer(bool on, int32_t x, int32_t y, bool down, bool up)
     struct ui_viewer *vv = &fa_v->v;
     struct rect r = fa_env.viewer->r;
     uint32_t s = fa_env.scale;
-    const struct font *f = fa_env.fonts->regular;
+    const struct font *f = ui_fonts_mono(fa_env.fonts);    /* 1.6a R2: the body's (Q7) */
     uint32_t lines = ui_viewer_lines(vv->buf, vv->len, ui_viewer_cols(vv, r, s, f)), page = ui_viewer_page(vv, r, s, f);
     struct rect sb = ui_viewer_sb(vv, r, s);
     if (fa_vsb_drag) {
@@ -6650,7 +6660,7 @@ static bool fa_files_key(const struct key_event *e)
             if (r != UI_TF_SUBMIT && r != UI_TF_REFUSED && !v->status_error)
                 fa_count_status();
             struct rect fr = ui_files_field_rect(&fa_m->list, fa_m->list.cursor);
-            ui_textfield_fit(&fa_m->field, ui_textfield_cols(fr, fa_env.scale, fa_env.fonts->regular));
+            ui_textfield_fit_font(&fa_m->field, fr, fa_env.scale, fa_env.fonts->regular);
             fa_changed();
         }
         return true;
@@ -6864,7 +6874,7 @@ static bool fa_viewer_key(const struct key_event *e)
     struct ui_viewer *vv = &fa_v->v;
     struct rect r = fa_env.viewer->r;
     uint32_t s = fa_env.scale;
-    const struct font *f = fa_env.fonts->regular;
+    const struct font *f = ui_fonts_mono(fa_env.fonts);    /* 1.6a R2: the body's (Q7) */
     int32_t page = (int32_t)ui_viewer_page(vv, r, s, f), step = 0;
     switch (e->keycode) {
     case KEY_UP:
@@ -6917,7 +6927,7 @@ void files_app_wheel(struct ui_window *w, int32_t x, int32_t y, int32_t notches)
             fa_changed();
     } else if (w == fa_env.viewer && fa_v) {
         uint32_t before = fa_v->v.top;
-        ui_viewer_scroll(&fa_v->v, fa_env.viewer->r, fa_env.scale, fa_env.fonts->regular, 3 * notches);
+        ui_viewer_scroll(&fa_v->v, fa_env.viewer->r, fa_env.scale, ui_fonts_mono(fa_env.fonts), 3 * notches);
         if (fa_v->v.top != before)
             fa_vchanged();
     }
@@ -6941,7 +6951,7 @@ void files_app_paint(const struct ui_canvas *c, struct rect r, void *ctx)
     const char *p = 0;
     uint32_t pl = 0;
     if (files_history_current(&fa_m->hist, &hv, &p, &pl))
-        files_pathbar(hv, p, pl, ui_files_path_cells(&lay, fa_env.scale, fa_env.fonts->regular), &fa_m->pb);
+        ui_files_pathbar(&lay, fa_env.scale, fa_env.fonts->regular, hv, p, pl, &fa_m->pb);     /* 1.6a R2 */
     ui_files_draw(c, r, fa_env.scale, fa_env.fonts, &fa_m->view);
 }
 
@@ -7520,8 +7530,7 @@ static void fa_desk_rename_begin(void)
     fa_copy(fa_d->rname, sizeof(fa_d->rname), name);
     ui_textfield_set(&fa_d->field, name);
     ui_textfield_select_all(&fa_d->field);
-    ui_textfield_fit(&fa_d->field,
-                     ui_textfield_cols(ui_desk_field_rect(&fa_di, (uint32_t)c), fa_env.scale, fa_env.fonts->regular));
+    ui_textfield_fit_font(&fa_d->field, ui_desk_field_rect(&fa_di, (uint32_t)c), fa_env.scale, fa_env.fonts->regular);
     fa_drenaming = true;
 }
 
@@ -7940,8 +7949,8 @@ bool files_app_desk_key(const struct key_event *e)
             fa_drenaming = false;
         if (r != UI_TF_NONE && r != UI_TF_PASS) {
             if (fa_drenaming)
-                ui_textfield_fit(&fa_d->field, ui_textfield_cols(ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor),
-                                                                 fa_env.scale, fa_env.fonts->regular));
+                ui_textfield_fit_font(&fa_d->field, ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), fa_env.scale,
+                                      fa_env.fonts->regular);
             fa_desk_changed();
         }
         return true;
@@ -8133,7 +8142,7 @@ void files_app_desk_pointer(int32_t x, int32_t y, bool down, bool up, uint8_t mo
             struct rect fr = ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor);
             uint16_t pos = fa_d->field.pos;
             ui_textfield_drag(&fa_d->field, fr, s, fa_env.fonts->regular, x);
-            ui_textfield_fit(&fa_d->field, ui_textfield_cols(fr, s, fa_env.fonts->regular));
+            ui_textfield_fit_font(&fa_d->field, fr, s, fa_env.fonts->regular);
             if (fa_d->field.pos != pos)
                 changed = true;
         }

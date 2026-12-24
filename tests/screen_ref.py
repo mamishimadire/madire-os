@@ -160,6 +160,10 @@ def check_desktop(sock, phys, with_console):
         w, h, pix = qmp.screendump(dump)
         qmp.command("cont")
         os.remove(dump)
+        # 1.6a R2: the real ISO loads the interface font (DESKTOP_FONT, from
+        # tests/qemu-lib.sh); the VirtualBox references above stay in the
+        # bitmap font until S5 regenerates them.
+        D.use_uifont(os.environ.get("DESKTOP_FONT") or None, D.scale_of(w, h))
         if with_console:
             want, desc = console_window_desktop(w, h, clock)
         else:

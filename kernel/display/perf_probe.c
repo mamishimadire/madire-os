@@ -11,6 +11,7 @@
  */
 #include "kernel/display/perf_probe.h"
 #include "kernel/display/ui_draw.h"
+#include "kernel/display/ui_font_aa.h"
 #include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_theme.h"
@@ -75,6 +76,8 @@ struct pp {
     uint64_t *frames;                   /* a loop's frames, TSC cycles */
     int64_t sink;                       /* shadow-profile's sums (kept, so they are computed) */
     uint32_t ops, loops, k;             /* k: the radius or the pass an operation uses */
+    const struct font *text_aa;         /* 1.6a R2: the interface font's regular, or 0 */
+    const struct font *text_bitmap;     /* 1.6a R2: the bitmap font of the same step */
 };
 
 struct pp_loop {
@@ -234,6 +237,30 @@ static void pp_do_redraw(struct pp *p)
 static void pp_do_present(struct pp *p)
 {
     p->e->present(p->screen);
+}
+
+/* 1.6a R2: the text ops' fonts, from the desktop (0: that op skipped). */
+static const struct font *pp_font_aa UIFONT_DATA, *pp_font_bitmap UIFONT_DATA;
+
+void perf_probe_fonts(const struct font *aa, const struct font *bitmap)
+{
+    pp_font_aa = aa && uifont_face_of(aa) ? aa : 0;
+    pp_font_bitmap = bitmap && !uifont_face_of(bitmap) ? bitmap : 0;
+}
+
+/* 1.6a R2: one line of 60 characters (a Files row's worth) drawn on the
+ * back buffer, in the interface font's 13/400 and in the bitmap font. */
+static const char pp_line[] = "Documents  Pictures  report-2026.txt  Readme.md  Music  Wave";
+_Static_assert(sizeof(pp_line) == 61, "the text ops' line is 60 characters");
+
+static PP_HOT void pp_do_text_aa(struct pp *p)
+{
+    ui_text(&p->c, p->text_aa, 24, 24, pp_line, ui_col(UI_C_TEXT));
+}
+
+static PP_HOT void pp_do_text_bitmap(struct pp *p)
+{
+    ui_text(&p->c, p->text_bitmap, 24, 24 + 2 * (int32_t)p->text_bitmap->height, pp_line, ui_col(UI_C_TEXT));
 }
 
 static struct rect pp_bar(const struct pp *p)
@@ -560,6 +587,8 @@ static const struct pp_opdef pp_ops[] = {
     { "redraw-desktop", "1024x768", pp_do_redraw, false, 0 },
     { "redraw-files", "1024x768", pp_do_redraw, false, 0 },
     { "present", "1024x768", pp_do_present, false, 0 },
+    { "text-aa-line", "60-chars", pp_do_text_aa, false, 0 },          /* 1.6a R2 */
+    { "text-bitmap-line", "60-chars", pp_do_text_bitmap, false, 0 },  /* 1.6a R2 */
     { "alpha-fill-strip", "1024x58", pp_do_alpha_strip, false, 0 },
     { "alpha-fill-panel", "560x420", pp_do_alpha_panel, false, 0 },
     { "alpha-blit-panel", "560x420", pp_do_blit_panel, true, 0 },
@@ -629,6 +658,8 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
     p->bh = (int32_t)s->height / 4;
     ui_canvas_init(&p->c, s);
     p->desk_fx = ui_fx_current();
+    p->text_aa = pp_font_aa;            /* 1.6a R2: the text ops' fonts (perf_probe_fonts) */
+    p->text_bitmap = pp_font_bitmap;
     /* One scratch block, carved: the pictures, the blur buffers, the
      * frames and the probe's corner masks. */
     uint64_t blur_px = (uint64_t)p->bw * (uint64_t)p->bh;
@@ -669,6 +700,12 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
             pp_loops(p, ok);
         if (o->fn == pp_do_round_tiles9 && ok)
             pp_masks_ready(p);
+        if ((o->fn == pp_do_text_aa && !p->text_aa) || (o->fn == pp_do_text_bitmap && !p->text_bitmap)) {
+            p->ops++;                   /* 1.6a R2: no such font at this boot */
+            klogf("perf: %s %s skipped (no %s font)\n", o->name, o->dims,
+                  o->fn == pp_do_text_aa ? "interface" : "bitmap");
+            continue;
+        }
         p->k = o->k;
         pp_op(p, o->name, o->dims, ok || !o->scratch, o->fn);
     }

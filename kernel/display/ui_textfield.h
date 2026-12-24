@@ -66,15 +66,19 @@
  *     or, focused, ui_px(2, s) wide in `accent`;
  *   - the text in the regular font, in `text`, from x = r.x + ui_px(8, s)
  *     at y = r.y + floor((r.h - font height) / 2): the bytes from `first`
- *     on, at most ui_textfield_cols() of them;
+ *     on, as many as fit r.w - 2 x ui_px(8, s) (ui_draw.h's ui_text_fits;
+ *     for a bitmap font ui_textfield_cols() of them);
  *   - focused, the cursor: ui_px(2, s) wide, the font's height, in `text`,
- *     at x = r.x + ui_px(8, s) + (pos - first) x font width, drawn after
- *     the text, clipped to r shrunk by ui_px(2, s);
+ *     at x = r.x + ui_px(8, s) + B(pos - first) (ui_draw.h's boundaries of
+ *     the bytes from `first`; (pos - first) x font width for a bitmap
+ *     font), drawn after the text, clipped to r shrunk by ui_px(2, s);
  *   - 1.5 stage 13: with the whole text selected (and at least one byte
  *     shown), the bytes shown sit on a box in `accent`, from the text's x,
- *     (bytes shown) x font width wide, the font's height high, at the
- *     text's y, clipped to r shrunk by ui_px(2, s); they are drawn in
+ *     as wide as the bytes shown, the font's height high, at the text's y,
+ *     clipped to r shrunk by ui_px(2, s); they are drawn in
  *     `text.on.accent`; no cursor is drawn.
+ * Clicks, drags and double clicks find their byte by the same boundaries
+ * (1.6a R2; for a bitmap font the fixed-width rules of before).
  */
 
 #include <stdbool.h>
@@ -124,6 +128,14 @@ int32_t ui_textfield_cols(struct rect r, uint32_t s, const struct font *f);
  * it is beyond; then, if first > 0 and fewer than cols - 1 bytes follow
  * it, back so that cols - 1 bytes follow (cols below 1 counts as 1). */
 void ui_textfield_fit(struct ui_textfield *t, int32_t cols);
+
+/* 1.6a R2: scrolls the field r at scale s in font f so the cursor is
+ * shown: for a bitmap font ui_textfield_fit(t, ui_textfield_cols(r, s, f))
+ * exactly; for the interface font, first moves to the cursor if it is
+ * before it, then on while the bytes [first, pos) are wider than the text
+ * area less the cursor's ui_px(2, s); then back while one byte more before
+ * first still lets every byte from there to the end fit that width. */
+void ui_textfield_fit_font(struct ui_textfield *t, struct rect r, uint32_t s, const struct font *f);
 
 /* A click at x in the field r: the cursor to the nearest byte boundary
  * shown (never past the end); the selection cleared. */

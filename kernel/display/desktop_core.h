@@ -71,7 +71,7 @@
 
 struct desktop_layout {
     uint32_t width, height, scale;
-    const struct font *font;        /* the console's (regular) */
+    const struct font *font;        /* the clock's (desktop_layout_clock; 1.6a R2) */
     int64_t ls, lox, loy;           /* the faint logo (wallpaper_core.h's wp_glow_logo_place) */
     struct rect bar, bar_edge, m_cell, clock_box;
     struct rect m_edge;             /* 1.6a R1: the M button's edge */
@@ -84,6 +84,13 @@ struct desktop_layout {
  * the logo or the clock does not fit above or in the taskbar. */
 bool desktop_layout(struct desktop_layout *l, uint32_t width, uint32_t height, uint32_t scale,
                     const struct font *f);
+
+/* 1.6a R2: the clock's box for font f (desktop_layout calls it with its
+ * own font; the desktop again with the interface font): four of the widest
+ * digit and a colon wide (5 x width for a bitmap font, as before), 16 dp
+ * left of the screen's right edge, centred in the taskbar; f becomes the
+ * layout's font, which draws the clock right-aligned in the box. */
+void desktop_layout_clock(struct desktop_layout *l, const struct font *f);
 
 /* Draws the background inside clip on s (a screen of the layout's size). */
 void desktop_draw_background(struct surface *s, const struct desktop_layout *l, const struct wallpaper *wp,

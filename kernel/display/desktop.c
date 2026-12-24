@@ -231,7 +231,7 @@ static void desk_console_sel_paint(const struct ui_canvas *c)
     uint32_t a = cs->anchor < cs->end ? cs->anchor : cs->end, b = cs->anchor < cs->end ? cs->end : cs->anchor;
     const struct vga_shadow *v = vga_text_shadow();
     struct ui_console_grid g = { v->cells, v->palette, false, 0, 0 };
-    ui_console_paint_sel(c, console_win.w.r, scale, fonts.regular, &g, a, b);
+    ui_console_paint_sel(c, console_win.w.r, scale, ui_fonts_mono(&fonts), &g, a, b);
 }
 
 /* 1.3 stage 4a: the open windows, back to front: each one's surface through
@@ -972,7 +972,7 @@ static void desk_console_paint(const struct ui_canvas *c, struct rect r, void *c
     (void)ctx;
     const struct vga_shadow *v = vga_text_shadow();
     struct ui_console_grid g = { v->cells, v->palette, v->cursor_visible, v->cursor_row, v->cursor_col };
-    ui_console_paint(c, r, scale, fonts.regular, &g);
+    ui_console_paint(c, r, scale, ui_fonts_mono(&fonts), &g);     /* 1.6a R2: monospace */
 }
 
 /* 1.3 stage 4b: fbcon's changed cells (fbcon_window), in the window's
@@ -1071,7 +1071,7 @@ static void desk_console_sel_damage(void)
         kserialf("desktop: console sel %u %u\n", a, b);
     }
     if (console_win.w.open && !console_win.w.minimised)
-        comp_damage(&comp, ui_console_client(console_win.w.r, scale, fonts.regular));
+        comp_damage(&comp, ui_console_client(console_win.w.r, scale, ui_fonts_mono(&fonts)));
 }
 
 /* The left button in the Console window (`on`: its body under the
@@ -1082,10 +1082,10 @@ static void desk_console_pointer(bool on, int32_t x, int32_t y, bool down, bool 
     struct files_app_csel *cs = files_app_console_sel();
     if (!cs)
         return;
-    struct rect cl = ui_console_client(console_win.w.r, scale, fonts.regular);
+    struct rect cl = ui_console_client(console_win.w.r, scale, ui_fonts_mono(&fonts));
     if (down && on && ui_rect_contains(cl, x, y)) {
         bool was = cs->on;
-        cs->anchor = cs->end = (uint16_t)ui_console_boundary(console_win.w.r, scale, fonts.regular, x, y);
+        cs->anchor = cs->end = (uint16_t)ui_console_boundary(console_win.w.r, scale, ui_fonts_mono(&fonts), x, y);
         cs->on = false;
         cs->drag = true;
         if (was)
@@ -1094,7 +1094,7 @@ static void desk_console_pointer(bool on, int32_t x, int32_t y, bool down, bool 
     }
     if (!cs->drag || down)
         return;
-    uint16_t e = (uint16_t)ui_console_boundary(console_win.w.r, scale, fonts.regular, x, y);
+    uint16_t e = (uint16_t)ui_console_boundary(console_win.w.r, scale, ui_fonts_mono(&fonts), x, y);
     if (e != cs->end) {
         cs->end = e;
         cs->on = cs->end != cs->anchor;
@@ -1512,6 +1512,7 @@ static void desk_perf_run(void)
     pe.present = desk_perf_present;
     pe.compose_full = desk_perf_compose_full;
     pe.files_open = desk_open_files;
+    perf_probe_fonts(fonts.regular, ui_fonts_mono(&fonts));     /* 1.6a R2: the text ops */
     perf_probe_run(&pe);
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)back->width, (int32_t)back->height });
 }
@@ -1563,6 +1564,45 @@ static void desk_fx_start(void)
           paging_stats()->page_tables - before);
 }
 
+/* 1.6a R2: the interface font (ui_font_aa.h): the module kernel.c claimed,
+ * checked whole and read in place through the physical view (its pages
+ * stay reserved, as every boot module's do; the owner's decision Q1). Its
+ * 13/400 and 13/600 at the desktop's scale become the toolkit's regular
+ * and bold (ui_fonts_use_aa); without the module, or with any fault, the
+ * bitmap font stays. One line either way, serial and dmesg only. */
+static struct uifont_face desk_uf_face[2] UIFONT_DATA;
+static struct uifont_font desk_uf_font[2] UIFONT_DATA;
+
+static void desk_uifont_open(uint32_t step)
+{
+    uint64_t phys = 0;
+    uint32_t size = 0, pct = step * 25;
+    struct uifont_check ck;
+    const uint8_t *m = uifont_module(&phys, &size) ? (const uint8_t *)phys_view(phys) : 0;
+    ui_fonts_use_aa(step, 0, 0);
+    if (uifont_check(m, size, &ck) == UIFONT_OK && !(uifont_find(m, size, 13, 400, pct, &desk_uf_face[0]) &&
+                                                     uifont_find(m, size, 13, 600, pct, &desk_uf_face[1]))) {
+        ck.status = UIFONT_NO_FACE;
+        ck.want = pct;
+    }
+    if (ck.status != UIFONT_OK) {
+        char why[96];
+        uifont_reason(&ck, why, sizeof(why));
+        if (ck.status == UIFONT_NO_MODULE)
+            klogf("uifont: %s; the bitmap font used\n", why);
+        else
+            klogf("uifont: %s refused (%s); the bitmap font used\n", UIFONT_MODULE_NAME, why);
+        return;
+    }
+    struct ui_fonts bitmap;
+    ui_fonts_for_scale(step, &bitmap);
+    uifont_as_font(&desk_uf_face[0], bitmap.regular, &desk_uf_font[0]);
+    uifont_as_font(&desk_uf_face[1], bitmap.regular, &desk_uf_font[1]);
+    ui_fonts_use_aa(step, &desk_uf_font[0].f, &desk_uf_font[1].f);
+    klogf("uifont: %s %u.%u: %u faces (%u at 4 scales), %u bytes, checksum 0x%08x; scale %u %%: 13/400 and "
+          "13/600 in use\n", UIFONT_MODULE_NAME, ck.major, ck.minor, ck.faces, ck.faces / 4, size, ck.expected, pct);
+}
+
 /* The desktop takes the screen (after the checks of either start). */
 static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
 {
@@ -1573,7 +1613,9 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
           "Ctrl+Alt+T opens the Console window (%s)\n", fi->width, fi->height, fi->bpp, cl->scale * 25, clock,
           wanted ? "test=desktop, 1.3 stage 4b" : "the default path, 1.3 stage 8");
     scale = cl->scale;
+    desk_uifont_open(scale);            /* 1.6a R2: before the windows take their fonts */
     setup_windows(fi, cl);
+    desktop_layout_clock(&lay, fonts.regular);  /* 1.6a R2: the clock in the interface font */
     uint32_t free_pages = pmm_free_pages();
     plan_cache(free_pages);
     uint32_t tables, pages;
@@ -1742,7 +1784,7 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
          * and the About window's menus on a right press in their body. */
         desk_console_pointer(top == &console_win.w, x, y, left_down && top == &console_win.w, left_up);
         if (right_down && !modal && top == &console_win.w &&
-            ui_rect_contains(ui_console_client(console_win.w.r, scale, fonts.regular), x, y))
+            ui_rect_contains(ui_console_client(console_win.w.r, scale, ui_fonts_mono(&fonts)), x, y))
             desk_console_menu(x, y, false);
         else if (right_down && !modal && top == &about_win.w)
             desk_about_menu(x, y, false);

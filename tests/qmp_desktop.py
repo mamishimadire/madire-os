@@ -716,8 +716,9 @@ class Windows:
                     raise RuntimeError("tree row %s is cut by the sidebar's bottom (model)" % arg)
             elif part == "fpath":
                 t, cx, _ = v["pb"][3][int(arg)]
-                fwd = desktop_ref.font(self.s, False)[1]
-                r = (L["path"][0] + d(32) + cx * fwd, L["path"][1], len(t) * fwd, L["path"][3])
+                f = desktop_ref.font(self.s, False)     # 1.6a R2: the bar's units, the part measured
+                r = (L["path"][0] + d(32) + desktop_ref.files_pb_x(f, cx), L["path"][1],
+                     desktop_ref.files_pb_measure(f, t), L["path"][3])
             elif part == "fitem":
                 r = v["list"].item_rect(int(arg))
             elif part == "ffield":              # 1.5 stage 14b: the rename field (the I-beam)
@@ -972,7 +973,7 @@ class Windows:
              "chosen": [c == "1" for c in st.get("chosen", "0" * desktop_ref.UF_BUTTONS)],
              "hover": names.get(st.get("hover"), 0), "pressed": names.get(st.get("pressed"), 0),
              "tip": names.get(st.get("tip"), 0), "place": int(st.get("place", -1)),
-             "pb": files_ref.pathbar(pv, path, desktop_ref.files_path_cells(L, s)), "list": lv,
+             "pb": desktop_ref.files_pathbar(L, s, pv, path), "list": lv,
              "renaming": st.get("rename") == "1", "status": status, "status_error": err == 1,
              # 1.5 stage 13: the Trash view, the panel's app, the question
              "trash": trash, "panel_has_app": st.get("app") == "1", "ask_line1": self.ask.get("line1"),
@@ -1693,6 +1694,27 @@ def events_report(serial, win):
     print(out, flush=True)
 
 
+UIFONT_LINE = re.compile(r"^uifont: (.*)$")
+
+
+def font_check(serial, font):
+    """1.6a R2: the model drew with the font the kernel used: with a module
+    given (DESKTOP_FONT), the kernel's line must say "13/400 and 13/600 in
+    use"; without one, "the bitmap font used". Prints FONT; a difference
+    (or more than one line) is an error; no line (a boot whose desktop never
+    started) says so."""
+    serial.poll()
+    got = [UIFONT_LINE.match(l).group(1) for l in serial.lines if UIFONT_LINE.match(l)]
+    want = "13/400 and 13/600 in use" if font else "; the bitmap font used"
+    if not got:
+        print("FONT none (no uifont line: the desktop did not start)", flush=True)
+        return
+    if len(got) != 1 or not got[0].endswith(want):
+        raise RuntimeError("the model drew with %s, the kernel's uifont lines: %r" %
+                           ("the interface font" if font else "the bitmap font", got))
+    print("FONT %s (the kernel: uifont: %s)" % ("interface" if font else "bitmap", got[0]), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="desktop screens over QMP")
     ap.add_argument("socket")
@@ -1710,10 +1732,12 @@ def main():
     if a.diskmode:
         desktop_ref.set_disk_mode(a.diskmode)
     dump = a.socket + ".ppm"
+    font = os.environ.get("DESKTOP_FONT") or None       # 1.6a R2: the interface font module, or none
     try:
         size = None
         if a.size:
             size = tuple(int(v) for v in a.size.split("x"))
+            desktop_ref.use_uifont(font, desktop_ref.scale_of(*size))
             t = time.monotonic()
             desktop_ref.desktop(size[0], size[1], b"00:00")
             print("REFERENCE %dx%d: the background rendered in %.1f s" % (size[0], size[1], time.monotonic() - t),
@@ -1837,6 +1861,8 @@ def main():
             else:
                 raise ValueError("unknown step %r" % step)
         print(f"PACKETS sent={m.sent} exact={m.exact}", flush=True)
+        if size:
+            font_check(serial, font)                    # 1.6a R2
         if windowed and win:
             events_report(serial, win)
         if a.until:

@@ -23,6 +23,7 @@
 #include "kernel/display/ui_theme.c"
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
+#include "kernel/display/ui_font_aa.c"
 #include "kernel/display/ui_fx.c"
 
 #define TRA_CANARY 0xBEEFu

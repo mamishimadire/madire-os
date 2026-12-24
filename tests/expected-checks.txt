@@ -666,5 +666,17 @@
 # static): desktop_ref.py's stored shadows and translucent fills equal a
 # fresh rendering (the owner's decision Q5). One unit suite added
 # (test_ui_fx_fast: the fast paths against R1's own loops). No check changed.
-1.6 42
-unit-suites 131
+# 1.6a R2: the interface font (Inter) and its boot module. 24 checks: 14 in
+# part static (S1-S11: the pinned sources, the module regenerated, its
+# faces, no stb_truetype in the kernel, the ISO's copies, limine.conf, the
+# text sampler at 4 scales, the fallback, the reader's refusals, the solid
+# colours) and 10 in part 8 (B1-B4: the module loaded, the programs, and
+# with no module, one byte flipped and the module cut, each boot's first
+# frame; U1's rename field scrolling in Inter). One unit suite added
+# (test_uifont). Changed, not added: part 1's module placement (8
+# modules), part static's module_string text, part 3's reserved ranges
+# (22), part 8's perf format and figures (21 operations), and the texts
+# measured in Inter: the rename field's first byte (parts 6 and 8), U1's
+# dialog lines (part 8) and the taskbar tooltips (part 6).
+1.6 66
+unit-suites 132

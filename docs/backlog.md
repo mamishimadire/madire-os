@@ -361,6 +361,7 @@ The owner's complete feature list of 18 Dec 2026 (1.6a S3c's docs commit), one r
 | Window switcher (Alt+Tab): the taskbar is the switcher since 1.5 S8 (Design Guide section 10); an overlay with window pictures later | later (the overlay) | the scaled blit (R1); the animation engine (R6) | later |
 | Show desktop: done since 1.5 (Super+D; the taskbar's menu, S15c); the touchpad gesture is in section 8.1 | done | - | done (1.5) |
 | Stacks on the desktop (the desktop's items grouped by kind) | later | section 3, row "View and Sort by on the desktop" | later |
+| Wobbly windows while dragging: not built in 1.6a (R1b Actions: wobbly-drag 21.0 fps, drag-opaque 22.0 fps, line 25); re-measure in R6 after R3's compositor speed-up, build if both reach 25 fps | R6 | R3 compositor | re-measure |
 
 ### 8.8 Accessibility
 
@@ -384,6 +385,8 @@ The owner's complete feature list of 18 Dec 2026 (1.6a S3c's docs commit), one r
 | Date format | 1.6b | the RTC's date (R4) | planned |
 | Interface translations | later | text outside ASCII (Inter's Latin-1, R2; other scripts need more glyphs); every interface text in a table | later |
 | Input methods | later | keyboard layouts (section 8.1); translations | later |
+| Interface text encoding: move from CP437 to UTF-8 when translations come | language milestone | - | planned |
+| The font module's refusal reason: "`<table>` out of bounds" is also logged for faults that are not bounds (a duplicate face, an unsorted kern table, a reserved field not 0); say "invalid" for those (1.6a R2 fresh-eyes review, NIT; the wording kept as the R2 pre-code report gave it) | owner's choice | - | planned |
 
 ### 8.10 Files
 
@@ -426,6 +429,7 @@ The owner's complete feature list of 18 Dec 2026 (1.6a S3c's docs commit), one r
 | Log viewer (the system log in a window; today `dmesg` in the Console) | later | the window interface | later |
 | Crash reports (local only, never sent) | later | a crash record saved to the disk (Disk mode) | later |
 | Developer settings (section 5, row "Settings, later": Developer) | later | Settings (S4c) | later |
+| Part 5's check "[1.5] madire.elf's .bss fell by at least 130,000 bytes" proves that the ext2 tables left `.bss` by a byte line that page rounding has nearly used up (R1b: 131,072, 1,072 above it); check instead that no ext2 table symbol is in `.bss` (the same fact, not moved by other stages' bytes). Until then new kernel state that would push `.bss` a page on is kept in `.data` (1.6a R2: the interface font's 257 bytes, the owner's decision, 24 Dec 2026) | owner's choice | - | planned |
 
 ### 8.13 Hardware
 
@@ -448,6 +452,9 @@ The owner's complete feature list of 18 Dec 2026 (1.6a S3c's docs commit), one r
 | Android apps, AOSP only (the owner, 18 Dec 2026): see section 6, row "Android apps" | later | as there | later |
 | Enterprise directory: see section 6, row "Enterprise directory and sign-in (v2.x)" | v2.x | as there | later |
 | The phone version: see section 6, row "A phone version"; only **after** the desktop completion gate (section 1) | after the gate | the gate | later |
+| Rust: (1) Rust user programs once musl/Linux compatibility works; (2) a design study for Rust inside the kernel for NEW self-contained parts only (e.g. a driver, a parser, v1.9 networking): pinned toolchain in WSL and Actions, make repro identical, no SSE/x87 (x86_64-unknown-none style target), C<->Rust boundary rules, size and test impact. Existing C code stays C. | after v1.6 (study), with v1.9 or later | musl | planned (owner, 24 Dec 2026) |
+| Languages and toolchain roadmap (like Linux; the kernel stays language-neutral through ELF + Linux-style syscalls + libc): 0) FPU/SSE state saved per thread; 1) musl static C programs; 2) Rust (x86_64-unknown-linux-musl) static programs, cross-compiled on the host; 3) CPython built for musl (needs the extra syscalls, files, memory, threads it uses); 4) dynamic linker (ld.so) + shared libraries; 5) self-hosting: gcc/binutils (ld), rustc running on Madire; Fortran on request. Licences: musl MIT, CPython PSF, GCC/binutils GPL (separate programs only, owner approval per item) | after v1.6, alongside Linux compatibility | ELF loader, syscalls, musl, FPU/SSE per-thread state | planned (owner, 24 Dec 2026) |
+| Which language where (guidance, owner 24 Dec 2026): C for the kernel, drivers and small core tools; Rust preferred for NEW network services/parsers and crash-critical apps (memory safety); Fortran: later, on request (needs libgfortran, libm, libquadmath on musl); Python for scripts and automation only (interpreter ~10-30 MB). Biggest memory savings come from OS design: shared libraries (ld.so), read in place, no copy (as the R2 font module), later copy-on-write and swap. | standing guidance | musl; FPU/SSE state saved and restored per thread at every switch (the kernel itself stays no-SSE/x87; user programs may use it) | guidance (owner, 24 Dec 2026) |
 
 ## Gate checklist
 

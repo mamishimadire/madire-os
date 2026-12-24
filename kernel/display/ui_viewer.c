@@ -109,7 +109,9 @@ void ui_viewer_scroll(struct ui_viewer *v, struct rect r, uint32_t s, const stru
 void ui_viewer_draw(const struct ui_canvas *c, const struct ui_viewer *v, struct rect r, uint32_t s,
                     const struct ui_fonts *f)
 {
-    const struct font *fr = f->regular;
+    /* 1.6a R2: the file's text in the monospace font (columns, tabs; the
+     * owner's decision Q7), the cut bar in the interface font. */
+    const struct font *fr = ui_fonts_mono(f);
     int32_t E = ui_px(1, s), fh = (int32_t)fr->height, fw = (int32_t)fr->width, d8 = ui_px(8, s);
     struct rect inner = { r.x + E, r.y + ui_px(32, s), r.w - 2 * E, r.h - ui_px(32, s) - E };
     struct ui_canvas cv = { c->s, ui_rect_intersect(c->clip, inner) };
@@ -119,7 +121,8 @@ void ui_viewer_draw(const struct ui_canvas *c, const struct ui_viewer *v, struct
         struct rect bar = { inner.x, inner.y, inner.w, ui_px(28, s) };
         struct ui_canvas bc = { c->s, ui_rect_intersect(cv.clip, bar) };
         ui_fill(&bc, bar, ui_col(UI_C_SURFACE));
-        ui_text(&bc, fr, bar.x + ui_px(12, s), bar.y + (bar.h - fh) / 2, UI_VIEWER_CUT_TEXT, ui_col(UI_C_TEXT));
+        ui_text(&bc, f->regular, bar.x + ui_px(12, s), bar.y + (bar.h - (int32_t)f->regular->height) / 2,
+                UI_VIEWER_CUT_TEXT, ui_col(UI_C_TEXT));
         ui_fill(&bc, (struct rect){ bar.x, bar.y + bar.h - E, bar.w, E }, ui_col(UI_C_BORDER));
     }
     struct rect a = ui_viewer_area(v, r, s);

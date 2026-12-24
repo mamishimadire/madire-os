@@ -25,10 +25,12 @@ limine_iso() {
 # limine_tree <dir> (0.13): a fresh test-ISO tree holding the kernel under test
 # and Limine's BIOS files (from the real ISO's tree); the caller writes
 # <dir>/boot/limine/limine.conf. 1.1: also the boot menu's wallpaper, so
-# every test ISO looks like the real one.
+# every test ISO looks like the real one. 1.6a R2: also the interface font
+# module (madire-ui.font), which a limine.conf copied from the real one names.
 limine_tree() {
     rm -rf "$1" && mkdir -p "$1/boot/limine"
     cp "$KERNEL" "$1/boot/madire.kernel"
+    cp "$OUT/isodir/boot/madire-ui.font" "$1/boot/madire-ui.font"
     cp "$OUT/isodir/boot/limine/limine-bios.sys" "$OUT/isodir/boot/limine/limine-bios-cd.bin" \
        "$OUT/isodir/boot/limine/wallpaper.png" "$1/boot/limine/"
 }
@@ -397,7 +399,14 @@ wheel_boot() {
 # with desktopnocache must give the same screen. tests/pagetables.py
 # models slot 506 with and without the background cache.
 QMPDESKTOP=$(dirname "$0")/qmp_desktop.py
+# 1.6a R2: the interface font module for qmp_desktop.py's model (which then
+# requires the kernel's "uifont: ... in use" line); empty for a boot of an
+# ISO made with DT_NOFONT=1 (the model then requires "the bitmap font used").
+export DESKTOP_FONT=$OUT/isodir/boot/madire-ui.font
+dt_font() { [ "${DT_NOFONT:-0}" = 1 ] || echo "$DESKTOP_FONT"; }
 # desktop_iso <name> <cmdline> [a limine.conf line]: DT_ISO, empty if it failed.
+# 1.6a R2: the entry loads the interface font module, as the real ISO's default
+# entry does, unless DT_NOFONT=1 (the bitmap font's boot).
 desktop_iso() {
     local dir=$OUT/isodesktop-$1
     DT_ISO=$OUT/madire-os-desktop-$1.iso
@@ -407,6 +416,7 @@ desktop_iso() {
         [ -z "${3:-}" ] || printf '    %s\n' "$3"
         printf '    path: boot():/boot/madire.kernel\n'
         printf '    cmdline: %s\n' "$2"
+        [ "${DT_NOFONT:-0}" = 1 ] || printf '    module_path: boot():/boot/madire-ui.font\n    module_string: madire-ui.font\n'
     } > "$dir/boot/limine/limine.conf"
     sed 's/^/      limine.conf: /' "$dir/boot/limine/limine.conf"
     limine_iso "$dir" "$DT_ISO" || { echo "      the test ISO could not be made"; DT_ISO=""; }
@@ -430,8 +440,8 @@ desktop_boot() {
         ${DT_DISK:+-device ide-hd,drive=dt-disk,bus=dt-ahci.0} \
         ${DT_CD:+-drive if=none,id=dt-cd,media=cdrom -device ide-cd,drive=dt-cd,bus=dt-ahci.1} >/dev/null 2>&1 &
     qpid=$!
-    DT_OUT=$(python3 "$QMPDESKTOP" "$sock" "$log" "$@" --size "$size" ${DT_UNTIL:+--until "$DT_UNTIL"} \
-             --timeout 180 2>&1)
+    DT_OUT=$(DESKTOP_FONT=$(dt_font) python3 "$QMPDESKTOP" "$sock" "$log" "$@" --size "$size" \
+             ${DT_UNTIL:+--until "$DT_UNTIL"} --timeout 180 2>&1)
     grep -v '^MISMATCH ' <<< "$DT_OUT" | sed 's/^/      /'
     grep '^MISMATCH ' <<< "$DT_OUT" | head -n 5 | sed 's/^/      /'
     echo "$DT_OUT" > "${log%.log}.desktop.txt"
@@ -866,7 +876,7 @@ desktop_boot_end() {
         ${DT_DISK:+-drive file="$DT_DISK",if=none,id=dt-disk,format=raw -device ich9-ahci,id=dt-ahci,addr=0x5} \
         ${DT_DISK:+-device ide-hd,drive=dt-disk,bus=dt-ahci.0} >/dev/null 2>&1 &
     qpid=$!
-    DT_OUT=$(python3 "$QMPDESKTOP" "$sock" "$log" "$@" --size "$size" --timeout 200 2>&1)
+    DT_OUT=$(DESKTOP_FONT=$(dt_font) python3 "$QMPDESKTOP" "$sock" "$log" "$@" --size "$size" --timeout 200 2>&1)
     grep -v '^MISMATCH ' <<< "$DT_OUT" | sed 's/^/      /'
     grep '^MISMATCH ' <<< "$DT_OUT" | head -n 5 | sed 's/^/      /'
     echo "$DT_OUT" > "${log%.log}.desktop.txt"

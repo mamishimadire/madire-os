@@ -471,11 +471,26 @@ static void fc_part(struct files_pb_part *p, const char *text, uint32_t len, uin
     p->target = (uint16_t)target;
 }
 
+/* 1.6a R2: one byte, one unit (files_pathbar's cells). */
+static uint32_t fc_unit(void *ctx, const char *text, uint32_t n)
+{
+    (void)ctx;
+    (void)text;
+    return n;
+}
+
 void files_pathbar(enum files_view view, const char *path, uint32_t len, uint32_t max_cells,
                    struct files_pathbar *pb)
 {
+    files_pathbar_px(view, path, len, max_cells, fc_unit, 0, pb);
+}
+
+void files_pathbar_px(enum files_view view, const char *path, uint32_t len, uint32_t max_cells,
+                      files_measure_fn measure, void *ctx, struct files_pathbar *pb)
+{
     const char *rt;
     uint32_t rl, rtarget, cs, n = 1, total;
+    uint32_t ell = measure(ctx, "...", 3), sep = measure(ctx, " > ", 3);
     pb->n = 0;
     pb->clipped = false;
     pb->cells = 0;
@@ -496,54 +511,53 @@ void files_pathbar(enum files_view view, const char *path, uint32_t len, uint32_
         rtarget = 1;
         cs = 1;
     }
-    total = rl;
+    total = measure(ctx, rt, rl);
     for (uint32_t i = cs; i < len; i++) {
         uint32_t s = i;
         while (i < len && path[i] != '/')
             i++;
         n++;
-        total += 3 + (i - s);
+        total += sep + measure(ctx, path + s, i - s);
     }
     if (total <= max_cells && n <= FILES_PB_MAX) {
-        uint32_t x = rl, k = 1;
+        uint32_t x = measure(ctx, rt, rl), k = 1;
         fc_part(&pb->part[0], rt, rl, 0, rtarget);
         for (uint32_t i = cs; i < len; i++) {
             uint32_t s = i;
             while (i < len && path[i] != '/')
                 i++;
-            fc_part(&pb->part[k++], path + s, i - s, x + 3, i);
-            x += 3 + (i - s);
+            fc_part(&pb->part[k++], path + s, i - s, x + sep, i);
+            x += sep + measure(ctx, path + s, i - s);
         }
         pb->n = n;
         pb->cells = total;
         return;
     }
     pb->clipped = true;
-    uint32_t k = 0, w = 3, e = len;     /* w: "..." and, per part, " > " and the part */
+    uint32_t k = 0, w = ell, e = len;   /* w: "..." and, per part, " > " and the part */
     while (k + 1 < n && k < FILES_PB_MAX) {
         uint32_t s = e;
         while (s > cs && path[s - 1] != '/')
             s--;
-        if (w + 3 + (e - s) > max_cells)
+        uint32_t pw = measure(ctx, path + s, e - s);
+        if (w + sep + pw > max_cells)
             break;
-        w += 3 + (e - s);
+        w += sep + pw;
         k++;
         fc_part(&pb->part[FILES_PB_MAX - k], path + s, e - s, 0, e);
         e = s - 1;
     }
     if (k > 0) {
-        uint32_t x = 6;
+        uint32_t x = ell + sep;
         for (uint32_t i = 0; i < k; i++) {
             const struct files_pb_part *q = &pb->part[FILES_PB_MAX - k + i];
             fc_part(&pb->part[i], q->text, q->len, x, q->target);
-            x += pb->part[i].len + 3u;
+            x += measure(ctx, pb->part[i].text, pb->part[i].len) + sep;
         }
         pb->n = k;
         pb->cells = w;
         return;
     }
-    if (max_cells < 4)
-        return;
     const char *lt = rt;
     uint32_t ll = rl, lg = rtarget;
     if (n > 1) {
@@ -554,10 +568,18 @@ void files_pathbar(enum files_view view, const char *path, uint32_t len, uint32_
         ll = len - s;
         lg = len;
     }
-    uint32_t shown = ll < max_cells - 3 ? ll : max_cells - 3;
-    fc_part(&pb->part[0], lt + (ll - shown), shown, 3, lg);
+    /* Not even the part's last byte after "...": nothing shown (1.6a R2
+     * review: measured on that byte, not on "."; one cell each in the
+     * bitmap fonts, as before). */
+    if (max_cells < ell + (ll ? measure(ctx, lt + ll - 1, 1) : measure(ctx, ".", 1)))
+        return;
+    /* The part's last bytes that fit after "...": the most, at most ll. */
+    uint32_t shown = 0;
+    while (shown < ll && ell + measure(ctx, lt + (ll - shown - 1), shown + 1) <= max_cells)
+        shown++;
+    fc_part(&pb->part[0], lt + (ll - shown), shown, ell, lg);
     pb->n = 1;
-    pb->cells = 3 + shown;
+    pb->cells = ell + measure(ctx, lt + (ll - shown), shown);
 }
 
 /* ---- The clipboard ---- */

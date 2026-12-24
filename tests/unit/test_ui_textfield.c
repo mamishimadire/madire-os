@@ -17,6 +17,7 @@
 #include "kernel/display/ui_theme.c"         /* 1.6a stage 4a: the colour table */
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
+#include "kernel/display/ui_font_aa.c"
 #include "kernel/display/ui_textfield.c"
 #include "kernel/display/ui_textclip.c"      /* 1.5 stage 15d: the text field's clipboard rules */
 
@@ -646,6 +647,153 @@ static void name_defaults(void)
     CHECK_EQ(out[0], 0);
 }
 
+/* 1.6a R2: the field with an interface font (ui_draw.h's boundaries). A
+ * made-up face as test_ui_draw's: 'A' 640/64 px, 'V' 448, 'i' 200, every
+ * other byte the box (640), no ink; A then V kerned -83/64 px, V then A
+ * +41/64. "AVi": B = 0, 9, 16, 19; "Vi": B = 0, 7, 10; "AV.i": B = 0, 9,
+ * 16, 26, 29. At scale 4 the text starts 8 px in; the cursor is 2 px. */
+static uint8_t tfaa_map[256];
+static const uint8_t tfaa_glyphs[48] = {
+    0x80, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0xC0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xC8, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+};
+static const uint8_t tfaa_kern[8] = { 1, 2, 0x33, 0xFF, 2, 1, 100, 0 };
+static const uint8_t tfaa_ink[1];
+static struct uifont_face tfaa_face;
+static struct uifont_font tfaa_font;
+/* The same face with 'A' inked: one pixel (coverage 15) at its pen, on
+ * the row above the baseline (the review's LOW 4: the selected glyphs
+ * keep the whole text's pens). */
+static const uint8_t tfaa_inkglyphs[48] = {
+    0x80, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x02, 1, 1, 0, (uint8_t)-1, 0, 0, 0, 0, 0, 0,
+    0xC0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xC8, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+};
+static const uint8_t tfaa_inkbits[1] = { 0xF0 };
+static struct uifont_face tfaa_inkface;
+static struct uifont_font tfaa_inkfont;
+
+static void tf_aa_measure(void)
+{
+    tfaa_map['A'] = 1;
+    tfaa_map['V'] = 2;
+    tfaa_map['i'] = 3;
+    tfaa_face = (struct uifont_face){ tfaa_glyphs, tfaa_map, tfaa_ink, tfaa_kern, 2, 4, 832, 12, 16, 0, 13, 400, 100 };
+    uifont_as_font(&tfaa_face, &corner, &tfaa_font);
+    const struct font *f = &tfaa_font.f;
+    const struct ui_fonts aa = { f, f };
+    struct ui_textfield t;
+    uint16_t a, b;
+    /* fit: the room is r.w - 16 - 2 = 16 px. */
+    struct rect n = { 10, 10, 34, 32 };
+    ui_textfield_set(&t, "AVi");                        /* the cursor at 3: "AVi" 19 > 16 */
+    ui_textfield_fit_font(&t, n, 4, f);
+    CHECK_EQ(t.first, 1);                               /* "Vi" 10 */
+    press(&t, KEY_HOME, 0);
+    ui_textfield_fit_font(&t, n, 4, f);
+    CHECK_EQ(t.first, 0);
+    press(&t, KEY_RIGHT, 0);
+    press(&t, KEY_RIGHT, 0);
+    ui_textfield_fit_font(&t, n, 4, f);
+    CHECK_EQ(t.first, 0);                               /* "AV" 16: exactly the room */
+    press(&t, KEY_END, 0);
+    t.first = 2;
+    ui_textfield_fit_font(&t, n, 4, f);
+    CHECK_EQ(t.first, 1);                               /* pulled back while the rest fits */
+    /* click and drag: the nearest boundary. */
+    struct rect r = { 10, 10, 240, 32 };
+    ui_textfield_set(&t, "AVi");
+    t.first = 0;
+    static const struct { int32_t x; uint16_t pos; } hit[6] = {
+        { 18 + 4, 0 }, { 18 + 5, 1 }, { 18 + 12, 1 }, { 18 + 13, 2 }, { 18 + 18, 3 }, { 200, 3 } };
+    for (int i = 0; i < 6; i++) {
+        ui_textfield_click(&t, r, 4, f, hit[i].x);
+        CHECK_EQ(t.pos, hit[i].pos);
+    }
+    t.first = 1;
+    ui_textfield_click(&t, r, 4, f, 18 + 3);            /* "Vi": 2 x 3 < 7 */
+    CHECK_EQ(t.pos, 1);
+    ui_textfield_click(&t, r, 4, f, 18 + 4);
+    CHECK_EQ(t.pos, 2);
+    t.first = 0;
+    ui_textfield_click(&t, r, 4, f, 18 + 9);
+    CHECK(t.pos == 1 && t.anchor == 1);
+    ui_textfield_drag(&t, r, 4, f, 18 + 18);
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 1 && b == 3);
+    /* word: the byte under the pointer (B(i + 1) <= x counts byte i done). */
+    ui_textfield_set(&t, "AV.i");
+    t.first = 0;
+    ui_textfield_click(&t, r, 4, f, 18 + 21);           /* on '.''s middle exactly (2 x 21 = 16 + 26): after it */
+    CHECK_EQ(t.pos, 3);
+    ui_textfield_click(&t, r, 4, f, 18 + 20);
+    CHECK_EQ(t.pos, 2);
+    ui_textfield_word(&t, r, 4, f, 18 + 27);
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 3 && b == 4);
+    ui_textfield_word(&t, r, 4, f, 18 + 8);
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 0 && b == 2);
+    ui_textfield_word(&t, r, 4, f, 18 + 9);             /* 'V': B(1) = 9 is passed */
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 0 && b == 2);
+    /* draw: a part selected on accent from B(1) to B(3); the text at 28, 28. */
+    struct rect d = { 20, 20, 200, 32 };
+    ui_textfield_set(&t, "AVi");
+    t.first = 0;
+    ui_textfield_click(&t, d, 4, f, 28 + 9);
+    ui_textfield_drag(&t, d, 4, f, 28 + 19);
+    setup();
+    ui_textfield_draw(&cv, &t, d, 4, &aa, true);
+    CHECK_EQ(at(36, 30), ui_col(UI_C_SURFACE));
+    CHECK_EQ(at(37, 30), ui_col(UI_C_ACCENT));
+    CHECK_EQ(at(46, 43), ui_col(UI_C_ACCENT));
+    CHECK_EQ(at(47, 30), ui_col(UI_C_SURFACE));
+    CHECK_EQ(at(37, 44), ui_col(UI_C_SURFACE));
+    /* the cursor at B(2) = 16, 2 px wide */
+    ui_textfield_click(&t, d, 4, f, 28 + 16);
+    CHECK_EQ(t.pos, 2);
+    setup();
+    ui_textfield_draw(&cv, &t, d, 4, &aa, true);
+    CHECK_EQ(at(43, 30), ui_col(UI_C_SURFACE));
+    CHECK_EQ(at(44, 30), ui_col(UI_C_TEXT));
+    CHECK_EQ(at(45, 43), ui_col(UI_C_TEXT));
+    CHECK_EQ(at(46, 30), ui_col(UI_C_SURFACE));
+    /* cut: 34 px leaves 18 for text, "AV" (16) fits, "AVi" (19) not; all
+     * selected shows the 2 bytes shown on accent, to B(2). */
+    struct rect c = { 20, 20, 34, 32 };
+    ui_textfield_set(&t, "AVi");
+    t.first = 0;
+    ui_textfield_select_all(&t);
+    setup();
+    ui_textfield_draw(&cv, &t, c, 4, &aa, true);
+    CHECK_EQ(at(28, 30), ui_col(UI_C_ACCENT));
+    CHECK_EQ(at(43, 30), ui_col(UI_C_ACCENT));
+    CHECK_EQ(at(44, 30), ui_col(UI_C_SURFACE));
+    /* a part selected keeps the whole text's pens: "AVAi" (B = 0, 9, 16,
+     * 26, 29) with bytes 1-4 selected, the box from 37 to 57; the second
+     * 'A' at round(1046 / 64) = 16, so its pixel at (44, 39) in
+     * text.on.accent and (45, 39) accent (a pen restarted at B(1) would
+     * put it at 9 + round(489 / 64) = 17); the first 'A' at 28 in text. */
+    tfaa_inkface = tfaa_face;
+    tfaa_inkface.glyphs = tfaa_inkglyphs;
+    tfaa_inkface.data = tfaa_inkbits;
+    uifont_as_font(&tfaa_inkface, &corner, &tfaa_inkfont);
+    const struct ui_fonts ink = { &tfaa_inkfont.f, &tfaa_inkfont.f };
+    ui_textfield_set(&t, "AVAi");
+    t.first = 0;
+    ui_textfield_click(&t, d, 4, &tfaa_inkfont.f, 28 + 9);
+    ui_textfield_drag(&t, d, 4, &tfaa_inkfont.f, 28 + 29);
+    CHECK(ui_textfield_selection(&t, &a, &b) && a == 1 && b == 4);
+    setup();
+    ui_textfield_draw(&cv, &t, d, 4, &ink, true);
+    CHECK_EQ(at(28, 39), ui_col(UI_C_TEXT));
+    CHECK_EQ(at(37, 39), ui_col(UI_C_ACCENT));
+    CHECK_EQ(at(44, 39), ui_col(UI_C_TEXT_ON_ACCENT));
+    CHECK_EQ(at(45, 39), ui_col(UI_C_ACCENT));
+    CHECK_EQ(at(56, 30), ui_col(UI_C_ACCENT));
+    CHECK_EQ(at(57, 30), ui_col(UI_C_SURFACE));
+    /* the bitmap font's fit is ui_textfield_fit's, unchanged */
+    ui_textfield_set(&t, "0123456789abcdefghij");
+    ui_textfield_fit_font(&t, (struct rect){ 0, 0, 80, 32 }, 4, &corner);
+    CHECK_EQ(t.first, 13);                              /* (80 - 16) / 8 = 8 columns */
+}
+
 int main(void)
 {
     printf("test_ui_textfield\n");
@@ -667,6 +815,7 @@ int main(void)
     RUN(tf_clip_ops);
     RUN(tf_drag_word);
     RUN(tf_part_draw);
+    RUN(tf_aa_measure);             /* 1.6a R2 */
     RUN(name_rules);
     RUN(name_defaults);
     return unit_report("test_ui_textfield");

@@ -334,6 +334,70 @@ static int part_is(const struct files_pathbar *pb, uint32_t i, const char *text,
            pb->part[i].x == x && pb->part[i].target == target;
 }
 
+/* 1.6a R2: the path bar measured (files_pathbar_px), with widths that differ
+ * per byte as the interface font's do: '.' 2, ' ' 3, '>' 5, '/' 4, capitals
+ * 9, small letters 6, any other byte 7. So "..." is 6 and " > " 11; "Home"
+ * 27, "Documents" 57, "Work" 27. */
+static uint32_t fcpx_measure(void *ctx, const char *text, uint32_t n)
+{
+    uint32_t w = 0;
+    (void)ctx;
+    for (uint32_t i = 0; i < n; i++) {
+        char ch = text[i];
+        w += ch == '.' ? 2u : ch == ' ' ? 3u : ch == '>' ? 5u : ch == '/' ? 4u
+           : (ch >= 'A' && ch <= 'Z') ? 9u : (ch >= 'a' && ch <= 'z') ? 6u : 7u;
+    }
+    return w;
+}
+
+static void files_pathbar_measured(void)
+{
+    static struct files_pathbar pb;
+    const char *p = "/home/user/Documents/Work";
+    files_pathbar_px(FILES_VIEW_FOLDER, p, 25, 133, fcpx_measure, 0, &pb);    /* exactly fits */
+    CHECK_EQ(pb.n, 3);
+    CHECK(!pb.clipped);
+    CHECK_EQ(pb.cells, 133);
+    CHECK(part_is(&pb, 0, "Home", 0, 10));
+    CHECK(part_is(&pb, 1, "Documents", 38, 20));
+    CHECK(part_is(&pb, 2, "Work", 106, 25));
+    files_pathbar_px(FILES_VIEW_FOLDER, p, 25, 132, fcpx_measure, 0, &pb);    /* "... > Documents > Work" */
+    CHECK_EQ(pb.n, 2);
+    CHECK(pb.clipped);
+    CHECK_EQ(pb.cells, 112);
+    CHECK(part_is(&pb, 0, "Documents", 17, 20));
+    CHECK(part_is(&pb, 1, "Work", 85, 25));
+    files_pathbar_px(FILES_VIEW_FOLDER, p, 25, 111, fcpx_measure, 0, &pb);    /* "... > Work" */
+    CHECK_EQ(pb.n, 1);
+    CHECK_EQ(pb.cells, 44);
+    CHECK(part_is(&pb, 0, "Work", 17, 25));
+    files_pathbar_px(FILES_VIEW_FOLDER, p, 25, 43, fcpx_measure, 0, &pb);     /* "...Work" (33) */
+    CHECK_EQ(pb.n, 1);
+    CHECK_EQ(pb.cells, 33);
+    CHECK(part_is(&pb, 0, "Work", 6, 25));
+    files_pathbar_px(FILES_VIEW_FOLDER, p, 25, 20, fcpx_measure, 0, &pb);     /* "...rk" (18) */
+    CHECK_EQ(pb.n, 1);
+    CHECK_EQ(pb.cells, 18);
+    CHECK(part_is(&pb, 0, "rk", 6, 25));
+    files_pathbar_px(FILES_VIEW_FOLDER, p, 25, 7, fcpx_measure, 0, &pb);      /* under "..." and the last byte */
+    CHECK_EQ(pb.n, 0);
+    CHECK(pb.clipped);
+    /* The review's NIT 7: the guard measures the part's last byte, not
+     * '.': "...W" needs 6 + 9 = 15, so 14 shows nothing (no empty part)
+     * and 15 shows "W". */
+    files_pathbar_px(FILES_VIEW_FOLDER, "/home/user/Documents/NEW", 24, 14, fcpx_measure, 0, &pb);
+    CHECK_EQ(pb.n, 0);
+    CHECK(pb.clipped);
+    files_pathbar_px(FILES_VIEW_FOLDER, "/home/user/Documents/NEW", 24, 15, fcpx_measure, 0, &pb);
+    CHECK_EQ(pb.n, 1);
+    CHECK_EQ(pb.cells, 15);
+    CHECK(part_is(&pb, 0, "W", 6, 24));
+    files_pathbar_px(FILES_VIEW_TRASH, 0, 0, 100, fcpx_measure, 0, &pb);
+    CHECK_EQ(pb.n, 1);
+    CHECK_EQ(pb.cells, 33);                                 /* "Trash" 9 + 4 x 6 */
+    CHECK(part_is(&pb, 0, "Trash", 0, 0));
+}
+
 static void files_pathbar_parts_and_clip(void)
 {
     static struct files_pathbar pb;
@@ -965,6 +1029,7 @@ int main(void)
     RUN(files_history_limit_64);
     RUN(files_history_missing_folder);
     RUN(files_pathbar_parts_and_clip);
+    RUN(files_pathbar_measured);            /* 1.6a R2 */
     RUN(files_clipboard);
     RUN(files_clipboard_keep);          /* 1.6a S3c (written first) */
     RUN(files_names_for_paste_and_restore);

@@ -32,6 +32,7 @@
 #include "kernel/display/fbcon.h"
 #include "kernel/display/pointer.h"
 #include "kernel/display/splash.h"
+#include "kernel/display/ui_font_aa.h"
 #include "kernel/fs/dirtest.h"
 #include "kernel/fs/disktest.h"
 #include "kernel/fs/ext2_disk.h"
@@ -358,6 +359,15 @@ static void check_boot_modules(const struct multiboot_info *mbi)
     const struct multiboot_module *mods = phys_view(mbi->mods_addr);
     for (uint32_t i = 0; i < mbi->mods_count; i++) {
         uint32_t size = mods[i].mod_end - mods[i].mod_start;
+        /* 1.6a R2: the interface font (ui_font_aa.h), claimed by its exact
+         * name before anything else looks at it: never a test module, never
+         * a program; the desktop checks it and reads it in place. */
+        if (uifont_claim(mods[i].string ? phys_view(mods[i].string) : NULL)) {
+            if (!uifont_module_record(mods[i].mod_start, size))
+                klogf("uifont: module %u is another %s: ignored (the first is used)\n", i + 1,
+                      UIFONT_MODULE_NAME);
+            continue;
+        }
         struct bootmod_result r;
         enum bootmod_status s =
             bootmod_check((const uint8_t *)phys_view(mods[i].mod_start), size, &r);

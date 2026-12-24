@@ -21,6 +21,7 @@
 #include "kernel/display/ui_theme.c"         /* 1.6a stage 4a: the colour table */
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
+#include "kernel/display/ui_font_aa.c"
 #include "kernel/display/icons.c"
 #include "kernel/display/ui_icon.c"
 #include "kernel/display/cicons.c"            /* 1.5 stage 12: ui_icon.c draws the colour icons */

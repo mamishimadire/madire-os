@@ -516,6 +516,8 @@ section "[1.6] Undo and redo: Ctrl+Z, Ctrl+Y and the menu rows (stage 3, session
 # menu's Undo row; the desktop menu's rows at each step (none at the start,
 # Redo alone, Undo and Redo: the screens pixel for pixel, the model's rows
 # from utop:).
+# 1.6a R2 (CHANGED, C5): in Inter "New Folder" fits the rename field, so
+# its "files: desk field" line gives first 0 (in the bitmap font 2; also U3).
 U16_T0=$(date +%s)
 U16_D=/home/user/Desktop
 U16_U1=$OUT/serial-undo-u1.log
@@ -536,7 +538,8 @@ if [ -n "$DT_ISO" ]; then
         to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
         "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Rename of 1 items: 1 redone, 0 skipped" "utop:Undo Rename|" fsync \
         to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
-        "utop:Undo New Folder|" "wait:$(u16_read 5 empty)" "wait:files: desk field 10 2 1 New Folder" "kseq:esc" fsync \
+        "utop:Undo New Folder|" "wait:$(u16_read 5 empty)" "wait:files: desk field 10 0 1 New Folder" \
+        "type:abcdefghijklmnopqrstuvwxyz" "wait:files: desk field 26 16 0 abcdefghijklmnopqrstuvwxyz" "kseq:esc" fsync \
         "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
         "utop:Undo Rename|Redo New Folder" "wait:$(u16_read 4 empty)" fsync \
         to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
@@ -624,18 +627,36 @@ if u16_order "$U16_U1" "Files: desktop: folder 'New Folder' made in $U16_D" \
 else
     fail "[1.6] Undo (U1): New Folder: $(grep -E "^(Files: (desktop: folder|undo: New Folder|Undid New|redo: New Folder|Redid New)|desktop: menu desktop opened)" "$U16_U1" | head -n 8 | tr '\n' ' ') $(grep -E '^WSCREEN 3 ' <<< "$U16_O1" | cut -c1-40)"
 fi
+# (2b) 1.6a R2 (the fresh-eyes review's LOW 5): the rename field scrolls
+# in Inter on a real boot: 26 letters typed over 'New Folder' in the 92 px
+# field show from byte 16 (desktop_ref.py field_fit_font; the bitmap font
+# 18; the selection token 0: the typing replaced the selected name), Esc
+# then leaves the folder's name as it was (no rename logged, New Folder's
+# undo next as before).
+U16_LONG=abcdefghijklmnopqrstuvwxyz
+if u16_order "$U16_U1" "files: desk field 10 0 1 New Folder" "files: desk field 26 16 0 $U16_LONG" \
+       "Files: undo: New Folder of 1 items: 1 undone, 0 skipped" &&
+   ! grep -qE "^Files: desktop: 'New Folder' renamed to " "$U16_U1"; then
+    pass "[1.6] R2: the desktop's rename field scrolls in the interface font: 26 letters typed into 'New Folder' log 'files: desk field 26 16 0 $U16_LONG' (the model's first byte 16), and Esc leaves the name as it was"
+else
+    fail "[1.6] R2: the rename field's scrolling: $(grep -E "^(files: desk field |Files: desktop: 'New Folder' renamed)" "$U16_U1" | tail -n 4 | tr '\n' ' ')"
+fi
 # (3) New File renamed nf.txt, text added in the Console, the rename
 # undone; New File's undo then refused (not empty): the desktop's message
-# names it and says where the full list is, whole in its three lines.
+# names it and says where the full list is, whole in its two lines.
+# (1.6a R2, CHANGED: two lines, was three: in Inter 13/400 the message
+# wraps at 312 px after "'New" (265 px; with "File.txt'." 318 px) and
+# the rest is 239 px, so it fits on line 2 and no third line is logged;
+# the bitmap font needed three.)
 U16_W3="Can't undo New File. Left as they are: 'New File.txt'. Full list: dmesg in the Console."
 if u16_order "$U16_U1" "Files: desktop: file 'New File.txt' made in $U16_D" \
        "Files: desktop: 'New File.txt' renamed to 'nf.txt'" "madire> echo x > $U16_D/nf.txt" \
        "Files: undo: Rename of 1 items: 1 undone, 0 skipped" "Files: Undid Rename: 'New File.txt'." \
        "Files: undo: skipped 'New File.txt' (not empty)" "Files: undo: New File of 1 items: 0 undone, 1 skipped" \
-       "Desktop: dialog: '$U16_W3' (OK)" "files: dialog text Can't undo New File. Left as they are:" \
-       "files: dialog text2 'New File.txt'. Full list: dmesg in" "files: dialog text3 the Console." \
-       "Desktop: dialog closed (OK)"; then
-    pass "[1.6] Undo (U1): New File renamed nf.txt, text added in the Console, the rename undone; New File's undo refused (not empty: skipped, logged with its reason), the desktop's message '$U16_W3' whole in its three lines"
+       "Desktop: dialog: '$U16_W3' (OK)" "files: dialog text Can't undo New File. Left as they are: 'New" \
+       "files: dialog text2 File.txt'. Full list: dmesg in the Console." \
+       "Desktop: dialog closed (OK)" && ! grep -q '^files: dialog text3 ' "$U16_U1"; then
+    pass "[1.6] Undo (U1): New File renamed nf.txt, text added in the Console, the rename undone; New File's undo refused (not empty: skipped, logged with its reason), the desktop's message '$U16_W3' whole in its two lines"
 else
     fail "[1.6] Undo (U1): New File: $(grep -E "^(Files: (desktop: (file|'New)|undo: (skipped|New File|Rename))|Desktop: dialog|files: dialog text)" "$U16_U1" | head -n 10 | tr '\n' ' ')"
 fi
@@ -861,7 +882,7 @@ if [ -n "$U3_ISO" ] && [ "$U3_OK" -eq 1 ]; then
         "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Move to Trash of 1 items: 1 redone, 0 skipped" \
         "utop:Undo Move to Trash|" "wait:$(u3_read 1 full)" fsync \
         to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
-        "utop:Undo New Folder|" "wait:$(u3_read 2 full)" "wait:files: desk field 10 2 1 New Folder" "kseq:esc" fsync \
+        "utop:Undo New Folder|" "wait:$(u3_read 2 full)" "wait:files: desk field 10 0 1 New Folder" "kseq:esc" fsync \
         "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
         "utop:Undo Move to Trash|Redo New Folder" "wait:$(u3_read 1 full)" fsync \
         "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: New Folder of 1 items: 1 redone, 0 skipped" \
@@ -1317,8 +1338,10 @@ section "[1.6] The perf probe: test=perf at 1024x768 (R0; figures logged, not ju
 # boot below and part 8's own logs) let the checks' two-way proof read
 # changed logs.
 R0_T0=$(date +%s)
-R0_DONE="perf: done: 19 operations, 5 frame loops"
-R0_OPS="redraw-desktop 1024x768|redraw-files 1024x768|present 1024x768|alpha-fill-strip 1024x58|alpha-fill-panel 560x420|alpha-blit-panel 560x420|round-mask-r9 9x9|round-mask-r14 14x14|round-mask-r16 16x16|round-mask-r20 20x20|round-aa-r9 34x34x8|round-aa-r14 720x520|round-aa-r16 600x58|round-aa-r20 96x96x24|shadow-profile 80x80|shadow-9slice 720x520|recompose-strong 720x520|blur-snapshot 1024x768|blur-backdrop 1024x768"
+# 1.6a R2 (CHANGED, C3): two more operations after present, a 60-character
+# line in the interface font and the same in the bitmap font (21, was 19).
+R0_DONE="perf: done: 21 operations, 5 frame loops"
+R0_OPS="redraw-desktop 1024x768|redraw-files 1024x768|present 1024x768|text-aa-line 60-chars|text-bitmap-line 60-chars|alpha-fill-strip 1024x58|alpha-fill-panel 560x420|alpha-blit-panel 560x420|round-mask-r9 9x9|round-mask-r14 14x14|round-mask-r16 16x16|round-mask-r20 20x20|round-aa-r9 34x34x8|round-aa-r14 720x520|round-aa-r16 600x58|round-aa-r20 96x96x24|shadow-profile 80x80|shadow-9slice 720x520|recompose-strong 720x520|blur-snapshot 1024x768|blur-backdrop 1024x768"
 R0_LOOPS="drag-opaque 720x520 16 steps|drag-strong 720x520 16 steps|jelly-maximise 720x520 540 ms|flow-minimise 720x520 360 ms|wobbly-drag 720x520 16 steps"
 R0_OTHERS=${R0_OTHERS:-"$OUT/serial-deskkeys-k1.log $OUT/serial-deskkeys-k2.log $OUT/serial-undo-u1.log $OUT/serial-undo-u2.log $OUT/serial-undo-u3a.log $OUT/serial-undo-u3b.log $OUT/serial-undo-u3c.log $OUT/serial-undo-u4.log $OUT/serial-move-u5.log"}
 if [ -z "${R0_LOG:-}" ]; then
@@ -1353,8 +1376,8 @@ r0_format() {
 }
 R0_F=$(r0_format "$R0_LOG")
 echo "      $R0_F"
-if [ "$R0_F" = "R0 FORMAT lines=27 missing= none extra=0" ]; then
-    pass "[1.6] R0: test=perf: the probe logged its calibration, all 19 operations' lines, all 5 frame loops' lines and its end line in the agreed format ($R0_DONE)"
+if [ "$R0_F" = "R0 FORMAT lines=29 missing= none extra=0" ]; then
+    pass "[1.6] R0: test=perf: the probe logged its calibration, all 21 operations' lines, all 5 frame loops' lines and its end line in the agreed format ($R0_DONE)"
 else
     fail "[1.6] R0: test=perf: the probe's lines ($R0_F; $(grep -E '^perf: .*(skipped|failed|nothing measured)' "$R0_LOG" | head -n 3 | tr '\n' ' '))"
 fi
@@ -1384,7 +1407,7 @@ R0_G=$(r0_figures "$R0_LOG")
 grep '^R0 BAD ' <<< "$R0_G" | head -n 5 | sed 's/^/      /'
 R0_GL=$(grep '^R0 FIGURES ' <<< "$R0_G")
 echo "      $R0_GL"
-if grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=19 loops=5 bad=0$' <<< "$R0_GL"; then
+if grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=21 loops=5 bad=0$' <<< "$R0_GL"; then
     pass "[1.6] R0: test=perf: every figure is consistent (tsc_per_tick above 0; min <= median <= max for every operation; every frame loop at least 1 frame, its fps equal to frames x 10000 / ms in tenths)"
 else
     fail "[1.6] R0: test=perf: the figures are not consistent ($R0_GL)"
@@ -1392,6 +1415,12 @@ fi
 # The figures, one line for a later stage (report only).
 echo "      PERF_FIGURES $(awk '/^perf: .*: 5 reps, / { for (i = 1; i <= NF; i++) if ($i == "median") printf "%s=%sus ", $2, $(i + 1) }
                              /^perf: .* frames in / { for (i = 1; i <= NF; i++) if ($i == "fps;") printf "%s=%sfps ", $2, $(i - 1) }' "$R0_LOG")"
+# 1.6a R2 (the owner's rule from R2 on): every median also as a ratio to
+# the same boot's present median, so the runner's speed cancels (report
+# only; a frame loop's figure is its frame median).
+echo "      PERF_RATIOS $(awk '/^perf: present 1024x768: / { for (i = 1; i <= NF; i++) if ($i == "median") p = $(i + 1) }
+                            /^perf: .*(: 5 reps, | frames in )/ { for (i = 1; i <= NF; i++) if ($i == "median") { n[++k] = $2; v[k] = $(i + 1) } }
+                            END { for (j = 1; j <= k; j++) printf "%s=%s ", n[j], (p > 0 ? sprintf("%.3f", v[j] / p) : "?") }' "$R0_LOG")"
 # Check 3: each other desktop boot of part 8 reached the desktop (Desktop:
 # shown) and logged no perf: line.
 R0_N=0; R0_BADO=""
@@ -1451,8 +1480,8 @@ for f in $R1_LOGS; do
     grep -E '^perf: ' "$f" | sed 's/^/      /'
     fm=$(r0_format "$f"); fg=$(r0_figures "$f" | grep '^R0 FIGURES ')
     echo "      ${f##*/}: $fm; $fg"
-    if [ "$fm" = "R0 FORMAT lines=27 missing= none extra=0" ] &&
-       grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=19 loops=5 bad=0$' <<< "$fg"; then
+    if [ "$fm" = "R0 FORMAT lines=29 missing= none extra=0" ] &&
+       grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=21 loops=5 bad=0$' <<< "$fg"; then
         R1_OK=$((R1_OK + 1))
     fi
 done
@@ -1471,8 +1500,107 @@ R1_E=$(awk -v ds="$R1_DS" -v mx="$R1_MX" -v rc="$R1_RC" 'function med(s,   a, n)
         printf "%s ms, median of medians %s ms (band: %s", out, (m < 0 ? "?" : sprintf("%.1f", m / 1000)), band }')
 echo "      R1 E drag-strong medians $R1_E; maxima (us):$R1_MX; recompose-strong medians (us):$R1_RC)"
 if [ "$R1_OK" -eq 2 ]; then
-    pass "[1.6] R1: test=perf runs 2 and 3 each logged the calibration, all 19 operations', all 5 loops' lines and the end line, every figure consistent; e) re-timed: drag-strong medians $R1_E, logged, not judged)"
+    pass "[1.6] R1: test=perf runs 2 and 3 each logged the calibration, all 21 operations', all 5 loops' lines and the end line, every figure consistent; e) re-timed: drag-strong medians $R1_E, logged, not judged)"
 else
     fail "[1.6] R1: test=perf runs 2 and 3: $R1_OK of 2 logged every line in its format with consistent figures ($(grep -hE '^perf: .*(skipped|failed|nothing measured)' $R1_LOGS 2>/dev/null | head -n 3 | tr '\n' ' '))"
 fi
 echo "      [1.6] R1: $(( $(date +%s) - R1_T0 )) s (report only)"
+
+# ---- 1.6a R2: the font module at boot ----
+
+section "[1.6] R2: the font module at boot (B1-B4)"
+# 1.6a R2 (the owner's GO, 19 Dec 2026; the pre-code report's section 11,
+# B1-B4, decision Q10: four boots). Each ISO is the real one's tree and
+# limine.conf (as the keylog fixture makes it: the 7 program modules and
+# the module line of the default entry), with "cmdline: test=desktop
+# desktoplog mouselog" after the default entry's path; only the module
+# differs: B1 the build's, B2 none (the module lines removed), B3 one
+# payload byte flipped, B4 cut by 4,096 bytes (Limine loads it shorter).
+# Each boot's first screen is compared with tests/desktop_ref.py drawing
+# with the font the kernel must have used (B2-B4 with DT_NOFONT=1: the
+# bitmap font; qmp_desktop.py's FONT line checks the kernel's uifont line
+# against it). R2_LOGDIR (empty by default: the boots below) lets the
+# checks' two-way proof read changed logs and outputs.
+R2_T0=$(date +%s)
+R2_MOD=$OUT/isodir/boot/madire-ui.font
+R2_SIZE=$(wc -c < "$R2_MOD")
+R2_SUM=$(python3 -c 'import struct, sys; print("0x%08x" % struct.unpack_from("<I", open(sys.argv[1], "rb").read(), 20)[0])' "$R2_MOD")
+r2_iso() {   # r2_iso <name> <none|good|flipped|cut>: R2_ISO, the ISO made (empty if not)
+    local dir=$OUT/isofont-$1
+    R2_ISO=$OUT/madire-os-font-$1.iso
+    limine_tree "$dir"
+    cp -r "$OUT/isodir/boot/prog" "$dir/boot/prog"
+    sed '0,/^\( *\)path: boot():\/boot\/madire\.kernel$/s//&\n\1cmdline: test=desktop desktoplog mouselog/' \
+        "$OUT/limine.conf" > "$dir/boot/limine/limine.conf"
+    case $2 in
+        none) rm -f "$dir/boot/madire-ui.font"
+              sed -i '/^ *module_path: boot():\/boot\/madire-ui\.font$/d; /^ *module_string: madire-ui\.font$/d' \
+                  "$dir/boot/limine/limine.conf" ;;
+        flipped) python3 -c 'import sys; m = bytearray(open(sys.argv[1], "rb").read()); m[100000] ^= 1; open(sys.argv[1], "wb").write(m)' \
+                     "$dir/boot/madire-ui.font" ;;
+        cut) truncate -s "$((R2_SIZE - 4096))" "$dir/boot/madire-ui.font" ;;
+    esac
+    echo "      $1: module $(wc -c < "$dir/boot/madire-ui.font" 2>/dev/null || echo none) bytes; limine.conf module lines: $(grep -c 'madire-ui\.font$' "$dir/boot/limine/limine.conf")"
+    limine_iso "$dir" "$R2_ISO" || { echo "      the test ISO could not be made"; R2_ISO=""; }
+}
+for r2_b in "b1 good 0" "b2 none 1" "b3 flipped 1" "b4 cut 1"; do
+    # shellcheck disable=SC2086
+    set -- $r2_b
+    if [ -z "${R2_LOGDIR:-}" ]; then
+        r2_iso "$1" "$2"
+        if [ -n "$R2_ISO" ]; then
+            DT_NOFONT=$3 DT_UNTIL="System ready." desktop_boot "$OUT/serial-font-$1.log" "$R2_ISO" 1024x768 screen
+        else
+            DT_OUT=""; : > "$OUT/serial-font-$1.log"
+        fi
+    else
+        cp "$R2_LOGDIR/serial-font-$1.log" "$OUT/serial-font-$1.log"
+        DT_OUT=$(cat "$R2_LOGDIR/serial-font-$1.desktop.txt")
+    fi
+    grep -E "^uifont: |^Program modules: |^Desktop: shown " "$OUT/serial-font-$1.log" | sed 's/^/      /'
+    printf -v "R2_OUT_$1" '%s' "$DT_OUT"
+done
+r2_screen() {   # r2_screen <b> <interface|bitmap>: the first frame equal to the model drawing with that font
+    local out
+    out=$(eval "echo \"\$R2_OUT_$1\"")
+    grep -qE "^SCREEN 1 size=1024x768 differ=0 " <<< "$out" && grep -qE "^FONT $2 \(the kernel: uifont: " <<< "$out"
+}
+r2_clean() {    # r2_clean <log>: reached System ready; no PANIC, no FAILED line
+    grep -q "^System ready\. " "$1" && ! grep -qE "PANIC|FAILED" "$1"
+}
+R2_B1=$OUT/serial-font-b1.log
+if grep -qxF "uifont: madire-ui.font 1.0: 28 faces (7 at 4 scales), $R2_SIZE bytes, checksum $R2_SUM; scale 100 %: 13/400 and 13/600 in use" "$R2_B1" &&
+   [ "$(grep -c '^uifont: ' "$R2_B1")" -eq 1 ]; then
+    pass "[1.6] R2: B1: the module loaded: uifont: madire-ui.font 1.0: 28 faces (7 at 4 scales), $R2_SIZE bytes, checksum $R2_SUM; scale 100 %: 13/400 and 13/600 in use (one uifont line)"
+else
+    fail "[1.6] R2: B1: no uifont line naming the module in use, or more than one ($(grep '^uifont: ' "$R2_B1" | tr '\n' ' '))"
+fi
+if grep -qE "^Program modules: 7 accepted, 0 refused \(at most 8\)$" "$R2_B1" && ! grep -q "^Program module [0-9]* 'madire-ui" "$R2_B1"; then
+    pass "[1.6] R2: B1: the font module is not a program: Program modules: 7 accepted, 0 refused (at most 8)"
+else
+    fail "[1.6] R2: B1: the program modules ($(grep -E "^Program modules?" "$R2_B1" | tail -n 2 | tr '\n' ' '))"
+fi
+if r2_screen b1 interface && r2_clean "$R2_B1"; then
+    pass "[1.6] R2: B1: the desktop's first frame in the interface font equals tests/desktop_ref.py's rendering with madire-ui.font pixel for pixel (FONT interface); no PANIC or FAILED line"
+else
+    fail "[1.6] R2: B1: the first frame or the boot ($(grep -E '^(SCREEN 1|FONT|qmp_desktop)' <<< "$R2_OUT_b1" | tr '\n' ' '); see ${R2_B1##*/})"
+fi
+# B2-B4: <boot>|<the uifont line, as an extended regex>|<what was done>.
+for r2_b in "b2|uifont: no module madire-ui\\.font; the bitmap font used|no module" \
+            "b3|uifont: madire-ui\\.font refused \\(checksum 0x[0-9a-f]{8}, expected $R2_SUM\\); the bitmap font used|one payload byte flipped" \
+            "b4|uifont: madire-ui\\.font refused \\(truncated: $((R2_SIZE - 4096)) bytes, the header says $R2_SIZE\\); the bitmap font used|the module cut by 4,096 bytes"; do
+    IFS='|' read -r r2_bn r2_want r2_what <<< "$r2_b"
+    r2_log=$OUT/serial-font-$r2_bn.log
+    if [ "$(grep -c '^uifont: ' "$r2_log")" -eq 1 ] && grep -qxE "$r2_want" "$r2_log" &&
+       grep -qE "^Program modules: 7 accepted, 0 refused \(at most 8\)$" "$r2_log" && r2_clean "$r2_log"; then
+        pass "[1.6] R2: ${r2_bn^^}: $r2_what: the one uifont line says so ($(grep '^uifont: ' "$r2_log")); the 7 programs accepted; System ready, no PANIC or FAILED line"
+    else
+        fail "[1.6] R2: ${r2_bn^^}: $r2_what: the uifont line, the programs or the boot ($(grep -E '^uifont: |PANIC' "$r2_log" | head -n 2 | tr '\n' ' '); see ${r2_log##*/})"
+    fi
+    if r2_screen "$r2_bn" bitmap; then
+        pass "[1.6] R2: ${r2_bn^^}: $r2_what: the desktop's first frame in the bitmap font equals tests/desktop_ref.py's bitmap-font rendering pixel for pixel (FONT bitmap)"
+    else
+        fail "[1.6] R2: ${r2_bn^^}: $r2_what: the first frame ($(eval "echo \"\$R2_OUT_$r2_bn\"" | grep -E '^(SCREEN 1|FONT|qmp_desktop)' | tr '\n' ' '))"
+    fi
+done
+echo "      [1.6] R2: $(( $(date +%s) - R2_T0 )) s (report only)"

@@ -4,6 +4,7 @@
  */
 #include "kernel/display/ui_files.h"
 #include "kernel/display/ui_about.h"
+#include "kernel/display/ui_font_aa.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_theme.h"
@@ -229,6 +230,36 @@ uint32_t ui_files_path_cells(const struct ui_files_layout *lay, uint32_t s, cons
     return room > 0 && f->width > 0 ? (uint32_t)room / f->width : 0;
 }
 
+/* 1.6a R2: the width of text[0..n) as the path bar shows it (ui_name_shown's
+ * bytes) in the font ctx. */
+static uint32_t files_pb_measure(void *ctx, const char *text, uint32_t n)
+{
+    char shown[FILES_NAME_MAX + 1];
+    uint32_t k = 0;
+    for (; k < n && k < FILES_NAME_MAX; k++)
+        shown[k] = text[k] >= 0x20 && text[k] <= 0x7E ? text[k] : '?';
+    int32_t w = ui_text_width_n((const struct font *)ctx, shown, k);
+    return w > 0 ? (uint32_t)w : 0;
+}
+
+void ui_files_pathbar(const struct ui_files_layout *lay, uint32_t s, const struct font *f, enum files_view view,
+                      const char *path, uint32_t len, struct files_pathbar *pb)
+{
+    if (!uifont_face_of(f)) {           /* a bitmap font: cells, as before */
+        files_pathbar(view, path, len, ui_files_path_cells(lay, s, f), pb);
+        return;
+    }
+    int32_t room = lay->path.w - ui_px(32, s) - ui_px(8, s);
+    files_pathbar_px(view, path, len, room > 0 ? (uint32_t)room : 0, files_pb_measure, (void *)(uintptr_t)f, pb);
+}
+
+/* A path bar unit of font f in pixels from the bar's text start: a cell
+ * (the font's width) for a bitmap font, a pixel for the interface font. */
+static int32_t files_pb_x(const struct font *f, uint32_t units)
+{
+    return uifont_face_of(f) ? (int32_t)units : (int32_t)units * (int32_t)f->width;
+}
+
 struct rect ui_files_place_rect(const struct ui_files_layout *lay, uint32_t s, int32_t k)
 {
     int32_t h = ui_px(32, s);
@@ -305,12 +336,17 @@ enum ui_files_part ui_files_hit(const struct ui_files_layout *lay, const struct 
     if (ui_rect_contains(lay->path, x, y)) {
         int32_t tx = lay->path.x + ui_px(32, s);
         if (v->pb && x >= tx && f->width > 0) {
-            uint32_t cell = (uint32_t)(x - tx) / f->width;
-            for (uint32_t k = 0; k < v->pb->n && k < FILES_PB_MAX; k++)
-                if (cell >= v->pb->part[k].x && cell < (uint32_t)v->pb->part[k].x + v->pb->part[k].len) {
+            /* 1.6a R2: in pixels (ui_files_pathbar's units; for a bitmap
+             * font the cells of before). */
+            int64_t rel = (int64_t)x - tx;
+            for (uint32_t k = 0; k < v->pb->n && k < FILES_PB_MAX; k++) {
+                const struct files_pb_part *q = &v->pb->part[k];
+                int64_t px = files_pb_x(f, q->x);
+                if (rel >= px && rel < px + files_pb_measure((void *)(uintptr_t)f, q->text, q->len)) {
                     *index = (int32_t)k;
                     return UF_PATH;
                 }
+            }
         }
         return UF_NONE;
     }
@@ -444,20 +480,24 @@ static void files_path(const struct ui_canvas *c, const struct ui_files_layout *
     ui_icon_draw(&in, icon, p.x + ui_px(8, s), p.y + (p.h - ip) / 2, ip, ui_col(UI_C_ACCENT));
     if (!pb)
         return;
-    int32_t tx = p.x + ui_px(32, s), ty = p.y + (p.h - (int32_t)f->height) / 2, fw = (int32_t)f->width;
+    /* 1.6a R2: the parts' x in pixels (ui_files_pathbar's units; for a
+     * bitmap font cells x its width, as before). */
+    int32_t tx = p.x + ui_px(32, s), ty = p.y + (p.h - (int32_t)f->height) / 2;
+    int32_t sep = ui_text_width(f, " > "), after = ui_text_width(f, "...") + sep;
     if (pb->clipped)
         ui_text(&in, f, tx, ty, "...", ui_col(UI_C_TEXT_MUTED));
     char part[FILES_NAME_MAX + 1], shown[FILES_NAME_MAX + 1];
     for (uint32_t k = 0; k < pb->n && k < FILES_PB_MAX; k++) {
         const struct files_pb_part *q = &pb->part[k];
-        if (k > 0 || (pb->clipped && q->x >= 6))
-            ui_text(&in, f, tx + ((int32_t)q->x - 3) * fw, ty, " > ", ui_col(UI_C_TEXT_MUTED));
+        int32_t px = files_pb_x(f, q->x);
+        if (k > 0 || (pb->clipped && px >= after))
+            ui_text(&in, f, tx + px - sep, ty, " > ", ui_col(UI_C_TEXT_MUTED));
         uint32_t n = q->len < FILES_NAME_MAX ? q->len : FILES_NAME_MAX;
         for (uint32_t i = 0; i < n; i++)
             part[i] = q->text[i];
         part[n] = '\0';
         ui_name_shown(part, shown, sizeof(shown));
-        ui_text(&in, f, tx + (int32_t)q->x * fw, ty, shown, ui_col(UI_C_TEXT));
+        ui_text(&in, f, tx + px, ty, shown, ui_col(UI_C_TEXT));
     }
 }
 

@@ -112,6 +112,30 @@ $(GEN)/shadow_profile.h: scripts/make-shadow.py
 $(BUILD)/kernel/display/ui_fx.o: $(GEN)/shadow_profile.h
 $(BUILD)/kernel/display/ui_fx.o: CFLAGS += -I$(GEN)
 
+# 1.6a R2: the interface font module (kernel/display/ui_font_aa.h's format),
+# built by Madire's own host tool scripts/make-uifont.c around stb_truetype
+# (third_party/stb_truetype/, a build tool only, never in the kernel) from
+# the pinned Inter TTFs (the tool refuses a file whose SHA-256 is not the
+# one third_party/inter/SHA256SUMS pins). Never committed; its own SHA-256
+# is pinned in third_party/inter/madire-ui.font.sha256 and checked on every
+# build (a different module stops the build). Limine loads it as the module
+# "madire-ui.font" (limine.conf); the kernel reads it in place.
+UIFONT      := $(BUILD)/madire-ui.font
+UIFONT_TOOL := $(BUILD)/uifont/make-uifont
+UIFONT_TTF  := third_party/inter/Inter-Light.ttf third_party/inter/Inter-Regular.ttf \
+               third_party/inter/Inter-Medium.ttf third_party/inter/Inter-SemiBold.ttf
+UIFONT_PIN  := third_party/inter/madire-ui.font.sha256
+$(UIFONT_TOOL): scripts/make-uifont.c third_party/stb_truetype/stb_truetype.h
+	@mkdir -p $(dir $@)
+	gcc -std=gnu11 -O2 -ffp-contract=off -fno-fast-math -Wall -Wextra -Werror -Wno-unused-function \
+	    -Ithird_party/stb_truetype $< -o $@ -lm
+$(UIFONT): $(UIFONT_TOOL) $(UIFONT_TTF) third_party/inter/SHA256SUMS $(UIFONT_PIN)
+	$(UIFONT_TOOL) third_party/inter $@.tmp
+	@got=$$(sha256sum < $@.tmp | cut -d' ' -f1); want=$$(cut -d' ' -f1 $(UIFONT_PIN)); \
+	if [ "$$got" != "$$want" ]; then rm -f $@.tmp; \
+	    echo "madire-ui.font: SHA-256 $$got, $(UIFONT_PIN) pins $$want"; exit 1; fi
+	mv $@.tmp $@
+
 # 1.3 stage 2: the toolkit's objects, compiled with the kernel's own flags
 # but not linked (OBJS leaves them out; since 1.3 stage 3b they are), and the bold fonts they use; part
 # static checks their undefined symbols against madire.elf's and the bold
@@ -160,7 +184,7 @@ UNIT_TESTS   := $(patsubst tests/unit/%.c,$(BUILD)/unit/%,$(wildcard tests/unit/
 
 .PHONY: all iso run test test-shard unit user elfcheck splashdump desktopdump pointerdump toolkit ext2core filesdump repro isorepro padkernel clean
 
-all: $(KERNEL)
+all: $(KERNEL) $(UIFONT)
 
 $(BUILD)/%.o: %.asm
 	@mkdir -p $(dir $@)
@@ -289,12 +313,15 @@ LIMINE_DIR ?= /usr/local/share/limine
 LIMINE ?= limine
 ISO_EPOCH := 1791763200
 $(ISO): $(KERNEL) $(BUILD)/limine.conf $(BUILD)/wallpaper.png $(ISO_PROGS:%=$(BUILD)/user/%.elf) LICENSE NOTICE THIRD_PARTY_NOTICES \
-        THIRD_PARTY_ASSETS.md third_party/terminus/OFL.txt
+        THIRD_PARTY_ASSETS.md third_party/terminus/OFL.txt $(UIFONT) third_party/inter/OFL.txt
 	sh scripts/check-bootscreen.sh
 	rm -rf $(BUILD)/isodir
-	mkdir -p $(BUILD)/isodir/boot/limine $(BUILD)/isodir/boot/prog $(BUILD)/isodir/third_party/terminus
+	mkdir -p $(BUILD)/isodir/boot/limine $(BUILD)/isodir/boot/prog $(BUILD)/isodir/third_party/terminus \
+	    $(BUILD)/isodir/third_party/inter
 	cp LICENSE NOTICE THIRD_PARTY_NOTICES THIRD_PARTY_ASSETS.md $(BUILD)/isodir/
 	cp third_party/terminus/OFL.txt $(BUILD)/isodir/third_party/terminus/OFL.txt
+	cp third_party/inter/OFL.txt $(BUILD)/isodir/third_party/inter/OFL.txt
+	cp $(UIFONT) $(BUILD)/isodir/boot/madire-ui.font
 	cp $(KERNEL) $(BUILD)/isodir/boot/madire.kernel
 	cp $(BUILD)/limine.conf $(BUILD)/isodir/boot/limine/limine.conf
 	cp $(BUILD)/wallpaper.png $(BUILD)/isodir/boot/limine/wallpaper.png
@@ -347,6 +374,13 @@ $(R1_UNITS): $(BUILD)/unit/%: tests/unit/%.c tests/unit/unit.h $(TOOLKIT_SRCS) k
 	@mkdir -p $(dir $@)
 	$(UNIT_CC) $(UNIT_CFLAGS) -I$(GEN) $< kernel/display/wallpaper_core.c kernel/display/surface_core.c \
 	    kernel/display/coverage_core.c -o $@
+
+# 1.6a R2: test_uifont includes ui_font_aa.c, links the surface core as the
+# toolkit's suites do, and reads the built module (build/madire-ui.font).
+$(BUILD)/unit/test_uifont: tests/unit/test_uifont.c tests/unit/unit.h kernel/display/ui_font_aa.c \
+                           $(wildcard kernel/display/*.h) kernel/display/surface_core.c $(UIFONT)
+	@mkdir -p $(dir $@)
+	$(UNIT_CC) $(UNIT_CFLAGS) -I$(GEN) $< kernel/display/surface_core.c -o $@
 
 # 1.3 stage 3: test_coverage checks coverage_core.c against a table of
 # tests/desktop_ref.py's capsule coverage (generated, never committed).
@@ -507,10 +541,11 @@ toolkit: $(TOOLKIT_OBJS)
 # docs/PROGRESS.md).
 # tests/qemu-tests.sh reports the result.
 REPRO := $(BUILD)/repro
-repro: $(KERNEL)
+repro: $(KERNEL) $(UIFONT)
 	rm -rf $(REPRO) && mkdir -p $(REPRO)/a $(REPRO)/b $(REPRO)/bin
 	find Makefile boot kernel drivers linker user scripts/user-images.sh scripts/make-font.py \
 	    scripts/make-wallpaper.py scripts/make-shadow.py third_party/terminus \
+	    scripts/make-uifont.c third_party/inter third_party/stb_truetype \
 	    -type f | LC_ALL=C sort > $(REPRO)/files
 	tar -cf - -T $(REPRO)/files | tar -xf - -C $(REPRO)/a
 	tar -cf - -T $(REPRO)/files | tar -xf - -C $(REPRO)/b
@@ -519,10 +554,13 @@ repro: $(KERNEL)
 	$(MAKE) -s -C $(REPRO)/a all >/dev/null
 	PATH="$(abspath $(REPRO)/bin):$$PATH" $(MAKE) -s -C $(REPRO)/b all >/dev/null
 	cd $(REPRO) && sha256sum a/build/madire.elf b/build/madire.elf a/build/madire.kernel \
-	    b/build/madire.kernel ../madire.kernel > sha256.txt
+	    b/build/madire.kernel ../madire.kernel a/build/madire-ui.font b/build/madire-ui.font \
+	    ../madire-ui.font > sha256.txt
 	cmp $(REPRO)/a/build/madire.elf $(REPRO)/b/build/madire.elf && \
 	cmp $(REPRO)/a/build/madire.kernel $(REPRO)/b/build/madire.kernel && \
 	cmp $(REPRO)/a/build/madire.kernel $(KERNEL) && \
+	cmp $(REPRO)/a/build/madire-ui.font $(REPRO)/b/build/madire-ui.font && \
+	cmp $(REPRO)/a/build/madire-ui.font $(UIFONT) && \
 	echo "identical" > $(REPRO)/result || echo "different" > $(REPRO)/result
 	@echo "Reproducible build: $$(cat $(REPRO)/result)"
 
