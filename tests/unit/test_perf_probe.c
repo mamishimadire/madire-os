@@ -122,10 +122,26 @@ static void tpp_none(void)
     tpp_layer_calls++;
 }
 
+/* 1.6a R3: the layers below, with the frame's occluder: how many calls
+ * had one, and the widths and heights seen. */
+static int tpp_occ_set, tpp_occ_w720, tpp_occ_w692, tpp_occ_bad;
+
+static void tpp_below(struct rect r, struct rect occ)
+{
+    (void)r;
+    tpp_layer_calls++;
+    if (occ.w <= 0 || occ.h <= 0)
+        return;
+    tpp_occ_set++;
+    tpp_occ_w720 += occ.w == 720;
+    tpp_occ_w692 += occ.w == 692;                   /* wobbly: 720 less the lag (28) */
+    tpp_occ_bad += occ.h != 520 - 2 * 14;           /* the 14 dp corner rows kept out (scale 4) */
+}
+
 static struct perf_env tpp_env(struct surface *s)
 {
     struct perf_env e = { s, 4, { 0, 0, (int32_t)s->width, (int32_t)s->height - 72 },
-                          { 300, (int32_t)s->height - 50, 40, 40 }, tpp_rect, tpp_rect, tpp_rect, tpp_none, tpp_none };
+                          { 300, (int32_t)s->height - 50, 40, 40 }, tpp_below, tpp_rect, tpp_rect, tpp_none, tpp_none };
     return e;
 }
 
@@ -136,6 +152,7 @@ static void tpp_reset(int moves)
     tpp_tsc = tpp_tick_calls = tpp_ticks = 0;
     tpp_timer_moves = moves;
     tpp_layer_calls = 0;
+    tpp_occ_set = tpp_occ_w720 = tpp_occ_w692 = tpp_occ_bad = 0;
 }
 
 static int tpp_count(const char *line)
@@ -193,6 +210,12 @@ static void test_timer_stopped(void)
     CHECK_EQ(tpp_count("perf: wobbly-drag 720x520 16 steps: "), 1);
     CHECK_EQ(tpp_count("perf: done: 21 operations, 5 frame loops\n"), 1);
     CHECK_EQ(tpp_count("perf: jelly-maximise 720x520 540 ms: "), 0);
+    /* 1.6a R3: an occluder in each opaque drag frame (drag-opaque and
+     * wobbly-drag, 16 each), none at Strong or in recompose-strong. */
+    CHECK_EQ(tpp_occ_set, 32);
+    CHECK_EQ(tpp_occ_w720, 16);
+    CHECK_EQ(tpp_occ_w692, 16);
+    CHECK_EQ(tpp_occ_bad, 0);
     free(pix);
 }
 

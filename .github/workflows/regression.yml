@@ -1,6 +1,6 @@
 # Madire OS full regression on GitHub-hosted runners (manual trigger only).
 #
-# mode=sharded (default): ten jobs in parallel, one per part of the QEMU
+# mode=sharded (default): eleven jobs in parallel, one per part of the QEMU
 # tests (make test-shard SHARD=<part>; "static" also runs make unit, make
 # repro and the symbol, SSE/x87 and kernel margin checks), then the job
 # "combine" (tests/combine-shards.sh): same commit, files and kernel in
@@ -9,10 +9,10 @@
 # Since 1.5 stage 2 part 5's job ends successfully with "no part 5 in this
 # commit (skipped)" when the commit under test has no tests/qemu-part-5.sh;
 # since 1.5 stage 14a part 6's job the same with tests/qemu-part-6.sh,
-# since 1.5 stage 15a part 7's job with tests/qemu-part-7.sh, and since
-# 1.6 stage 1 parts 8 and 9 with tests/qemu-part-8.sh and
-# tests/qemu-part-9.sh. Since 1.5 stage 15a part static's artifact also
-# holds the ISO it built
+# since 1.5 stage 15a part 7's job with tests/qemu-part-7.sh, since 1.6
+# stage 1 parts 8 and 9 with tests/qemu-part-8.sh and tests/qemu-part-9.sh,
+# and since 1.6a R3 part 10 with tests/qemu-part-10.sh. Since 1.5 stage 15a
+# part static's artifact also holds the ISO it built
 # (static-iso/madire-os.iso; identical in every job, the combiner checks).
 # mode=full: `make unit test iso` in one job, as before; since 0.12 stage 4
 # its artifact also holds build/madire-os.iso, for the VirtualBox acceptance.
@@ -167,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [static, "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        part: [static, "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     steps:
       - name: Refuse anything but a full commit SHA
         env:
@@ -183,14 +183,14 @@ jobs:
       # 1.5 stage 2: part 5 runs only on a commit that has it; on any other
       # commit its job builds nothing and leaves skipped.txt for the
       # combining job. 1.5 stage 14a: part 6 the same; 1.5 stage 15a: part
-      # 7 the same; 1.6 stage 1: parts 8 and 9 the same. Every other part
-      # always runs.
+      # 7 the same; 1.6 stage 1: parts 8 and 9 the same; 1.6a R3: part 10
+      # the same. Every other part always runs.
       - name: Does the commit under test have this part?
         id: part
         env:
           PART: ${{ matrix.part }}
         run: |
-          if { [ "$PART" = 5 ] || [ "$PART" = 6 ] || [ "$PART" = 7 ] || [ "$PART" = 8 ] || [ "$PART" = 9 ]; } && [ ! -f "tests/qemu-part-$PART.sh" ]; then
+          if { [ "$PART" = 5 ] || [ "$PART" = 6 ] || [ "$PART" = 7 ] || [ "$PART" = 8 ] || [ "$PART" = 9 ] || [ "$PART" = 10 ]; } && [ ! -f "tests/qemu-part-$PART.sh" ]; then
             echo "no part $PART in this commit (skipped)" | tee skipped.txt
             echo "run=no" >> "$GITHUB_OUTPUT"
           else

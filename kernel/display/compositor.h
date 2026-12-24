@@ -37,6 +37,9 @@ struct compositor {
     void *present_ctx;
     uint32_t passes;            /* comp_compose calls that composed something */
     uint32_t rects;             /* rectangles composed in all */
+    struct rect occ;            /* 1.6a R3: comp_occlude's rectangle (empty: none) */
+    uint32_t occ_layer;         /* and its layer */
+    uint32_t occ_skips;         /* rectangles a layer drew only around occ, in all */
 };
 
 /* A compositor for `back` (the screen's size), with no layer and no damage. */
@@ -55,5 +58,18 @@ bool comp_pending(const struct compositor *c);
 
 /* Composes and presents every damaged rectangle (above); returns how many. */
 uint32_t comp_compose(struct compositor *c);
+
+/*
+ * 1.6a R3 (the speed-up, docs/plans/1.6.md R-10): occlusion. The caller
+ * promises that layer `layer` draws every pixel of occ with a value that
+ * does not depend on what the layers under it drew there (solid pixels).
+ * The next comp_compose then has the layers under it draw each damaged
+ * rectangle only outside occ (at most 4 pieces, ui_rect_subtract); that
+ * layer and those above draw the whole rectangle, as before. The back
+ * buffer ends byte for byte as without it. Used by one comp_compose only
+ * (it is cleared there), so a pass that sets none composes as before.
+ * A layer past the last one, or an empty occ, sets none.
+ */
+void comp_occlude(struct compositor *c, uint32_t layer, struct rect occ);
 
 #endif

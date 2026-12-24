@@ -237,6 +237,34 @@ static void desk_console_sel_paint(const struct ui_canvas *c)
 /* 1.3 stage 4a: the open windows, back to front: each one's surface through
  * its rounded shape, or, without a surface, the window painted here,
  * clipped to the damaged rectangle (docs/plans/1.3.md, C4, A1). */
+static void desk_draw_window(struct desk_window *d, struct surface *b, struct rect r)
+{
+    struct ui_canvas c = { b, ui_rect_intersect(r, ui_window_extent(&d->w, d->w.r, scale)) };
+    if (ui_rect_empty(c.clip))
+        return;
+    /* 1.5 stage 9: from its surface whenever it fits there (a
+     * resizable window's surface is screen-wide, so maximised and
+     * resized windows too; stage 8 drew a maximised one on exposure).
+     * 1.6a R1: a window with the v0.3 frame (fx) through ui_fx. */
+    if (d->w.fx)
+        ui_window_draw_fx(&c, &d->w, d->w.r, desk_from_surface(d) ? &d->surf : 0, wm.focus == &d->w,
+                          d->w.close, scale, &fonts);
+    else if (desk_from_surface(d))
+        ui_blit_round(&c, d->w.r, &d->surf, ui_window_radius(scale), UI_CORNERS_ALL);
+    else
+        ui_window_draw(&c, &d->w, d->w.r, wm.focus == &d->w, d->w.close, scale, &fonts);
+    if (d == &console_win)
+        desk_console_sel_paint(&c);     /* 1.5 stage 15d: its selection, reversed */
+}
+
+/* 1.6a R3 (the speed-up; compositor.h, comp_occlude): during one
+ * comp_compose, the top window's solid part (desk_occ, set by
+ * desk_occlude) and its place in wm.z; the windows under it are drawn
+ * only around that part, as the layers under the windows are. */
+static struct rect desk_occ;
+static uint32_t desk_occ_z;
+static bool desk_occ_on;
+
 static void windows_layer(void *ctx, struct surface *b, struct rect r)
 {
     (void)ctx;
@@ -244,23 +272,44 @@ static void windows_layer(void *ctx, struct surface *b, struct rect r)
         struct desk_window *d = (struct desk_window *)wm.z[i];
         if (d->w.minimised)                 /* 1.5 stage 8: a minimised window is not drawn */
             continue;
-        struct ui_canvas c = { b, ui_rect_intersect(r, ui_window_extent(&d->w, d->w.r, scale)) };
-        if (ui_rect_empty(c.clip))
+        if (desk_occ_on && i < desk_occ_z) {
+            struct rect piece[4];
+            uint32_t n = ui_rect_subtract(r, desk_occ, piece);
+            for (uint32_t j = 0; j < n; j++)
+                desk_draw_window(d, b, piece[j]);
             continue;
-        /* 1.5 stage 9: from its surface whenever it fits there (a
-         * resizable window's surface is screen-wide, so maximised and
-         * resized windows too; stage 8 drew a maximised one on exposure).
-         * 1.6a R1: a window with the v0.3 frame (fx) through ui_fx. */
-        if (d->w.fx)
-            ui_window_draw_fx(&c, &d->w, d->w.r, desk_from_surface(d) ? &d->surf : 0, wm.focus == &d->w,
-                              d->w.close, scale, &fonts);
-        else if (desk_from_surface(d))
-            ui_blit_round(&c, d->w.r, &d->surf, ui_window_radius(scale), UI_CORNERS_ALL);
-        else
-            ui_window_draw(&c, &d->w, d->w.r, wm.focus == &d->w, d->w.close, scale, &fonts);
-        if (d == &console_win)
-            desk_console_sel_paint(&c);     /* 1.5 stage 15d: its selection, reversed */
+        }
+        desk_draw_window(d, b, r);
     }
+}
+
+/* 1.6a R3: the top window that is shown, as an occluder for the next
+ * comp_compose: its solid part (ui_window_solid: every pixel of it is set
+ * from the window's own surface or paint, whatever lay under it), for the
+ * windows layer, whose place desk_start records (desk_windows_k).
+ * A lower window painted without a surface skips its paint call where it
+ * lies under that part (its pixels would be covered anyway): Files'
+ * paint, which also updates the list's rectangle and the path bar, runs
+ * again before any of it shows (the R3-1 review's M2). */
+static uint32_t desk_windows_k = COMP_LAYERS;    /* none until desk_start */
+
+static void desk_occlude(void)
+{
+    desk_occ_on = false;
+    for (uint32_t i = desk_windows_k < comp.n_layers ? wm.n : 0; i-- > 0;) {
+        struct desk_window *d = (struct desk_window *)wm.z[i];
+        if (d->w.minimised)
+            continue;
+        struct rect o = ui_window_solid(&d->w, d->w.r, scale);
+        if (!ui_rect_empty(o)) {
+            desk_occ = o;
+            desk_occ_z = i;
+            desk_occ_on = true;
+        }
+        break;
+    }
+    if (desk_occ_on)
+        comp_occlude(&comp, desk_windows_k, desk_occ);      /* refused (none) past the last layer */
 }
 
 static void taskbar_layer(void *ctx, struct surface *b, struct rect r)
@@ -474,7 +523,9 @@ static void compose(void)
             px_out += ui_rect_area(comp.damage.r[i]);
         struct rect first = comp.damage.r[0];
         uint64_t t0 = fd_tsc();
+        desk_occlude();                                 /* 1.6a R3 */
         uint32_t n = comp_compose(&comp);
+        desk_occ_on = false;
         uint64_t took = fd_tsc() - t0;
         desk_frame = display_frame_done();
         if (!desk_burst_frames)
@@ -1474,9 +1525,16 @@ static void desk_perf_layers(uint32_t first, uint32_t last, struct rect r)
         comp.layers[k].draw(comp.layers[k].ctx, back, r);
 }
 
-static void desk_perf_below(struct rect r)
+/* 1.6a R3: around occ, in the pieces comp_compose would draw. */
+static void desk_perf_below(struct rect r, struct rect occ)
 {
-    desk_perf_layers(0, 1, r);
+    struct rect piece[4];
+    uint32_t n = 1;
+    piece[0] = r;
+    if (!ui_rect_empty(occ))
+        n = ui_rect_subtract(r, occ, piece);
+    for (uint32_t j = 0; j < n; j++)
+        desk_perf_layers(0, 1, piece[j]);
 }
 
 static void desk_perf_above(struct rect r)
@@ -1634,6 +1692,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     comp_init(&comp, back, present, 0);
     comp_add_layer(&comp, background_layer, 0);
     comp_add_layer(&comp, icons_layer, 0);                       /* 1.5 stage 15b */
+    desk_windows_k = comp.n_layers;                              /* 1.6a R3: desk_occlude's layer */
     comp_add_layer(&comp, windows_layer, 0);
     comp_add_layer(&comp, taskbar_layer, 0);
     comp_add_layer(&comp, desk_overlay_layer, 0);                /* 1.3 stage 5 */

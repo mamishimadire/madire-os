@@ -91,6 +91,16 @@ int32_t ui_window_fx_radius(uint32_t s)
     return ui_px(14, s);
 }
 
+struct rect ui_window_solid(const struct ui_window *w, struct rect r, uint32_t s)
+{
+    int32_t R = w->fx ? ui_window_fx_radius(s) : ui_window_radius(s);
+    if (ui_window_radius(s) > R)
+        R = ui_window_radius(s);            /* fx without the corner scratch: ui_draw.h's corners */
+    if (r.w <= 0 || r.h <= 2 * R)
+        return (struct rect){ 0, 0, 0, 0 };
+    return (struct rect){ r.x, r.y + R, r.w, r.h - 2 * R };
+}
+
 struct rect ui_window_extent(const struct ui_window *w, struct rect r, uint32_t s)
 {
     return w->fx ? ui_rect_union(r, ui_shadow_extent(r, &ui_shadow_window, s)) : r;

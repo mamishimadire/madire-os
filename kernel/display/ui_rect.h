@@ -39,6 +39,12 @@ bool ui_rect_inside(struct rect inner, struct rect outer);
 /* r grown by d pixels on every side (shrunk for d < 0; empty if nothing is left). */
 struct rect ui_rect_inflate(struct rect r, int32_t d);
 
+/* 1.6a R3: a with b taken out, as at most 4 rectangles that do not
+ * overlap (the rows above b, the rows below b, then the parts left and
+ * right of b in b's rows), written to out; returns how many (0: a lies
+ * inside b or is empty; 1 and out[0] = a: they do not overlap). */
+uint32_t ui_rect_subtract(struct rect a, struct rect b, struct rect out[4]);
+
 struct ui_damage {
     uint32_t width, height;     /* the screen */
     uint32_t n;

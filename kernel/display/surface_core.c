@@ -64,21 +64,58 @@ uint32_t surface_get(const struct surface *s, uint32_t x, uint32_t y)
     return read_pixel(pixel_at(s, x, y));
 }
 
+/* 1.6a R3: whole words at any address (x86 allows them; may_alias: the
+ * bytes are also read as bytes). A 4-byte pixel is its colour with the
+ * fourth byte 0, as write_pixel stores it, so two pixels are one 64-bit
+ * word and every byte stored is the one the per-pixel loops stored. */
+typedef uint32_t surface_word __attribute__((may_alias, aligned(1)));
+typedef uint64_t surface_qword __attribute__((may_alias, aligned(1)));
+#define SURFACE_PAIR_MASK 0x00FFFFFF00FFFFFFull
+
+/* n 4-byte pixels from s to d, two at a time (1.6a R3). */
+static void surface_copy4(uint8_t *d, const uint8_t *s, uint32_t n)
+{
+    uint32_t i = 0;
+    for (; i + 2 <= n; i += 2)
+        *(surface_qword *)(void *)(d + 4 * i) = *(const surface_qword *)(const void *)(s + 4 * i) & SURFACE_PAIR_MASK;
+    if (i < n)
+        *(surface_word *)(void *)(d + 4 * i) = *(const surface_word *)(const void *)(s + 4 * i) & 0xFFFFFFu;
+}
+
+/* n 4-byte pixels from s into the 3-byte row d, four at a time: three
+ * 32-bit stores hold their twelve bytes (1.6a R3). */
+static void surface_copy4to3(uint8_t *d, const uint8_t *s, uint32_t n)
+{
+    uint32_t i = 0;
+    for (; i + 4 <= n; i += 4, d += 12) {
+        uint32_t a = *(const surface_word *)(const void *)(s + 4 * i) & 0xFFFFFFu;
+        uint32_t b = *(const surface_word *)(const void *)(s + 4 * i + 4) & 0xFFFFFFu;
+        uint32_t c = *(const surface_word *)(const void *)(s + 4 * i + 8) & 0xFFFFFFu;
+        uint32_t e = *(const surface_word *)(const void *)(s + 4 * i + 12) & 0xFFFFFFu;
+        *(surface_word *)(void *)d = a | b << 24;
+        *(surface_word *)(void *)(d + 4) = b >> 8 | c << 16;
+        *(surface_word *)(void *)(d + 8) = c >> 16 | e << 8;
+    }
+    for (; i < n; i++, d += 3)
+        write_pixel(d, 3, read_pixel(s + 4 * i));
+}
+
 void surface_fill(struct surface *s, struct rect r, uint32_t rgb)
 {
     if (!rect_clip(&r, s->width, s->height))
         return;
     rgb &= 0xFFFFFFu;
+    uint64_t pair = (uint64_t)rgb << 32 | rgb;
     for (int32_t y = 0; y < r.h; y++) {
         uint8_t *p = pixel_at(s, (uint32_t)r.x, (uint32_t)(r.y + y));
         if (s->bytes_per_pixel == 4) {
-            /* One aligned store per pixel when the row allows it. */
-            if (((uintptr_t)p & 3) == 0) {
-                uint32_t *q = (uint32_t *)(void *)p;
-                for (int32_t x = 0; x < r.w; x++)
-                    q[x] = rgb;
-                continue;
-            }
+            /* 1.6a R3: two pixels per store, at any address. */
+            int32_t x = 0;
+            for (; x + 2 <= r.w; x += 2)
+                *(surface_qword *)(void *)(p + 4 * x) = pair;
+            if (x < r.w)
+                *(surface_word *)(void *)(p + 4 * x) = rgb;
+            continue;
         }
         for (int32_t x = 0; x < r.w; x++, p += s->bytes_per_pixel)
             write_pixel(p, s->bytes_per_pixel, rgb);
@@ -107,15 +144,20 @@ void surface_blit(struct surface *dst, int32_t dx, int32_t dy, const struct surf
         return;
     uint32_t cw = (uint32_t)(x1 - x0), ch = (uint32_t)(y1 - y0);
     uint32_t fx = (uint32_t)(s.x + (x0 - ddx)), fy = (uint32_t)(s.y + (y0 - ddy));
-    bool words = dst->bytes_per_pixel == 4 && src->bytes_per_pixel == 4;
+    /* 1.6a R3: the grouped copies only between two buffers (a copy within
+     * one buffer keeps the pixel-by-pixel order it always had). */
+    bool apart = dst->pixels != src->pixels;
+    bool words = apart && dst->bytes_per_pixel == 4 && src->bytes_per_pixel == 4;
+    bool to3 = apart && dst->bytes_per_pixel == 3 && src->bytes_per_pixel == 4;
     for (uint32_t y = 0; y < ch; y++) {
         uint8_t *d = pixel_at(dst, (uint32_t)x0, (uint32_t)y0 + y);
         const uint8_t *p = pixel_at(src, fx, fy + y);
-        if (words && ((uintptr_t)d & 3) == 0 && ((uintptr_t)p & 3) == 0) {
-            uint32_t *dw = (uint32_t *)(void *)d;
-            const uint32_t *sw = (const uint32_t *)(const void *)p;
-            for (uint32_t x = 0; x < cw; x++)
-                dw[x] = sw[x] & 0xFFFFFFu;
+        if (words) {
+            surface_copy4(d, p, cw);
+            continue;
+        }
+        if (to3) {
+            surface_copy4to3(d, p, cw);
             continue;
         }
         for (uint32_t x = 0; x < cw; x++, d += dst->bytes_per_pixel, p += src->bytes_per_pixel)

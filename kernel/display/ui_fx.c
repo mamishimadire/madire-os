@@ -69,6 +69,7 @@ static void fx_put(const struct surface *s, int64_t x, int64_t y, uint32_t rgb)
  * reading, written 0 as fx_put writes it); a 3-byte pixel is three bytes.
  * aligned(1): a surface's base and pitch need not be multiples of 4. */
 typedef uint32_t fx_word __attribute__((may_alias, aligned(1)));
+typedef uint64_t fx_qword __attribute__((may_alias, aligned(1)));     /* 1.6a R3: two pixels */
 
 static inline uint32_t fx_ld(const uint8_t *p, uint32_t bpp)
 {
@@ -105,7 +106,12 @@ static __attribute__((noinline)) void fx_span_fill(uint8_t *p, uint32_t bpp, int
         return;
     if (a >= ONE) {
         if (bpp == 4) {
-            for (int64_t i = 0; i < n; i++, p += 4)
+            /* 1.6a R3: two pixels per store (fx_qword), the same bytes. */
+            uint64_t pair = (uint64_t)(rgb & 0x00FFFFFFu) << 32 | (rgb & 0x00FFFFFFu);
+            int64_t i = 0;
+            for (; i + 2 <= n; i += 2, p += 8)
+                *(fx_qword *)(void *)p = pair;
+            if (i < n)
                 *(fx_word *)(void *)p = rgb & 0x00FFFFFFu;
         } else {
             for (int64_t i = 0; i < n; i++, p += 3) {
@@ -138,7 +144,11 @@ static __attribute__((noinline)) void fx_span_blit(uint8_t *d, const uint8_t *s,
         return;
     if (a >= ONE) {
         if (bpp == 4) {
-            for (int64_t i = 0; i < n; i++, d += 4, s += 4)
+            /* 1.6a R3: two pixels per load and store, the same bytes. */
+            int64_t i = 0;
+            for (; i + 2 <= n; i += 2, d += 8, s += 8)
+                *(fx_qword *)(void *)d = *(const fx_qword *)(const void *)s & 0x00FFFFFF00FFFFFFull;
+            if (i < n)
                 *(fx_word *)(void *)d = *(const fx_word *)(const void *)s & 0x00FFFFFFu;
         } else {
             for (int64_t i = 0; i < n; i++, d += 3, s += 3) {

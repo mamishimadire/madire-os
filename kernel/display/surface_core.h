@@ -62,7 +62,10 @@ void surface_fill(struct surface *s, struct rect r, uint32_t rgb);
  * clipped against both surfaces (a source pixel outside `src` is not
  * copied, nor is one landing outside `dst`). Converts between 4 and 3 bytes
  * per pixel. The two may be the same surface only if the rectangles don't
- * overlap. */
+ * overlap. 1.6a R3: between two surfaces it copies whole words (two 4-byte
+ * pixels, four into a 3-byte row), so two different surfaces must not
+ * share memory either; within one surface (the same pixels) it keeps the
+ * pixel-by-pixel order. */
 void surface_blit(struct surface *dst, int32_t dx, int32_t dy, const struct surface *src,
                   int32_t sx, int32_t sy, int32_t w, int32_t h);
 

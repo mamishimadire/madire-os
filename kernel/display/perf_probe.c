@@ -342,9 +342,11 @@ static void pp_do_shadow(struct pp *p)
     pp_shadow(p, p->win, p->screen);
 }
 
+static const struct rect pp_none = { 0, 0, 0, 0 };     /* 1.6a R3: no occluder */
+
 static void pp_do_recompose_strong(struct pp *p)
 {
-    p->e->below(p->win);
+    p->e->below(p->win, pp_none);           /* at Strong: mixed with the layers below */
     pp_draw_win(p, p->win, p->win, PP_STRONG);
     p->e->above(p->win);
     p->e->present(p->win);
@@ -439,10 +441,25 @@ static PP_COLD void pp_loop_end(struct pp *p, struct pp_loop *l, const char *nam
 }
 
 /* One frame of a moving window: d recomposed with what draw() puts
- * between the layers below and above it, then presented. */
-static void pp_frame_begin(struct pp *p, struct rect d)
+ * between the layers below and above it, then presented. 1.6a R3: the
+ * layers below only around occ, the part the frame then covers with solid
+ * pixels (the desktop's rule, compositor.h's comp_occlude; empty: none). */
+static void pp_frame_begin(struct pp *p, struct rect d, struct rect occ)
 {
-    p->e->below(d);
+    p->e->below(d, occ);
+}
+
+/* 1.6a R3: the occluder of a drag frame drawn opaque (a = 256): the
+ * window's rows without the 14 dp corner rows, as the desktop takes a
+ * window's (desk_occlude); wobbly (bands > 1, each band lag * k /
+ * (bands - 1) to the left): only the columns every band covers. At Strong
+ * (a < 256) the window mixes with the layers below: none. */
+static struct rect pp_drag_occ(const struct pp *p, struct rect r, uint32_t a, int32_t lag)
+{
+    int32_t R = ui_px(14, p->e->scale);
+    if (a < 256u || r.w - lag <= 0 || r.h - 2 * R <= 0)
+        return pp_none;
+    return (struct rect){ r.x, r.y + R, r.w - lag, r.h - 2 * R };
 }
 
 static void pp_frame_end(struct pp *p, struct rect d)
@@ -524,7 +541,7 @@ static PP_COLD void pp_frames_loop(struct pp *p, const char *name, enum pp_mode 
             }
         }
         struct rect d = pp_on_screen(p, ui_rect_union(prev, box));
-        pp_frame_begin(p, d);
+        pp_frame_begin(p, d, timed ? pp_none : pp_drag_occ(p, r, a, lag));
         if (!flow)
             pp_shadow(p, r, d);
         if (!timed) {

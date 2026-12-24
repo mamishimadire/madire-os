@@ -678,5 +678,8 @@
 # (22), part 8's perf format and figures (21 operations), and the texts
 # measured in Inter: the rename field's first byte (parts 6 and 8), U1's
 # dialog lines (part 8) and the taskbar tooltips (part 6).
+# 1.6a R3, first commit (the compositor speed-up, pixel-identical; the
+# owner's go, Q6): no check added or changed. One unit suite added
+# (test_blit_fast: surface_blit and surface_fill against R2's own code).
 1.6 66
-unit-suites 132
+unit-suites 133

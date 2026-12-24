@@ -24,7 +24,9 @@
  * (with extreme pointer values), and the shortcuts (Super+Up, Down, Left,
  * Right, Pause, Alt+F4, Super+D with its reset, Super+M and Shift+M). 1.5
  * stage 15f: the icon-only taskbar buttons (40 dp), the taskbar's pins, the
- * tooltip and the taskbar's keyboard focus. Fonts are made
+ * tooltip and the taskbar's keyboard focus. 1.6a R3: ui_window_solid (each
+ * way a window is drawn, over two different screens: the same pixels in
+ * it, not around it). Fonts are made
  * here (a fixed bit pattern), so the suite needs no generated font. The
  * toolkit's modules are included directly; surface_core.c,
  * wallpaper_core.c and coverage_core.c are linked (the Makefile). */
@@ -369,6 +371,90 @@ static void test_surface_equals_direct(void)
             check_surface(s, bpp, (struct rect){ 1100 - w / 2, 900 - h / 3, w, h }, false, UI_BUTTON_NORMAL);
         }
     }
+}
+
+/* 1.6a R3 (the speed-up's occluder, compositor.h's comp_occlude): a window
+ * drawn over two different screens, each way the desktop draws one (painted
+ * here, from its surface through ui_blit_round, with the v0.3 frame painted
+ * here or from its surface), at every scale, both pixel formats, partly off
+ * the screen: every pixel of ui_window_solid the same on both screens (it
+ * does not depend on what lay under it); and some pixel of the window
+ * outside it not the same (the corners mix: the test can see them). */
+static uint16_t sol_masks[16384];
+static uint32_t sol_scratch[4 * 64 * 64];
+
+static void check_solid(uint32_t s, uint32_t bpp, struct rect r, bool fx, bool from_surface)
+{
+    uint32_t W = 700, H = 560;
+    struct ui_fonts f = fonts_for(s);
+    struct ui_window w = win("A", r.w, r.h, false);
+    w.paint = client;
+    w.ctx = &f;
+    w.fx = fx;
+    uint8_t *a = malloc((size_t)W * H * bpp), *b = malloc((size_t)W * H * bpp);
+    uint8_t *sp = malloc((size_t)r.w * r.h * bpp);
+    for (size_t i = 0; i < (size_t)W * H * bpp; i++) {
+        a[i] = (uint8_t)(i * 7 + (i >> 9));
+        b[i] = (uint8_t)(i * 13 + 91);
+    }
+    struct surface sa, sb, ss;
+    surface_init(&sa, a, W, H, W * bpp, bpp);
+    surface_init(&sb, b, W, H, W * bpp, bpp);
+    surface_init(&ss, sp, (uint32_t)r.w, (uint32_t)r.h, (uint32_t)r.w * bpp, bpp);
+    struct ui_canvas cs, ca, cb;
+    ui_canvas_init(&cs, &ss);
+    ui_window_draw(&cs, &w, (struct rect){ 0, 0, r.w, r.h }, true, UI_BUTTON_NORMAL, s, &f);
+    ui_canvas_init(&ca, &sa);
+    ui_canvas_init(&cb, &sb);
+    const struct ui_canvas *cv[2] = { &ca, &cb };
+    for (int k = 0; k < 2; k++) {
+        if (fx)
+            ui_window_draw_fx(cv[k], &w, r, from_surface ? &ss : 0, true, UI_BUTTON_NORMAL, s, &f);
+        else if (from_surface)
+            ui_blit_round(cv[k], r, &ss, ui_window_radius(s), UI_CORNERS_ALL);
+        else
+            ui_window_draw(cv[k], &w, r, true, UI_BUTTON_NORMAL, s, &f);
+    }
+    struct rect sol = ui_window_solid(&w, r, s), on = ui_rect_intersect(r, (struct rect){ 0, 0, (int32_t)W, (int32_t)H });
+    CHECK(!ui_rect_empty(sol));
+    int32_t R = fx ? ui_window_fx_radius(s) : ui_window_radius(s);
+    CHECK(sol.x == r.x && sol.w == r.w && sol.y == r.y + R && sol.h == r.h - 2 * R);
+    uint32_t inside_diff = 0, outside_diff = 0;
+    for (int32_t y = on.y; y < on.y + on.h; y++)
+        for (int32_t x = on.x; x < on.x + on.w; x++) {
+            bool differ = surface_get(&sa, (uint32_t)x, (uint32_t)y) != surface_get(&sb, (uint32_t)x, (uint32_t)y);
+            if (ui_rect_contains(sol, x, y))
+                inside_diff += differ;
+            else
+                outside_diff += differ;
+        }
+    CHECK_EQ(inside_diff, 0);
+    CHECK(outside_diff > 0);
+    free(a);
+    free(b);
+    free(sp);
+}
+
+static void test_window_solid(void)
+{
+    static const uint32_t scales[4] = { 4, 5, 6, 8 };
+    struct ui_fx fx;
+    ui_fx_init(&fx, sol_masks, sizeof(sol_masks) / sizeof(sol_masks[0]), sol_scratch,
+               sizeof(sol_scratch) / sizeof(sol_scratch[0]));
+    ui_fx_use(&fx);
+    for (int i = 0; i < 4; i++) {
+        uint32_t s = scales[i];
+        int32_t w = ui_px(300, s) < 640 ? ui_px(300, s) : 640, h = ui_px(220, s) < 500 ? ui_px(220, s) : 500;
+        for (uint32_t bpp = 3; bpp <= 4; bpp++)
+            for (int mode = 0; mode < 4; mode++) {
+                bool fxm = mode >= 2, surf = mode & 1;
+                check_solid(s, bpp, (struct rect){ 37, 21, w, h }, fxm, surf);
+                check_solid(s, bpp, (struct rect){ -29, 560 - h / 2, w, h }, fxm, surf);     /* partly off */
+            }
+    }
+    ui_fx_use(0);
+    struct ui_window tiny = win("T", 40, 20, false);
+    CHECK(ui_rect_empty(ui_window_solid(&tiny, (struct rect){ 0, 0, 40, 2 * ui_window_radius(4) }, 4)));
 }
 
 /* The frame's pixels: the corners outside the rounded rectangle untouched,
@@ -1382,6 +1468,7 @@ int main(void)
     RUN(test_title_press_drags);
     RUN(test_surface_equals_direct);
     RUN(test_frame_pixels);
+    RUN(test_window_solid);         /* 1.6a R3 */
     RUN(test_min_max_restore);
     RUN(test_taskbar_buttons);
     RUN(test_taskbar_pins);             /* 1.5 stage 15f */

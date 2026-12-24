@@ -40,7 +40,10 @@ struct perf_env {
     uint32_t scale;                     /* the scale step (4 = 100 %) */
     struct rect work;                   /* the area above the taskbar */
     struct rect tile;                   /* Flow minimise's target on the taskbar */
-    void (*below)(struct rect r);       /* the background and icons layers, clipped to r */
+    /* the background and icons layers, clipped to r; 1.6a R3: only around
+     * occ, which the probe then covers with solid pixels (empty: none;
+     * compositor.h, comp_occlude) */
+    void (*below)(struct rect r, struct rect occ);
     void (*above)(struct rect r);       /* the taskbar and overlay layers, clipped to r */
     void (*present)(struct rect r);     /* r copied to the framebuffer */
     void (*compose_full)(void);         /* the whole screen damaged, composed and presented */

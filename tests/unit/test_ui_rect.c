@@ -3,7 +3,9 @@
  * growth, with empty rectangles and values near the 32-bit limits; the
  * damage list's clipping to the screen, its contained and empty
  * rectangles, its 32 entries and the full list becoming its bounding
- * rectangle. The module is included directly. */
+ * rectangle. 1.6a R3: ui_rect_subtract (every pixel of a outside b in
+ * exactly one piece, over random pairs; its order). The module is included
+ * directly. */
 #include <stdint.h>
 #include "tests/unit/unit.h"
 #include "kernel/display/ui_rect.c"
@@ -249,6 +251,47 @@ static void test_merge_empty(void)
     CHECK_EQ(d.n, 0);
 }
 
+/* 1.6a R3: ui_rect_subtract over 3000 random pairs on a 40 x 40 grid:
+ * every pixel of a outside b in exactly one piece, no pixel of b or
+ * outside a in any; no piece empty; its fixed cases and order. */
+static void test_subtract(void)
+{
+    uint32_t seed = 12345u;
+    int bad = 0;
+    for (int t = 0; t < 3000 && bad < 3; t++) {
+        int32_t v[8];
+        for (int k = 0; k < 8; k++) {
+            seed = seed * 1103515245u + 12345u;
+            v[k] = (int32_t)((seed >> 8) % 34u) - (k % 4 < 2 ? 6 : 2);
+        }
+        struct rect a = R(v[0], v[1], v[2], v[3]), b = R(v[4], v[5], v[6], v[7]), out[4];
+        uint32_t n = ui_rect_subtract(a, b, out);
+        CHECK(n <= 4);
+        for (uint32_t i = 0; i < n; i++)
+            CHECK(!ui_rect_empty(out[i]));
+        for (int32_t y = -8; y < 40; y++)
+            for (int32_t x = -8; x < 40; x++) {
+                int in = 0;
+                for (uint32_t i = 0; i < n; i++)
+                    in += ui_rect_contains(out[i], x, y);
+                int want = ui_rect_contains(a, x, y) && !ui_rect_contains(b, x, y);
+                if (in != want)
+                    bad++;
+            }
+    }
+    CHECK_EQ(bad, 0);
+    struct rect out[4];
+    CHECK_EQ(ui_rect_subtract(R(0, 0, 40, 40), R(10, 10, 20, 20), out), 4);
+    CHECK(same(out[0], R(0, 0, 40, 10)) && same(out[1], R(0, 30, 40, 10)));
+    CHECK(same(out[2], R(0, 10, 10, 20)) && same(out[3], R(30, 10, 10, 20)));
+    CHECK_EQ(ui_rect_subtract(R(5, 5, 3, 3), R(0, 0, 40, 40), out), 0);     /* inside b */
+    CHECK_EQ(ui_rect_subtract(R(5, 5, 3, 3), R(20, 20, 4, 4), out), 1);     /* apart: a itself */
+    CHECK(same(out[0], R(5, 5, 3, 3)));
+    CHECK_EQ(ui_rect_subtract(R(5, 5, 0, 3), R(0, 0, 4, 4), out), 0);       /* a empty */
+    CHECK_EQ(ui_rect_subtract(R(0, 0, 10, 10), R(0, 0, 10, 4), out), 1);    /* the top taken */
+    CHECK(same(out[0], R(0, 4, 10, 6)));
+}
+
 int main(void)
 {
     printf("test_ui_rect\n");
@@ -262,5 +305,6 @@ int main(void)
     RUN(test_merge_chain);
     RUN(test_merge_full);
     RUN(test_merge_empty);
+    RUN(test_subtract);             /* 1.6a R3 */
     return unit_report("test_ui_rect");
 }

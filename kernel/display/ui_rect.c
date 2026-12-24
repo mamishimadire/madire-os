@@ -72,6 +72,28 @@ struct rect ui_rect_inflate(struct rect r, int32_t d)
     return span((int64_t)r.x - d, (int64_t)r.y - d, (int64_t)r.x + r.w + d, (int64_t)r.y + r.h + d);
 }
 
+uint32_t ui_rect_subtract(struct rect a, struct rect b, struct rect out[4])
+{
+    if (ui_rect_empty(a))
+        return 0;
+    struct rect k = ui_rect_intersect(a, b);
+    if (ui_rect_empty(k)) {
+        out[0] = a;
+        return 1;
+    }
+    uint32_t n = 0;
+    int32_t ab = a.y + a.h, kb = k.y + k.h, ar = a.x + a.w, kr = k.x + k.w;
+    if (k.y > a.y)
+        out[n++] = (struct rect){ a.x, a.y, a.w, k.y - a.y };
+    if (kb < ab)
+        out[n++] = (struct rect){ a.x, kb, a.w, ab - kb };
+    if (k.x > a.x)
+        out[n++] = (struct rect){ a.x, k.y, k.x - a.x, k.h };
+    if (kr < ar)
+        out[n++] = (struct rect){ kr, k.y, ar - kr, k.h };
+    return n;
+}
+
 void ui_damage_init(struct ui_damage *d, uint32_t width, uint32_t height)
 {
     d->width = width;

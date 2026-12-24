@@ -389,6 +389,9 @@ $(GEN)/coverage_ref.h: tests/desktop_ref.py scripts/make-wallpaper.py tests/fbco
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/desktop_ref.py --coverage-table $@
 $(BUILD)/unit/test_coverage: $(GEN)/coverage_ref.h
 
+# 1.6a R3: test_blit_fast includes surface_core.c and its oracle (R2's code).
+$(BUILD)/unit/test_blit_fast: kernel/display/surface_core.c tests/unit/surface_blit_r2.h
+
 # 1.5 stage 16a: every suite is built (-k: one that does not compile does
 # not stop the others) and run; each failed or unbuilt suite is named, and
 # the target fails at the end if any did (the f859f8c trial stopped at the

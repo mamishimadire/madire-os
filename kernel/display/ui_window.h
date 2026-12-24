@@ -399,6 +399,14 @@ struct rect ui_window_extent(const struct ui_window *w, struct rect r, uint32_t 
 void ui_window_draw_fx(const struct ui_canvas *c, const struct ui_window *w, struct rect r, const struct surface *src,
                        bool active, enum ui_button_state close, uint32_t s, const struct ui_fonts *f);
 
+/* 1.6a R3 (the speed-up; compositor.h, comp_occlude): the part of a
+ * window at r whose every pixel its drawing sets whatever lay under it
+ * (ui_window_draw, ui_window_draw_fx with or without its surface, or its
+ * surface through ui_blit_round at ui_window_radius): r without its corner
+ * rows, those of the v0.3 frame's radius for a window with fx; empty if
+ * nothing is left. Only the corners mix with what is under them. */
+struct rect ui_window_solid(const struct ui_window *w, struct rect r, uint32_t s);
+
 /* A manager for a width x height screen whose taskbar starts at row
  * bar_y, at scale s; damage goes to d. */
 void ui_wm_init(struct ui_wm *m, int32_t width, int32_t height, int32_t bar_y, uint32_t s, struct ui_damage *d);
