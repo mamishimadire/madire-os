@@ -5,7 +5,7 @@
 #include "kernel/display/tokens.h"
 #include "kernel/display/ui_widget.h"
 
-_Static_assert(UI_C_COUNT == 27, "one token id per tokens.h define");
+_Static_assert(UI_C_COUNT == 41, "one token id per tokens.h define");     /* 1.6a R3: 27 -> 41 */
 _Static_assert((UI_TOK_TAG & 0xFFFFFFu) == 0 && UI_TOK_TAG != UI_COLOUR_NONE && UI_TOK_TAG != UI_COLOUR_UNSET,
                "a token reference is neither a colour nor a sentinel");
 
@@ -38,6 +38,20 @@ _Static_assert((UI_TOK_TAG & 0xFFFFFFu) == 0 && UI_TOK_TAG != UI_COLOUR_NONE && 
         [UI_C_ACCENT_HOVER] = UI_ACCENT_HOVER,                                  \
         [UI_C_ACCENT_PRESSED] = UI_ACCENT_PRESSED,                              \
         [UI_C_SURFACE_HOVER] = UI_SURFACE_HOVER,                                \
+        [UI_C_TEXT_MUTED2] = UI_TEXT_MUTED2,                                    \
+        [UI_C_ACCENT_2] = UI_ACCENT_2,                                          \
+        [UI_C_TEXT_SELECTED] = UI_TEXT_SELECTED,                                \
+        [UI_C_SURFACE_SIDE] = UI_SURFACE_SIDE,                                  \
+        [UI_C_SWITCH_OFF] = UI_SWITCH_OFF,                                      \
+        [UI_C_DISABLED] = UI_DISABLED,                                          \
+        [UI_C_TEXT_ON_DANGER] = UI_TEXT_ON_DANGER,                              \
+        [UI_C_DANGER_TEXT] = UI_DANGER_TEXT,                                    \
+        [UI_C_ICON_TINT_FOLDER] = UI_ICON_TINT_FOLDER,                          \
+        [UI_C_ICON_TINT_HOME] = UI_ICON_TINT_HOME,                              \
+        [UI_C_ICON_TINT_TRASH] = UI_ICON_TINT_TRASH,                            \
+        [UI_C_ICON_TINT_PAGE] = UI_ICON_TINT_PAGE,                              \
+        [UI_C_ROW_SEL] = UI_ROW_SEL,                                            \
+        [UI_C_CELL_SEL] = UI_CELL_SEL,                                          \
     },                                                                          \
     { [0 ... UI_C_COUNT - 1] = 255 },                                           \
 }

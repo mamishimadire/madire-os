@@ -55,6 +55,10 @@ bool rect_clip(struct rect *r, uint32_t width, uint32_t height);
 /* The colour 0xRRGGBB at (x, y), which must lie inside the surface. */
 uint32_t surface_get(const struct surface *s, uint32_t x, uint32_t y);
 
+/* 1.6a R3: writes 0xRRGGBB at (x, y), which must lie inside the surface
+ * (as surface_fill writes a pixel). */
+void surface_put(struct surface *s, uint32_t x, uint32_t y, uint32_t rgb);
+
 /* Fills the part of `r` inside the surface with `rgb` (0xRRGGBB). */
 void surface_fill(struct surface *s, struct rect r, uint32_t rgb);
 

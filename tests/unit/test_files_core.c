@@ -501,6 +501,53 @@ static void files_clipboard(void)
     CHECK(files_clip_empty(&c));
 }
 
+/* 1.6a R3 (backlog 8.10): files_clip_has, the cut marks' test: true only for
+ * a cut, only for a path that is exactly the folder, one '/' and the name. */
+static void files_clip_has_cases(void)
+{
+    struct files_clip c;
+    files_clip_init(&c, cstore);
+    CHECK(!files_clip_has(&c, "/home/user", 10, "notes.txt"));         /* empty */
+    files_clip_begin(&c, true);
+    CHECK_EQ(files_clip_add(&c, "/home/user/notes.txt", 20), FILES_CLIP_OK);
+    CHECK_EQ(files_clip_add(&c, "/home/user/Documents", 20), FILES_CLIP_OK);
+    CHECK_EQ(files_clip_add(&c, "/top", 4), FILES_CLIP_OK);
+    CHECK(files_clip_has(&c, "/home/user", 10, "notes.txt"));
+    CHECK(files_clip_has(&c, "/home/user", 10, "Documents"));
+    CHECK(files_clip_has(&c, "/home/user/", 11, "notes.txt"));        /* a folder ending in '/': no second '/' */
+    CHECK(files_clip_has(&c, "/", 1, "top"));                         /* the root */
+    CHECK(!files_clip_has(&c, "/home/user", 10, "Doc"));              /* a prefix of a name */
+    CHECK(!files_clip_has(&c, "/home/user", 10, "Documents2"));       /* a longer name */
+    CHECK(!files_clip_has(&c, "/home/user", 10, "notes.tx"));
+    CHECK(!files_clip_has(&c, "/home", 5, "notes.txt"));              /* another folder */
+    CHECK(!files_clip_has(&c, "/home/user/Documents", 20, "notes.txt"));
+    CHECK(!files_clip_has(&c, "/home/userX", 11, "notes.txt"));
+    CHECK(!files_clip_has(&c, "/home/user", 10, "NOTES.TXT"));        /* case counts */
+    CHECK(!files_clip_has(&c, "/home/user", 10, ""));
+    CHECK(!files_clip_has(&c, "/home/user", 0, "notes.txt"));
+    CHECK(!files_clip_has(&c, 0, 10, "notes.txt"));
+    CHECK(!files_clip_has(&c, "/home/user", 10, 0));
+    CHECK(!files_clip_has(&c, "/home/user", FILES_PATH_MAX + 1, "notes.txt"));
+    /* The '/' after the folder is required: "/home/user/Docxa.txt" (as long
+     * as folder + '/' + name) is not "a.txt" in "/home/user/Doc". */
+    CHECK_EQ(files_clip_add(&c, "/home/user/Docxa.txt", 20), FILES_CLIP_OK);
+    CHECK(!files_clip_has(&c, "/home/user/Doc", 14, "a.txt"));
+    CHECK(files_clip_has(&c, "/home/user", 10, "Docxa.txt"));
+    /* The same paths copied: nothing marked (a copy leaves its items as they are). */
+    files_clip_begin(&c, false);
+    CHECK_EQ(files_clip_add(&c, "/home/user/notes.txt", 20), FILES_CLIP_OK);
+    CHECK(!files_clip_has(&c, "/home/user", 10, "notes.txt"));
+    /* Kept to the count: a stale path past c->n is never matched. */
+    files_clip_begin(&c, true);
+    CHECK_EQ(files_clip_add(&c, "/home/user/a", 12), FILES_CLIP_OK);
+    CHECK_EQ(files_clip_add(&c, "/home/user/b", 12), FILES_CLIP_OK);
+    c.n = 1;
+    CHECK(files_clip_has(&c, "/home/user", 10, "a"));
+    CHECK(!files_clip_has(&c, "/home/user", 10, "b"));
+    files_clip_clear(&c);
+    CHECK(!files_clip_has(&c, "/home/user", 10, "a"));
+}
+
 /* 1.6a S3c (written first): a cut's skipped items kept (files_clip_keep):
  * the paths whose bit is set stay, in order, compacted; the others go;
  * an empty mask clears; bits past the count change nothing; all 64. */
@@ -1031,6 +1078,7 @@ int main(void)
     RUN(files_pathbar_parts_and_clip);
     RUN(files_pathbar_measured);            /* 1.6a R2 */
     RUN(files_clipboard);
+    RUN(files_clip_has_cases);      /* 1.6a R3 */
     RUN(files_clipboard_keep);          /* 1.6a S3c (written first) */
     RUN(files_names_for_paste_and_restore);
     RUN(files_walk_copy_file_chunks);

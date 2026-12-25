@@ -373,7 +373,8 @@ static uint8_t fa_dband_base[DESK_ICONS_MAX];
 static struct ui_list_clicks fa_dclicks;
 enum fa_msrc { FA_MSRC_FILES, FA_MSRC_DESKTOP,
                FA_MSRC_PC_CARD, FA_MSRC_PC_SPACE, FA_MSRC_LOC,     /* 1.5 stage 15c: This PC's, a location's */
-               FA_MSRC_FIELD, FA_MSRC_DFIELD, FA_MSRC_VIEWER };    /* 1.5 stage 15d: the text menus' */
+               FA_MSRC_FIELD, FA_MSRC_DFIELD, FA_MSRC_VIEWER,      /* 1.5 stage 15d: the text menus' */
+               FA_MSRC_MORE };                                     /* 1.6a R3: the header's "..." */
 static enum fa_msrc fa_menu_src;
 /* 1.5 stage 15c (note (17)): a This PC card's menu (its card); a location's
  * (a sidebar place or a path bar part: its view and path, the parent and
@@ -1178,12 +1179,17 @@ static bool fa_same_fs(const char *a, const char *b)
     return same;
 }
 
+/* 1.6a R3: the mount point of the folder whose free space fa_free_locked
+ * measured last (the status line's "free on <mount>"). */
+static const char *fa_free_mount = "/";
+
 /* The free bytes where path lies (the lock held): the disk's under /home in
  * Disk mode, else the RAM filesystem's budget. */
 static uint64_t fa_free_locked(const char *path)
 {
     bool home = path[0] == '/' && path[1] == 'h' && path[2] == 'o' && path[3] == 'm' && path[4] == 'e' &&
                 (path[5] == '\0' || path[5] == '/');
+    fa_free_mount = home && ext2_disk_mounted() ? "/home" : "/";
     if (home && ext2_disk_mounted()) {
         struct ext2_disk_dfinfo f;
         if (ext2_disk_df(&f))
@@ -1272,7 +1278,7 @@ static void fa_count_status(void)
 {
     char free_text[FILES_SIZE_TEXT];
     files_size_text(fa_free_bytes, free_text);
-    ui_files_count_text(fa_m->folder.n, free_text, fa_m->status, FA_STATUS_MAX);
+    ui_files_count_text(fa_m->folder.n, free_text, fa_free_mount, fa_m->status, FA_STATUS_MAX);
     fa_m->view.status_error = false;
 }
 
@@ -1331,6 +1337,14 @@ static struct files_ops_state fa_ops_state(void)
     return st;
 }
 
+/* 1.6a R3: the window's grip (relative to its rectangle r) from the
+ * layout: the window moves by the header's free part only. */
+static void fa_grip_set(struct rect r, const struct ui_files_layout *lay)
+{
+    struct rect g = lay->grip;
+    fa_env.files->grip = (struct rect){ g.x - r.x, g.y - r.y, g.w, g.h };
+}
+
 static void fa_update_view(void)
 {
     struct ui_files_view *v = &fa_m->view;
@@ -1367,6 +1381,7 @@ static void fa_update_view(void)
     v->enabled[UF_RESTORE_ALL] = idle && v->trash && !(gts & (1u << 0));
     v->enabled[UF_EMPTY] = idle && v->trash && !(gts & (1u << 1));
     v->enabled[UF_ASK_CANCEL] = v->enabled[UF_ASK_OK] = v->mode == UI_FILES_ASK;
+    v->enabled[UF_VIEW] = v->enabled[UF_MORE] = idle;       /* 1.6a R3: the header's View and "..." */
     v->chosen[UF_LIST] = fa_m->list.view == UI_LIST_DETAILS;
     v->chosen[UF_GRID] = fa_m->list.view == UI_LIST_GRID;
     v->chosen[UF_HIDDEN] = fa_m->folder.show_hidden;
@@ -1410,7 +1425,8 @@ static void fa_update_view(void)
                           : v->hover == bp ? UI_BUTTON_HOVER : UI_BUTTON_NORMAL;
     }
     struct ui_files_layout lay;
-    ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v->bar != UI_FILES_BAR_NONE, &lay);
+    ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v, &lay);
+    fa_grip_set(fa_env.files->r, &lay);
     ui_files_pathbar(&lay, fa_env.scale, fa_env.fonts->regular, hv, p, pl, &fa_m->pb);     /* 1.6a R2 */
     v->pb = &fa_m->pb;
     v->list = &fa_m->list;
@@ -1443,6 +1459,21 @@ static void fa_field_sel_token(const struct ui_textfield *t, char out[8])
 static const char *fa_part_name(enum ui_files_part p)
 {
     return p > UF_NONE && p < UF_BUTTONS ? ui_files_button_labels[p] : "-";
+}
+
+/* 1.6a R3: the items in a cut, marked from the clipboard as it is now (no
+ * state of their own; the paint and the log below): only in a folder
+ * read, never the limit's note. */
+static uint32_t fa_cut_marks(void)
+{
+    bool folder = !fa_m->view.trash && !fa_m->view.thispc && !fa_reading;
+    uint32_t plen = fa_len(fa_m->path), n = 0;
+    for (uint32_t i = 0; i < fa_m->list.n; i++) {
+        fa_m->items[i].cut = folder && i < fa_m->folder.n &&
+                             files_clip_has(&fa_m->clip, fa_m->path, plen, files_entry_name(&fa_m->folder, i));
+        n += fa_m->items[i].cut;
+    }
+    return n;
 }
 
 /* desktoplog: the view as drawn, for tests/qmp_desktop.py (its rendering
@@ -1525,6 +1556,14 @@ static void fa_log_state(void)
         }
     if (!nsel)
         fa_copy(sel, sizeof(sel), "-");
+    if (fa_cut_marks()) {               /* 1.6a R3: the items drawn cut, only while any is */
+        char cut[96];
+        uint32_t ck = 0;
+        for (uint32_t i = 0; i < l->n; i++)
+            if (l->items[i].cut && ck + 12 < sizeof(cut))
+                ck += (uint32_t)ksnprintf(cut + ck, sizeof(cut) - ck, "%s%u", ck ? "," : "", i);
+        kserialf("files: cut %s\n", cut);
+    }
     /* 1.5 stage 13: trash, app (the panel's has_app), job, askfocus,
      * askring and askst (Cancel's and the action's states) at the end. */
     kserialf("files: state mode=%s view=%s bar=%s place=%d en=%s chosen=%s hover=%s pressed=%s tip=%s top=%u "
@@ -1624,7 +1663,7 @@ static void fa_read_done(void)
     }
     enum ui_list_view lv = fa_m->list.view;
     struct ui_files_layout lay;
-    ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, fa_m->view.bar != UI_FILES_BAR_NONE, &lay);
+    ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, &fa_m->view, &lay);
     ui_list_init(&fa_m->list, lv, fa_m->items, n, ui_files_panel_labels, lay.content, fa_env.scale);
     if (fa_m->view.trash) {
         /* 1.5 stage 13 (Q4): the Trash view's three columns, filled from
@@ -2174,11 +2213,14 @@ static void fa_rename_submit(void)
 
 /* 1.5 stage 13: the actions (below). */
 static void fa_clip_set(bool cut);
+static void fa_clip_changed(void);
 static void fa_paste(int32_t into);
 static void fa_delete(bool permanently, bool by_key);
 static void fa_restore(bool all);
 static void fa_empty(bool by_key);
 static void fa_ask_answer(bool yes);
+
+static void fa_more_open(bool by_key);     /* 1.6a R3: the header's "..." menu, with the menus below */
 
 static void fa_button(enum ui_files_part part)
 {
@@ -2194,6 +2236,9 @@ static void fa_button(enum ui_files_part part)
         break;
     case UF_LIST:
     case UF_GRID:
+    case UF_VIEW:                       /* 1.6a R3: View switches to the other view */
+        if (part == UF_VIEW)
+            part = fa_m->list.view == UI_LIST_GRID ? UF_LIST : UF_GRID;
         fa_m->list.view = part == UF_GRID ? UI_LIST_GRID : UI_LIST_DETAILS;
         fa_m->list.top = 0;
         ui_list_reveal(&fa_m->list);
@@ -2241,6 +2286,9 @@ static void fa_button(enum ui_files_part part)
     case UF_ASK_CANCEL:
     case UF_ASK_OK:
         fa_ask_answer(part == UF_ASK_OK);
+        break;
+    case UF_MORE:                       /* 1.6a R3 */
+        fa_more_open(false);
         break;
     default:
         break;
@@ -2769,6 +2817,7 @@ static void fa_step_paste(void)
                  * skipped (changed, or their name taken) stay in it, only
                  * those; none skipped: it is cleared. */
                 uint32_t kept = files_clip_keep(&fa_m->clip, fa_u->mskip);
+                fa_clip_changed();      /* 1.6a R3 */
                 if (kept)
                     klogf("Files: the cut is kept: %u items were not moved (paste again to retry them)\n", kept);
             }
@@ -4749,12 +4798,15 @@ static void fa_clip_set(bool cut)
             if (!fa_join(fa_m->scratch, fa_m->path, files_entry_name(&fa_m->folder, i)) ||
                 files_clip_add(&fa_m->clip, fa_m->scratch, fa_len(fa_m->scratch)) != FILES_CLIP_OK) {
                 files_clip_clear(&fa_m->clip);
+                fa_clip_changed();
                 fa_status("This path is too long.", true);
                 return;
             }
         }
     fa_count_status();
     klogf("Files: %u items %s from %s\n", n, cut ? "cut" : "copied", fa_m->path);
+    fa_changed();                       /* 1.6a R3: the cut items' icons dimmed (or no longer) */
+    fa_clip_changed();                  /* and the desktop's, when Files shows its folder */
 }
 
 /* Paste's (and since 1.5 stage 14b a drop's) target folder fa_m->jdir
@@ -5007,6 +5059,107 @@ static void fa_open_menu(bool item, int32_t x, int32_t y, bool by_key)
         fa_env.menu(k, x, y, by_key, g, ticked, alt);
 }
 
+/* 1.6a R3: the header's "..." menu (UI_MENU_FILES_MORE). Its rows: the
+ * view's header buttons that did not fit (lay.fold, from the left), each
+ * doing what its button does and greyed when the button would be; then
+ * the view's own rows: a folder New File, Open (Enter), Rename (F2), a
+ * divider and Show hidden files (ticked while shown); the Trash a divider
+ * and Show hidden files; This PC Refresh (F5). Opened below the "..."
+ * button, its right edge at the button's. */
+static enum ui_files_part fa_more_parts[UI_MENU_ROWS_MAX];  /* each row's header button, or UF_NONE */
+/* Every folded button and a folder view's 4 own rows fit in the menu (the review, R3-2). */
+_Static_assert(UI_FILES_FOLD_MAX + 4 <= UI_MENU_ROWS_MAX, "the \"...\" menu's rows do not fit");
+
+static enum ui_menu_action fa_more_act(enum ui_files_part p)
+{
+    switch (p) {
+    case UF_NEWFOLDER:   return UI_MENU_F_NEW_FOLDER;
+    case UF_NEWFILE:     return UI_MENU_F_NEW_FILE;
+    case UF_CUT:         return UI_MENU_F_CUT;
+    case UF_COPY:        return UI_MENU_F_COPY;
+    case UF_PASTE:       return UI_MENU_F_PASTE;
+    case UF_TRASH:       return UI_MENU_F_TRASH;
+    case UF_TDELETE:     return UI_MENU_F_DELETE;
+    case UF_RESTORE:     return UI_MENU_F_RESTORE;
+    case UF_RESTORE_ALL: return UI_MENU_F_RESTORE_ALL;
+    case UF_EMPTY:       return UI_MENU_F_EMPTY;
+    case UF_OPEN:        return UI_MENU_F_OPEN;
+    case UF_RENAME:      return UI_MENU_F_RENAME;
+    case UF_HIDDEN:      return UI_MENU_F_HIDDEN;
+    case UF_VIEW:        return UI_MENU_F_VIEW;
+    default:             return UI_MENU_NONE;
+    }
+}
+
+static void fa_more_open(bool by_key)
+{
+    struct ui_files_view *v = &fa_m->view;
+    struct ui_files_layout lay;
+    struct ui_menu_more_row rows[UI_MENU_ROWS_MAX];
+    uint16_t g = 0, ticked = 0;
+    int n = 0;
+    fa_update_view();
+    ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v, &lay);
+    /* The view's own rows after the folded buttons (a divider before Show hidden files). */
+    static const enum ui_files_part fa_more_folder[] = { UF_NEWFILE, UF_OPEN, UF_RENAME, UF_HIDDEN };
+    static const enum ui_files_part fa_more_trash[] = { UF_HIDDEN };
+    const enum ui_files_part *own = v->trash ? fa_more_trash : fa_more_folder;
+    int nown = v->thispc ? 0 : v->trash ? 1 : 4;
+    for (int i = 0; i < lay.nfold + nown + (v->thispc ? 1 : 0) && n < UI_MENU_ROWS_MAX; i++) {
+        enum ui_files_part p = i < lay.nfold ? (enum ui_files_part)lay.fold[i]
+                             : i - lay.nfold < nown ? own[i - lay.nfold] : UF_NONE;
+        struct ui_menu_more_row *r = &rows[n];
+        r->divider = p == UF_HIDDEN;
+        r->hint = 0;
+        if (p == UF_NONE) {             /* This PC: Refresh */
+            r->label = "Refresh";
+            r->icon = UI_ICON_NONE;
+            r->act = UI_MENU_F_REFRESH;
+            r->hint = "F5";
+        } else {
+            r->label = p == UF_VIEW ? (fa_m->list.view == UI_LIST_GRID ? "List view" : "Grid view")
+                                    : ui_files_button_labels[p];
+            r->icon = p == UF_VIEW ? (fa_m->list.view == UI_LIST_GRID ? UI_ICON_LIST : UI_ICON_GRID)
+                                   : ui_files_button_icons[p];
+            r->act = fa_more_act(p);
+            r->hint = p == UF_OPEN ? "Enter" : p == UF_RENAME ? "F2" : 0;
+            if (!v->enabled[p])
+                g |= (uint16_t)(1u << n);
+            if (p == UF_HIDDEN && fa_m->folder.show_hidden)
+                ticked |= (uint16_t)(1u << n);
+        }
+        fa_more_parts[n] = p;
+        n++;
+    }
+    for (int i = n; i < UI_MENU_ROWS_MAX; i++)
+        fa_more_parts[i] = UF_NONE;
+    ui_menu_more_set(rows, n);
+    struct rect b = lay.button[UF_MORE];
+    int32_t x = b.x + b.w - ui_px(264, fa_env.scale), y = b.y + b.h + ui_px(4, fa_env.scale);
+    if (x < fa_env.files->r.x)
+        x = fa_env.files->r.x;
+    klogf("Files: the \"...\" menu: %d rows (%d folded buttons)\n", n, (int)lay.nfold);
+    fa_menu_src = FA_MSRC_MORE;
+    fa_changed();
+    if (fa_env.menu)
+        fa_env.menu(UI_MENU_FILES_MORE, x, y, by_key, g, ticked, 0);
+}
+
+/* 1.6a R3: a "..." row chosen: its button's action (fa_button checks it is
+ * still enabled), This PC's Refresh. */
+static void fa_more_do(enum ui_menu_action a)
+{
+    if (a == UI_MENU_F_REFRESH) {
+        fa_refresh();
+        return;
+    }
+    for (int i = 0; i < UI_MENU_ROWS_MAX; i++)
+        if (fa_more_parts[i] != UF_NONE && fa_more_act(fa_more_parts[i]) == a) {
+            fa_button(fa_more_parts[i]);
+            return;
+        }
+}
+
 /* ---- the Text Viewer ---- */
 
 static void fa_vlog(void)
@@ -5158,6 +5311,8 @@ void files_app_setup(const struct files_app_env *env)
     w->pin_key = "Files";               /* 1.5 stage 15f: the Files app's pin */
     w->paint = files_app_paint;
     w->grows = true;
+    w->fx = true;                       /* 1.6a R3: the v0.3 frame on every window */
+    w->header = true;                   /* 1.6a R3: the 48 dp integrated header (its grip: fa_grip_set) */
     struct ui_window *t = fa_env.viewer;
     t->name = "Text Viewer";
     t->title = "Text Viewer";
@@ -5167,6 +5322,7 @@ void files_app_setup(const struct files_app_env *env)
     t->buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
     t->resizable = true;
     t->grows = true;
+    t->fx = true;                       /* 1.6a R3 */
 }
 
 void files_app_live_home(void)
@@ -5589,7 +5745,7 @@ void files_app_right(struct ui_window *top, int32_t x, int32_t y)
         return;
     struct ui_files_layout lay;
     int32_t index = -1;
-    ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v->bar != UI_FILES_BAR_NONE, &lay);
+    ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v, &lay);
     fa_m->list.r = lay.content;
     enum ui_files_part part = ui_files_hit(&lay, v, fa_env.scale, fa_env.fonts->regular, x, y, &index);
     /* 1.5 stage 15c (note (17)): a sidebar place, a tree row, a path bar
@@ -5670,6 +5826,14 @@ void files_app_menu(enum ui_menu_action a)
     }
     if (!fa_m || fa_m->view.mode != UI_FILES_LIST || fa_reading || fa_job != FA_JOB_NONE)
         return;
+    if (fa_menu_src == FA_MSRC_MORE) {  /* 1.6a R3: the header's "..." menu */
+        fa_menu_src = FA_MSRC_FILES;
+        fa_update_view();
+        fa_count_status();
+        fa_more_do(a);
+        fa_changed();
+        return;
+    }
     /* 1.5 stage 15c (note (17)): This PC's and the locations' rows. */
     if (fa_menu_src != FA_MSRC_FILES) {
         enum fa_msrc src = fa_menu_src;
@@ -5880,7 +6044,7 @@ static bool fa_drag_target(bool on, int32_t x, int32_t y)
     if (on) {
         struct ui_files_layout lay;
         int32_t index = -1;
-        ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v->bar != UI_FILES_BAR_NONE, &lay);
+        ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v, &lay);
         fa_m->list.r = lay.content;
         enum ui_files_part part = ui_files_hit(&lay, v, fa_env.scale, fa_env.fonts->regular, x, y, &index);
         if (part == UF_CONTENT && v->mode == UI_FILES_LIST) {
@@ -6226,7 +6390,7 @@ static void fa_files_pointer(bool on, int32_t x, int32_t y, bool down, bool up, 
     struct ui_files_layout lay;
     uint32_t s = fa_env.scale;
     const struct font *f = fa_env.fonts->regular;
-    ui_files_layout(fa_env.files->r, s, f, v->bar != UI_FILES_BAR_NONE, &lay);
+    ui_files_layout(fa_env.files->r, s, f, v, &lay);
     fa_m->list.r = lay.content;
     int32_t index = -1;
     enum ui_files_part part = on ? ui_files_hit(&lay, v, s, f, x, y, &index) : UF_NONE;
@@ -6555,7 +6719,7 @@ int files_app_pointer_kind(struct ui_window *top, int32_t x, int32_t y, uint64_t
     int32_t index = -1;
     uint32_t s = fa_env.scale;
     const struct font *f = fa_env.fonts->regular;
-    ui_files_layout(fa_env.files->r, s, f, v->bar != UI_FILES_BAR_NONE, &lay);
+    ui_files_layout(fa_env.files->r, s, f, v, &lay);
     fa_m->list.r = lay.content;
     enum ui_files_part part = ui_files_hit(&lay, v, s, f, x, y, &index);
     struct ui_list *l = &fa_m->list;
@@ -6695,7 +6859,7 @@ static bool fa_files_key(const struct key_event *e)
         bool opens = c >= 0 && c < (int32_t)fa_ncards && fa_card_open[c];
         if (menu_key) {
             struct ui_files_layout lay;
-            ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v->bar != UI_FILES_BAR_NONE, &lay);
+            ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, v, &lay);
             if (opens) {                /* below the card's name */
                 struct rect cr = ui_files_card_rect(&lay, fa_env.scale, c);
                 fa_pc_menu(c, cr.x + ui_px(68, fa_env.scale), cr.y + cr.h, true);
@@ -6941,7 +7105,8 @@ void files_app_paint(const struct ui_canvas *c, struct rect r, void *ctx)
         return;
     }
     struct ui_files_layout lay;
-    ui_files_layout(r, fa_env.scale, fa_env.fonts->regular, fa_m->view.bar != UI_FILES_BAR_NONE, &lay);
+    ui_files_layout(r, fa_env.scale, fa_env.fonts->regular, &fa_m->view, &lay);
+    fa_grip_set(r, &lay);
     fa_m->list.r = lay.content;
     if (!fa_reading && fa_m->list.top > ui_list_max_top(&fa_m->list))
         fa_m->list.top = ui_list_max_top(&fa_m->list);
@@ -6952,6 +7117,9 @@ void files_app_paint(const struct ui_canvas *c, struct rect r, void *ctx)
     uint32_t pl = 0;
     if (files_history_current(&fa_m->hist, &hv, &p, &pl))
         ui_files_pathbar(&lay, fa_env.scale, fa_env.fonts->regular, hv, p, pl, &fa_m->pb);     /* 1.6a R2 */
+    /* 1.6a R3: the items in a cut, from the clipboard as it is now (no
+     * state of their own): only in a folder, never the limit's note. */
+    fa_cut_marks();
     ui_files_draw(c, r, fa_env.scale, fa_env.fonts, &fa_m->view);
 }
 
@@ -7019,6 +7187,15 @@ static void fa_desk_log(void)
         }
     if (!nsel)
         fa_copy(sel, sizeof(sel), "-");
+    if (fa_d) {                         /* 1.6a R3: the icons drawn cut (icon numbers), only while any is */
+        char cut[96];
+        uint32_t ck = 0;
+        for (uint32_t i = 1; i < fa_di.n && i - 1u < FA_DESK_ITEMS; i++)
+            if (fa_d->ditems[i - 1u].cut && ck + 12 < sizeof(cut))
+                ck += (uint32_t)ksnprintf(cut + ck, sizeof(cut) - ck, "%s%u", ck ? "," : "", i);
+        if (ck)
+            kserialf("files: desk cut %s\n", cut);
+    }
     struct rect b = fa_desk_band_rect();
     kserialf("files: desk state n=%u sel=%s cursor=%d ring=%u drop=%d rename=%u trash=%u band=%d,%d,%d,%d\n", fa_di.n,
              sel, fa_di.cursor, fa_di.ring ? 1u : 0u, fa_di.drop, fa_drenaming ? 1u : 0u, fa_trash_full ? 1u : 0u,
@@ -7042,6 +7219,31 @@ static void fa_desk_changed(void)
     fa_dlast = now;
     fa_dband_last = band;
     fa_desk_log();
+}
+
+/* 1.6a R3 (backlog 8.10): the desktop's items marked cut from the clipboard
+ * as it is now; true if a mark changed. */
+static bool fa_desk_cut_marks(void)
+{
+    bool changed = false;
+    if (!fa_d)
+        return false;
+    uint32_t dl = fa_len(FA_DESKTOP);
+    struct files_folder *f = fa_dfolder();
+    for (uint32_t j = 0; j < FA_DESK_ITEMS; j++) {
+        bool cut = f && j < f->n && j + 1u < fa_di.n &&
+                   files_clip_has(&fa_m->clip, FA_DESKTOP, dl, files_entry_name(f, j));
+        changed |= fa_d->ditems[j].cut != cut;
+        fa_d->ditems[j].cut = cut;
+    }
+    return changed;
+}
+
+/* The clipboard changed: the desktop's marks again, redrawn if one changed. */
+static void fa_clip_changed(void)
+{
+    if (fa_desk_cut_marks())
+        fa_desk_changed();
 }
 
 static int fa_desk_icon_for(const struct files_entry *e, const char *name)
@@ -7132,6 +7334,8 @@ static void fa_desk_read_done(int r)
     }
     fa_trash_full = full;
     desk_icons_resize(&fa_di, nf->n);
+    if (fa_desk_cut_marks())            /* 1.6a R3: the folder read again, its cut items marked again */
+        changed = true;
     for (uint32_t i = 0; i < fa_di.n; i++)
         fa_di.sel[i] = i <= nf->n ? nsel[i] : 0u;
     fa_di.cursor = ncur < (int32_t)fa_di.n ? ncur : -1;
@@ -7256,13 +7460,14 @@ static void fa_dlg_log(void)
 
 static void fa_dlg_open_with(enum fa_dlg kind, const char *action, bool by_key)
 {
+    /* 1.6a R3: the v0.3 frame's shadow is damaged with the dialog */
     if (fa_dlg != FA_DLG_NONE)
-        fa_desk_damage(fa_dlgd.w.r);
+        fa_desk_damage(ui_window_extent(&fa_dlgd.w, fa_dlgd.w.r, fa_env.scale));
     ui_desk_dialog_init3(&fa_dlgd, fa_env.scale, fa_env.fonts, fa_env.area_w, fa_env.area_h, fa_dlg_l1, fa_dlg_l2,
                          fa_dlg_l3, action, by_key);   /* 1.5 stage 15e: a third line makes it 192 dp */
     fa_dlg = kind;
     fa_dlg_press = -1;
-    fa_desk_damage(fa_dlgd.w.r);
+    fa_desk_damage(ui_window_extent(&fa_dlgd.w, fa_dlgd.w.r, fa_env.scale));
     klogf("Desktop: dialog: '%s%s%s%s%s' (%s%s%s)\n", fa_dlg_l1, fa_dlg_l2[0] ? " " : "", fa_dlg_l2,
           fa_dlg_l3[0] ? " " : "", fa_dlg_l3, fa_dlgd.label[0], fa_dlgd.buttons == 2 ? ", " : "",
           fa_dlgd.buttons == 2 ? fa_dlgd.label[1] : "");
@@ -7293,7 +7498,7 @@ static void fa_desk_show_msg(void)
 
 static void fa_dlg_close(const char *why)
 {
-    fa_desk_damage(fa_dlgd.w.r);
+    fa_desk_damage(ui_window_extent(&fa_dlgd.w, fa_dlgd.w.r, fa_env.scale));    /* 1.6a R3: its shadow */
     fa_dlg = FA_DLG_NONE;
     fa_dlg_press = -1;
     klogf("Desktop: dialog closed (%s)\n", why);
@@ -7647,12 +7852,14 @@ static void fa_desk_clip(bool cut)
         if (!fa_join(fa_m->scratch, FA_DESKTOP, files_entry_name(f, j)) ||
             files_clip_add(&fa_m->clip, fa_m->scratch, fa_len(fa_m->scratch)) != FILES_CLIP_OK) {
             files_clip_clear(&fa_m->clip);
+            fa_clip_changed();
             fa_dlg_message("This path is too long.");
             return;
         }
     }
     klogf("Files: desktop: %u items %s from " FA_DESKTOP "\n", n, cut ? "cut" : "copied");
     fa_changed();                       /* Files' Paste may be live now */
+    fa_clip_changed();                  /* 1.6a R3: the cut icons dimmed (or no longer) */
 }
 
 /* Paste into the Desktop folder, or into folder icon `into` (a menu's). */

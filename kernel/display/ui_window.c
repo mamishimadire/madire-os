@@ -4,6 +4,7 @@
 #include "kernel/display/ui_window.h"
 #include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_icon.h"
+#include "kernel/display/ui_metrics.h"     /* 1.6a R3 */
 #include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 
@@ -16,7 +17,8 @@ static void win_pin_states(struct ui_wm *m);
  * window's top-right corner only, with the window's radius. */
 static const struct ui_button_style window_close = {
     { UI_COLOUR_NONE, UI_TOK(UI_C_DANGER), UI_TOK(UI_C_DANGER_PRESSED) },
-    { UI_TOK(UI_C_TEXT), UI_TOK(UI_C_TEXT), UI_TOK(UI_C_TEXT) }, false, 6, UI_CORNER_TR, false,
+    /* 1.6a R3: the glyph white on the danger fills (3.48:1; `text` 2.95) */
+    { UI_TOK(UI_C_TEXT), UI_TOK(UI_C_TEXT_ON_DANGER), UI_TOK(UI_C_TEXT_ON_DANGER) }, false, 6, UI_CORNER_TR, false,
 };
 
 /* 1.5 stage 8: the minimise and maximise buttons (ui_window.h): square,
@@ -29,7 +31,7 @@ static const struct ui_button_style win_titlebtn = {
 
 int32_t ui_window_title_h(uint32_t s)
 {
-    return ui_px(32, s);
+    return ui_px(UI_WINDOW_TITLE_H, s);
 }
 
 int32_t ui_window_edge(uint32_t s)
@@ -48,17 +50,28 @@ void ui_window_size_for_client(uint32_t s, int32_t cw, int32_t ch, int32_t *w, i
     *h = ui_window_title_h(s) + ch + ui_window_edge(s);
 }
 
+int32_t ui_window_button_w(uint32_t s)
+{
+    return ui_px(UI_WINDOW_BUTTON_W, s);
+}
+
+int32_t ui_window_head_h(const struct ui_window *w, uint32_t s)
+{
+    return w->header ? ui_px(UI_HEADER_H, s) : ui_window_title_h(s);
+}
+
 struct rect ui_window_close_rect(struct rect r, uint32_t s)
 {
-    int32_t tb = ui_window_title_h(s);
-    return (struct rect){ r.x + r.w - tb, r.y, tb, tb };
+    int32_t tb = ui_window_title_h(s), bw = ui_window_button_w(s);
+    return (struct rect){ r.x + r.w - bw, r.y, bw, tb };
 }
 
 /* 1.5 stage 8: the title-bar buttons from the right: close (k 0), then
- * maximise if the window has it, then minimise if it has it. */
+ * maximise if the window has it, then minimise if it has it. 1.6a R3: each
+ * 40 dp wide (ui_window_button_w), as tall as the title bar. */
 struct rect ui_window_part_rect(const struct ui_window *w, struct rect r, uint32_t s, enum ui_hit part)
 {
-    int32_t tb = ui_window_title_h(s), k;
+    int32_t tb = ui_window_title_h(s), bw = ui_window_button_w(s), k;
     if (part == UI_HIT_CLOSE)
         k = 0;
     else if (part == UI_HIT_MAXIMISE && (w->buttons & UI_WIN_MAXIMISE))
@@ -67,14 +80,15 @@ struct rect ui_window_part_rect(const struct ui_window *w, struct rect r, uint32
         k = (w->buttons & UI_WIN_MAXIMISE) ? 2 : 1;
     else
         return (struct rect){ 0, 0, 0, 0 };
-    return (struct rect){ r.x + r.w - (k + 1) * tb, r.y, tb, tb };
+    int32_t dy = w->header ? ui_px(UI_SPACE_8, s) : 0;     /* 1.6a R3: in the 48 dp header, d(8) down */
+    return (struct rect){ r.x + r.w - (k + 1) * bw, r.y + dy, bw, tb };
 }
 
 /* The leftmost title-bar button's left edge. */
 static int32_t win_buttons_left(const struct ui_window *w, struct rect r, uint32_t s)
 {
     int32_t k = 1 + ((w->buttons & UI_WIN_MAXIMISE) ? 1 : 0) + ((w->buttons & UI_WIN_MINIMISE) ? 1 : 0);
-    return r.x + r.w - k * ui_window_title_h(s);
+    return r.x + r.w - k * ui_window_button_w(s);
 }
 
 static void win_draw(const struct ui_canvas *c, const struct ui_window *w, struct rect r, bool active,
@@ -88,7 +102,7 @@ void ui_window_draw(const struct ui_canvas *c, const struct ui_window *w, struct
 
 int32_t ui_window_fx_radius(uint32_t s)
 {
-    return ui_px(14, s);
+    return ui_px(UI_RADIUS_WINDOW, s);
 }
 
 struct rect ui_window_solid(const struct ui_window *w, struct rect r, uint32_t s)
@@ -99,6 +113,149 @@ struct rect ui_window_solid(const struct ui_window *w, struct rect r, uint32_t s
     if (r.w <= 0 || r.h <= 2 * R)
         return (struct rect){ 0, 0, 0, 0 };
     return (struct rect){ r.x, r.y + R, r.w, r.h - 2 * R };
+}
+
+/* 1.6a R3-2 (the owner's decision, 25 Dec 2026: the pass made a full
+ * composition with Files open 97 ms slower in WSL): the blend by rows,
+ * pixel for pixel what R3-2's first loop gave (one pixel at a time through
+ * surface_get and surface_put; tests/unit/see_through_r3.h keeps it, and
+ * test_ui_see_fast compares the two at every strength). The two background
+ * colours' lanes are multiplied once per call (ui_mix_pre, which with the
+ * strength clamped to 0..256 equals ui_mix for every strength); a corner
+ * row tests the coverage only in its two corners, never in the span
+ * between them; 4-byte pixels move as whole words (a stored pixel's fourth
+ * byte 0, as surface_put stores it), two at a time when both are the same
+ * background colour (win_mix2), 3-byte ones by bytes. */
+typedef uint32_t win_word __attribute__((may_alias, aligned(1)));
+typedef uint64_t win_qword __attribute__((may_alias, aligned(1)));
+#define WIN_PAIR_RGB 0x00FFFFFF00FFFFFFull
+
+struct win_see {
+    uint32_t win, side, na, wrb, wg, srb, sg;
+    uint64_t win2, side2, wrb2, wg2, srb2, sg2;     /* the same for two 4-byte pixels */
+};
+
+/* ui_mix_pre for two 4-byte pixels at once (below: their colours, the
+ * fourth bytes 0): red and blue in the four 16-bit lanes of
+ * 0x00FF00FF00FF00FF, green in the two of 0x0000FF000000FF00, each lane
+ * below 65,536 as in ui_mix_pre, so no carry crosses into the next. */
+static inline uint64_t win_mix2(uint64_t below, uint64_t na, uint64_t trb, uint64_t tg)
+{
+    uint64_t rb = (below & 0x00FF00FF00FF00FFull) * na + trb, g = (below & 0x0000FF000000FF00ull) * na + tg;
+    rb = (rb + 0x007F007F007F007Full + (rb >> 8 & 0x0001000100010001ull)) >> 8 & 0x00FF00FF00FF00FFull;
+    g = (g + 0x00007F0000007F00ull + (g >> 8 & 0x0000010000000100ull)) >> 8 & 0x0000FF000000FF00ull;
+    return rb | g;
+}
+
+/* n pixels from d (the screen, dbpp bytes each) and w (the wallpaper at
+ * the same place, wbpp bytes each): each one exactly `win` or `side` mixed
+ * over the wallpaper's pixel. */
+static void win_see_span(uint8_t *d, uint32_t dbpp, const uint8_t *w, uint32_t wbpp, int32_t n,
+                         const struct win_see *k)
+{
+    if (dbpp == 4 && wbpp == 4) {
+        /* two pixels of one background colour (the common case) in one
+         * step; any other pair, and the last odd pixel, one at a time */
+        for (; n >= 2; n -= 2, d += 8, w += 8) {
+            uint64_t p2 = *(const win_qword *)d & WIN_PAIR_RGB;
+            if (p2 == k->win2)
+                *(win_qword *)d = win_mix2(*(const win_qword *)w & WIN_PAIR_RGB, k->na, k->wrb2, k->wg2);
+            else if (p2 == k->side2)
+                *(win_qword *)d = win_mix2(*(const win_qword *)w & WIN_PAIR_RGB, k->na, k->srb2, k->sg2);
+            else
+                for (int h = 0; h < 8; h += 4) {
+                    uint32_t p = *(const win_word *)(d + h) & 0x00FFFFFFu;
+                    if (p == k->win)
+                        *(win_word *)(d + h) = ui_mix_pre(*(const win_word *)(w + h) & 0x00FFFFFFu, k->na, k->wrb,
+                                                          k->wg);
+                    else if (p == k->side)
+                        *(win_word *)(d + h) = ui_mix_pre(*(const win_word *)(w + h) & 0x00FFFFFFu, k->na, k->srb,
+                                                          k->sg);
+                }
+        }
+        for (; n > 0; n--, d += 4, w += 4) {
+            uint32_t p = *(const win_word *)d & 0x00FFFFFFu;
+            if (p == k->win)
+                *(win_word *)d = ui_mix_pre(*(const win_word *)w & 0x00FFFFFFu, k->na, k->wrb, k->wg);
+            else if (p == k->side)
+                *(win_word *)d = ui_mix_pre(*(const win_word *)w & 0x00FFFFFFu, k->na, k->srb, k->sg);
+        }
+        return;
+    }
+    for (; n > 0; n--, d += dbpp, w += wbpp) {
+        uint32_t p = (uint32_t)d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16, q;
+        uint32_t below = (uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16;
+        if (p == k->win)
+            q = ui_mix_pre(below, k->na, k->wrb, k->wg);
+        else if (p == k->side)
+            q = ui_mix_pre(below, k->na, k->srb, k->sg);
+        else
+            continue;
+        d[0] = (uint8_t)q;
+        d[1] = (uint8_t)(q >> 8);
+        d[2] = (uint8_t)(q >> 16);
+        if (dbpp == 4)
+            d[3] = 0;
+    }
+}
+
+/* The blend at strength alpha (ui_mix's: <= 0 the wallpaper, >= 256 the
+ * window's own colour); ui_window_see_through passes UI_WINDOW_SEE_A. */
+static void win_see_through(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *wall,
+                            int64_t alpha)
+{
+    struct rect a = ui_rect_intersect(c->clip, r);
+    if (!wall || !rect_clip(&a, wall->width, wall->height))
+        return;
+    uint32_t ua = alpha <= 0 ? 0u : alpha >= 256 ? 256u : (uint32_t)alpha;
+    struct win_see k;
+    k.win = ui_col(UI_C_SURFACE_WINDOW);
+    k.side = ui_col(UI_C_SURFACE_SIDE);
+    k.na = 256u - ua;
+    k.wrb = (k.win & 0x00FF00FFu) * ua;
+    k.wg = (k.win & 0x0000FF00u) * ua;
+    k.srb = (k.side & 0x00FF00FFu) * ua;
+    k.sg = (k.side & 0x0000FF00u) * ua;
+    k.win2 = (uint64_t)k.win << 32 | k.win;
+    k.side2 = (uint64_t)k.side << 32 | k.side;
+    k.wrb2 = (uint64_t)k.wrb << 32 | k.wrb;
+    k.wg2 = (uint64_t)k.wg << 32 | k.wg;
+    k.srb2 = (uint64_t)k.srb << 32 | k.srb;
+    k.sg2 = (uint64_t)k.sg << 32 | k.sg;
+    int32_t R = ui_window_fx_radius(s);
+    if (R > r.w / 2)
+        R = r.w / 2;
+    if (R > r.h / 2)
+        R = r.h / 2;
+    uint32_t db = c->s->bytes_per_pixel, wb = wall->bytes_per_pixel;
+    int32_t ax1 = a.x + a.w, cl = r.x + R, cr = r.x + r.w - R;     /* the corners: [r.x, cl) and [cr, r.x + r.w) */
+    for (int32_t y = a.y; y < a.y + a.h; y++) {
+        uint8_t *drow = c->s->pixels + (uint64_t)(uint32_t)y * c->s->pitch;
+        const uint8_t *wrow = wall->pixels + (uint64_t)(uint32_t)y * wall->pitch;
+        int32_t j = y < r.y + R ? y - r.y : y >= r.y + r.h - R ? r.y + r.h - 1 - y : -1;
+        int32_t x0 = a.x, x1 = ax1;
+        if (j >= 0) {
+            /* a corner row: each corner pixel only inside the shape
+             * (coverage 256, not its edge); the span between untested */
+            for (int32_t x = a.x; x < ax1 && x < cl; x++)
+                if (ui_fx_corner(R, x - r.x, j) >= 256)
+                    win_see_span(drow + (uint32_t)x * db, db, wrow + (uint32_t)x * wb, wb, 1, &k);
+            for (int32_t x = a.x > cr ? a.x : cr; x < ax1; x++)
+                if (ui_fx_corner(R, r.x + r.w - 1 - x, j) >= 256)
+                    win_see_span(drow + (uint32_t)x * db, db, wrow + (uint32_t)x * wb, wb, 1, &k);
+            if (x0 < cl)
+                x0 = cl;
+            if (x1 > cr)
+                x1 = cr;
+        }
+        if (x1 > x0)
+            win_see_span(drow + (uint32_t)x0 * db, db, wrow + (uint32_t)x0 * wb, wb, x1 - x0, &k);
+    }
+}
+
+void ui_window_see_through(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *wall)
+{
+    win_see_through(c, r, s, wall, UI_WINDOW_SEE_A);
 }
 
 struct rect ui_window_extent(const struct ui_window *w, struct rect r, uint32_t s)
@@ -139,22 +296,26 @@ static void win_draw(const struct ui_canvas *c, const struct ui_window *w, struc
         client = (struct rect){ r.x + (r.w - w->w) / 2, r.y, w->w, w->h };
     if (w->paint)
         w->paint(c, client, w->ctx);
-    int32_t ip = ui_px(16, s);
-    ui_icon_draw(c, w->icon, r.x + ui_px(8, s), r.y + (tb - ip) / 2, ip, ui_col(UI_C_TEXT));
-    int32_t tx = r.x + ui_px(32, s), end = win_buttons_left(w, r, s) - ui_px(8, s);
-    struct ui_canvas t = { c->s, ui_rect_intersect(c->clip, (struct rect){ tx, r.y, end - tx, tb }) };
-    if (!ui_rect_empty(t.clip))
-        ui_text(&t, f->bold, tx, r.y + (tb - (int32_t)f->bold->height) / 2, w->title,
-                active ? ui_col(UI_C_TEXT) : ui_col(UI_C_TEXT_MUTED));
-    struct ui_button b = { ui_window_close_rect(r, s), 0, UI_ICON_CLOSE, 16 };
+    if (!w->header) {                   /* 1.6a R3: a header's client draws its own */
+        int32_t ip = ui_px(16, s);
+        ui_icon_draw(c, w->icon, r.x + ui_px(8, s), r.y + (tb - ip) / 2, ip, ui_col(UI_C_TEXT));
+        int32_t tx = r.x + ui_px(32, s), end = win_buttons_left(w, r, s) - ui_px(8, s);
+        struct ui_canvas t = { c->s, ui_rect_intersect(c->clip, (struct rect){ tx, r.y, end - tx, tb }) };
+        if (!ui_rect_empty(t.clip))
+            ui_text(&t, f->bold, tx, r.y + (tb - (int32_t)f->bold->height) / 2, w->title,
+                    active ? ui_col(UI_C_TEXT) : ui_col(UI_C_TEXT_MUTED));
+    }
+    struct ui_button b = { ui_window_part_rect(w, r, s, UI_HIT_CLOSE), 0, UI_ICON_CLOSE,
+                           UI_WINDOW_BUTTON_ICON };    /* 1.6a R3: 12 dp */
     ui_button_draw(c, &b, &window_close, close, false, s, f);
     if (w->buttons & UI_WIN_MAXIMISE) {
         struct ui_button mb = { ui_window_part_rect(w, r, s, UI_HIT_MAXIMISE), 0,
-                                w->maximised ? UI_ICON_UNMAXIMISE : UI_ICON_MAXIMISE, 16 };
+                                w->maximised ? UI_ICON_UNMAXIMISE : UI_ICON_MAXIMISE, UI_WINDOW_BUTTON_ICON };
         ui_button_draw(c, &mb, &win_titlebtn, w->max_st, false, s, f);
     }
     if (w->buttons & UI_WIN_MINIMISE) {
-        struct ui_button nb = { ui_window_part_rect(w, r, s, UI_HIT_MINIMISE), 0, UI_ICON_MINIMISE, 16 };
+        struct ui_button nb = { ui_window_part_rect(w, r, s, UI_HIT_MINIMISE), 0, UI_ICON_MINIMISE,
+                                UI_WINDOW_BUTTON_ICON };
         ui_button_draw(c, &nb, &win_titlebtn, w->min_st, false, s, f);
     }
 }
@@ -341,7 +502,7 @@ enum ui_hit ui_wm_hit(const struct ui_wm *m, int32_t x, int32_t y, struct ui_win
         if (win->minimised || !ui_rect_contains(win->r, x, y))     /* 1.5 stage 8: minimised: no hit */
             continue;
         *w = win;
-        if (ui_rect_contains(ui_window_close_rect(win->r, m->scale), x, y))
+        if (ui_rect_contains(ui_window_part_rect(win, win->r, m->scale, UI_HIT_CLOSE), x, y))
             return UI_HIT_CLOSE;
         if (ui_rect_contains(ui_window_part_rect(win, win->r, m->scale, UI_HIT_MAXIMISE), x, y))
             return UI_HIT_MAXIMISE;
@@ -349,6 +510,15 @@ enum ui_hit ui_wm_hit(const struct ui_wm *m, int32_t x, int32_t y, struct ui_win
             return UI_HIT_MINIMISE;
         if (ui_window_edges(win, win->r, m->scale, x, y))   /* 1.5 stage 9: after the buttons */
             return UI_HIT_RESIZE;
+        if (win->header) {              /* 1.6a R3: only the grip of a header */
+            struct rect g = ui_rect_empty(win->grip)
+                ? (struct rect){ 0, 0, win_buttons_left(win, win->r, m->scale) - win->r.x,
+                                 ui_window_head_h(win, m->scale) }
+                : win->grip;
+            g.x += win->r.x;
+            g.y += win->r.y;
+            return ui_rect_contains(g, x, y) ? UI_HIT_TITLE : UI_HIT_BODY;
+        }
         if (y < (int64_t)win->r.y + ui_window_title_h(m->scale))
             return UI_HIT_TITLE;
         return UI_HIT_BODY;
@@ -434,7 +604,7 @@ static void update_close_states(struct ui_wm *m)
         if (st != w->close) {
             w->close = st;
             w->dirty = true;
-            damage(m, ui_window_close_rect(w->r, m->scale));
+            damage(m, ui_window_part_rect(w, w->r, m->scale, UI_HIT_CLOSE));     /* 1.6a R3: a header's too */
             event(m, UI_EV_CLOSE_STATE, w);
         }
         st = ui_wm_part_state(m, w, UI_HIT_MAXIMISE);

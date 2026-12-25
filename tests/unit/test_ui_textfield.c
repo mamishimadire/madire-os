@@ -32,7 +32,7 @@ static struct ui_canvas cv;
 /* A made-up font: each glyph has only its top-left pixel set. */
 static uint8_t corner_bits[256 * 16];
 static const struct font corner = { 8, 16, 1, corner_bits };
-static const struct ui_fonts fonts = { &corner, &corner };
+static const struct ui_fonts fonts = { &corner, &corner, 0, 0, 0 };
 
 static void setup(void)
 {
@@ -680,7 +680,7 @@ static void tf_aa_measure(void)
     tfaa_face = (struct uifont_face){ tfaa_glyphs, tfaa_map, tfaa_ink, tfaa_kern, 2, 4, 832, 12, 16, 0, 13, 400, 100 };
     uifont_as_font(&tfaa_face, &corner, &tfaa_font);
     const struct font *f = &tfaa_font.f;
-    const struct ui_fonts aa = { f, f };
+    const struct ui_fonts aa = { f, f, 0, 0, 0 };
     struct ui_textfield t;
     uint16_t a, b;
     /* fit: the room is r.w - 16 - 2 = 16 px. */
@@ -774,7 +774,7 @@ static void tf_aa_measure(void)
     tfaa_inkface.glyphs = tfaa_inkglyphs;
     tfaa_inkface.data = tfaa_inkbits;
     uifont_as_font(&tfaa_inkface, &corner, &tfaa_inkfont);
-    const struct ui_fonts ink = { &tfaa_inkfont.f, &tfaa_inkfont.f };
+    const struct ui_fonts ink = { &tfaa_inkfont.f, &tfaa_inkfont.f, 0, 0, 0 };
     ui_textfield_set(&t, "AVAi");
     t.first = 0;
     ui_textfield_click(&t, d, 4, &tfaa_inkfont.f, 28 + 9);

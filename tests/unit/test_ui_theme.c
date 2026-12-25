@@ -7,7 +7,7 @@
  *   - ui_rgb: a colour and the two sentinels come back unchanged; a
  *     reference UI_TOK(t) gives the palette's colour now; a reference to no
  *     token gives UI_COLOUR_UNSET.
- *   - The probe: with a palette of 27 colours that are none of Dark's
+ *   - The probe: with a palette of 41 colours (27 before 1.6a R3) that are none of Dark's
  *     (some translucent), a picture drawn by each of the 12 drawing files
  *     that read the table holds probe colours and no Dark colour at all
  *     (so every colour it drew came from the table at the moment it was
@@ -54,12 +54,16 @@ static struct surface surf;
 static struct ui_canvas cv;
 static uint16_t scratch[UI_ABOUT_SCRATCH];
 
-/* tokens.h's 27 defines, in its order, by name. */
+/* tokens.h's 41 defines, in its order, by name (1.6a R3: 27 -> 41, the
+ * Dark palette v2's tokens moved to its v0.3 block). */
 #define THEME_TOKENS(X) \
-    X(BG_DEEP) X(BG_BASE) X(BG_LOW) X(SURFACE) X(SURFACE_BAR) X(SURFACE_WINDOW) X(SURFACE_ACTIVE) X(BORDER) \
-    X(ACCENT) X(ACCENT_GLOW) X(ACCENT_LIGHT) X(ACCENT_DEEP) X(GLOW_HOT) X(TEXT) X(TEXT_MUTED) X(DANGER) \
-    X(SUCCESS) X(WARNING) X(BORDER_WINDOW) X(BORDER_INACTIVE) X(BORDER_PANEL) X(SURFACE_BAR_EDGE) \
-    X(DANGER_PRESSED) X(TEXT_ON_ACCENT) X(ACCENT_HOVER) X(ACCENT_PRESSED) X(SURFACE_HOVER)
+    X(BG_DEEP) X(BG_BASE) X(BG_LOW) X(SURFACE) X(SURFACE_BAR) X(SURFACE_ACTIVE) X(ACCENT_GLOW) \
+    X(ACCENT_LIGHT) X(ACCENT_DEEP) X(GLOW_HOT) X(DANGER) X(SUCCESS) X(WARNING) \
+    X(BORDER_WINDOW) X(BORDER_INACTIVE) X(BORDER_PANEL) X(SURFACE_BAR_EDGE) X(DANGER_PRESSED) \
+    X(SURFACE_WINDOW) X(BORDER) X(ACCENT) X(TEXT) X(TEXT_MUTED) X(TEXT_ON_ACCENT) X(ACCENT_HOVER) \
+    X(ACCENT_PRESSED) X(SURFACE_HOVER) X(TEXT_MUTED2) X(ACCENT_2) X(TEXT_SELECTED) X(SURFACE_SIDE) \
+    X(SWITCH_OFF) X(DISABLED) X(TEXT_ON_DANGER) X(DANGER_TEXT) X(ICON_TINT_FOLDER) \
+    X(ICON_TINT_HOME) X(ICON_TINT_TRASH) X(ICON_TINT_PAGE) X(ROW_SEL) X(CELL_SEL)
 
 #define THEME_DEFINE(n) UI_##n,
 static const uint32_t theme_defines[] = { THEME_TOKENS(THEME_DEFINE) };
@@ -89,7 +93,7 @@ static struct ui_fonts fonts4(void)
                 font_bits[b][k] = (uint8_t)((k * (37u + 6u * b) + (k >> 3)) & (b ? 0xB5u : 0xA5u));
             font_store[b] = (struct font){ 8, 16, 1, font_bits[b] };
         }
-    return (struct ui_fonts){ &font_store[0], &font_store[1] };
+    return (struct ui_fonts){ &font_store[0], &font_store[1], 0, 0, 0 };
 }
 
 static void setup(void)
@@ -296,8 +300,8 @@ static void test_probe_deskdraw(void)
     di.cursor = 1;
     di.ring = true;
     di.drop = 2;
-    static const struct ui_desk_item items[3] = { { "Alpha", UI_ICON_FOLDER }, { "Beta", UI_ICON_FOLDER },
-                                                  { "Gamma", UI_ICON_FOLDER } };
+    static const struct ui_desk_item items[3] = { { "Alpha", UI_ICON_FOLDER, false }, { "Beta", UI_ICON_FOLDER, true },
+                                                  { "Gamma", UI_ICON_FOLDER, false } };
     struct ui_desk_view v = { &di, items, false, -1, 0, true, (struct rect){ 400, 300, 120, 80 } };
     ui_desk_draw(&cv, &v, &f);
     static struct ui_desk_dialog dd;
@@ -311,9 +315,9 @@ static void test_probe_list(void)
 {
     struct ui_fonts f = fonts4();
     probe_begin();
-    static struct ui_list_item items[3] = { { "a", "1 KiB", "File", "today", UI_ICON_NONE, true },
-                                            { "b", 0, 0, 0, UI_ICON_NONE, false },
-                                            { "c", 0, 0, 0, UI_ICON_NONE, false } };
+    static struct ui_list_item items[3] = { { "a", "1 KiB", "File", "today", UI_ICON_NONE, true, false },
+                                            { "b", 0, 0, 0, UI_ICON_NONE, false, false },
+                                            { "c", 0, 0, 0, UI_ICON_NONE, false, false } };
     static struct ui_list l;
     ui_list_init(&l, UI_LIST_DETAILS, items, 3, ui_files_panel_labels, (struct rect){ 10, 10, 500, 300 }, 4);
     l.ring = true;
@@ -363,15 +367,16 @@ static void test_probe_files(void)
     static struct ui_files_view v;
     static struct files_pathbar pb;
     static struct ui_list list;
-    static struct ui_list_item items[3] = { { "x", 0, 0, 0, UI_ICON_NONE, true }, { "y", 0, 0, 0, UI_ICON_NONE, false },
-                                            { "z", 0, 0, 0, UI_ICON_NONE, false } };
+    static struct ui_list_item items[3] = { { "x", 0, 0, 0, UI_ICON_NONE, true, false },
+                                            { "y", 0, 0, 0, UI_ICON_NONE, false, false },
+                                            { "z", 0, 0, 0, UI_ICON_NONE, false, false } };
     memset(&v, 0, sizeof(v));
     struct ui_files_layout l;
-    ui_files_layout((struct rect){ 0, 0, 720, 480 }, 4, f.regular, true, &l);
-    files_pathbar(FILES_VIEW_FOLDER, "/home/user", 10, 56, &pb);
-    ui_list_init(&list, UI_LIST_DETAILS, items, 3, ui_files_panel_labels, l.content, 4);
     v.mode = UI_FILES_LIST;
     v.bar = UI_FILES_BAR_LIVE;
+    ui_files_layout((struct rect){ 0, 0, 720, 480 }, 4, f.regular, &v, &l);
+    files_pathbar(FILES_VIEW_FOLDER, "/home/user", 10, 16, &pb);
+    ui_list_init(&list, UI_LIST_DETAILS, items, 3, ui_files_panel_labels, l.content, 4);
     for (int k = 0; k < UF_BUTTONS; k++)
         v.enabled[k] = true;
     v.enabled[UF_BACK] = false;

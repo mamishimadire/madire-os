@@ -244,16 +244,29 @@ static void icons_layer(void *ctx, struct surface *b, struct rect r)
 /* 1.5 stage 15d (docs/plans/1.5.md, note (17)(c)): the Console window's
  * selection (in Files' memory: files_app_console_sel), drawn above its
  * cells in reversed colours (ui_console.h). */
-static void desk_console_sel_paint(const struct ui_canvas *c)
+static bool desk_console_sel_shown(void)
 {
     struct files_app_csel *cs = files_app_console_sel();
-    if (!cs || !cs->on || cs->anchor == cs->end)
+    return cs && cs->on && cs->anchor != cs->end;
+}
+
+static void desk_console_sel_paint(const struct ui_canvas *c, struct rect r)
+{
+    struct files_app_csel *cs = files_app_console_sel();
+    if (!desk_console_sel_shown())
         return;
     uint32_t a = cs->anchor < cs->end ? cs->anchor : cs->end, b = cs->anchor < cs->end ? cs->end : cs->anchor;
     const struct vga_shadow *v = vga_text_shadow();
     struct ui_console_grid g = { v->cells, v->palette, false, 0, 0 };
-    ui_console_paint_sel(c, console_win.w.r, scale, ui_fonts_mono(&fonts), &g, a, b);
+    ui_console_paint_sel(c, r, scale, ui_fonts_mono(&fonts), &g, a, b);
 }
+
+/* 1.6a R3-2: set only while desk_draw_window paints the Console with its
+ * selection through the v0.3 frame (desk_console_paint adds it there, never
+ * into the surface, which fbcon writes), so the frame's rounded corners
+ * clip the selection as they clip the cells (desktop_ref.console_client;
+ * painted after the frame, it covered the two lower corners). */
+static bool desk_csel_in_paint;
 
 /* 1.3 stage 4a: the open windows, back to front: each one's surface through
  * its rounded shape, or, without a surface, the window painted here,
@@ -267,15 +280,24 @@ static void desk_draw_window(struct desk_window *d, struct surface *b, struct re
      * resizable window's surface is screen-wide, so maximised and
      * resized windows too; stage 8 drew a maximised one on exposure).
      * 1.6a R1: a window with the v0.3 frame (fx) through ui_fx. */
-    if (d->w.fx)
-        ui_window_draw_fx(&c, &d->w, d->w.r, desk_from_surface(d) ? &d->surf : 0, wm.focus == &d->w,
+    if (d->w.fx) {
+        /* 1.6a R3-2: the Console with a selection painted here, inside
+         * the frame (desk_csel_in_paint), not from its surface. */
+        bool sel = d == &console_win && desk_console_sel_shown();
+        desk_csel_in_paint = sel;
+        ui_window_draw_fx(&c, &d->w, d->w.r, desk_from_surface(d) && !sel ? &d->surf : 0, wm.focus == &d->w,
                           d->w.close, scale, &fonts);
-    else if (desk_from_surface(d))
+        desk_csel_in_paint = false;
+    } else if (desk_from_surface(d))
         ui_blit_round(&c, d->w.r, &d->surf, ui_window_radius(scale), UI_CORNERS_ALL);
     else
         ui_window_draw(&c, &d->w, d->w.r, wm.focus == &d->w, d->w.close, scale, &fonts);
-    if (d == &console_win)
-        desk_console_sel_paint(&c);     /* 1.5 stage 15d: its selection, reversed */
+    if (d == &console_win && !d->w.fx)
+        desk_console_sel_paint(&c, d->w.r);     /* 1.5 stage 15d: its selection, reversed */
+    /* 1.6a R3 (decision Q1): translucent at rest, the wallpaper only (the
+     * cache; without it, opaque), opaque while it is dragged. */
+    if (cached && wm.drag != &d->w)
+        ui_window_see_through(&c, d->w.r, scale, &cache);
 }
 
 /* 1.6a R3 (the speed-up; compositor.h, comp_occlude): during one
@@ -392,7 +414,7 @@ static void refresh_surfaces(void)
         d->w.dirty = false;
         if (!desk_from_surface(d))
             continue;
-        int32_t w = d->w.r.w, h = d->w.r.h, R = ui_window_radius(scale), tb = ui_window_title_h(scale);
+        int32_t w = d->w.r.w, h = d->w.r.h, R = ui_window_radius(scale), tb = ui_window_head_h(&d->w, scale);
         if (w != d->painted_w || h != d->painted_h)
             d->painted = false;
         struct rect whole = { 0, 0, w, h };
@@ -604,7 +626,8 @@ static const char *const desk_menu_names[] = { "M panel", "desktop", "Files item
                                                             /* 1.6 stage 3: the empty-space menus with Undo and
                                                              * Redo rows keep their menu's name */
                                                             "desktop", "desktop", "desktop", "Files space",
-                                                            "Files space", "Files space" };
+                                                            "Files space", "Files space",
+                                                            "Files more" };     /* 1.6a R3: the header's "..." */
 _Static_assert(sizeof(desk_menu_names) / sizeof(desk_menu_names[0]) == UI_MENU_KINDS,
                "desk_menu_names: one name per kind (1.6 stage 3)");
 static const char *const desk_whys[] = { "the mouse", "the Super key", "Esc", "a click outside", "the Super key",
@@ -763,8 +786,31 @@ static void desk_files_check(void)
  * after a window opened or closed. */
 static bool desk_relayout;
 
+/* 1.6a R3 (decision Q1): a window is drawn opaque while it is dragged and
+ * translucent again after (desk_draw_window); when the dragged window
+ * changes, both are drawn again, and desktoplog says so. */
+static struct ui_window *desk_drag_seen;
+
+static void desk_drag_watch(void)
+{
+    if (wm.drag == desk_drag_seen)
+        return;
+    if (desk_drag_seen) {
+        comp_damage(&comp, ui_window_extent(desk_drag_seen, desk_drag_seen->r, scale));
+        if (logging)
+            kserialf("desktop: drag: '%s' translucent again\n", desk_drag_seen->title);     /* not a WIN_EVENT */
+    }
+    if (wm.drag) {
+        comp_damage(&comp, ui_window_extent(wm.drag, wm.drag->r, scale));
+        if (logging)
+            kserialf("desktop: drag: '%s' drawn opaque\n", wm.drag->title);
+    }
+    desk_drag_seen = wm.drag;
+}
+
 static void log_events(void)
 {
+    desk_drag_watch();
     desk_files_check();
     for (uint32_t i = 0; i < wm.n_ev; i++) {
         enum ui_wm_event_kind k = wm.ev[i].kind;
@@ -1045,6 +1091,8 @@ static void desk_console_paint(const struct ui_canvas *c, struct rect r, void *c
     const struct vga_shadow *v = vga_text_shadow();
     struct ui_console_grid g = { v->cells, v->palette, v->cursor_visible, v->cursor_row, v->cursor_col };
     ui_console_paint(c, r, scale, ui_fonts_mono(&fonts), &g);     /* 1.6a R2: monospace */
+    if (desk_csel_in_paint)
+        desk_console_sel_paint(c, r);       /* 1.6a R3-2: inside the frame */
 }
 
 /* 1.3 stage 4b: fbcon's changed cells (fbcon_window), in the window's
@@ -1074,6 +1122,7 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     console_win.w.paint = desk_console_paint;   /* 1.3 stage 4b */
     console_win.w.buttons = UI_WIN_MINIMISE;    /* 1.5 stage 8: 80x25 stays: minimise only (C4) */
     console_win.w.pin_key = "Console";          /* 1.5 stage 15f: the app's taskbar pin */
+    console_win.w.fx = true;                    /* 1.6a R3: the v0.3 frame on every window */
     ksnprintf(about_display, sizeof(about_display), "%ux%ux%u", fi->width, fi->height, fi->bpp);
     ksnprintf(about_memory, sizeof(about_memory), "%u MB", usable_mb);
     ui_about_setup(&about, scale, &fonts, MADIRE_OS_VERSION, loader_name, about_display, about_memory,
@@ -1098,7 +1147,7 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     about_win.w.resizable = true;       /* 1.5 stage 9 (C4): it grows; its own size is the smallest */
     about_win.w.min_w = w;
     about_win.w.min_h = h;
-    about_win.w.fx = true;              /* 1.6a R1 (decision Q2): the v0.3 frame */
+    about_win.w.fx = true;              /* 1.6a R1 (decision Q2): the v0.3 frame; R3: every window */
     about_win.w.paint = ui_about_paint;
     about_win.w.ctx = &about;
     size_t need = ui_about_scratch(scale, fi->width, fi->height);
@@ -1282,7 +1331,7 @@ static bool desk_text_key(struct ui_window *w, uint8_t keycode, char ascii, bool
         c = (char)(c + 'a' - 1);        /* a control code, as conskeys.c reads it */
     if (c >= 'A' && c <= 'Z')
         c = (char)(c + 'a' - 'A');
-    int32_t mx = w->r.x + ui_px(8, scale), my = w->r.y + ui_window_title_h(scale);
+    int32_t mx = w->r.x + ui_px(8, scale), my = w->r.y + ui_window_head_h(w, scale);    /* 1.6a R3 */
     if (w == &console_win.w && ctrl_shift && keycode == KEY_CHAR && (c == 'c' || c == 'v')) {
         if (pressed && c == 'c')
             desk_console_copy();
@@ -1648,9 +1697,10 @@ static void desk_fx_start(void)
  * stay reserved, as every boot module's do; the owner's decision Q1). Its
  * 13/400 and 13/600 at the desktop's scale become the toolkit's regular
  * and bold (ui_fonts_use_aa); without the module, or with any fault, the
- * bitmap font stays. One line either way, serial and dmesg only. */
-static struct uifont_face desk_uf_face[2] UIFONT_DATA;
-static struct uifont_font desk_uf_font[2] UIFONT_DATA;
+ * bitmap font stays. One line either way, serial and dmesg only (1.6a R3:
+ * the three faces of ui_fonts_use_aa_more add none: part 8 counts one). */
+static struct uifont_face desk_uf_face[5] UIFONT_DATA;     /* 1.6a R3: 2 -> 5 (12/400, 12/500, 11/600) */
+static struct uifont_font desk_uf_font[5] UIFONT_DATA;
 
 static void desk_uifont_open(uint32_t step)
 {
@@ -1680,6 +1730,16 @@ static void desk_uifont_open(uint32_t step)
     ui_fonts_use_aa(step, &desk_uf_font[0].f, &desk_uf_font[1].f);
     klogf("uifont: %s %u.%u: %u faces (%u at 4 scales), %u bytes, checksum 0x%08x; scale %u %%: 13/400 and "
           "13/600 in use\n", UIFONT_MODULE_NAME, ck.major, ck.minor, ck.faces, ck.faces / 4, size, ck.expected, pct);
+    /* 1.6a R3: the small, label and heading faces (each missing one:
+     * regular in its place). */
+    static const uint16_t more[3][2] = { { 12, 400 }, { 12, 500 }, { 11, 600 } };
+    const struct font *got[3] = { 0, 0, 0 };
+    for (int i = 0; i < 3; i++)
+        if (uifont_find(m, size, more[i][0], more[i][1], pct, &desk_uf_face[2 + i])) {
+            uifont_as_font(&desk_uf_face[2 + i], bitmap.regular, &desk_uf_font[2 + i]);
+            got[i] = &desk_uf_font[2 + i].f;
+        }
+    ui_fonts_use_aa_more(got[0], got[1], got[2]);
 }
 
 /* The desktop takes the screen (after the checks of either start). */
@@ -2124,7 +2184,7 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
         if (keycode == KEY_SPACE && alt && !wm.switching && wm.focus) {
             if (pressed) {
                 ui_menus_window_menu(&desk_menus, wm.focus, wm.focus->r.x + ui_px(8, scale),
-                                     wm.focus->r.y + ui_window_title_h(scale), true, false);
+                                     wm.focus->r.y + ui_window_head_h(wm.focus, scale), true, false);
                 log_events();
             }
             return DESKTOP_KEY_TAKEN;

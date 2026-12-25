@@ -26,7 +26,7 @@
  * stage 15f: the icon-only taskbar buttons (40 dp), the taskbar's pins, the
  * tooltip and the taskbar's keyboard focus. 1.6a R3: ui_window_solid (each
  * way a window is drawn, over two different screens: the same pixels in
- * it, not around it). Fonts are made
+ * it, not around it) and ui_window_see_through (the C way). Fonts are made
  * here (a fixed bit pattern), so the suite needs no generated font. The
  * toolkit's modules are included directly; surface_core.c,
  * wallpaper_core.c and coverage_core.c are linked (the Makefile). */
@@ -45,6 +45,14 @@
 #include "kernel/display/ui_cicon.c"
 #include "kernel/display/ui_widget.c"
 #include "kernel/display/ui_window.c"
+#include "kernel/display/ui_font.c"          /* 1.6a R3 (the review, R3-2): the faces' fallbacks */
+
+/* ui_font.c's bitmap fonts, stand-ins here (only their addresses are compared). */
+static const uint8_t tw_font_bits[1];
+const struct font font_8x16 = { 8, 16, 1, tw_font_bits }, font_8x16_bold = { 8, 16, 1, tw_font_bits };
+const struct font font_10x20 = { 10, 20, 2, tw_font_bits }, font_10x20_bold = { 10, 20, 2, tw_font_bits };
+const struct font font_12x24 = { 12, 24, 2, tw_font_bits }, font_12x24_bold = { 12, 24, 2, tw_font_bits };
+const struct font font_16x32 = { 16, 32, 2, tw_font_bits }, font_16x32_bold = { 16, 32, 2, tw_font_bits };
 
 static uint8_t font_bits[8][256 * 32 * 2];
 static struct font font_store[8];
@@ -62,7 +70,7 @@ static struct ui_fonts fonts_for(uint32_t s)
             *f = (struct font){ w[i], h[i], rb, font_bits[2 * i + b] };
         }
     }
-    return (struct ui_fonts){ &font_store[2 * i], &font_store[2 * i + 1] };
+    return (struct ui_fonts){ &font_store[2 * i], &font_store[2 * i + 1], 0, 0, 0 };
 }
 
 /* A client: a filled box and a line of text. */
@@ -112,7 +120,7 @@ static void test_frame_sizes(void)
     CHECK_EQ(ui_window_title_h(5), 40);
     CHECK_EQ(ui_window_radius(6), 9);
     struct rect c = ui_window_close_rect((struct rect){ 100, 50, 352, 377 }, 4);
-    CHECK(same_rect(c, 420, 50, 32, 32));
+    CHECK(same_rect(c, 412, 50, 40, 32));           /* 1.6a R3: the buttons 32 -> 40 dp wide */
 }
 
 static void test_place_clamp(void)
@@ -137,6 +145,77 @@ static void test_place_clamp(void)
     struct ui_wm big;
     ui_wm_init(&big, 2560, 1440, 1440 - 80, 8, 0);
     CHECK(same_rect(ui_wm_place(&big, 704, 754), 928, 303, 704, 754));
+}
+
+/* 1.6a R3: a header window (Files) moves only by its grip: in the 48 dp
+ * header, the grip is the title, the rest of the header (the client's own
+ * buttons and path field) its body; with no grip set, the header up to the
+ * window buttons. */
+static void test_hit_header_grip(void)
+{
+    struct ui_wm m = wm_1024();
+    struct ui_window a = win("F", 600, 400, false), *at;
+    a.header = true;
+    a.grip = (struct rect){ 200, 0, 100, 48 };
+    ui_wm_open(&m, &a);
+    int32_t x0 = a.r.x, y0 = a.r.y;
+    CHECK(ui_wm_hit(&m, x0 + 250, y0 + 20, &at) == UI_HIT_TITLE && at == &a);   /* in the grip */
+    CHECK(ui_wm_hit(&m, x0 + 100, y0 + 20, &at) == UI_HIT_BODY && at == &a);    /* the header, left of it */
+    CHECK(ui_wm_hit(&m, x0 + 350, y0 + 20, &at) == UI_HIT_BODY && at == &a);    /* right of it */
+    CHECK(ui_wm_hit(&m, x0 + 250, y0 + 60, &at) == UI_HIT_BODY && at == &a);    /* below the header */
+    a.grip = (struct rect){ 0, 0, 0, 0 };
+    CHECK(ui_wm_hit(&m, x0 + 100, y0 + 20, &at) == UI_HIT_TITLE && at == &a);   /* no grip: the header */
+}
+
+/* 1.6a R3 (the review, R3-2): ui_fonts_use_aa_more's three faces reach
+ * ui_fonts_for_scale at the interface font's step only; each missing one
+ * (and every one without the interface font) reads as regular through
+ * ui_fonts_small, ui_fonts_label and ui_fonts_heading; ui_fonts_use_aa
+ * clears them. */
+static void test_fonts_more(void)
+{
+    static const struct font r = { 8, 16, 1, tw_font_bits }, b = { 8, 16, 1, tw_font_bits },
+                             sm = { 8, 16, 1, tw_font_bits }, la = { 8, 16, 1, tw_font_bits },
+                             he = { 8, 16, 1, tw_font_bits };
+    struct ui_fonts f;
+    ui_fonts_use_aa(0, 0, 0);
+    CHECK(ui_fonts_for_scale(4, &f) && f.regular == &font_8x16 && !f.small && !f.label && !f.heading);
+    CHECK(ui_fonts_small(&f) == &font_8x16 && ui_fonts_label(&f) == &font_8x16 && ui_fonts_heading(&f) == &font_8x16);
+    ui_fonts_use_aa(5, &r, &b);
+    ui_fonts_use_aa_more(&sm, &la, &he);
+    CHECK(ui_fonts_for_scale(5, &f) && f.regular == &r && f.bold == &b);
+    CHECK(ui_fonts_small(&f) == &sm && ui_fonts_label(&f) == &la && ui_fonts_heading(&f) == &he);
+    CHECK(ui_fonts_for_scale(4, &f) && f.regular == &font_8x16 && !f.small && !f.label && !f.heading);
+    ui_fonts_use_aa_more(0, &la, 0);                    /* a module without 12/400 and 11/600 */
+    CHECK(ui_fonts_for_scale(5, &f) && ui_fonts_small(&f) == &r && ui_fonts_label(&f) == &la &&
+          ui_fonts_heading(&f) == &r);
+    ui_fonts_use_aa(5, &r, &b);                         /* clears the three */
+    CHECK(ui_fonts_for_scale(5, &f) && !f.small && !f.label && !f.heading && ui_fonts_label(&f) == &r);
+    ui_fonts_use_aa(0, 0, 0);
+    CHECK(ui_fonts_for_scale(5, &f) && f.regular == &font_10x20 && ui_fonts_heading(&f) == &font_10x20);
+    CHECK(!ui_fonts_for_scale(7, &f));
+}
+
+/* 1.6a R3 (the review, R3-2): the title-bar buttons 40 dp wide at every
+ * scale; the frame's top 48 dp with the integrated header, the title bar's
+ * height without; in a header the close button d(8) down, at the top
+ * without one. */
+static void test_window_sizes(void)
+{
+    static const uint32_t ss[4] = { 4, 5, 6, 8 };
+    for (int i = 0; i < 4; i++) {
+        uint32_t s = ss[i];
+        struct ui_window a = win("A", 600, 400, false);
+        struct rect r = { 100, 50, 600, 400 };
+        CHECK_EQ(ui_window_button_w(s), ui_px(40, s));
+        CHECK_EQ(ui_window_head_h(&a, s), ui_window_title_h(s));
+        struct rect c = ui_window_part_rect(&a, r, s, UI_HIT_CLOSE);
+        CHECK(c.y == r.y && c.w == ui_px(40, s) && c.x + c.w == r.x + r.w);
+        a.header = true;
+        CHECK_EQ(ui_window_head_h(&a, s), ui_px(48, s));
+        c = ui_window_part_rect(&a, r, s, UI_HIT_CLOSE);
+        CHECK(c.y == r.y + ui_px(8, s) && c.w == ui_px(40, s));
+    }
 }
 
 static void test_hit_z_focus(void)
@@ -457,6 +536,49 @@ static void test_window_solid(void)
     CHECK(ui_rect_empty(ui_window_solid(&tiny, (struct rect){ 0, 0, 40, 2 * ui_window_radius(4) }, 4)));
 }
 
+/* 1.6a R3 (decision Q1, the C way): ui_window_see_through mixes only the
+ * pixels equal to surface.window or surface.side, only inside the window's
+ * smooth shape, only inside the canvas's clip and the wallpaper, with the
+ * wallpaper by UI_WINDOW_SEE_A; with no wallpaper it changes nothing. */
+static void test_see_through(void)
+{
+    static uint8_t px[100 * 80 * 4], wp[100 * 80 * 4];
+    struct surface scr, wall, small;
+    surface_init(&scr, px, 100, 80, 400, 4);
+    surface_init(&wall, wp, 100, 80, 400, 4);
+    surface_init(&small, wp, 50, 80, 400, 4);
+    const uint32_t W = UI_SURFACE_WINDOW, S = UI_SURFACE_SIDE, G = 0x19598Au;
+    for (int pass = 0; pass < 4; pass++) {
+        for (uint32_t y = 0; y < 80; y++)
+            for (uint32_t x = 0; x < 100; x++) {
+                surface_put(&scr, x, y, W);
+                surface_put(&wall, x, y, G + (x & 3));
+            }
+        surface_put(&scr, 41, 35, S);
+        surface_put(&scr, 42, 35, UI_TEXT);
+        struct ui_canvas c = { &scr, (struct rect){ 0, 0, 100, 80 } };
+        if (pass == 1)
+            c.clip = (struct rect){ 0, 0, 60, 80 };
+        ui_window_see_through(&c, (struct rect){ 10, 10, 60, 50 }, 4,
+                              pass == 2 ? 0 : pass == 3 ? &small : &wall);
+        uint32_t mw = ui_mix(G, W, UI_WINDOW_SEE_A), ms = ui_mix(G + 1, S, UI_WINDOW_SEE_A);
+        if (pass == 2) {                        /* no wallpaper: nothing mixed */
+            CHECK_EQ(surface_get(&scr, 40, 35), W);
+            CHECK_EQ(surface_get(&scr, 41, 35), S);
+            continue;
+        }
+        CHECK_EQ(surface_get(&scr, 40, 35), mw);        /* surface.window inside: mixed */
+        CHECK_EQ(surface_get(&scr, 41, 35), ms);        /* surface.side: mixed */
+        CHECK_EQ(surface_get(&scr, 42, 35), UI_TEXT);   /* any other colour: kept */
+        CHECK_EQ(surface_get(&scr, 10, 10), W);         /* the corner, outside the smooth shape */
+        CHECK_EQ(surface_get(&scr, 11, 11), W);
+        CHECK_EQ(surface_get(&scr, 30, 10), ui_mix(G + 2, W, UI_WINDOW_SEE_A));   /* the top edge between corners */
+        CHECK_EQ(surface_get(&scr, 5, 35), W);          /* outside the window */
+        CHECK_EQ(surface_get(&scr, 70, 35), W);         /* x = r.x + r.w: outside */
+        CHECK_EQ(surface_get(&scr, 65, 35), pass == 0 ? ui_mix(G + 1, W, UI_WINDOW_SEE_A) : W);  /* clip, wallpaper */
+    }
+}
+
 /* The frame's pixels: the corners outside the rounded rectangle untouched,
  * the edge in the active or inactive colour, the close button's fill. */
 static void test_frame_pixels(void)
@@ -483,7 +605,8 @@ static void test_frame_pixels(void)
     CHECK_EQ(surface_get(&sf, 10 + 351, 10), 0x123456);            /* it follows the corner */
     ui_window_draw(&c, &w, r, false, UI_BUTTON_PRESSED, s, &f);
     CHECK_EQ(surface_get(&sf, 10 + 352 - 32, 10 + 31), UI_DANGER_PRESSED);
-    CHECK_EQ(surface_get(&sf, 10 + 352 - 33, 10 + 31), UI_SURFACE_WINDOW);
+    CHECK_EQ(surface_get(&sf, 10 + 352 - 40, 10 + 31), UI_DANGER_PRESSED);  /* 1.6a R3: 40 dp wide */
+    CHECK_EQ(surface_get(&sf, 10 + 352 - 41, 10 + 31), UI_SURFACE_WINDOW);
 }
 
 /* ---- 1.5 stage 8 ---- */
@@ -504,9 +627,10 @@ static void test_min_max_restore(void)
     ui_wm_open(&m, &c);                             /* (191, 147) */
     ui_wm_open(&m, &a);                             /* (336, 175) */
     struct ui_window *at;
-    CHECK(same_rect(ui_window_part_rect(&a, a.r, 4, UI_HIT_MAXIMISE), 336 + 352 - 64, 175, 32, 32));
-    CHECK(same_rect(ui_window_part_rect(&a, a.r, 4, UI_HIT_MINIMISE), 336 + 352 - 96, 175, 32, 32));
-    CHECK(same_rect(ui_window_part_rect(&c, c.r, 4, UI_HIT_MINIMISE), 191 + 642 - 64, 147, 32, 32));
+    /* 1.6a R3: the buttons 40 dp wide (were 32) */
+    CHECK(same_rect(ui_window_part_rect(&a, a.r, 4, UI_HIT_MAXIMISE), 336 + 352 - 80, 175, 40, 32));
+    CHECK(same_rect(ui_window_part_rect(&a, a.r, 4, UI_HIT_MINIMISE), 336 + 352 - 120, 175, 40, 32));
+    CHECK(same_rect(ui_window_part_rect(&c, c.r, 4, UI_HIT_MINIMISE), 191 + 642 - 80, 147, 40, 32));
     CHECK(ui_rect_empty(ui_window_part_rect(&c, c.r, 4, UI_HIT_MAXIMISE)));
     CHECK(ui_wm_hit(&m, 600, 190, &at) == UI_HIT_MINIMISE && at == &a);
     CHECK(ui_wm_hit(&m, 630, 190, &at) == UI_HIT_MAXIMISE && at == &a);
@@ -974,8 +1098,8 @@ static void test_resize_band(void)
     CHECK_EQ(edges_at(&m, 336, 551), UI_EDGE_LEFT | UI_EDGE_BOTTOM);
     CHECK_EQ(edges_at(&m, 687, 551), UI_EDGE_RIGHT | UI_EDGE_BOTTOM);
     CHECK(ui_wm_hit(&m, 687, 175, &at) == UI_HIT_CLOSE);            /* the top-right corner: close */
-    CHECK_EQ(edges_at(&m, 591, 175), UI_EDGE_TOP);                  /* just left of minimise */
-    CHECK(ui_wm_hit(&m, 592, 175, &at) == UI_HIT_MINIMISE);
+    CHECK_EQ(edges_at(&m, 567, 175), UI_EDGE_TOP);                  /* just left of minimise (1.6a R3: 688 - 3 * 40) */
+    CHECK(ui_wm_hit(&m, 568, 175, &at) == UI_HIT_MINIMISE);
     CHECK(ui_wm_hit(&m, 335, 300, &at) == UI_HIT_DESKTOP);          /* outside: the desktop */
     /* The 1.3 checks' title point (8 dp in) and body point stay outside the band. */
     CHECK(ui_wm_hit(&m, 336 + 8, 175 + 16, &at) == UI_HIT_TITLE);
@@ -1469,6 +1593,10 @@ int main(void)
     RUN(test_surface_equals_direct);
     RUN(test_frame_pixels);
     RUN(test_window_solid);         /* 1.6a R3 */
+    RUN(test_see_through);          /* 1.6a R3 */
+    RUN(test_hit_header_grip);      /* 1.6a R3 */
+    RUN(test_fonts_more);           /* 1.6a R3 (the review) */
+    RUN(test_window_sizes);
     RUN(test_min_max_restore);
     RUN(test_taskbar_buttons);
     RUN(test_taskbar_pins);             /* 1.5 stage 15f */

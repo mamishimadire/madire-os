@@ -49,7 +49,7 @@ static struct ui_fonts tc_fonts(uint32_t s)
             *f = (struct font){ w[i], h[i], rb, tc_bits[2 * i + b] };
         }
     }
-    return (struct ui_fonts){ &tc_store[2 * i], &tc_store[2 * i + 1] };
+    return (struct ui_fonts){ &tc_store[2 * i], &tc_store[2 * i + 1], 0, 0, 0 };
 }
 
 /* The regular fonts of the four scales, in fbcon_layout's order. */

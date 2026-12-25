@@ -138,6 +138,8 @@
  * module refused is an error (exit status 1). */
 static struct uifont_face dump_uf_face[2];
 static struct uifont_font dump_uf_font[2];
+static struct uifont_face dump_uf_more_face[3];     /* 1.6a R3: small 12/400, label 12/500, heading 11/600 */
+static struct uifont_font dump_uf_more[3];
 static const uint8_t *dump_uf_data;     /* the module read, for the text sampler's other faces */
 static uint32_t dump_uf_size;
 
@@ -178,6 +180,16 @@ static int dump_font_load(uint32_t step)
     uifont_as_font(&dump_uf_face[0], bitmap.regular, &dump_uf_font[0]);
     uifont_as_font(&dump_uf_face[1], bitmap.regular, &dump_uf_font[1]);
     ui_fonts_use_aa(step, &dump_uf_font[0].f, &dump_uf_font[1].f);
+    /* 1.6a R3: the small, label and heading faces, as desktop.c's
+     * desk_font does (each missing one: regular in its place). */
+    static const uint16_t more[3][2] = { { 12, 400 }, { 12, 500 }, { 11, 600 } };
+    const struct font *got[3] = { 0, 0, 0 };
+    for (int i = 0; i < 3; i++)
+        if (uifont_find(data, (uint32_t)size, more[i][0], more[i][1], step * 25, &dump_uf_more_face[i])) {
+            uifont_as_font(&dump_uf_more_face[i], bitmap.regular, &dump_uf_more[i]);
+            got[i] = &dump_uf_more[i].f;
+        }
+    ui_fonts_use_aa_more(got[0], got[1], got[2]);
     dump_uf_data = data;
     dump_uf_size = (uint32_t)size;
     return 0;
@@ -244,8 +256,8 @@ void ui_trace(int kind, uint32_t fg, uint32_t bg)
 static int write_pairs(const char *scene)
 {
     const char *path = getenv("DESKTOP_PAIRS");
-    static const char *const kinds[7] = { "text", "icon", "state", "carried-bar", "carried-pointer", "logo",
-                                          "edge" };
+    static const char *const kinds[9] = { "text", "icon", "state", "carried-bar", "carried-pointer", "logo",
+                                          "edge", "under", "cut" };     /* 1.6a R3: cut (under is never a pair) */
     if (!path)
         return 0;
     FILE *f = fopen(path, "a");
@@ -806,8 +818,9 @@ static int scene_chrome(struct surface *s, const struct fbcon_layout *cl, int va
     ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
     if (variant != 2) {
         ui_console_size(sc, ui_fonts_mono(&f), &w, &h);
+        /* 1.6a R3-2: the v0.3 frame, as desktop.c's Console (every window). */
         win[n] = (struct ui_window){ .name = "Console", .title = "Console", .icon = UI_ICON_CONSOLE, .w = w, .h = h,
-                                     .buttons = UI_WIN_MINIMISE, .paint = dump_console_paint, .ctx = &f };
+                                     .buttons = UI_WIN_MINIMISE, .fx = true, .paint = dump_console_paint, .ctx = &f };
         if (!ui_wm_open(&wm, &win[n++]))
             return 1;
     }
@@ -1318,9 +1331,42 @@ static void files_scene_paint(const struct ui_canvas *c, struct rect r, void *ct
 
 /* 1.5 stage 13: the scenes after files and files_grid (desktop_ref.py's
  * scene_files_s13: the same views). */
-enum { DUMP_FILES, DUMP_GRID, DUMP_TRASH, DUMP_ASK, DUMP_RENAME_SEL, DUMP_MENU_ITEM, DUMP_MENU_SPACE };
-static const char *const files_scene_names[7] = { "files", "files_grid", "files_trash", "files_ask",
-                                                  "files_rename_sel", "files_menu_item", "files_menu_space" };
+/* 1.6a R3 (part 10): files_more (the header's "..." menu open), files_narrow
+ * (the window 480 dp wide, its buttons folded into "...", the menu open),
+ * files_cut and files_cut_grid (Work and Plan.md cut, drawn dimmed). */
+enum { DUMP_FILES, DUMP_GRID, DUMP_TRASH, DUMP_ASK, DUMP_RENAME_SEL, DUMP_MENU_ITEM, DUMP_MENU_SPACE,
+       DUMP_MORE, DUMP_NARROW, DUMP_CUT, DUMP_CUT_GRID };
+#define DUMP_FILES_SCENES 11
+static const char *const files_scene_names[DUMP_FILES_SCENES] = {
+    "files", "files_grid", "files_trash", "files_ask", "files_rename_sel", "files_menu_item", "files_menu_space",
+    "files_more", "files_narrow", "files_cut", "files_cut_grid" };
+
+/* 1.6a R3: the "..." menu's rows as files_app.c's fa_more_open sets them
+ * for a folder (the folded buttons, then New File, Open, Rename and Show
+ * hidden files after a divider); each button's row greyed while it is,
+ * Show hidden files ticked while chosen. */
+static int dump_more_rows(const struct ui_files_view *v, const struct ui_files_layout *lay,
+                          struct ui_menu_more_row *rows, uint16_t *greyed, uint16_t *ticked)
+{
+    static const enum ui_files_part own[4] = { UF_NEWFILE, UF_OPEN, UF_RENAME, UF_HIDDEN };
+    int n = 0;
+    *greyed = *ticked = 0;
+    for (int i = 0; i < lay->nfold + 4 && n < UI_MENU_ROWS_MAX; i++) {
+        enum ui_files_part p = i < lay->nfold ? (enum ui_files_part)lay->fold[i] : own[i - lay->nfold];
+        bool grid = v->list && v->list->view == UI_LIST_GRID;
+        rows[n].label = p == UF_VIEW ? (grid ? "List view" : "Grid view") : ui_files_button_labels[p];
+        rows[n].icon = p == UF_VIEW ? (grid ? UI_ICON_LIST : UI_ICON_GRID) : ui_files_button_icons[p];
+        rows[n].act = UI_MENU_NONE;     /* not chosen in a scene */
+        rows[n].hint = p == UF_OPEN ? "Enter" : p == UF_RENAME ? "F2" : 0;
+        rows[n].divider = p == UF_HIDDEN;
+        if (!v->enabled[p])
+            *greyed |= (uint16_t)(1u << n);
+        if (p == UF_HIDDEN && v->chosen[UF_HIDDEN])
+            *ticked |= (uint16_t)(1u << n);
+        n++;
+    }
+    return n;
+}
 static const char *const dump_trash_titles[4] = { "Name", "", "Original location", "Deleted" };
 static uint16_t files_menu_scratch[UI_ABOUT_SCRATCH];
 
@@ -1330,7 +1376,8 @@ static uint16_t files_menu_scratch[UI_ABOUT_SCRATCH];
  * files_grid as in 1.5 stage 12. */
 static int scene_files(struct ui_canvas *c, int variant)
 {
-    bool grid = variant == DUMP_GRID;
+    bool grid = variant == DUMP_GRID || variant == DUMP_CUT_GRID;
+    bool cut = variant == DUMP_CUT || variant == DUMP_CUT_GRID;     /* 1.6a R3 */
     static const struct {
         const char *name, *size, *type, *mod;
         int icon;
@@ -1350,9 +1397,14 @@ static int scene_files(struct ui_canvas *c, int variant)
     static struct ui_window w;
     if (!ui_fonts_for_scale(S, &files_scene_fonts))
         return 1;
-    struct rect r = { d(16), d(4), d(UI_FILES_W_DP), d(UI_FILES_H_DP) };    /* 1.5 stage 15c */
+    struct rect r = { d(16), d(4), d(variant == DUMP_NARROW ? 480 : UI_FILES_W_DP), d(UI_FILES_H_DP) };  /* 15c; R3 */
+    struct ui_files_view *v = &files_scene_view;
+    /* 1.6a R3: the layout is the view's (its bar, the Trash's header) */
+    v->bar = UI_FILES_BAR_LIVE;
+    v->trash = variant == DUMP_TRASH || variant == DUMP_ASK;
+    v->thispc = false;
     struct ui_files_layout lay;
-    ui_files_layout(r, S, files_scene_fonts.regular, true, &lay);
+    ui_files_layout(r, S, files_scene_fonts.regular, v, &lay);
     for (int i = 0; i < 7; i++) {
         items[i].name = rows[i].name;
         items[i].size = rows[i].size;
@@ -1360,6 +1412,7 @@ static int scene_files(struct ui_canvas *c, int variant)
         items[i].modified = rows[i].mod;
         items[i].icon = rows[i].icon;
         items[i].selected = grid ? i == 3 : (i == 3 || i == 4);
+        items[i].cut = cut && (i == 1 || i == 4);       /* 1.6a R3 */
     }
     ui_list_init(&list, grid ? UI_LIST_GRID : UI_LIST_DETAILS, items, 7, dump_titles, lay.content, S);
     list.cursor = grid ? 3 : 4;
@@ -1367,15 +1420,14 @@ static int scene_files(struct ui_canvas *c, int variant)
     ui_textfield_set(&field, "Plan-2026.md");
     ui_textfield_fit_font(&field, ui_files_field_rect(&list, 4), S, files_scene_fonts.regular);     /* 1.6a R2 */
     ui_files_pathbar(&lay, S, files_scene_fonts.regular, FILES_VIEW_FOLDER, "/home/user/Documents", 20, &pb);
-    struct ui_files_view *v = &files_scene_view;
     v->mode = UI_FILES_LIST;
     v->bar = UI_FILES_BAR_LIVE;
     for (int i = 0; i < UF_BUTTONS; i++) {
         v->enabled[i] = i != UF_FORWARD;
         v->chosen[i] = i == UF_LIST || i == UF_HIDDEN;      /* files_grid: List stale on purpose */
     }
-    v->hover = grid ? UF_NONE : UF_NEWFILE;
-    v->pressed = grid ? UF_NONE : UF_OPEN;
+    v->hover = grid ? UF_NONE : UF_NEWFOLDER;      /* 1.6a R3: header buttons (New File, Open left it) */
+    v->pressed = grid ? UF_NONE : UF_COPY;
     v->tip = grid ? UF_NONE : UF_BACK;
     v->place = 2;
     v->pb = &pb;
@@ -1383,7 +1435,7 @@ static int scene_files(struct ui_canvas *c, int variant)
     v->renaming = !grid;
     v->field = &field;
     v->panel_icon = UI_ICON_NONE;
-    v->status = "7 items, 300.0 MiB free";
+    v->status = "7 items \xFA 300.0 MiB free on /";     /* 1.6a R3: the words of ui_files_count_text */
     v->status_error = false;
     /* 1.5 stage 13: the Trash view (and the question over it), the
      * selected rename field, the menus. */
@@ -1415,7 +1467,7 @@ static int scene_files(struct ui_canvas *c, int variant)
         v->hover = variant == DUMP_TRASH ? UF_RESTORE_ALL : UF_NONE;
         v->pressed = UF_NONE;
         v->tip = UF_NONE;
-        v->status = "4 items, 300.0 MiB free";
+        v->status = "4 items \xFA 300.0 MiB free on /";
         if (variant == DUMP_ASK) {
             v->mode = UI_FILES_ASK;
             v->ask_line1 = "Empty the Trash?";
@@ -1426,6 +1478,9 @@ static int scene_files(struct ui_canvas *c, int variant)
             v->ask_state[0] = UI_BUTTON_NORMAL;
             v->ask_state[1] = UI_BUTTON_HOVER;
         }
+    } else if (variant >= DUMP_MORE) {      /* 1.6a R3: no rename field, hover, press or tooltip */
+        v->renaming = false;
+        v->hover = v->pressed = v->tip = UF_NONE;
     } else if (variant >= DUMP_RENAME_SEL) {
         ui_textfield_set(&field, "Plan.md");
         ui_textfield_select_all(&field);
@@ -1444,6 +1499,7 @@ static int scene_files(struct ui_canvas *c, int variant)
     w.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
     w.resizable = true;
     w.grows = true;
+    w.header = true;                    /* 1.6a R3: as files_app.c's window (its header, no title) */
     w.paint = files_scene_paint;
     ui_window_draw(c, &w, r, true, UI_BUTTON_NORMAL, S, &files_scene_fonts);
     if (variant == DUMP_MENU_ITEM || variant == DUMP_MENU_SPACE) {
@@ -1465,6 +1521,28 @@ static int scene_files(struct ui_canvas *c, int variant)
         }
         if (!ui_menu_draw(c, &m, &files_scene_fonts, files_menu_scratch, UI_ABOUT_SCRATCH))
             return 1;
+    }
+    if (variant == DUMP_MORE || variant == DUMP_NARROW) {
+        /* 1.6a R3: the "..." menu where fa_more_open opens it (its right
+         * edge at the button's, 4 dp below, never left of the window),
+         * opened by the mouse. */
+        struct ui_menu_more_row mr[UI_MENU_ROWS_MAX];
+        uint16_t g, t;
+        int n = dump_more_rows(v, &lay, mr, &g, &t);
+        ui_menu_more_set(mr, n);
+        struct rect b = lay.button[UF_MORE];
+        int32_t x = b.x + b.w - d(264), y = b.y + b.h + d(4);
+        if (x < r.x)
+            x = r.x;
+        struct ui_menu m;
+        int32_t W = (int32_t)c->s->width, bar = (int32_t)c->s->height - d(40);
+        ui_menu_init(&m, UI_MENU_FILES_MORE, S, ui_menu_place_kind(UI_MENU_FILES_MORE, S, W, bar, x, y));
+        m.greyed = g;
+        m.ticked = t;
+        if (!ui_menu_draw(c, &m, &files_scene_fonts, files_menu_scratch, UI_ABOUT_SCRATCH))
+            return 1;
+        printf("SCENE %s: the \"...\" menu: %d rows (%d folded buttons) at (%d, %d)\n", files_scene_names[variant], n,
+               (int)lay.nfold, m.r.x, m.r.y);
     }
     printf("SCENE %s: scale %u %%, the window %dx%d, %u path cells\n", files_scene_names[variant], S * 25, r.w,
            r.h, ui_files_path_cells(&lay, S, files_scene_fonts.regular));
@@ -1512,7 +1590,9 @@ static int scene_files_s14(struct ui_canvas *c, int variant)
         bar = UI_FILES_BAR_LIVE;
     struct rect r = { d(16), d(4), d(UI_FILES_W_DP), d(UI_FILES_H_DP) };    /* 1.5 stage 15c */
     struct ui_files_layout lay;
-    ui_files_layout(r, S, fr, bar != UI_FILES_BAR_NONE, &lay);
+    v->bar = bar;                           /* 1.6a R3: the layout is the view's */
+    v->thispc = thispc;
+    ui_files_layout(r, S, fr, v, &lay);
     for (int i = 0; i < 7; i++) {
         items[i].name = rows[i].name;
         items[i].size = rows[i].size;
@@ -1533,7 +1613,7 @@ static int scene_files_s14(struct ui_canvas *c, int variant)
     v->pb = &pb;
     v->list = &list;
     v->panel_icon = UI_ICON_NONE;
-    v->status = "7 items, 300.0 MiB free";
+    v->status = "7 items \xFA 300.0 MiB free on /";     /* 1.6a R3 */
     ui_files_pathbar(&lay, S, fr, FILES_VIEW_FOLDER, "/home/user/Documents", 20, &pb);     /* 1.6a R2 */
     int32_t badge_x = 0, badge_y = 0;
     if (thispc) {
@@ -1636,6 +1716,7 @@ static int scene_files_s14(struct ui_canvas *c, int variant)
     w.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
     w.resizable = true;
     w.grows = true;
+    w.header = true;                    /* 1.6a R3: as files_app.c's window (its header, no title) */
     w.paint = files_scene_paint;
     ui_window_draw(c, &w, r, true, UI_BUTTON_NORMAL, S, &files_scene_fonts);
     int sel = 0;
@@ -1686,13 +1767,13 @@ static const char *const desk_names[8] = { "desk_icons", "desk_selected", "desk_
 
 static int scene_desk(struct ui_canvas *c, int32_t W, int32_t H, int variant)
 {
-    static const struct ui_desk_item items[6] = {
-        { "Projects", UI_ICON_FOLDER },
-        { "notes.txt", UI_ICON_TEXTFILE },
-        { "photo.png", UI_ICON_FILE },
-        { "A name much longer than its cell.txt", UI_ICON_TEXTFILE },
-        { "shortcut", UI_ICON_LINK },
-        { "caf\xe9 \x01menu.txt", UI_ICON_TEXTFILE },
+    static const struct ui_desk_item items[6] = {   /* 1.6a R3: photo.png (icon 3) cut, drawn dimmed */
+        { "Projects", UI_ICON_FOLDER, false },
+        { "notes.txt", UI_ICON_TEXTFILE, false },
+        { "photo.png", UI_ICON_FILE, true },
+        { "A name much longer than its cell.txt", UI_ICON_TEXTFILE, false },
+        { "shortcut", UI_ICON_LINK, false },
+        { "caf\xe9 \x01menu.txt", UI_ICON_TEXTFILE, false },
     };
     static struct desk_icons di;
     static struct ui_textfield field;
@@ -1998,7 +2079,7 @@ int main(int argc, char **argv)
         }
     } else if (strncmp(argv[4], "files", 5) == 0) {                /* 1.5 stage 12; 13: the variants; 14b */
         rc = 2;
-        for (int k = 0; k < 7; k++)
+        for (int k = 0; k < DUMP_FILES_SCENES; k++)
             if (strcmp(argv[4], files_scene_names[k]) == 0)
                 rc = scene_files(&c, k);
         for (int k = 0; k < 8; k++)

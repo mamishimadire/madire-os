@@ -89,6 +89,11 @@ void ui_blend(const struct ui_canvas *c, int64_t x, int64_t y, uint32_t rgb, int
 /* Draws text (bytes up to the first 0) with font f at (x, y). */
 void ui_text(const struct ui_canvas *c, const struct font *f, int32_t x, int32_t y, const char *text,
              uint32_t rgb);
+/* 1.6a R3: the same text at a / 256 (a shadow; never traced): the
+ * interface font by uifont_draw_alpha, a bitmap font's inked pixels each by
+ * ui_blend with a. */
+void ui_text_alpha(const struct ui_canvas *c, const struct font *f, int32_t x, int32_t y, const char *text, uint32_t rgb,
+                   int64_t a);
 
 /* The width of text in font f, in pixels. */
 int32_t ui_text_width(const struct font *f, const char *text);

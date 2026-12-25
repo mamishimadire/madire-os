@@ -203,5 +203,10 @@ void uifont_as_font(const struct uifont_face *face, const struct font *mono, str
  * pixels inside clip are written. */
 void uifont_draw(struct surface *s, struct rect clip, const struct uifont_face *f, int32_t x, int32_t y,
                  const char *text, uint32_t n, uint32_t rgb);
+/* 1.6a R3: the same at a / 256 (each pixel's coverage, 0 to 256, times a,
+ * rounded: (cov a + 128) >> 8; a at least 256 is uifont_draw's picture);
+ * never traced (a shadow, not a text pair). */
+void uifont_draw_alpha(struct surface *s, struct rect clip, const struct uifont_face *f, int32_t x, int32_t y,
+                       const char *text, uint32_t n, uint32_t rgb, int64_t a);
 
 #endif

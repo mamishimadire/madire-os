@@ -616,6 +616,61 @@ static void test_drawing(void)
     CHECK(ink > 4);
 }
 
+/* 1.6a R3 (the review, R3-2): uifont_draw_alpha, glyph A at a / 256: each
+ * level's coverage (c 256 + 7) / 15 (256 at level 15) times a, rounded
+ * ((cov a + 128) >> 8), mixed by ui_mix's rule; a 0 (or less) draws
+ * nothing, a 256 or more is uifont_draw's picture; clipped as it is. */
+static int tuf_expect_alpha(const struct surface *s, int32_t x, struct rect clip, uint32_t bg, uint32_t fg,
+                            int64_t a)
+{
+    int bad = 0, inked = 0;
+    for (int32_t py = 0; py < TUF_H; py++)
+        for (int32_t px = 0; px < TUF_W; px++) {
+            uint32_t want = bg;
+            int32_t c = px - x;
+            bool in = px >= clip.x && px < clip.x + clip.w && py >= clip.y && py < clip.y + clip.h;
+            if (a > 0 && in && py == 11 && c > 0 && c < 16) {
+                int64_t cov = c == 15 ? 256 : (c * 256 + 7) / 15;
+                if (a < 256)
+                    cov = (cov * a + 128) >> 8;
+                want = cov >= 256 ? fg : ui_mix(bg, fg, (uint32_t)cov);
+                inked++;
+            }
+            if (tuf_get(s, px, py) != want && bad++ < 4)
+                printf("    a %lld pixel (%d, %d): 0x%06x, expected 0x%06x\n", (long long)a, px, py,
+                       tuf_get(s, px, py), want);
+        }
+    CHECK_EQ(bad, 0);
+    return inked;
+}
+
+static void test_drawing_alpha(void)
+{
+    static uint8_t pix[TUF_W * TUF_H * 4];
+    static const int64_t as[6] = { 0, 1, 128, 255, 256, 300 };
+    const struct rect all = { 0, 0, TUF_W, TUF_H }, k5 = { 5, 0, 6, TUF_H };
+    const uint32_t bg = 0x102030, fg = 0xF0E0D0;
+    tuf_small();
+    for (uint32_t bpp = 3; bpp <= 4; bpp++)
+        for (int i = 0; i < 6; i++) {
+            struct surface s;
+            tuf_clear(&s, pix, bpp, bg);
+            uifont_draw_alpha(&s, all, &tuf_face, 2, 0, "A", 1, fg, as[i]);
+            CHECK_EQ(tuf_expect_alpha(&s, 2, all, bg, fg, as[i]), as[i] > 0 ? 15 : 0);
+            tuf_clear(&s, pix, bpp, bg);
+            uifont_draw_alpha(&s, k5, &tuf_face, 2, 0, "A", 1, fg, as[i]);
+            CHECK_EQ(tuf_expect_alpha(&s, 2, k5, bg, fg, as[i]), as[i] > 0 ? 6 : 0);
+        }
+    /* At 128 the level-15 pixel is the half mix, not the colour; at 256 it is the colour. */
+    struct surface s;
+    tuf_clear(&s, pix, 4, bg);
+    uifont_draw_alpha(&s, all, &tuf_face, 2, 0, "A", 1, fg, 128);
+    CHECK_EQ(tuf_get(&s, 2 + 15, 11), ui_mix(bg, fg, 128));
+    tuf_clear(&s, pix, 4, bg);
+    uifont_draw_alpha(&s, all, &tuf_face, 2, 0, "A", 1, fg, 256);
+    CHECK_EQ(tuf_get(&s, 2 + 15, 11), fg);
+}
+
 int main(void)
 {
     printf("test_uifont\n");
@@ -631,6 +686,7 @@ int main(void)
     RUN(test_kerning);
     RUN(test_measuring);
     RUN(test_drawing);
+    RUN(test_drawing_alpha);
     free(tuf_mod);
     return unit_report("test_uifont");
 }

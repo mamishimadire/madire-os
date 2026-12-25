@@ -31,6 +31,7 @@ void ui_dialog_init(struct ui_dialog *d, uint32_t s, const struct ui_fonts *f, i
     d->w.maximised = false;
     d->w.min_st = UI_BUTTON_NORMAL;
     d->w.max_st = UI_BUTTON_NORMAL;
+    d->w.fx = true;                     /* 1.6a R3: the v0.3 frame (opaque: Q1) */
     d->w.paint = ui_dialog_paint;
     d->w.ctx = d;
     d->w.open = true;
@@ -101,5 +102,5 @@ void ui_dialog_paint(const struct ui_canvas *c, struct rect r, void *ctx)
 
 void ui_dialog_draw(const struct ui_canvas *c, const struct ui_dialog *d)
 {
-    ui_window_draw(c, &d->w, d->w.r, true, d->w.close, d->scale, &d->fonts);
+    ui_window_draw_fx(c, &d->w, d->w.r, 0, true, d->w.close, d->scale, &d->fonts);    /* 1.6a R3 */
 }

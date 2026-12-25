@@ -1,8 +1,9 @@
 /* Unit tests for kernel/display/ui_deskicons.c (1.5 stage 15b; docs/plans/
  * 1.5.md, C7, notes (14), (16) and the S15b decisions D6-D8): the desktop
- * icons' layout (Files' grid cells, 96 x 88 dp, in columns from the top
- * left 8 dp in, as many as fit, at most DESK_ICONS_MAX; the Trash first),
- * hit testing (the margins and the cells past the last icon hit nothing),
+ * icons' layout (1.6a R3: 92 x 82 dp cells 10 dp apart, in columns from
+ * the top left 20 dp in across and 22 dp down, as many as fit, at most
+ * DESK_ICONS_MAX; the Trash first), hit testing (the margins, the gaps and
+ * the cells past the last icon hit nothing),
  * the selection as Files' grid (a click alone, Ctrl toggles, Shift selects
  * the range from the anchor, a click on no icon clears unless Shift or
  * Ctrl; Ctrl+A never the Trash), box selection (with Ctrl added to the
@@ -27,25 +28,31 @@ static void test_layout(void)
 {
     struct desk_icons d;
     desk_icons_init(&d, area, 4, 5);
-    CHECK_EQ(d.cols, 10);                /* (1024 - 16) / 96 */
-    CHECK_EQ(d.rows, 8);                 /* (728 - 16) / 88 */
+    /* 1.6a R3 (CHANGED-CHECK: the concept's column, 92 x 82 dp cells 10 dp
+     * apart, 20 dp in across and 22 dp down; before: 96 x 88 dp cells
+     * touching, 8 dp in). */
+    CHECK_EQ(d.cols, 9);                 /* (1024 - 40 + 10) / (92 + 10) */
+    CHECK_EQ(d.rows, 7);                 /* (728 - 44 + 10) / (82 + 10) */
     CHECK_EQ(d.n, 6);                    /* the Trash and five items */
     CHECK(d.cursor == -1 && d.anchor == -1 && !d.ring && d.drop == -1);
     CHECK_EQ(desk_icons_nsel(&d), 0);
-    CHECK(same_rect(desk_icons_cell(&d, 0), 8, 8, 96, 88));
-    CHECK(same_rect(desk_icons_cell(&d, 1), 8, 96, 96, 88));
-    CHECK(same_rect(desk_icons_cell(&d, 5), 8, 448, 96, 88));
+    CHECK(same_rect(desk_icons_cell(&d, 0), 20, 22, 92, 82));
+    CHECK(same_rect(desk_icons_cell(&d, 1), 20, 114, 92, 82));
+    CHECK(same_rect(desk_icons_cell(&d, 5), 20, 482, 92, 82));
     CHECK(same_rect(desk_icons_cell(&d, 6), 0, 0, 0, 0));      /* not shown */
-    /* 83 items: the second column holds icons 8 to 15; 80 fit, 79 items shown. */
+    /* 83 items: the second column holds icons 7 to 13; 63 fit, 62 items shown. */
     desk_icons_init(&d, area, 4, 83);
-    CHECK_EQ(d.n, 80);
-    CHECK(same_rect(desk_icons_cell(&d, 8), 104, 8, 96, 88));
-    CHECK(same_rect(desk_icons_cell(&d, 79), 8 + 9 * 96, 8 + 7 * 88, 96, 88));
-    /* 200 %: the cells and the margin in pixels; at most DESK_ICONS_MAX. */
+    CHECK_EQ(d.n, 63);
+    CHECK(same_rect(desk_icons_cell(&d, 7), 122, 22, 92, 82));
+    CHECK(same_rect(desk_icons_cell(&d, 62), 20 + 8 * 102, 22 + 6 * 92, 92, 82));
+    /* 200 %: the cells, the gaps and the margins in pixels; at most DESK_ICONS_MAX. */
     desk_icons_init(&d, (struct rect){ 0, 0, 2560, 1344 }, 8, 3);
-    CHECK_EQ(d.cols, 13);                /* (2560 - 32) / 192 */
-    CHECK_EQ(d.rows, 7);                 /* (1344 - 32) / 176 */
-    CHECK(same_rect(desk_icons_cell(&d, 1), 16, 192, 192, 176));
+    CHECK_EQ(d.cols, 12);                /* (2560 - 80 + 20) / 204 */
+    CHECK_EQ(d.rows, 6);                 /* (1344 - 88 + 20) / 184 */
+    CHECK(same_rect(desk_icons_cell(&d, 1), 40, 228, 184, 164));
+    /* 125 %: each measure rounded on its own (ui_px). */
+    desk_icons_init(&d, (struct rect){ 0, 0, 1280, 960 }, 5, 3);
+    CHECK(same_rect(desk_icons_cell(&d, 1), 25, 28 + 103 + 13, 115, 103));
     desk_icons_init(&d, (struct rect){ 0, 0, 3840, 2112 }, 4, 500);
     CHECK_EQ(d.n, DESK_ICONS_MAX);
     /* A screen too small for one cell: still one column and one row. */
@@ -57,13 +64,18 @@ static void test_hit(void)
 {
     struct desk_icons d;
     desk_icons_init(&d, area, 4, 5);
-    CHECK_EQ(desk_icons_at(&d, 8, 8), 0);
-    CHECK_EQ(desk_icons_at(&d, 103, 95), 0);
-    CHECK_EQ(desk_icons_at(&d, 50, 100), 1);
-    CHECK_EQ(desk_icons_at(&d, 7, 8), -1);          /* the left margin */
-    CHECK_EQ(desk_icons_at(&d, 8, 7), -1);          /* the top margin */
-    CHECK_EQ(desk_icons_at(&d, 50, 540), -1);       /* past the last icon */
-    CHECK_EQ(desk_icons_at(&d, 110, 20), -1);       /* the second column: no icon there */
+    /* 1.6a R3 (CHANGED-CHECK: the column's places) and the gaps (new). */
+    CHECK_EQ(desk_icons_at(&d, 20, 22), 0);
+    CHECK_EQ(desk_icons_at(&d, 111, 103), 0);       /* the cell's last pixel */
+    CHECK_EQ(desk_icons_at(&d, 50, 120), 1);
+    CHECK_EQ(desk_icons_at(&d, 19, 22), -1);        /* the left margin */
+    CHECK_EQ(desk_icons_at(&d, 20, 21), -1);        /* the top margin */
+    CHECK_EQ(desk_icons_at(&d, 50, 104), -1);       /* the gap below icon 0 */
+    CHECK_EQ(desk_icons_at(&d, 50, 113), -1);       /* its last row */
+    CHECK_EQ(desk_icons_at(&d, 112, 30), -1);       /* the gap right of icon 0 */
+    CHECK_EQ(desk_icons_at(&d, 121, 30), -1);
+    CHECK_EQ(desk_icons_at(&d, 50, 580), -1);       /* past the last icon */
+    CHECK_EQ(desk_icons_at(&d, 130, 30), -1);       /* the second column: no icon there */
     CHECK_EQ(desk_icons_at(&d, 1020, 20), -1);      /* past the last whole column */
     CHECK_EQ(desk_icons_at(&d, 50, 727), -1);       /* past the last whole row */
 }
@@ -102,18 +114,21 @@ static void test_band(void)
 {
     struct desk_icons d;
     uint8_t base[DESK_ICONS_MAX] = { 0 };
-    desk_icons_init(&d, area, 4, 12);           /* columns 0..7 and 8..12 */
+    /* 1.6a R3 (CHANGED-CHECK: the column's places): columns 0..6 and 7..12. */
+    desk_icons_init(&d, area, 4, 12);
     CHECK(same_rect(desk_icons_band_rect(50, 200, 10, 100), 10, 100, 41, 101));
-    desk_icons_band(&d, 50, 100, 60, 200, 0, false);     /* across icons 1 and 2 */
+    desk_icons_band(&d, 50, 150, 60, 250, 0, false);     /* across icons 1 and 2 */
     CHECK(d.sel[1] && d.sel[2] && !d.sel[0] && !d.sel[3] && desk_icons_nsel(&d) == 2);
-    desk_icons_band(&d, 60, 200, 50, 100, 0, false);     /* either corner first */
+    desk_icons_band(&d, 60, 250, 50, 150, 0, false);     /* either corner first */
     CHECK_EQ(desk_icons_nsel(&d), 2);
-    desk_icons_band(&d, 90, 20, 120, 20, 0, false);      /* icon 0 and icon 8 (row 0 of both columns) */
-    CHECK(d.sel[0] && d.sel[8] && desk_icons_nsel(&d) == 2);
+    desk_icons_band(&d, 90, 30, 130, 30, 0, false);      /* icon 0 and icon 7 (row 0 of both columns) */
+    CHECK(d.sel[0] && d.sel[7] && desk_icons_nsel(&d) == 2);
+    desk_icons_band(&d, 113, 30, 120, 30, 0, false);     /* in the gap between them: nothing */
+    CHECK_EQ(desk_icons_nsel(&d), 0);
     base[5] = 1;
-    desk_icons_band(&d, 50, 100, 60, 200, base, true);   /* Ctrl: added to the selection it started from */
+    desk_icons_band(&d, 50, 150, 60, 250, base, true);   /* Ctrl: added to the selection it started from */
     CHECK(d.sel[1] && d.sel[2] && d.sel[5] && desk_icons_nsel(&d) == 3);
-    desk_icons_band(&d, 50, 100, 60, 200, base, false);  /* without Ctrl the start is not kept */
+    desk_icons_band(&d, 50, 150, 60, 250, base, false);  /* without Ctrl the start is not kept */
     CHECK(!d.sel[5] && desk_icons_nsel(&d) == 2);
     desk_icons_band(&d, 2, 2, 5, 5, 0, false);           /* in the margin: nothing */
     CHECK_EQ(desk_icons_nsel(&d), 0);
@@ -122,7 +137,8 @@ static void test_band(void)
 static void test_keys(void)
 {
     struct desk_icons d;
-    desk_icons_init(&d, area, 4, 11);           /* 12 icons: column 0 holds 0..7, column 1 holds 8..11 */
+    /* 12 icons (1.6a R3, CHANGED-CHECK: 7 rows, 8 before): column 0 holds 0..6, column 1 holds 7..11. */
+    desk_icons_init(&d, area, 4, 11);
     CHECK_EQ(desk_icons_key(&d, KEY_ENTER, 0), DESK_KEY_NONE);     /* nothing focused */
     CHECK_EQ(desk_icons_key(&d, KEY_DOWN, 0), DESK_KEY_MOVED);     /* none focused: icon 0 */
     CHECK(d.cursor == 0 && d.sel[0] && d.ring && desk_icons_nsel(&d) == 1);
@@ -134,18 +150,18 @@ static void test_keys(void)
     CHECK_EQ(d.cursor, 0);
     d.cursor = 3;
     CHECK_EQ(desk_icons_key(&d, KEY_RIGHT, 0), DESK_KEY_MOVED);
-    CHECK_EQ(d.cursor, 11);                                        /* 3 + 8 */
+    CHECK_EQ(d.cursor, 10);                                        /* 3 + 7 */
     CHECK_EQ(desk_icons_key(&d, KEY_LEFT, 0), DESK_KEY_MOVED);
     CHECK_EQ(d.cursor, 3);
     d.cursor = 5;
-    desk_icons_key(&d, KEY_RIGHT, 0);                              /* 13 is past the end: the last icon */
+    desk_icons_key(&d, KEY_RIGHT, 0);                              /* 12 is past the end: the last icon */
     CHECK_EQ(d.cursor, 11);
     d.cursor = 10;
     desk_icons_key(&d, KEY_RIGHT, 0);                              /* the last column: stays */
     CHECK_EQ(d.cursor, 10);
-    d.cursor = 7;
+    d.cursor = 6;
     desk_icons_key(&d, KEY_DOWN, 0);                               /* the bottom of column 0: stays */
-    CHECK_EQ(d.cursor, 7);
+    CHECK_EQ(d.cursor, 6);
     d.cursor = 11;
     desk_icons_key(&d, KEY_DOWN, 0);                               /* the last icon: stays */
     CHECK_EQ(d.cursor, 11);

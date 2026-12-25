@@ -64,6 +64,11 @@ uint32_t surface_get(const struct surface *s, uint32_t x, uint32_t y)
     return read_pixel(pixel_at(s, x, y));
 }
 
+void surface_put(struct surface *s, uint32_t x, uint32_t y, uint32_t rgb)
+{
+    write_pixel(pixel_at(s, x, y), s->bytes_per_pixel, rgb);
+}
+
 /* 1.6a R3: whole words at any address (x86 allows them; may_alias: the
  * bytes are also read as bytes). A 4-byte pixel is its colour with the
  * fourth byte 0, as write_pixel stores it, so two pixels are one 64-bit

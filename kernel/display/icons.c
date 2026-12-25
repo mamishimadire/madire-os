@@ -68,6 +68,8 @@
  *               bottom; its needle (12, 15)-(12, 21)
  *   unpin       the pin crossed out: the pin's three strokes and a slash
  *               (3, 3)-(21, 21)
+ * 1.6a R3 (Files' header):
+ *   more        three dots at (6, 12), (12, 12) and (18, 12)
  * A circle's point at a degrees clockwise from the top is
  * (cx + r sin a, cy - r cos a), rounded to the nearest unit.
  */
@@ -189,6 +191,7 @@ const int16_t icon_points2[][2] = {
     { 96, 120 }, { 96, 168 },
     { 48, 24 }, { 144, 24 }, { 64, 24 }, { 64, 80 }, { 32, 120 }, { 160, 120 }, { 128, 80 }, { 128, 24 },
     { 96, 120 }, { 96, 168 }, { 24, 24 }, { 168, 168 },
+    { 48, 96 }, { 96, 96 }, { 144, 96 },                           /* more (1.6a R3) */
 };
 
 const struct icon_poly icon_polys2[] = {
@@ -263,6 +266,9 @@ const struct icon_poly icon_polys2[] = {
     { 257, 6 },
     { 263, 2 },
     { 265, 2 },
+    { 267, 1 },   /* more (1.6a R3) */
+    { 268, 1 },
+    { 269, 1 },
 };
 
 const struct icon_def icon_defs2[ICON_S12_COUNT] = {
@@ -289,6 +295,7 @@ const struct icon_def icon_defs2[ICON_S12_COUNT] = {
     [ICON_CHEVRON_DOWN] = { 63, 1 },
     [ICON_PIN] = { 64, 3 },             /* 1.5 stage 15f */
     [ICON_UNPIN] = { 67, 4 },
+    [ICON_MORE] = { 71, 3 },            /* 1.6a R3: Files' "..." button */
 };
 
 const uint32_t icon_points2_count = sizeof(icon_points2) / sizeof(icon_points2[0]);

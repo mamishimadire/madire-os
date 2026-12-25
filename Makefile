@@ -395,6 +395,9 @@ $(BUILD)/unit/test_coverage: $(GEN)/coverage_ref.h
 
 # 1.6a R3: test_blit_fast includes surface_core.c and its oracle (R2's code).
 $(BUILD)/unit/test_blit_fast: kernel/display/surface_core.c tests/unit/surface_blit_r2.h
+# 1.6a R3-2: test_ui_see_fast compares the fast translucency pass with its
+# oracle (R3-2's first, per-pixel loop).
+$(BUILD)/unit/test_ui_see_fast: tests/unit/see_through_r3.h
 
 # 1.5 stage 16a: every suite is built (-k: one that does not compile does
 # not stop the others) and run; each failed or unbuilt suite is named, and
@@ -608,10 +611,11 @@ test: unit user elfcheck splashdump desktopdump pointerdump toolkit ext2core $(I
 # kernel (1.0) is built only for part 4, which boots it. 1.4 stage 11: the
 # stress part's power cuts need the host tool ext2write (their model).
 # 1.5 stage 15a: part 7 holds the 1.4 storage sections moved from part
-# static, so it needs the ext2 host tools (ext2core) too.
+# static, so it needs the ext2 host tools (ext2core) too. 1.6a R3: part 10
+# compares R3's scenes with the model, as part 8 does (splashdump desktopdump).
 SHARD ?= static
 test-shard: user elfcheck $(ISO) $(BUILD)/limine.conf $(BUILD)/wallpaper.png $(if $(filter static,$(SHARD)),unit repro isorepro splashdump desktopdump pointerdump toolkit ext2core) \
-            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter 7,$(SHARD)),ext2core) $(if $(filter 8,$(SHARD)),splashdump desktopdump) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
+            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter 7,$(SHARD)),ext2core) $(if $(filter 8,$(SHARD)),splashdump desktopdump) $(if $(filter 10,$(SHARD)),splashdump desktopdump) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
 	bash tests/qemu-tests.sh $(KERNEL) $(ISO) --shard $(SHARD)
 
 run: $(ISO)

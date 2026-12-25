@@ -122,8 +122,11 @@ PYEOF
 )
     echo "      $1x$2x$(($3 * 8)), scene $4: $n (the reference in $(( $(date +%s) - t0 )) s)"
     case $4 in
-        desk_icons) what="the desktop's icons (the Trash and six items in columns, each with its bg.deep edge, the names on bg.deep plates, cut with '...')" ;;
-        desk_selected) what="two desktop icons selected (their fill and accent bar), the focus ring on one" ;;
+        # 1.6a R3 (CHANGED, C-7): the names without plates, over a 1 dp
+        # shadow; a selected icon's accent plate and accent.2 edge (no bar);
+        # photo.png cut, drawn dimmed (the R3 desktop column and tints).
+        desk_icons) what="the desktop's icons (the Trash and six items in the R3 column, each with its bg.deep edge, the names with their shadow on the wallpaper, cut with '...', a cut item dimmed)" ;;
+        desk_selected) what="two desktop icons selected (the accent plate and its accent.2 edge), the focus ring on one" ;;
         desk_band) what="box selection on the desktop (the band and the three icons it selects)" ;;
         desk_drop) what="a desktop folder icon as a drag's drop target (its surface.hover fill and accent frame)" ;;
         desk_rename) what="a desktop icon renamed (the text field at the grid's field place, the whole name selected)" ;;
@@ -145,11 +148,18 @@ for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; d
 done
 CONTRAST15=$(python3 "$DREF" --contrast "$PAIRS15" 2>&1)
 printf '%s\n' "$CONTRAST15" | sed 's/^/      /'
+# 1.6a R3 (CHANGED, C-7): a selected desktop icon has no fill carried by an
+# accent bar any more; its state is the accent plate's accent.2 edge, a
+# state pair on bg.deep that must pass (it replaces the carried-bar line).
+# R3-2: accent.2 has icon.tint.home's value (#22D3EE), so the tool names
+# the pair by either row (the same pair, the same ratio); and the edge as
+# drawn, at 0.75 over the plate, passes too (the plate edge line).
 if [ "$(printf '%s\n' "$CONTRAST15" | tail -n 1)" = "CONTRAST result: PASS" ] &&
    printf '%s\n' "$CONTRAST15" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 8 scenes \(desk_ask desk_band desk_drop desk_full desk_icons desk_message desk_rename desk_selected\)$' &&
-   printf '%s\n' "$CONTRAST15" | grep -qE '^CONTRAST carried pass carried-bar [0-9A-F]+ on [0-9A-F]+ .*: surface\.active on bg\.deep' &&
+   printf '%s\n' "$CONTRAST15" | grep -qE '^CONTRAST pass state 22D3EE on 011239 .*: (accent\.2|icon\.tint\.home) on bg\.deep' &&
+   printf '%s\n' "$CONTRAST15" | grep -qE '^CONTRAST pass plate edge >= 3:1: ' &&
    printf '%s\n' "$CONTRAST15" | grep -qE '^CONTRAST carried pass carried-pointer [0-9A-F]+ on [0-9A-F]+ .*: surface\.hover on bg\.deep'; then
-    pass "[1.5] contrast: every colour pair the desktop's icons (their edges, names on their plates, marks, the band, the rename field) and the desktop's dialog draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h; a selected icon's fill carried by its accent bar, a drop target's by the pointer"
+    pass "[1.5] contrast: every colour pair the desktop's icons (their edges, names with their shadow, marks, the band, the rename field) and the desktop's dialog draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h; a selected icon's state carried by its plate's accent.2 edge (since 1.6a R3), a drop target's by the pointer"
 else
     fail "[1.5] contrast: a colour pair of the S15b scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
 fi
@@ -539,7 +549,7 @@ if [ -n "$DT_ISO" ]; then
         "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Rename of 1 items: 1 redone, 0 skipped" "utop:Undo Rename|" fsync \
         to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
         "utop:Undo New Folder|" "wait:$(u16_read 5 empty)" "wait:files: desk field 10 0 1 New Folder" \
-        "type:abcdefghijklmnopqrstuvwxyz" "wait:files: desk field 26 16 0 abcdefghijklmnopqrstuvwxyz" "kseq:esc" fsync \
+        "type:abcdefghijklmnopqrstuvwxyz" "wait:files: desk field 26 17 0 abcdefghijklmnopqrstuvwxyz" "kseq:esc" fsync \
         "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
         "utop:Undo Rename|Redo New Folder" "wait:$(u16_read 4 empty)" fsync \
         to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
@@ -632,12 +642,14 @@ fi
 # field show from byte 16 (desktop_ref.py field_fit_font; the bitmap font
 # 18; the selection token 0: the typing replaced the selected name), Esc
 # then leaves the folder's name as it was (no rename logged, New Folder's
-# undo next as before).
+# undo next as before). 1.6a R3-2 (CHANGED): the field is 88 px since the
+# R3 icon column (its 92 dp cell less 4 dp), so from byte 17 (the model's
+# field_fit_font gives 17; the session's wait above likewise).
 U16_LONG=abcdefghijklmnopqrstuvwxyz
-if u16_order "$U16_U1" "files: desk field 10 0 1 New Folder" "files: desk field 26 16 0 $U16_LONG" \
+if u16_order "$U16_U1" "files: desk field 10 0 1 New Folder" "files: desk field 26 17 0 $U16_LONG" \
        "Files: undo: New Folder of 1 items: 1 undone, 0 skipped" &&
    ! grep -qE "^Files: desktop: 'New Folder' renamed to " "$U16_U1"; then
-    pass "[1.6] R2: the desktop's rename field scrolls in the interface font: 26 letters typed into 'New Folder' log 'files: desk field 26 16 0 $U16_LONG' (the model's first byte 16), and Esc leaves the name as it was"
+    pass "[1.6] R2: the desktop's rename field scrolls in the interface font: 26 letters typed into 'New Folder' log 'files: desk field 26 17 0 $U16_LONG' (the model's first byte 17 in the 88 px field), and Esc leaves the name as it was"
 else
     fail "[1.6] R2: the rename field's scrolling: $(grep -E "^(files: desk field |Files: desktop: 'New Folder' renamed)" "$U16_U1" | tail -n 4 | tr '\n' ' ')"
 fi
@@ -1285,15 +1297,21 @@ section "[1.6] The run-time colour table: no fixed colour outside the fixed file
 # like every other file. The fixtures of tests/desktopdump.c are outside
 # kernel/. Any other file that uses one fails, and each of the 12 converted
 # files must read the table. THEME_ROOT (the tree by default) lets the
-# check's two-way proof scan a changed copy.
+# check's two-way proof scan a changed copy. 1.6a R3: 41 tokens, the names
+# read with their digits (UI_ACCENT_2, UI_TEXT_MUTED2: missed before); the
+# value FFFFFF (text.on.danger, white) is not searched for as a number,
+# since it equals every 24-bit mask (& 0xFFFFFFu, 0xFFFFFFFFu), its name is;
+# the two white highlights (the M button's edge, desktop_core.h, and the
+# path field's edge, ui_files.c: the Design Guide's "white at 0.40") are
+# known fixed colours, for S4b's Light mode.
 THEME_ROOT=${THEME_ROOT:-$(dirname "$0")/..}
 THEME_FIXED="kernel/display/tokens.h kernel/display/ui_theme.c kernel/display/wallpaper_core.h kernel/display/wallpaper_core.c kernel/display/pointer_core.h kernel/display/pointer_core.c kernel/display/display.c"
 THEME_CONVERTED="desktop_core ui_about ui_cicon ui_deskdraw ui_dialog ui_files ui_list ui_menu ui_textfield ui_viewer ui_widget ui_window"
 THEME_TWINS="WP_BG_DEEP|WP_BG_BASE|WP_BG_LOW|WP_SURFACE_ACTIVE|WP_ACCENT_GLOW|WP_ACCENT_LIGHT|WP_ACCENT_DEEP|WP_TEXT|WP_TEXT_MUTED|POINTER_EDGE|POINTER_FILL|POINTER_SPINE|POINTER_DANGER"
 theme_scan() {   # theme_scan <tree>: one line per use found, then the anchor line
     local root=$1 names values ntok f rel hits n=0 bad=0 miss=0 c
-    names=$(sed -n 's/^#define \(UI_[A-Z_]*\) *0x[0-9A-F]*u.*/\1/p' "$root/kernel/display/tokens.h")
-    values=$(sed -n 's/^#define UI_[A-Z_]* *0x\([0-9A-F]*\)u.*/\1/p' "$root/kernel/display/tokens.h" | sort -u)
+    names=$(sed -n 's/^#define \(UI_[A-Z0-9_]*\) *0x[0-9A-F]*u.*/\1/p' "$root/kernel/display/tokens.h")
+    values=$(sed -n 's/^#define UI_[A-Z0-9_]* *0x\([0-9A-F]*\)u.*/\1/p' "$root/kernel/display/tokens.h" | grep -vx FFFFFF | sort -u)
     ntok=$(grep -c . <<< "$names")
     names="$(tr '\n' '|' <<< "$names")$THEME_TWINS"
     values="\\b0x([0-9A-Fa-f]{2})?($(tr '\n' '|' <<< "$values" | sed 's/|$//'))[uUlL]*\\b"   # with or without an alpha byte
@@ -1314,7 +1332,7 @@ theme_scan() {   # theme_scan <tree>: one line per use found, then the anchor li
     echo "THEME scan: $n files, $bad fixed-colour uses; $miss converted files not reading the table; $ntok tokens"
 }
 THEME_O=$(theme_scan "$THEME_ROOT" 2>&1)
-if grep -qE '^THEME scan: [0-9]{3,} files, 0 fixed-colour uses; 0 converted files not reading the table; 27 tokens$' <<< "$THEME_O"; then
+if grep -qE '^THEME scan: [0-9]{3,} files, 0 fixed-colour uses; 0 converted files not reading the table; 41 tokens$' <<< "$THEME_O"; then
     pass "[1.6] S4a: the drawing files take every colour from the run-time table: no tokens.h colour name, wallpaper or pointer twin or token value in kernel/ outside tokens.h, ui_theme.c and the fixed files (wallpaper_core.h, wallpaper_core.c, pointer_core.h, pointer_core.c, display.c); the 12 converted files read the table ($(grep '^THEME scan:' <<< "$THEME_O"))"
 else
     fail "[1.6] S4a: a colour outside the run-time table, or a converted file not reading it: $(tr '\n' ' ' <<< "$THEME_O" | cut -c1-1500)"

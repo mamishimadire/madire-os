@@ -193,7 +193,33 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { UI_MENU_F_UNDO, UI_MENU_F_REDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH,
         UI_MENU_F_HIDDEN },
       { "Ctrl+Z", "Ctrl+Y", 0, 0, "Ctrl+V", "F5", 0 } },
+    /* 1.6a R3: the Files header's "..." menu: its rows are menu_more's (ui_menu_more_set) */
+    { 264, 8, false, 0, 0, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 } },
 };
+
+/* 1.6a R3: the "..." menu as last set (menu_def returns it for its kind). */
+static struct menu_def menu_more = { 264, 8, false, 0, 0, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 } };
+
+void ui_menu_more_set(const struct ui_menu_more_row *rows, int n)
+{
+    struct menu_def d = { 264, 8, false, 0, 0, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 } };
+    int32_t y = 4;
+    for (int i = 0; i < n && d.rows < UI_MENU_ROWS_MAX; i++) {
+        if (rows[i].divider && d.rows > 0 && d.dividers < 4) {     /* past four: the row, no divider */
+            d.div_dp[d.dividers++] = y + 4;
+            y += 9;
+        }
+        d.row_dp[d.rows] = y;
+        d.label[d.rows] = rows[i].label;
+        d.icon[d.rows] = rows[i].icon;
+        d.act[d.rows] = rows[i].act;
+        d.hint[d.rows] = rows[i].hint;
+        d.rows++;
+        y += MENU_ROW_DP;
+    }
+    d.h_dp = y + 4;
+    menu_more = d;
+}
 
 /* 1.6 stage 3: the Undo and Redo rows' labels, by action (undo_core.h's
  * enum undo_action, 1 to 5). */
@@ -244,6 +270,8 @@ static const int panel_app_icons[UI_MENU_APPS] = { UI_ICON_OPEN, UI_ICON_CONSOLE
 
 static const struct menu_def *menu_def(enum ui_menu_kind k)
 {
+    if (k == UI_MENU_FILES_MORE)
+        return &menu_more;              /* 1.6a R3 */
     return &menu_defs[(uint32_t)k < UI_MENU_KINDS ? (uint32_t)k : 0u];
 }
 

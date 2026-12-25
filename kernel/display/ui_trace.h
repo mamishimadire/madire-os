@@ -39,12 +39,17 @@
  *     ui_fill_alpha) tells the tool that the colour it wrote (fg) stands
  *     for its token (bg), so a mark drawn on it later is recorded on the
  *     token.
+ * 1.6a R3 (the owner's icon rule: every icon >= 3:1 on every background):
+ *   - UI_TRACE_CUT: a cut item's icon on the desktop (ui_cicon_draw_on_dim),
+ *     each colour already mixed towards the background, against the same
+ *     background (or its mixed trace colour): no token, so checked at
+ *     >= 3:1 as computed.
  */
 
 #include <stdint.h>
 
 enum { UI_TRACE_TEXT, UI_TRACE_ICON, UI_TRACE_STATE, UI_TRACE_CARRIED_BAR, UI_TRACE_CARRIED_POINTER,
-       UI_TRACE_LOGO, UI_TRACE_EDGE, UI_TRACE_UNDER };
+       UI_TRACE_LOGO, UI_TRACE_EDGE, UI_TRACE_UNDER, UI_TRACE_CUT };
 
 #ifdef UI_TRACE
 void ui_trace(int kind, uint32_t fg, uint32_t bg);

@@ -12,11 +12,14 @@
  *
  * Icon 0 is the Trash (fixed, always first); icon k (k >= 1) is the
  * Desktop folder's item k - 1 in Files' order (folders first, by name;
- * hidden files never shown). The icons lie in Files' grid cells (the
- * Design Guide's grid: 96 x 88 dp), in columns from the top left of the
- * area above the taskbar, 8 dp in from its left and top edges: icon i in
- * column i / rows, row i % rows, where rows and columns are the whole
- * cells that fit between the 8 dp margins (at least one each). Only the
+ * hidden files never shown). The icons lie in cells of 92 x 82 dp, 10 dp
+ * apart (1.6a R3, the Design Guide v0.3's column: Files' 96 x 88 dp grid
+ * cells, touching, 8 dp in, before), in columns from the top left of the
+ * area above the taskbar, 20 dp in from its left and right edges and 22
+ * dp from its top and bottom: icon i in column i / rows, row i % rows,
+ * where rows and columns are the whole cells that fit between those
+ * margins with their gaps (n cells take n x 92 + (n - 1) x 10 dp across;
+ * at least one each); a point in a gap is on no icon. Only the
  * icons that fit are shown (C7: the rest only in Files), and at most
  * DESK_ICONS_MAX. A place in dp is ui_draw.h's ui_px: (dp x s + 2) / 4.
  *
@@ -44,9 +47,11 @@
 #include "kernel/display/surface_core.h"
 
 #define DESK_ICONS_MAX     128u         /* the Trash and at most 127 items of the Desktop folder */
-#define DESK_CELL_W_DP     96
-#define DESK_CELL_H_DP     88
-#define DESK_MARGIN_DP     8
+#define DESK_CELL_W_DP     92           /* 1.6a R3: 96 x 88, touching, 8 dp in, before */
+#define DESK_CELL_H_DP     82
+#define DESK_GAP_DP        10
+#define DESK_MARGIN_X_DP   20
+#define DESK_MARGIN_Y_DP   22
 
 struct desk_icons {
     uint32_t scale;

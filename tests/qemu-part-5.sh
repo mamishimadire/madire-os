@@ -1535,8 +1535,12 @@ for _ in $(seq 1 70); do F12_BACK="$F12_BACK kseq:alt:down,left,alt:up"; done
 desktop_iso "fileslive" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
+    # 1.6a R3-2 (the owner's decision, 25 Dec 2026): QEMU's limit 300 s for
+    # this boot alone (DT_LIMIT; 240 elsewhere): the "..." menu's four
+    # openings and the translucent windows took it to 242 s in WSL (233 s
+    # after R3-2's faster translucency pass; 6.6 s left under 240).
     # shellcheck disable=SC2086
-    DT_UNTIL="" desktop_boot "$F12_A" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F12_TYPE" \
+    DT_LIMIT=300 DT_UNTIL="" desktop_boot "$F12_A" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$F12_TYPE" \
         to:min@Console click \
         "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
         to:desktop fsync wshot \
@@ -1548,8 +1552,10 @@ if [ -n "$DT_ISO" ]; then
         "type:{backspace}{backspace}{backspace}..{ret}" "wait:files: status 1 This name is reserved." \
         "type:{backspace}{backspace}notes.txt{ret}" "wait:files: status 1 That name is already used here." \
         fsync wshot "kseq:esc" fsync \
-        "to:fbtn@New File" click "wait:Files: file 'New File.txt' made in $F12_DOC" fsync "kseq:esc" fsync \
-        "to:fbtn@New File" click "wait:Files: file 'New File 2.txt' made in $F12_DOC" fsync \
+        to:fbtn@More click fmenu:mouse "to:row@New File" click \
+        "wait:Files: file 'New File.txt' made in $F12_DOC" fsync "kseq:esc" fsync \
+        to:fbtn@More click fmenu:mouse "to:row@New File" click \
+        "wait:Files: file 'New File 2.txt' made in $F12_DOC" fsync \
         "type:${F12_BS4}${F12_BS4}${F12_BS4}{backspace}{backspace}plan.md{ret}" \
         "wait:Files: 'New File 2.txt' renamed to 'plan.md' in $F12_DOC" fsync \
         to:fitem@5 dclick vopen:notes.txt \
@@ -1559,9 +1565,11 @@ if [ -n "$DT_ISO" ]; then
         "wait:Text Viewer: read $F12_DOC/big.txt: 65536 bytes in 16 holds of at most 4096 (only the first 64 KiB)" \
         fsync "kseq:pgdn" fsync "kseq:esc" fsync \
         to:fitem@3 dclick fsync to:desktop fsync wshot "kseq:esc" fsync \
-        "to:fbtn@Show hidden files" click "wait:Files: read $F12_DOC: 8 entries in 1 holds of at most 16, 8 shown" \
+        to:fbtn@More click fmenu:mouse "to:row@Show hidden files" click \
+        "wait:Files: read $F12_DOC: 8 entries in 1 holds of at most 16, 8 shown" \
         to:desktop fsync wshot \
-        "to:fbtn@Show hidden files" click "wait:Files: read $F12_DOC: 8 entries in 1 holds of at most 16, 7 shown" \
+        to:fbtn@More click fmenu:mouse "to:row@Show hidden files" click \
+        "wait:Files: read $F12_DOC: 8 entries in 1 holds of at most 16, 7 shown" \
         fsync to:fbtn@Back click fsync to:desktop fsync wshot \
         to:fbtn@Forward click fsync to:fbtn@Up click fsync \
         "kseq:alt:down,left,alt:up" fsync "kseq:alt:down,right,alt:up" fsync "kseq:backspace" fsync \
@@ -1662,9 +1670,10 @@ fi
 # f12_hidden <read line> <count> <shown: 1 or 0>: after that read line, the
 # items logged include .hidden (1) or not (0) up to the status line, which
 # counts <count> items (the owner's review, S12: dot entries never counted
-# while the checkbox is off).
+# while the checkbox is off). 1.6a R3 (CHANGED: the status reads "<n> items
+# <middle dot> <free> free on <mount>", "<n> items, " before): its start.
 f12_hidden() {
-    awk -v d="$1" -v c="files: status 0 $2 items, " -v want="$3" '
+    awk -v d="$1" -v c="files: status 0 $2 items " -v want="$3" '
         $0 == d { on = 1; seen = 0; next }
         on && /^files: item / && / \.hidden$/ { seen = 1 }
         on && index($0, c) == 1 { ok = (seen == want); exit }
@@ -1806,7 +1815,10 @@ F12_DOUT=$DT_OUT
 F12_SUM1=$(sha256sum "$F12_W/disk.img" 2>/dev/null | cut -c1-64)
 grep -E "^(Files|Text Viewer|mount|Storage): " "$F12_D" | sed 's/^/      /'
 grep -E "^(WSCREEN|qmp_desktop)" <<< "$F12_DOUT" | sed 's/^/      boot D: /'
-if [ "$F12_DOK" -eq 1 ] && grep -qE '^files: state mode=list view=list bar=ro place=0 en=0001110000100000000000 ' "$F12_D" &&
+# 1.6a R3-2 (CHANGED): two more buttons, View and "..." (UF_VIEW,
+# UF_MORE), so 24 flags, both enabled ("11" added at the end; was 22
+# flags). The same fact: New Folder, New File and Rename greyed.
+if [ "$F12_DOK" -eq 1 ] && grep -qE '^files: state mode=list view=list bar=ro place=0 en=000111000010000000000011 ' "$F12_D" &&
    grep -qE '^files: item 1 L 9 [0-9]+ link-fast$' "$F12_D" && grep -qE '^files: item 2 L 75 [0-9]+ link-slow$' "$F12_D" &&
    grep -qE '^WSCREEN 1 size=1024x768 differ=0 ' <<< "$F12_DOUT"; then
     pass "[1.5] Files in Disk mode, read-only: the bar '/home is read-only: changes can't be saved.', New Folder, New File and Rename greyed; a fast and a slow link shown as items with the link badge and the type Link (the screen pixel for pixel)"

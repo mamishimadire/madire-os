@@ -38,7 +38,7 @@
  *     columns from the body's right: Modified d(144), Type d(112), Size
  *     d(80), Name the rest; rows d(28) high from the header down, clipped
  *     to the body;
- *   - a row: if selected, filled with `surface.active` and marked by a
+ *   - a row: if selected, filled with `cell.sel` (below) and marked by a
  *     d(2) `accent` bar along its left edge, d(4) in from its top and
  *     bottom; the focused row with the ring on: a d(2) `accent` frame of
  *     radius d(4) from d(2) after the row's left end to d(2) before its
@@ -49,16 +49,25 @@
  *     others d(8) into theirs), each cut with "..." to its room (the
  *     name's: the Name column less d(44); the others': their column less
  *     d(16)), all at y = row.y + (d(28) - fh) / 2;
- *   - the grid: cells d(96) x d(88) from the body's top left, as many per
- *     line as fit the body (at least one); a selected cell: the cell
- *     shrunk by d(2) filled as a rounded rectangle of radius d(4) with
- *     `surface.active`, and a d(2) `accent` bar d(4) above that shape's
- *     bottom, d(4) in from its sides; the focused cell with the ring on: a
- *     d(2) `accent` frame of radius d(4) on that shape; the icon (48 dp)
- *     in `text`, centred across, d(8) from the cell's top; the name in
- *     `text`, cut with "..." to the cell's width less 4 x d(2) (1.5 stage
- *     11, the owner's refinement: clear of the focus ring at every scale),
- *     centred across, d(64) from the cell's top;
+ *   - the grid: cells d(96) x d(96) (1.6a R3: 88 before) from the body's
+ *     top left, as many per line as fit the body (at least one); a
+ *     selected cell: the cell shrunk by d(2) filled as a rounded rectangle
+ *     of radius d(4) with `cell.sel` (1.6a R3: the accent at 0.20;
+ *     `surface.active` before), and a d(2) `accent` bar d(4) above that
+ *     shape's bottom, d(4) in from its sides; the focused cell with the
+ *     ring on: a d(2) `accent` frame of radius d(4) on that shape; the
+ *     icon (1.6a R3: 52 dp, 48 before) in `text`, centred across, d(8)
+ *     from the cell's top; the name in `text` in the small face (1.6a R3:
+ *     12/400, ui_fonts_small), cut with "..." to the cell's width less
+ *     4 x d(2) (1.5 stage 11, the owner's refinement: clear of the focus
+ *     ring at every scale), centred across, d(66) from the cell's top
+ *     (d(64) before);
+ *   - 1.6a R3: a selected row is filled with `cell.sel`, not
+ *     `surface.active`; an item with `cut` set has its icon drawn at 0.70:
+ *     the icon's box (after the icon) mixed towards the colour under it
+ *     (`cell.sel` if selected, else `surface.window`; the drop target's
+ *     `surface.hover`) by 77/256 (ui_fill_alpha), in the list and the
+ *     grid;
  *   - the scroll bar in its column (sb): when the lines are more than the
  *     page, a thumb d(8) wide, centred across sb, a rounded rectangle of
  *     radius d(4) in `text.muted` (`text` on hover and while dragged). Its
@@ -123,6 +132,7 @@ struct ui_list_item {
     const char *size, *type, *modified;     /* the list's other columns; may be null */
     int icon;                               /* ui_icon.h, or UI_ICON_NONE */
     bool selected;
+    bool cut;                               /* 1.6a R3: in a cut: its icon drawn at 0.70 */
 };
 
 struct ui_list {
@@ -161,6 +171,23 @@ uint32_t ui_list_max_top(const struct ui_list *l);
 struct rect ui_list_body(const struct ui_list *l);
 struct rect ui_list_sb_rect(const struct ui_list *l);
 struct rect ui_list_item_rect(const struct ui_list *l, uint32_t i);
+
+/* 1.6a R3 (the owner's decision, 25 Dec 2026: a narrow list hides
+ * columns): the details view's columns that fit. From the body's right
+ * end: Modified d(144), the third column d(112) (with `wide`, the Trash's
+ * location, d(192)) and Size d(80) (none with `wide`). While the Name
+ * column's room (from r.x + d(36) to d(8) before the shown columns) would
+ * be under d(120), Modified is hidden first, then the third column, then
+ * Size; their titles and texts with them. xs is the shown columns' left
+ * end (the Name column's right end: the rename field's too), x3 and xm the
+ * third's and Modified's left ends (each at the one to its right when
+ * hidden). Wide enough (Files' 720 dp window), every column is shown, as
+ * before. */
+struct ui_list_cols {
+    int32_t xs, x3, xm;
+    bool size, third, mod;
+};
+struct ui_list_cols ui_list_details_cols(const struct ui_list *l);
 
 /* The item at (x, y) in the body, or -1. */
 int32_t ui_list_item_at(const struct ui_list *l, int32_t x, int32_t y);

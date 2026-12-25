@@ -46,7 +46,7 @@ static struct ui_fonts fonts_for(uint32_t s)
             *f = (struct font){ w[i], h[i], rb, font_bits[2 * i + b] };
         }
     }
-    return (struct ui_fonts){ &font_store[2 * i], &font_store[2 * i + 1] };
+    return (struct ui_fonts){ &font_store[2 * i], &font_store[2 * i + 1], 0, 0, 0 };
 }
 
 static bool same_rect(struct rect a, int32_t x, int32_t y, int32_t w, int32_t h)
@@ -401,6 +401,103 @@ static int count_in(struct surface *u, struct rect r, uint32_t rgb)
     return n;
 }
 
+/* 1.6a R3: the Files header's "..." menu (UI_MENU_FILES_MORE), its rows as
+ * ui_menu_more_set gives them: 36 dp from 4 dp; a divider 4 dp below the
+ * row above and its row 5 dp below it (+ 9 dp); none above the first row;
+ * at most four dividers (a fifth's row kept without it); at most
+ * UI_MENU_ROWS_MAX rows; the height the last row's bottom + 4 dp; each
+ * row's label, icon, action and hint; a ticked row drawn ticked. Every
+ * literal by hand (T4). */
+static void test_more_menu(void)
+{
+    static const struct ui_menu_more_row four[4] = {
+        { "Cut", UI_ICON_CUT, UI_MENU_F_CUT, "Ctrl+X", true },      /* the first: no divider */
+        { "Copy", UI_ICON_COPY, UI_MENU_F_COPY, "Ctrl+C", false },
+        { "New File", UI_ICON_NEW_FILE, UI_MENU_F_NEW_FILE, 0, true },
+        { "Show hidden files", UI_ICON_NONE, UI_MENU_F_HIDDEN, 0, true },
+    };
+    int32_t w = 0, h = 0;
+    ui_menu_more_set(four, 4);
+    /* rows at 4, 40; a divider at 80, row 2 at 85; a divider at 125, row 3
+     * at 130; 130 + 36 + 4 = 170 */
+    ui_menu_size(UI_MENU_FILES_MORE, 4, &w, &h);
+    CHECK(w == 264 && h == 170);
+    ui_menu_size(UI_MENU_FILES_MORE, 8, &w, &h);
+    CHECK(w == 528 && h == 340);
+    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_MORE), 4);
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_MORE, 0), "Cut") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_FILES_MORE, 3), "Show hidden files") == 0);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_FILES_MORE, 1), "Ctrl+C") == 0 && ui_menu_hint(UI_MENU_FILES_MORE, 2) == 0);
+    CHECK_EQ(ui_menu_icon(UI_MENU_FILES_MORE, 2), UI_ICON_NEW_FILE);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_MORE, 0), UI_MENU_F_CUT);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_MORE, 3), UI_MENU_F_HIDDEN);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_MORE, 4), UI_MENU_NONE);
+    struct ui_menu m;
+    ui_menu_init(&m, UI_MENU_FILES_MORE, 4, (struct rect){ 100, 100, 264, 170 });
+    CHECK(same_rect(ui_menu_row_rect(&m, 0), 101, 104, 262, 36));
+    CHECK(same_rect(ui_menu_row_rect(&m, 1), 101, 140, 262, 36));
+    CHECK(same_rect(ui_menu_row_rect(&m, 2), 101, 185, 262, 36));
+    CHECK(same_rect(ui_menu_row_rect(&m, 3), 101, 230, 262, 36));
+    CHECK_EQ(ui_menu_row_at(&m, 200, 182), -1);         /* the divider at 80 dp */
+    CHECK_EQ(ui_menu_row_at(&m, 200, 227), -1);         /* the divider at 125 dp */
+    CHECK_EQ(ui_menu_row_at(&m, 200, 190), 2);
+    CHECK_EQ(ui_menu_row_at(&m, 200, 250), 3);
+    CHECK_EQ(ui_menu_row_action(&m, 3), UI_MENU_F_HIDDEN);
+    /* the ticked row: Show hidden files drawn ticked differs from unticked
+     * in its row only */
+    struct ui_fonts f = fonts_for(4);
+    struct surface s = screen(1024, 768, 4), u = screen(1024, 768, 4);
+    struct ui_canvas c, cu;
+    ui_canvas_init(&c, &s);
+    ui_canvas_init(&cu, &u);
+    m.ticked = 1u << 3;
+    CHECK(ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH));
+    m.ticked = 0;
+    CHECK(ui_menu_draw(&cu, &m, &f, scratch, UI_ABOUT_SCRATCH));
+    int in_row = 0, out_row = 0;
+    for (int32_t y = 100; y < 270; y++)
+        for (int32_t x = 100; x < 364; x++)
+            if (surface_get(&s, (uint32_t)x, (uint32_t)y) != surface_get(&u, (uint32_t)x, (uint32_t)y)) {
+                if (y >= 230 && y < 266)
+                    in_row++;
+                else
+                    out_row++;
+            }
+    CHECK(in_row > 0);
+    CHECK_EQ(out_row, 0);
+    /* six rows each asking for a divider: four dividers (rows 1-4), rows 5
+     * and its neighbours kept: 4 + 4 * 45 = 184 for row 4, row 5 at 220,
+     * 220 + 36 + 4 = 260 tall */
+    static const struct ui_menu_more_row six[6] = {
+        { "a", UI_ICON_NONE, UI_MENU_F_CUT, 0, true }, { "b", UI_ICON_NONE, UI_MENU_F_COPY, 0, true },
+        { "c", UI_ICON_NONE, UI_MENU_F_PASTE, 0, true }, { "d", UI_ICON_NONE, UI_MENU_F_TRASH, 0, true },
+        { "e", UI_ICON_NONE, UI_MENU_F_OPEN, 0, true }, { "f", UI_ICON_NONE, UI_MENU_F_RENAME, 0, true },
+    };
+    ui_menu_more_set(six, 6);
+    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_MORE), 6);
+    ui_menu_size(UI_MENU_FILES_MORE, 4, &w, &h);
+    CHECK(w == 264 && h == 260);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_MORE, 5), UI_MENU_F_RENAME);
+    ui_menu_init(&m, UI_MENU_FILES_MORE, 4, (struct rect){ 100, 100, 264, 260 });
+    CHECK(same_rect(ui_menu_row_rect(&m, 4), 101, 284, 262, 36));
+    CHECK(same_rect(ui_menu_row_rect(&m, 5), 101, 320, 262, 36));
+    /* more rows than UI_MENU_ROWS_MAX: the first UI_MENU_ROWS_MAX */
+    static struct ui_menu_more_row many[UI_MENU_ROWS_MAX + 2];
+    for (int i = 0; i < UI_MENU_ROWS_MAX + 2; i++)
+        many[i] = (struct ui_menu_more_row){ "x", UI_ICON_NONE, i == UI_MENU_ROWS_MAX - 1 ? UI_MENU_F_VIEW : UI_MENU_F_CUT,
+                                             0, false };
+    ui_menu_more_set(many, UI_MENU_ROWS_MAX + 2);
+    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_MORE), UI_MENU_ROWS_MAX);
+    CHECK_EQ(ui_menu_action(UI_MENU_FILES_MORE, UI_MENU_ROWS_MAX - 1), UI_MENU_F_VIEW);
+    ui_menu_size(UI_MENU_FILES_MORE, 4, &w, &h);
+    CHECK_EQ(h, 4 + UI_MENU_ROWS_MAX * 36 + 4);
+    /* none: an empty menu, 8 dp tall */
+    ui_menu_more_set(many, 0);
+    CHECK_EQ(ui_menu_rows(UI_MENU_FILES_MORE), 0);
+    ui_menu_size(UI_MENU_FILES_MORE, 4, &w, &h);
+    CHECK_EQ(h, 8);
+}
+
 static void test_files_menus(void)
 {
     int32_t w = 0, h = 0;
@@ -737,6 +834,7 @@ static void test_s15c_menus(void)
 int main(void)
 {
     printf("test_ui_menu\n");
+    RUN(test_more_menu);            /* 1.6a R3 */
     RUN(test_s15c_menus);           /* 1.5 stage 15c */
     RUN(test_files_menus);          /* 1.5 stage 13 */
     RUN(test_sizes_and_rows);

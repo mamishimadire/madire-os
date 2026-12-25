@@ -1,4 +1,5 @@
 # A contrast-check fixture (1.3 stage 5): a selected menu row's fill (carried by
 # its accent bar) and its label, with no bar recorded: the check must FAIL.
+# 1.6a R3: the label in v0.3's `text` (E6EDF3; FAF9FE before).
 PAIR carried-bar 112447 0C182A 100 fixture_nobar
-PAIR text FAF9FE 112447 50 fixture_nobar
+PAIR text E6EDF3 112447 50 fixture_nobar

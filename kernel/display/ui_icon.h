@@ -53,6 +53,7 @@ enum ui_sicon_id {
     UI_ICON_CUT, UI_ICON_COPY, UI_ICON_PASTE, UI_ICON_RESTORE,      /* 1.5 stage 13 */
     UI_ICON_CHEVRON_DOWN,                                           /* 1.5 stage 15c: the This PC tree */
     UI_ICON_PIN, UI_ICON_UNPIN,                                     /* 1.5 stage 15f: the Pin rows */
+    UI_ICON_MORE,                                                   /* 1.6a R3: Files' "..." */
     UI_SICON_END
 };
 
@@ -71,7 +72,7 @@ enum ui_cicon_id {
 #define UI_CICON_COUNT (UI_CICON_END - UI_CICON_FIRST)
 
 #define UI_ICON_NONE   (-1)
-#define UI_ICON_MAX_PX 96       /* 48 dp at 200 % */
+#define UI_ICON_MAX_PX 104      /* 52 dp at 200 % (1.6a R3: the grid's icons; 96, 48 dp, before) */
 
 /* Draws icon `icon` in the px x px box at (x, y) in colour rgb (1.5 stage
  * 12: a colour icon, UI_CICON_FIRST on, in its own colours). False

@@ -51,7 +51,11 @@
 #include "kernel/display/surface_core.h"
 #include "kernel/display/tokens.h"
 
-/* The Design Guide's tokens (section 2), from tokens.h (1.3 stage 3). */
+/* The Design Guide's tokens (section 2), from tokens.h (1.3 stage 3).
+ * 1.6a R3: the 1.2 colours of text and text.muted, kept (the Dark palette
+ * v2 changes the interface's, not the splash's or the wallpaper's; the
+ * owner's go on R3's pre-code report); part static checks every constant
+ * here against the guide's 1.2 tables. */
 #define WP_BG_DEEP        UI_BG_DEEP
 #define WP_BG_BASE        UI_BG_BASE
 #define WP_BG_LOW         UI_BG_LOW
@@ -59,8 +63,8 @@
 #define WP_ACCENT_GLOW    UI_ACCENT_GLOW
 #define WP_ACCENT_LIGHT   UI_ACCENT_LIGHT
 #define WP_ACCENT_DEEP    UI_ACCENT_DEEP
-#define WP_TEXT           UI_TEXT
-#define WP_TEXT_MUTED     UI_TEXT_MUTED
+#define WP_TEXT           0xFAF9FEu         /* text, 1.2 */
+#define WP_TEXT_MUTED     0x8B9BB4u         /* text.muted, 1.2 */
 
 #define WP_CURVES   3
 #define SPLASH_DOTS 3

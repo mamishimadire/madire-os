@@ -10,36 +10,38 @@
  * The icons, a layer between the wallpaper and the windows. Places in dp
  * are ui_px(dp, s) pixels from the icon's cell (ui_deskicons.h). Each
  * icon shown, in icon order:
- *   - its marks, as Files' grid cell (ui_list.h): the shape is the cell
- *     shrunk by 2 dp; a selected icon's shape filled `surface.active`
- *     (radius 4 dp) with the `accent` bar 2 dp high, 4 dp in from the
- *     shape's sides and 4 dp above its bottom; the focused icon with the
- *     ring (desk_icons' ring on): an `accent` frame 2 dp wide, radius 4 dp,
- *     on the shape; a drag's target icon: the shape filled `surface.hover`
- *     (radius 4 dp) with a 1 dp `accent` frame;
- *   - its icon (48 dp, ui_icon.h's colour icons) centred across, 8 dp
+ *   - its marks (1.6a R3, the concept; the report's G20-G23): a selected
+ *     icon's cell filled `accent` at 0.28 (72/256, ui_fill_round_aa,
+ *     radius 10 dp) with a 1 dp `accent.2` edge at 0.75 (192/256,
+ *     ui_frame_round_aa); the focused icon with the ring (desk_icons' ring
+ *     on): a `text` frame 2 dp wide on the cell shrunk by 2 dp (radius
+ *     8 dp; `accent` until R3-2, the owner's decision: over the wallpaper
+ *     `accent` fell to 1.80:1 on the plate); a drag's target icon: the
+ *     cell filled `surface.hover` (radius
+ *     10 dp) with a 1 dp `accent` frame;
+ *   - its icon (44 dp, ui_icon.h's colour icons) centred across, 6 dp
  *     down, with its 1 dp `bg.deep` edge (note (12)(a)): first the icon in
  *     `bg.deep` alone (ui_cicon_draw_mono) shifted by 1 dp (ui_px(1)) to
  *     each of its eight neighbours (left, right, up, down and the four
  *     diagonals, in the order (-1,-1), (0,-1), (1,-1), (-1,0), (1,0),
- *     (-1,1), (0,1), (1,1)), then the icon in its colours;
+ *     (-1,1), (0,1), (1,1)), then the icon in its colours. An item cut to
+ *     the clipboard (ui_desk_item's cut; backlog 8.10): the icon in
+ *     `bg.deep` unshifted too, then its colours at 0.70 opacity
+ *     (ui_cicon_draw_on_dim, mixed towards that `bg.deep` by 77/256);
  *   - its name (ui_name_shown; cut with "..." to the cell's width less
- *     8 dp, as the grid's) in `text`, centred across, 64 dp down, on a
- *     `bg.deep` plate (radius 4 dp; 4 dp wider than the text on each
- *     side, 2 dp above and below its font height) when the icon is not
- *     selected (on the selection's fill when it is): no text lies on the
- *     wallpaper itself;
- *   - while it is renamed, the text field (ui_textfield.h) at the grid's
- *     field place (2 dp in, 58 dp down, the cell's width less 4 dp, 26 dp
- *     high) in place of the name.
+ *     8 dp) in `text` in the label face (ui_fonts_label, Inter 12/500),
+ *     centred across, 56 dp down, over its shadow: the same text in black
+ *     at 0.50 (ui_text_alpha, 128/256) 1 dp lower. No plate;
+ *   - while it is renamed, the text field (ui_textfield.h) at 2 dp in,
+ *     50 dp down, the cell's width less 4 dp, 26 dp high, in place of the
+ *     name.
  * The Trash is icon 0: UI_ICON_TRASH, or UI_ICON_TRASH_FULL when the
  * Trash holds something; its name "Trash". Then the band (box selection),
  * a 1 dp `accent` frame (ui_list.h's band, as Files').
  * The contrast trace (ui_trace.h): the marks, the band and the icons'
  * outlines are recorded against `bg.deep`, the edge and plate colour that
  * lies between them and the wallpaper (the Design Guide, section 12's
- * desktop rows); the text against what it is drawn on (the plate or the
- * selection's fill).
+ * desktop rows); the text against what it is drawn on.
  *
  * The dialog (D3): a window of ui_window.h's style, always active,
  * 360 x 172 dp, titled "Desktop" with the Desktop folder's icon, centred
@@ -73,6 +75,7 @@
 struct ui_desk_item {
     const char *name;
     int icon;
+    bool cut;                           /* 1.6a R3: cut to the clipboard (drawn dimmed) */
 };
 
 struct ui_desk_view {

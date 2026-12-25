@@ -11,12 +11,23 @@ static int32_t di_px(int32_t dp, uint32_t s)
     return (int32_t)(((int64_t)dp * s + 2) / 4);
 }
 
+/* 1.6a R3: the column's measures at d's scale, in pixels. */
+struct di_metrics {
+    int32_t mx, my, cw, ch, g;
+};
+
+static struct di_metrics di_metrics(const struct desk_icons *d)
+{
+    return (struct di_metrics){ di_px(DESK_MARGIN_X_DP, d->scale), di_px(DESK_MARGIN_Y_DP, d->scale),
+                                di_px(DESK_CELL_W_DP, d->scale), di_px(DESK_CELL_H_DP, d->scale),
+                                di_px(DESK_GAP_DP, d->scale) };
+}
+
 static void di_cells(struct desk_icons *d)
 {
-    int32_t m = di_px(DESK_MARGIN_DP, d->scale), cw = di_px(DESK_CELL_W_DP, d->scale);
-    int32_t ch = di_px(DESK_CELL_H_DP, d->scale);
-    int32_t w = d->area.w - 2 * m, h = d->area.h - 2 * m;
-    int32_t cols = cw > 0 ? w / cw : 0, rows = ch > 0 ? h / ch : 0;
+    struct di_metrics k = di_metrics(d);
+    int32_t w = d->area.w - 2 * k.mx, h = d->area.h - 2 * k.my;
+    int32_t cols = k.cw > 0 ? (w + k.g) / (k.cw + k.g) : 0, rows = k.ch > 0 ? (h + k.g) / (k.ch + k.g) : 0;
     d->cols = cols < 1 ? 1u : (uint32_t)cols;
     d->rows = rows < 1 ? 1u : (uint32_t)rows;
     uint64_t fit = (uint64_t)d->rows * d->cols, want = (uint64_t)d->items + 1u;
@@ -58,22 +69,21 @@ struct rect desk_icons_cell(const struct desk_icons *d, uint32_t i)
 {
     if (i >= d->n || d->rows == 0)
         return (struct rect){ 0, 0, 0, 0 };
-    int32_t m = di_px(DESK_MARGIN_DP, d->scale), cw = di_px(DESK_CELL_W_DP, d->scale);
-    int32_t ch = di_px(DESK_CELL_H_DP, d->scale);
+    struct di_metrics k = di_metrics(d);
     int64_t col = i / d->rows, row = i % d->rows;
-    return (struct rect){ (int32_t)(d->area.x + m + col * cw), (int32_t)(d->area.y + m + row * ch), cw, ch };
+    return (struct rect){ (int32_t)(d->area.x + k.mx + col * (k.cw + k.g)),
+                          (int32_t)(d->area.y + k.my + row * (k.ch + k.g)), k.cw, k.ch };
 }
 
 int32_t desk_icons_at(const struct desk_icons *d, int32_t x, int32_t y)
 {
-    int32_t m = di_px(DESK_MARGIN_DP, d->scale), cw = di_px(DESK_CELL_W_DP, d->scale);
-    int32_t ch = di_px(DESK_CELL_H_DP, d->scale);
-    int64_t rx = (int64_t)x - d->area.x - m, ry = (int64_t)y - d->area.y - m;
-    if (rx < 0 || ry < 0 || cw <= 0 || ch <= 0)
+    struct di_metrics k = di_metrics(d);
+    int64_t rx = (int64_t)x - d->area.x - k.mx, ry = (int64_t)y - d->area.y - k.my;
+    if (rx < 0 || ry < 0 || k.cw <= 0 || k.ch <= 0)
         return -1;
-    int64_t col = rx / cw, row = ry / ch;
-    if (col >= d->cols || row >= d->rows)
-        return -1;
+    int64_t col = rx / (k.cw + k.g), row = ry / (k.ch + k.g);
+    if (col >= d->cols || row >= d->rows || rx % (k.cw + k.g) >= k.cw || ry % (k.ch + k.g) >= k.ch)
+        return -1;                      /* 1.6a R3: or in a gap */
     int64_t i = col * d->rows + row;
     return i < d->n ? (int32_t)i : -1;
 }

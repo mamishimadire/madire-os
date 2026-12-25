@@ -325,7 +325,8 @@ def desk_from_lines(lines, w, h):
     """1.5 stage 15b: (desk_view, dialog) as the kernel's desktoplog lines
     up to the screen say: the icons from the last "files: desk items" line
     and its item lines, their state from the last "files: desk state" line
-    (and its "files: desk field" line while an icon is renamed); the
+    (and its "files: desk field" line while an icon is renamed; 1.6a R3:
+    its "files: desk cut" line before it, the icons drawn cut); the
     dialog from the last "files: dialog" line (None when it says closed)."""
     s = desktop_ref.scale_of(w, h)
     items, st, field = [], {}, None
@@ -346,6 +347,10 @@ def desk_from_lines(lines, w, h):
         k -= 1
     if k >= 0:
         st = parse_state(lines[k][len("files: desk state "):])
+        # 1.6a R3: the icons drawn cut, the line just before the state (only while any is).
+        if k > 0 and lines[k - 1].startswith("files: desk cut "):
+            cut = {int(x) for x in lines[k - 1][len("files: desk cut "):].split(",") if x.isdigit()}
+            items = [it + (True,) if j + 1 in cut else it for j, it in enumerate(items)]
         if st.get("rename") == "1" and k + 1 < len(lines) and lines[k + 1].startswith("files: desk field "):
             a, b, c, rest = (lines[k + 1][len("files: desk field "):].split(" ", 3) + [""])[:4]
             field = desktop_ref.Field(rest.encode("latin-1"))
@@ -438,7 +443,8 @@ FILES_MENU_OPEN = re.compile(r"^desktop: menu ((?:Files|Trash) (?:item|space)|de
                              # 1.5 stage 15d (note (17)(c)): the path bar's, a text field's, the Console
                              # window's, the Text Viewer's, the About window's
                              r"path bar (?:part|folder shown)|text field|Console window|Text Viewer|"
-                             r"About window) opened by "
+                             r"About window|"
+                             r"Files more) opened by "                  # 1.6a R3: the header's "..." menu
                              r"(the mouse|the keyboard) "
                              r"at \((-?\d+), (-?\d+)\) (\d+)x(\d+), greyed ([01]+) ticked ([01]+)"
                              r"(?: alt ([01]+))?")                  # 1.5 stage 15e: the rows shown as Unpin
@@ -696,7 +702,7 @@ class Windows:
             if fw is None:
                 raise RuntimeError("no Files window (model)")
             v = self.files_view(fw["r"])
-            L = desktop_ref.files_layout(fw["r"], self.s, v.get("bar", "none") != "none")
+            L = desktop_ref.files_layout(fw["r"], self.s, v if v.get("mode") != "nomem" else {"bar": "none"})
             part, _, arg = where.partition("@")
             if part == "fbtn":                  # 1.5 stage 14b: where the view puts it (This PC's Open)
                 r = desktop_ref.files_brect(L, v, desktop_ref.FILES_PART_NAMES[arg])
@@ -809,6 +815,19 @@ class Windows:
                     return x, y
             raise RuntimeError("no corner of the desktop outside every window")
         r = self.wm.z[-1]["r"]
+        top = self.wm.z[-1]
+        if where in ("title", "title-right") and top.get("header"):
+            # 1.6a R3-2: a header window (Files) has no title bar: its title is
+            # the header's grip (ui_wm_hit; fa_grip_set), so "title" is the
+            # grip's middle and "title-right" 8 dp before the grip's right end.
+            self.files_hit_view()
+            g = desktop_ref.files_layout(r, self.s, top.get("view") or {"bar": "none"})["grip"]
+            if g[2] <= d(16):
+                raise RuntimeError("Files' grip too narrow at %r (model)" % (g,))
+            x = g[0] + g[2] // 2 if where == "title" else g[0] + g[2] - d(8)
+            if self.wm.hit(x, g[1] + g[3] // 2) != ("title", top):
+                raise RuntimeError("Files' grip not under the pointer at (%d, %d) (model)" % (x, g[1] + g[3] // 2))
+            return x, g[1] + g[3] // 2
         if where == "title":
             return r[0] + d(100), r[1] + d(16)
         if where == "title-right":                      # the title bar's right end, before its buttons
@@ -867,6 +886,7 @@ class Windows:
         self.pc, self.cards = None, {}  # 1.5 stage 14b: This PC (n, sel, hover) and its cards
         self.band, self.drop = None, None   # 1.5 stage 14b: the band (x, y, w, h); the drop (item, place)
         self.tree, self.cardpanel = None, None  # 1.5 stage 15c: [(icon, name)]; (card, [6 values])
+        self.cut = None                 # 1.6a R3: the items drawn cut (a set), only while any is
         k = len(lines) - 1
         while k >= 0 and not lines[k].startswith("files: state "):
             k -= 1
@@ -904,6 +924,8 @@ class Windows:
                     self.band = tuple(int(v) for v in ln.split()[2:6])
                 elif ln.startswith("files: drop ") and self.drop is None and ln.split()[2].lstrip("-").isdigit():
                     self.drop = tuple(int(v) for v in ln.split()[2:4])
+                elif ln.startswith("files: cut ") and self.cut is None:      # 1.6a R3
+                    self.cut = set(int(x) for x in ln[len("files: cut "):].split(",") if x.isdigit())
                 elif ln.startswith("files: tree ") and self.tree is None:     # 1.5 stage 15c
                     self.tree = files_tree_line(ln)
                 elif ln.startswith("files: cardpanel ") and self.cardpanel is None:
@@ -929,6 +951,22 @@ class Windows:
                     c[1], c[2] = int(r), date.encode("latin-1")
         return st, path, status, field, panel, items, trunc
 
+    def files_hit_view(self):
+        """1.6a R3-2: give the model's Files window the view its grip is laid
+        out with (fa_grip_set: This PC's header has fewer buttons, so its path
+        field is wider and its grip narrower than a folder's), from the
+        kernel's latest Files lines, before a press or a title target."""
+        fw = next((w for w in self.wm.z if w["name"] == "Files"), None)
+        if fw is None:
+            return
+        st = self.files_lines()[0]
+        if not st or st.get("mode") == "nomem" or self.files_nomem:
+            fw["view"] = {"bar": "none"}
+        else:
+            fw["view"] = {"bar": st.get("bar", "none"), "trash": st.get("trash") == "1",
+                          "thispc": self.pc is not None, "tree_open": self.tree is not None,
+                          "tree": self.tree}
+
     def files_view(self, r):
         """The Files window's view at r (ui_files_draw's), from its lines."""
         import files_ref
@@ -937,8 +975,10 @@ class Windows:
             return {"mode": "nomem"}
         s = self.s
         bar = st.get("bar", "none")
-        L = desktop_ref.files_layout(r, s, bar != "none")
-        kinds = {"D": files_ref.K_DIR, "F": files_ref.K_FILE, "L": files_ref.K_LINK}
+        L = desktop_ref.files_layout(r, s, {"bar": bar, "trash": st.get("trash") == "1",     # 1.6a R3: the view's
+                                            "thispc": self.pc is not None, "tree_open": self.tree is not None,
+                                            "tree": self.tree})
+        kinds ={"D": files_ref.K_DIR, "F": files_ref.K_FILE, "L": files_ref.K_LINK}
         home = path == b"/home/user"
         emblems = {b"Desktop": "desktop", b"Documents": "documents", b"Downloads": "downloads",
                    b"Pictures": "pictures", b"Music": "music", b"Videos": "videos"}
@@ -956,6 +996,8 @@ class Windows:
             ic = ("folder" if not (home and name in emblems) else emblems[name]) if kd == "D" else                 "link" if kd == "L" else "textfile" if typ == "Text file" else "file"
             rows.append([name, None if kd == "D" else files_ref.size_text(size).encode(), typ.encode(),
                          files_ref.date_text(mtime).encode(), ic, i in sel])
+        for i, row in enumerate(rows):  # 1.6a R3: the items drawn cut (files_app.c's "files: cut")
+            row.append(self.cut is not None and i in self.cut)
         if trunc:
             rows.append([b"Showing the first 1000 items of this folder.", None, None, None, None, len(items) in sel])
         if st.get("reading") == "1":
@@ -1169,8 +1211,9 @@ class Windows:
             if qcode == "spc" and alt and not self.wm.switching and self.wm.focus is not None:
                 if pressed:
                     f = self.wm.focus
+                    # 1.6a R3-2: below the title bar, or a header window's header (ui_window_head_h)
                     self.menus.window_menu(f, f["r"][0] + desktop_ref.px(8, self.s),
-                                           f["r"][1] + desktop_ref.px(32, self.s), True, False)
+                                           f["r"][1] + desktop_ref.head_h(self.s, bool(f.get("header"))), True, False)
                 return "taken"
             if self.wm.switching:
                 if qcode == "tab":
@@ -1248,6 +1291,8 @@ def packet(m, win, serial, dx, dy, button=None, which="left", double=False):
         if button is True:
             win.menus.dk.pointer()                      # desktop_pointer: before the dialog takes it
         return
+    if button is True:
+        win.files_hit_view()                            # 1.6a R3-2: the grip of Files' view as it is
     win.menus.pointer(m.x, m.y, left and button is True, left and button is False,
                       which == "right" and button is True, double)
     win.after_menus()                                   # 1.5 stage 15b: the M menu's Files row
@@ -1319,8 +1364,10 @@ def wtake(qmp, serial, dump, win, pointer_at):
             one["viewer"] = win.viewer_view(look[1])
     kind, badge = win.pointer_kind(), win.drag_badge()   # 1.5 stage 14b: up to the screen too
     desk, ddlg = desk_from_lines(win.cut_lines(), w, h)  # 1.5 stage 15b
+    # 1.6a R3 (decision Q1): translucent windows need the background cache.
+    see = not any(ln.startswith("Desktop: background not cached") for ln in win.cut_lines())
     win.lines_cut = None
-    want = desktop_ref.desktop_windows(w, h, clock.encode("ascii"), shown, shell, desk, ddlg)
+    want = desktop_ref.desktop_windows(w, h, clock.encode("ascii"), shown, shell, desk, ddlg, see)
     if badge is not None and pointer_at is not None:    # 1.5 stage 14b: the drag's badge, above the windows
         files = next((one.get("files") for one in shown if one["name"] == "Files"), None)
         rows = files["list"].items if files and files.get("list") is not None else []
@@ -1563,6 +1610,17 @@ def window_step(step, qmp, serial, dump, win, m, shots):
         g = FILES_MENU_OPEN.match(serial.lines[i]).groups()
         flags = lambda t: sum(1 << k for k, c in enumerate(t) if c == "1")  # noqa: E731
         x, y = (int(g[2]), int(g[3])) if by_key else (m.x, m.y)
+        if g[0] == "Files more":                                # 1.6a R3: rows from the model's own view
+            fw = next((w_ for w_ in win.wm.z if w_["name"] == "Files"), None)
+            if fw is None:
+                raise RuntimeError("the \"...\" menu with no Files window (model)")
+            fv = win.files_view(fw["r"])
+            fl = desktop_ref.files_layout(fw["r"], win.s, fv)
+            rows, gr, tk = desktop_ref.files_more_rows(fv, fl)
+            desktop_ref.menu_more_set(rows)
+            if (gr, tk) != (flags(g[6]), flags(g[7])):
+                raise RuntimeError("the \"...\" menu: greyed/ticked %s/%s, the model %x/%x" % (g[6], g[7], gr, tk))
+            x, y = desktop_ref.files_more_point(fl, win.s, fw["r"])
         mbefore = len(win.menus.events)
         win.menus.open_files(g[0], x, y, by_key, flags(g[6]), flags(g[7]), flags(g[8] or ""))   # 15e: alt
         wait_events(serial, win, len(win.wm.events), mbefore)

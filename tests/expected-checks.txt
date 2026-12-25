@@ -686,5 +686,15 @@
 # turn, one boot started at 00:00:50 with clockrun, the owner's option A;
 # the held clocks, one boot started at 00:00:50 without it); 1 changed
 # (part 2's [0.9.1] date, against the test time).
-1.6 68
-unit-suites 133
+# 1.6a R3-2 (the new look, part 10): 17 checks added, all in part 10 (7
+# static: the "..." menu, the narrow window and cut items in five modes,
+# their contrast check, the desktop's labels on the wallpaper, the spacing
+# and radius tokens; 10 in sessions L1 and L2: translucent windows, opaque
+# while dragged, cut items dimmed in Files and on the desktop, the "..."
+# menu, Back and Forward, the narrow window, 800x600x24). Part 6's stage 13
+# section (34 [1.5] checks) moved unchanged to part 10. Changed, not added:
+# the texts and steps R3 changes (the CHANGED-CHECK list of R3-2's report).
+# One unit suite added (test_ui_see_fast: the fast translucency pass
+# against R3-2's first, per-pixel loop; the owner's decision, 25 Dec 2026).
+1.6 85
+unit-suites 134

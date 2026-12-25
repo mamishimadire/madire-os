@@ -410,12 +410,14 @@ static inline void ufa_st(uint8_t *p, uint32_t bpp, uint32_t rgb)
     p[2] = (uint8_t)(rgb >> 16);
 }
 
-/* One glyph's pixels: with paint false, only traced (the colour under
- * each inked pixel before the text is drawn: ui_trace.h's UI_TRACE_TEXT);
- * with paint true, mixed. */
+/* One glyph's pixels: with a 0, only traced (the colour under each inked
+ * pixel before the text is drawn: ui_trace.h's UI_TRACE_TEXT); with a 256,
+ * mixed; 1.6a R3: with 0 < a < 256, mixed by the coverage times a / 256
+ * (uifont_draw_alpha). */
 static void ufa_glyph(struct surface *s, struct rect k, const struct uifont_face *f, const uint8_t *gr,
-                      int64_t gx, int64_t gy, uint32_t rgb, bool paint)
+                      int64_t gx, int64_t gy, uint32_t rgb, int64_t a)
 {
+    bool paint = a > 0;
     uint32_t w = gr[2], h = gr[3], stride = (w + 1) / 2, bpp = s->bytes_per_pixel;
     const uint8_t *bits = f->data + ufa_u32(gr + 8);
     int64_t c0 = (int64_t)k.x - gx, c1 = (int64_t)k.x + k.w - gx;
@@ -440,13 +442,16 @@ static void ufa_glyph(struct surface *s, struct rect k, const struct uifont_face
                 UI_TRACE_PAIR(UI_TRACE_TEXT, rgb, ufa_ld(p, bpp));
                 continue;
             }
-            ufa_st(p, bpp, q == 15 ? rgb : ui_mix(ufa_ld(p, bpp), rgb, (int64_t)((q * 256 + 7) / 15)));
+            int64_t cov = q == 15 ? 256 : (int64_t)((q * 256 + 7) / 15);
+            if (a < 256)
+                cov = (cov * a + 128) >> 8;
+            ufa_st(p, bpp, cov >= 256 ? rgb : ui_mix(ufa_ld(p, bpp), rgb, cov));
         }
     }
 }
 
 static void ufa_run(struct surface *s, struct rect k, const struct uifont_face *f, int32_t x, int32_t y,
-                    const char *text, uint32_t n, uint32_t rgb, bool paint)
+                    const char *text, uint32_t n, uint32_t rgb, int64_t paint)
 {
     int64_t pen = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -457,6 +462,30 @@ static void ufa_run(struct surface *s, struct rect k, const struct uifont_face *
                       (int64_t)y + f->baseline + ufa_i8(gr + 5), rgb, paint);
         pen += uifont_advance(f, (uint8_t)text[i], i + 1 < n ? (int32_t)(uint8_t)text[i + 1] : -1);
     }
+}
+
+/* The clip inside the surface; false if nothing of it is. */
+static bool ufa_clip(const struct surface *s, struct rect clip, struct rect *k)
+{
+    int64_t x0 = clip.x < 0 ? 0 : clip.x, y0 = clip.y < 0 ? 0 : clip.y;
+    int64_t x1 = (int64_t)clip.x + clip.w, y1 = (int64_t)clip.y + clip.h;
+    if (x1 > (int64_t)s->width)
+        x1 = s->width;
+    if (y1 > (int64_t)s->height)
+        y1 = s->height;
+    if (x0 >= x1 || y0 >= y1)
+        return false;
+    *k = (struct rect){ (int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0) };
+    return true;
+}
+
+void uifont_draw_alpha(struct surface *s, struct rect clip, const struct uifont_face *f, int32_t x, int32_t y,
+                       const char *text, uint32_t n, uint32_t rgb, int64_t a)
+{
+    struct rect k;
+    if (a <= 0 || !ufa_clip(s, clip, &k))
+        return;
+    ufa_run(s, k, f, x, y, text, n, rgb, a > 256 ? 256 : a);     /* never traced (ui_font_aa.h) */
 }
 
 void uifont_draw(struct surface *s, struct rect clip, const struct uifont_face *f, int32_t x, int32_t y,
@@ -473,7 +502,7 @@ void uifont_draw(struct surface *s, struct rect clip, const struct uifont_face *
         return;
     struct rect k = { (int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0) };
 #ifdef UI_TRACE
-    ufa_run(s, k, f, x, y, text, n, rgb, false);
+    ufa_run(s, k, f, x, y, text, n, rgb, 0);
 #endif
-    ufa_run(s, k, f, x, y, text, n, rgb, true);
+    ufa_run(s, k, f, x, y, text, n, rgb, 256);
 }

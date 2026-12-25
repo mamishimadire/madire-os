@@ -19,8 +19,10 @@ export PYTHONDONTWRITEBYTECODE=1
 # part 7, an eighth shard, whole sections moved there for the parts'
 # headroom (docs/plans/1.5.md note (16)). 1.6 stage 1b: part 8, a ninth
 # shard, whole sections moved there and 1.6a's new sessions (docs/plans/
-# 1.6.md section C1b; part 9 joins in 1.6 stage 4b).
-PARTS="static 1 2 3 4 5 6 7 8 final"
+# 1.6.md section C1b; part 9 joins in 1.6 stage 4b). 1.6a R3: part 10, an
+# eleventh shard, part 6's first section moved there with R3's sessions
+# (docs/plans/1.6.md R-9).
+PARTS="static 1 2 3 4 5 6 7 8 10 final"
 # 0.12 stage 2b: parts run only on request (--shard <part>), never in a full
 # or a normal sharded run, and not listed by --list-parts. Their checks are
 # tagged by part ([stress]) and kept out of the agreed per-tag counts.

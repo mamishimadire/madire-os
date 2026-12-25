@@ -424,6 +424,11 @@ desktop_iso() {
 # desktop_boot <log> <iso> <WxH> <qmp_desktop.py steps...>: boots paused at
 # -m 128M, runs qmp_desktop.py, then stops QEMU. DT_OUT holds its output
 # (also kept in <log>.desktop.txt); it waits for DT_UNTIL at the end.
+# 1.6a R3-2 (the owner's decision, 25 Dec 2026): DT_LIMIT, when set, is
+# QEMU's time limit in seconds (240 otherwise, as before; part 5's boot A
+# sets 300: R3-2's "..." menu steps took it to 242 s in WSL, 233 s after
+# R3-2's faster translucency pass; back to 240 after R4's blend-while-copying
+# if the session then fits with a clear margin).
 desktop_boot() {
     local log=$1 iso=$2 size=$3 sock=$OUT/qmp-desktop.sock t0 qpid
     shift 3
@@ -434,7 +439,7 @@ desktop_boot() {
     # has the signature but no boot code; runs 42376255543, 42376272505).
     # 1.5 stage 14b: DT_CD=1 (with DT_DISK) adds an empty CD drive on the
     # same controller's port 1 (an ATAPI device: This PC's CD card).
-    timeout 240 qemu-system-x86_64 -S -display none -no-reboot -serial file:"$log" \
+    timeout "${DT_LIMIT:-240}" qemu-system-x86_64 -S -display none -no-reboot -serial file:"$log" \
         -qmp unix:"$sock",server=on,wait=off -m 128M -cdrom "$iso" ${DT_DISK:+-boot d} \
         ${DT_DISK:+-drive file="$DT_DISK",if=none,id=dt-disk,format=raw -device ich9-ahci,id=dt-ahci,addr=0x5} \
         ${DT_DISK:+-device ide-hd,drive=dt-disk,bus=dt-ahci.0} \

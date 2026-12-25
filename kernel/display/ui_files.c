@@ -5,7 +5,9 @@
 #include "kernel/display/ui_files.h"
 #include "kernel/display/ui_about.h"
 #include "kernel/display/ui_font_aa.h"
+#include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_icon.h"
+#include "kernel/display/ui_metrics.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
@@ -21,6 +23,14 @@ const int ui_files_place_icons[UI_FILES_PLACES] = {
     UI_ICON_PLACE_PICTURES, UI_ICON_PLACE_MUSIC, UI_ICON_PLACE_VIDEOS, UI_ICON_PLACE_TRASH, UI_ICON_PLACE_THISPC,
 };
 
+/* 1.6a R3 (the owner's decision: one flat tint per icon kind everywhere):
+ * a place's icon in the sidebar, selected or not; This PC keeps `text`,
+ * its body's colour in the list and grid. */
+static const enum ui_colour_token files_place_tint[UI_FILES_PLACES] = {
+    UI_C_ICON_TINT_HOME, UI_C_ICON_TINT_FOLDER, UI_C_ICON_TINT_FOLDER, UI_C_ICON_TINT_FOLDER,
+    UI_C_ICON_TINT_FOLDER, UI_C_ICON_TINT_FOLDER, UI_C_ICON_TINT_FOLDER, UI_C_ICON_TINT_TRASH, UI_C_TEXT,
+};
+
 const char *const ui_files_button_labels[UF_BUTTONS] = {
     [UF_NONE] = "", [UF_BACK] = "Back", [UF_FORWARD] = "Forward", [UF_UP] = "Up", [UF_LIST] = "List",
     [UF_GRID] = "Grid", [UF_NEWFOLDER] = "New Folder", [UF_NEWFILE] = "New File", [UF_OPEN] = "Open",
@@ -29,6 +39,7 @@ const char *const ui_files_button_labels[UF_BUTTONS] = {
     [UF_CUT] = "Cut", [UF_COPY] = "Copy", [UF_PASTE] = "Paste", [UF_TRASH] = "Move to Trash",
     [UF_RESTORE] = "Restore", [UF_RESTORE_ALL] = "Restore all", [UF_EMPTY] = "Empty Trash",
     [UF_TDELETE] = "Delete permanently", [UF_ASK_CANCEL] = "Cancel", [UF_ASK_OK] = "Ask OK",
+    [UF_VIEW] = "View", [UF_MORE] = "More",                 /* 1.6a R3 */
 };
 
 const int ui_files_button_icons[UF_BUTTONS] = {
@@ -39,6 +50,7 @@ const int ui_files_button_icons[UF_BUTTONS] = {
     [UF_PASTE] = UI_ICON_PASTE, [UF_TRASH] = UI_ICON_PLACE_TRASH, [UF_RESTORE] = UI_ICON_RESTORE,
     [UF_RESTORE_ALL] = UI_ICON_RESTORE, [UF_EMPTY] = UI_ICON_PLACE_TRASH, [UF_TDELETE] = UI_ICON_PLACE_TRASH,
     [UF_ASK_CANCEL] = UI_ICON_NONE, [UF_ASK_OK] = UI_ICON_NONE,
+    [UF_VIEW] = UI_ICON_GRID, [UF_MORE] = UI_ICON_MORE,     /* 1.6a R3 (View: the other view's icon) */
 };
 
 const char *const ui_files_panel_labels[4] = { "Name", "Size", "Type", "Modified" };
@@ -47,57 +59,61 @@ const char *const ui_files_card_panel_labels[6] = { "Name", "Type", "Mounted at"
 
 const char *const ui_files_tip_texts[UF_BUTTONS] = {
     [UF_NONE] = "", [UF_BACK] = "Back (Alt+Left)", [UF_FORWARD] = "Forward (Alt+Right)", [UF_UP] = "Up (Alt+Up)",
-    [UF_LIST] = "", [UF_GRID] = "", [UF_NEWFOLDER] = "", [UF_NEWFILE] = "", [UF_OPEN] = "Open (Enter)",
+    [UF_LIST] = "", [UF_GRID] = "", [UF_NEWFOLDER] = "New Folder", [UF_NEWFILE] = "", [UF_OPEN] = "Open (Enter)",
     [UF_RENAME] = "Rename (F2)", [UF_HIDDEN] = "", [UF_CLOSE] = "", [UF_CUT] = "Cut (Ctrl+X)",
     [UF_COPY] = "Copy (Ctrl+C)", [UF_PASTE] = "Paste (Ctrl+V)", [UF_TRASH] = "Move to Trash (Delete)",
-    [UF_RESTORE] = "", [UF_RESTORE_ALL] = "", [UF_EMPTY] = "", [UF_TDELETE] = "Delete permanently (Delete)",
-    [UF_ASK_CANCEL] = "", [UF_ASK_OK] = "",
+    [UF_RESTORE] = "Restore", [UF_RESTORE_ALL] = "Restore all", [UF_EMPTY] = "Empty Trash",
+    [UF_TDELETE] = "Delete permanently (Delete)", [UF_ASK_CANCEL] = "", [UF_ASK_OK] = "",
+    /* 1.6a R3: the header's other squares (and New Folder; View's text follows the view: files_tip_text) */
+    [UF_VIEW] = "Grid view", [UF_MORE] = "More",
 };
 
 bool ui_files_square(enum ui_files_part p)
 {
-    return (p >= UF_BACK && p <= UF_UP) || p == UF_OPEN || p == UF_RENAME || (p >= UF_CUT && p <= UF_TRASH) ||
-           p == UF_TDELETE;
+    /* 1.6a R3: every header button (Rename moved to the "..." menu) */
+    return (p >= UF_BACK && p <= UF_UP) || p == UF_NEWFOLDER || p == UF_OPEN || (p >= UF_CUT && p <= UF_TRASH) ||
+           (p >= UF_RESTORE && p <= UF_TDELETE) || p == UF_VIEW || p == UF_MORE;
 }
 
-/* 1.5 stage 13: the buttons a view shows and hits (the toolbar's, its
- * command row's: the folder's or the Trash's; the question's). 1.5 stage
- * 14b: the This PC view's row holds only Open. */
-static bool files_shown(const struct ui_files_view *v, int part)
+/* 1.6a R3: a header button's slot in the view, counted from the right
+ * ("..." 0), or -1 when the view's header has no such button. */
+static int files_slot(const struct ui_files_view *v, int part)
 {
-    switch (part) {
-    case UF_OPEN:
-        return !v->trash;
-    case UF_HIDDEN:
-        return !v->thispc;
-    case UF_NEWFOLDER:
-    case UF_NEWFILE:
-        return !v->trash && !v->thispc;
-    case UF_RENAME:
-    case UF_CUT:
-    case UF_COPY:
-    case UF_PASTE:
-    case UF_TRASH:
-        return !v->trash && !v->thispc;
-    case UF_RESTORE:
-    case UF_RESTORE_ALL:
-    case UF_EMPTY:
-    case UF_TDELETE:
-        return v->trash;
-    case UF_CLOSE:
-    case UF_ASK_CANCEL:
-    case UF_ASK_OK:
-        return false;                   /* the content's own (panel, question) */
-    default:
-        return part > UF_NONE && part < UF_BUTTONS;
-    }
+    static const int8_t files_folder_slots[UF_BUTTONS] = {
+        [UF_MORE] = 1, [UF_VIEW] = 2, [UF_TRASH] = 3, [UF_PASTE] = 4, [UF_COPY] = 5, [UF_CUT] = 6, [UF_NEWFOLDER] = 7,
+    };
+    static const int8_t files_trash_slots[UF_BUTTONS] = {
+        [UF_MORE] = 1, [UF_VIEW] = 2, [UF_TDELETE] = 3, [UF_EMPTY] = 4, [UF_RESTORE_ALL] = 5, [UF_RESTORE] = 6,
+    };
+    static const int8_t files_pc_slots[UF_BUTTONS] = { [UF_MORE] = 1, [UF_OPEN] = 2 };
+    if (part <= UF_NONE || part >= UF_BUTTONS)
+        return -1;
+    const int8_t *t = v->thispc ? files_pc_slots : v->trash ? files_trash_slots : files_folder_slots;
+    return t[part] - 1;
 }
 
-/* 1.5 stage 14b: where a button is in this view (Open moves to the row's
- * start in the This PC view). */
-static struct rect files_brect(const struct ui_files_layout *lay, const struct ui_files_view *v, int part)
+/* The buttons a view shows and hits: Back, Forward and Up, and the
+ * header's buttons of the view that did not fold (1.6a R3; the panel's
+ * Close and the question's buttons are the content's own). */
+static bool files_shown(const struct ui_files_layout *lay, const struct ui_files_view *v, int part)
 {
-    return v->thispc && part == UF_OPEN ? lay->pc_open : lay->button[part];
+    if (part >= UF_BACK && part <= UF_UP)
+        return true;
+    return files_slot(v, part) >= 0 && !ui_rect_empty(lay->button[part]);
+}
+
+/* 1.6a R3: the grid is the view shown (View shows the other one). */
+static bool files_grid_shown(const struct ui_files_view *v)
+{
+    return v->list ? v->list->view == UI_LIST_GRID : v->chosen[UF_GRID];
+}
+
+/* 1.6a R3: a square's tooltip (View's names the view it switches to). */
+static const char *files_tip_text(const struct ui_files_view *v, int part)
+{
+    if (part == UF_VIEW)
+        return files_grid_shown(v) ? "List view" : "Grid view";
+    return ui_files_tip_texts[part];
 }
 
 /* The colour under (x, y) before a mark is drawn there, for the trace
@@ -127,7 +143,14 @@ enum ui_files_esc ui_files_esc(const struct ui_files_view *v)
     return UF_ESC_CLOSE_WINDOW;
 }
 
-void ui_files_count_text(uint32_t n, const char *free_text, char *out, uint32_t size)
+/* Appends text to out (size bytes, k used), as much as fits with the NUL. */
+static void files_append(char *out, uint32_t size, uint32_t *k, const char *text)
+{
+    for (uint32_t i = 0; text && text[i] && *k + 1 < size; i++)
+        out[(*k)++] = text[i];
+}
+
+void ui_files_count_text(uint32_t n, const char *free_text, const char *mount, char *out, uint32_t size)
 {
     char digits[12];
     uint32_t nd = 0, k = 0;
@@ -140,72 +163,63 @@ void ui_files_count_text(uint32_t n, const char *free_text, char *out, uint32_t 
     bool one = nd == 1 && digits[0] == '1';
     while (nd > 0 && k + 1 < size)
         out[k++] = digits[--nd];
-    const char *mid = one ? " item, " : " items, ";
-    for (uint32_t i = 0; mid[i] && k + 1 < size; i++)
-        out[k++] = mid[i];
-    for (uint32_t i = 0; free_text && free_text[i] && k + 1 < size; i++)
-        out[k++] = free_text[i];
-    static const char tail[] = " free";
-    for (uint32_t i = 0; tail[i] && k + 1 < size; i++)
-        out[k++] = tail[i];
+    /* 1.6a R3: "<n> items \xFA <X> free on <mount>" (0xFA: code page 437's
+     * middle dot, in both fonts); "<n> items, <X> free" before. */
+    files_append(out, size, &k, one ? " item \xFA " : " items \xFA ");
+    files_append(out, size, &k, free_text);
+    files_append(out, size, &k, " free on ");
+    files_append(out, size, &k, mount);
     out[k] = '\0';
 }
 
-/* A button with an icon and a label: d(36) + the label + d(12). */
-static int32_t files_button_w(const struct font *f, int part, uint32_t s)
+void ui_files_layout(struct rect r, uint32_t s, const struct font *f, const struct ui_files_view *v,
+                     struct ui_files_layout *out)
 {
-    return ui_px(36, s) + ui_text_width(f, ui_files_button_labels[part]) + ui_px(12, s);
-}
-
-void ui_files_layout(struct rect r, uint32_t s, const struct font *f, bool bar, struct ui_files_layout *out)
-{
-    int32_t E = ui_px(1, s), d4 = ui_px(4, s), d8 = ui_px(8, s), d32 = ui_px(32, s), d40 = ui_px(40, s);
-    int32_t x0 = r.x + E, x1 = r.x + r.w - E, iw = x1 - x0, y = r.y + ui_px(32, s);
+    int32_t E = ui_px(1, s), d4 = ui_px(4, s), d8 = ui_px(8, s), d32 = ui_px(32, s), d48 = ui_px(UI_HEADER_H, s);
+    int32_t x0 = r.x + E, x1 = r.x + r.w - E, iw = x1 - x0, hy = r.y + d8;
     for (int i = 0; i < UF_BUTTONS; i++)
         out->button[i] = (struct rect){ 0, 0, 0, 0 };
     out->x0 = x0;
     out->iw = iw;
+    out->nfold = 0;
+    out->tree_rows = v->tree_open ? (int32_t)(v->tree_n < UI_FILES_CARDS ? v->tree_n : UI_FILES_CARDS) : 0;
+    /* 1.6a R3: the header (the rules above). */
+    out->head = (struct rect){ x0, r.y, iw, d48 };
+    for (int i = 0; i < 3; i++)
+        out->button[UF_BACK + i] = (struct rect){ x0 + d8 + i * (d32 + d4), hy, d32, d32 };
+    int32_t px0 = out->button[UF_UP].x + d32 + d8;
+    int32_t xr = r.x + r.w - 3 * ui_px(UI_WINDOW_BUTTON_W, s) - d8;      /* the buttons' right end */
+    int32_t lmin = px0 + ui_px(160, s) + d48, left = xr;
+    for (int i = UF_BACK; i < UF_BUTTONS; i++) {
+        int k = files_slot(v, i);
+        if (k < 0)
+            continue;
+        int32_t bx = xr - (k + 1) * d32 - k * d4;
+        /* "..." and View never fold (at 480 dp a folder shows View and
+         * "...": the R3 pre-code report; the path field then under its
+         * 160 dp there, 115 dp at the minimum width). */
+        if (k == 0 || i == UF_VIEW || bx >= lmin) {
+            out->button[i] = (struct rect){ bx, hy, d32, d32 };
+            if (bx < left)
+                left = bx;
+        }
+    }
+    for (int k = UI_FILES_FOLD_MAX; k >= 1; k--)    /* the folded ones, from the left */
+        for (int i = UF_BACK; i < UF_BUTTONS; i++)
+            if (files_slot(v, i) == k && ui_rect_empty(out->button[i]) && out->nfold < UI_FILES_FOLD_MAX)
+                out->fold[out->nfold++] = i;
+    int32_t pw = left - d48 - px0, pmax = ui_px(360, s);
+    pw = pw < 0 ? 0 : pw > pmax ? pmax : pw;
+    out->path = (struct rect){ px0, hy, pw, d32 };
+    out->grip = (struct rect){ px0 + pw, r.y, left > px0 + pw ? left - px0 - pw : 0, d48 };
+    int32_t y = r.y + d48 + E;
+    bool bar = v->bar != UI_FILES_BAR_NONE;
     out->bar = (struct rect){ x0, y, bar ? iw : 0, bar ? ui_px(28, s) : 0 };
     y += out->bar.h;
-    out->toolbar = (struct rect){ x0, y, iw, d40 };
-    for (int i = 0; i < 3; i++)
-        out->button[UF_BACK + i] = (struct rect){ x0 + d8 + i * (d32 + d4), y + d4, d32, d32 };
-    int32_t gw = files_button_w(f, UF_GRID, s), lw = files_button_w(f, UF_LIST, s);
-    out->button[UF_GRID] = (struct rect){ x1 - d8 - gw, y + d4, gw, d32 };
-    out->button[UF_LIST] = (struct rect){ out->button[UF_GRID].x - d4 - lw, y + d4, lw, d32 };
-    int32_t px0 = out->button[UF_UP].x + d32 + d8, px1 = out->button[UF_LIST].x - d8;
-    out->path = (struct rect){ px0, y + d4, px1 > px0 ? px1 - px0 : 0, d32 };
-    y += d40;
-    out->cmd = (struct rect){ x0, y, iw, d40 };
-    out->pc_open = (struct rect){ x0 + d8, y + d4, d32, d32 };     /* 1.5 stage 14b: This PC's Open */
-    /* 1.5 stage 13: New Folder and New File, then six squares d(12) on. */
-    int32_t bx = x0 + d8;
-    for (int i = UF_NEWFOLDER; i <= UF_NEWFILE; i++) {
-        int32_t w = files_button_w(f, i, s);
-        out->button[i] = (struct rect){ bx, y + d4, w, d32 };
-        bx += w + d4;
-    }
-    static const int files_squares[6] = { UF_OPEN, UF_RENAME, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH };
-    bx += d8;
-    for (int k = 0; k < 6; k++) {
-        out->button[files_squares[k]] = (struct rect){ bx, y + d4, d32, d32 };
-        bx += d32 + d4;
-    }
-    /* The Trash view's row: Restore, Restore all, Empty Trash, then the square. */
-    bx = x0 + d8;
-    for (int i = UF_RESTORE; i <= UF_EMPTY; i++) {
-        int32_t w = files_button_w(f, i, s);
-        out->button[i] = (struct rect){ bx, y + d4, w, d32 };
-        bx += w + d4;
-    }
-    out->button[UF_TDELETE] = (struct rect){ bx + d8, y + d4, d32, d32 };
-    int32_t hw = files_button_w(f, UF_HIDDEN, s);
-    out->button[UF_HIDDEN] = (struct rect){ x1 - d8 - hw, y + d4, hw, d32 };
-    y += d40;
     out->status = (struct rect){ x0, r.y + r.h - E - ui_px(28, s), iw, ui_px(28, s) };
-    int32_t by = y + E, bb = out->status.y - E, bh = bb > by ? bb - by : 0;
+    int32_t by = y, bb = out->status.y - E, bh = bb > by ? bb - by : 0;
     out->body = (struct rect){ x0, by, iw, bh };
-    int32_t sw = ui_px(168, s);
+    int32_t sw = ui_px(190, s);
     out->side = (struct rect){ x0, by, sw < iw ? sw : iw, bh };
     int32_t cx = x0 + sw + E;
     out->content = (struct rect){ cx, by, x1 > cx ? x1 - cx : 0, bh };
@@ -260,11 +274,20 @@ static int32_t files_pb_x(const struct font *f, uint32_t units)
     return uifont_face_of(f) ? (int32_t)units : (int32_t)units * (int32_t)f->width;
 }
 
+/* 1.6a R3: Home to Videos below FAVOURITES; This PC below PLACES, then
+ * the tree's rows, then Trash (the rules above). */
 struct rect ui_files_place_rect(const struct ui_files_layout *lay, uint32_t s, int32_t k)
 {
-    int32_t h = ui_px(32, s);
-    return (struct rect){ lay->side.x, lay->side.y + ui_px(8, s) + k * h + (k >= 7 ? ui_px(9, s) : 0), lay->side.w,
-                          h };
+    struct rect sd = lay->side;
+    int32_t d8 = ui_px(8, s), d28 = ui_px(28, s), d32 = ui_px(32, s);
+    int32_t x = sd.x + d8, w = sd.w - 2 * d8, y0 = sd.y + d8 + d28;
+    w = w > 0 ? w : 0;
+    if (k < 7)
+        return (struct rect){ x, y0 + k * d32, w, d32 };
+    int32_t py = y0 + 7 * d32 + d8 + d28;
+    if (k == UI_FILES_PLACES - 1)
+        return (struct rect){ x, py, w, d32 };
+    return (struct rect){ x, py + d32 + lay->tree_rows * ui_px(24, s), w, d32 };
 }
 
 struct rect ui_files_tree_rect(const struct ui_files_layout *lay, uint32_t s, int32_t j)
@@ -280,8 +303,7 @@ struct rect ui_files_field_rect(const struct ui_list *l, uint32_t i)
     struct rect it = ui_list_item_rect(l, i);
     if (l->view == UI_LIST_GRID)
         return (struct rect){ it.x + ui_px(2, s), it.y + ui_px(58, s), it.w - ui_px(4, s), ui_px(26, s) };
-    struct rect b = ui_list_body(l);
-    int32_t xs = b.x + b.w - ui_px(144, s) - ui_px(112, s) - ui_px(80, s);
+    int32_t xs = ui_list_details_cols(l).xs;        /* 1.6a R3: the columns that fit */
     int32_t x = it.x + ui_px(32, s), w = xs - l->r.x - ui_px(36, s);
     return (struct rect){ x, it.y, w > 0 ? w : 0, it.h };
 }
@@ -331,7 +353,7 @@ enum ui_files_part ui_files_hit(const struct ui_files_layout *lay, const struct 
     if (v->mode == UI_FILES_NOMEM)
         return UF_NONE;
     for (int i = UF_BACK; i < UF_BUTTONS; i++)            /* 1.5 stage 13: the view's own buttons */
-        if (files_shown(v, i) && ui_rect_contains(files_brect(lay, v, i), x, y))
+        if (files_shown(lay, v, i) && ui_rect_contains(lay->button[i], x, y))
             return (enum ui_files_part)i;
     if (ui_rect_contains(lay->path, x, y)) {
         int32_t tx = lay->path.x + ui_px(32, s);
@@ -394,19 +416,15 @@ enum ui_files_part ui_files_hit(const struct ui_files_layout *lay, const struct 
     return UF_NONE;
 }
 
-/* A button (the rules in ui_files.h): its fill and edge, then its icon
- * and label, or the checkbox (Show hidden files). */
-static void files_button(const struct ui_canvas *c, const struct ui_files_view *v, struct rect b, int part,
-                         uint32_t s, const struct font *f)
+/* The panels' Close (the rules in ui_files.h): a rounded rectangle of
+ * radius d(4) filled `surface` with a d(1) `border` edge (`surface.hover`
+ * on hover, `accent.pressed` while pressed), its label centred. */
+static void files_close_button(const struct ui_canvas *c, const struct ui_files_view *v, struct rect b, uint32_t s,
+                               const struct font *f)
 {
-    if (part <= UF_NONE || part >= UF_BUTTONS)
-        return;
-    bool on = v->enabled[part], chosen = v->chosen[part], check = part == UF_HIDDEN;
-    if ((part == UF_LIST || part == UF_GRID) && v->list)        /* the mark follows the view drawn */
-        chosen = (v->list->view == UI_LIST_GRID) == (part == UF_GRID);
-    bool pressed = on && v->pressed == (enum ui_files_part)part;
-    bool hover = on && !pressed && v->hover == (enum ui_files_part)part;
-    int32_t R = ui_px(4, s), E = ui_px(1, s);
+    bool on = v->enabled[UF_CLOSE];
+    bool pressed = on && v->pressed == UF_CLOSE, hover = on && !pressed && v->hover == UF_CLOSE;
+    int32_t R = ui_px(4, s);
     int64_t mx = (int64_t)b.x + b.w / 2, my = (int64_t)b.y + b.h / 2;
     if (pressed) {
         files_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT_PRESSED), mx, my);
@@ -414,44 +432,38 @@ static void files_button(const struct ui_canvas *c, const struct ui_files_view *
     } else if (hover) {
         files_trace(c, UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), mx, my);
         ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
-    } else if (chosen && !check) {
-        files_trace(c, UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), mx, my);
-        ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_ACTIVE));
-    } else if (!check) {
+    } else {
         ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
     }
-    if (!check) {
-        bool accent_edge = chosen && !pressed && !hover;
-        if (accent_edge)
-            files_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), mx, b.y);
-        ui_frame_round(c, b, R, E, UI_CORNERS_ALL, accent_edge ? ui_col(UI_C_ACCENT) : ui_col(UI_C_BORDER));
-    }
-    uint32_t fg = on ? ui_col(UI_C_TEXT) : ui_col(UI_C_TEXT_MUTED);
-    int32_t ip = ui_px(16, s), iy = b.y + (b.h - ip) / 2, ty = b.y + (b.h - (int32_t)f->height) / 2;
-    if (ui_files_square((enum ui_files_part)part)) {        /* 1.5 stage 13: every square */
-        ui_icon_draw(c, ui_files_button_icons[part], b.x + (b.w - ip) / 2, iy, ip, fg);
+    ui_frame_round(c, b, R, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_BORDER));
+    const char *label = ui_files_button_labels[UF_CLOSE];
+    ui_text(c, f, b.x + (b.w - ui_text_width(f, label)) / 2, b.y + (b.h - (int32_t)f->height) / 2, label,
+            on ? ui_col(UI_C_TEXT) : ui_col(UI_C_TEXT_MUTED));
+}
+
+/* 1.6a R3: a header button (the rules in ui_files.h). */
+static void files_head_button(const struct ui_canvas *c, const struct ui_files_view *v, struct rect b, int part,
+                              uint32_t s)
+{
+    if (part <= UF_NONE || part >= UF_BUTTONS)
         return;
+    bool on = v->enabled[part];
+    bool pressed = on && v->pressed == (enum ui_files_part)part;
+    bool hover = on && !pressed && v->hover == (enum ui_files_part)part;
+    int32_t R = ui_px(UI_RADIUS_BUTTON, s), ip = ui_px(16, s);
+    int64_t mx = (int64_t)b.x + b.w / 2, my = (int64_t)b.y + b.h / 2;
+    if (pressed) {
+        files_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT_PRESSED), mx, my);
+        ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_ACCENT_PRESSED));
+    } else if (hover) {
+        files_trace(c, UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), mx, my);
+        ui_fill_round(c, b, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
     }
-    const char *label = ui_files_button_labels[part];
-    if (part == UF_CLOSE) {
-        ui_text(c, f, b.x + (b.w - ui_text_width(f, label)) / 2, ty, label, fg);
-        return;
-    }
-    int32_t ix = b.x + ui_px(12, s);
-    if (check) {
-        struct rect box = { ix, iy, ip, ip };
-        if (chosen) {
-            files_trace(c, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)box.x + box.w / 2, (int64_t)box.y + box.h / 2);
-            ui_fill_round(c, box, ui_px(3, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
-            ui_icon_draw(c, UI_ICON_CHECK, box.x, box.y, ip, ui_col(UI_C_TEXT_ON_ACCENT));
-        } else {
-            files_trace(c, UI_TRACE_STATE, ui_col(UI_C_TEXT_MUTED), box.x, (int64_t)box.y + box.h / 2);
-            ui_frame_round(c, box, ui_px(3, s), ui_px(2, s), UI_CORNERS_ALL, ui_col(UI_C_TEXT_MUTED));
-        }
-    } else {
-        ui_icon_draw(c, ui_files_button_icons[part], ix, iy, ip, fg);
-    }
-    ui_text(c, f, b.x + ui_px(36, s), ty, label, fg);
+    int icon = ui_files_button_icons[part];
+    if (part == UF_VIEW)
+        icon = files_grid_shown(v) ? UI_ICON_LIST : UI_ICON_GRID;
+    ui_icon_draw(c, icon, b.x + (b.w - ip) / 2, b.y + (b.h - ip) / 2, ip,
+                 on ? ui_col(UI_C_TEXT) : ui_col(UI_C_DISABLED));
 }
 
 /* Text cut with "..." to room pixels (bytes outside printable ASCII as '?'). */
@@ -466,18 +478,42 @@ static void files_text(const struct ui_canvas *c, const struct font *f, int32_t 
     ui_text(c, f, x, y, cut, rgb);
 }
 
+/* 1.6a R3: the status line as files_text draws it, but code page 437's
+ * 0xFA kept: the separator of ui_files_count_text ("7 items \xFA ..."),
+ * the About footer's dot; every other byte outside printable ASCII as '?'
+ * (a status naming a file). */
+static void files_status_text(const struct ui_canvas *c, const struct font *f, int32_t x, int32_t y, int32_t room,
+                              const char *text, uint32_t rgb)
+{
+    char shown[FILES_TEXT_MAX], cut[FILES_TEXT_MAX];
+    if (!text)
+        return;
+    uint32_t k = 0;
+    for (; text[k] && k + 1 < sizeof(shown); k++) {
+        unsigned char b = (unsigned char)text[k];
+        shown[k] = (char)((b >= 0x20 && b <= 0x7E) || b == 0xFA ? b : '?');
+    }
+    shown[k] = 0;
+    ui_text_fit(f, shown, room < 0 ? 0 : room, cut, sizeof(cut));
+    ui_text(c, f, x, y, cut, rgb);
+}
+
 static void files_path(const struct ui_canvas *c, const struct ui_files_layout *lay,
                        const struct files_pathbar *pb, uint32_t s, const struct font *f, int icon)
 {
     struct rect p = lay->path;
     if (ui_rect_empty(p))
         return;
-    ui_fill_round(c, p, ui_px(4, s), UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
+    int32_t R = ui_px(UI_RADIUS_BUTTON, s);             /* 1.6a R3: the path field */
+    ui_fill_round(c, p, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_SIDE));
+    ui_frame_round(c, p, R, ui_px(1, s), UI_CORNERS_ALL, ui_mix(ui_col(UI_C_SURFACE_SIDE), 0xFFFFFFu, 102));
     struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, p) };
     int32_t ip = ui_px(16, s);
     /* 1.5 stage 13: the Trash view shows the trash place's icon; 1.5 stage
      * 14b: the This PC view its colour icon. */
-    ui_icon_draw(&in, icon, p.x + ui_px(8, s), p.y + (p.h - ip) / 2, ip, ui_col(UI_C_ACCENT));
+    /* 1.6a R3: in its kind's flat tint (This PC's is a colour icon) */
+    ui_icon_draw(&in, icon, p.x + ui_px(8, s), p.y + (p.h - ip) / 2, ip,
+                 ui_col(icon == UI_ICON_PLACE_TRASH ? UI_C_ICON_TINT_TRASH : UI_C_ICON_TINT_HOME));
     if (!pb)
         return;
     /* 1.6a R2: the parts' x in pixels (ui_files_pathbar's units; for a
@@ -501,53 +537,56 @@ static void files_path(const struct ui_canvas *c, const struct ui_files_layout *
     }
 }
 
+/* 1.6a R3: the sidebar (the rules in ui_files.h). */
 static void files_side(const struct ui_canvas *c, const struct ui_files_layout *lay, const struct ui_files_view *v,
-                       uint32_t s, const struct font *f)
+                       uint32_t s, const struct ui_fonts *fs)
 {
     struct rect sd = lay->side;
     if (ui_rect_empty(sd))
         return;
-    ui_fill(c, sd, ui_col(UI_C_SURFACE));
+    const struct font *f = fs->regular, *hf = ui_fonts_heading(fs);
+    ui_fill(c, sd, ui_col(UI_C_SURFACE_SIDE));
     struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, sd) };
-    int32_t ip = ui_px(16, s), d4 = ui_px(4, s), d12 = ui_px(12, s);
-    ui_fill(&in, (struct rect){ sd.x + d12, sd.y + ui_px(8, s) + 7 * ui_px(32, s) + d4, sd.w - 2 * d12, ui_px(1, s) },
-            ui_col(UI_C_BORDER));
+    int32_t ip = ui_px(16, s), d8 = ui_px(8, s), d28 = ui_px(28, s), R = ui_px(UI_RADIUS_ROW, s);
+    int32_t fh = (int32_t)f->height, hh = (int32_t)hf->height;
+    int32_t hy = sd.y + d8, py = sd.y + d8 + d28 + 7 * ui_px(32, s) + d8;
+    ui_text(&in, hf, sd.x + ui_px(16, s), hy + (d28 - hh) / 2, "FAVOURITES", ui_col(UI_C_TEXT_MUTED2));
+    ui_text(&in, hf, sd.x + ui_px(16, s), py + (d28 - hh) / 2, "PLACES", ui_col(UI_C_TEXT_MUTED2));
     for (int32_t k = 0; k < UI_FILES_PLACES; k++) {
         struct rect it = ui_files_place_rect(lay, s, k);
         if (it.y >= (int64_t)sd.y + sd.h)
-            break;
-        if (v->place == k) {
-            files_trace(&in, UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), (int64_t)it.x + it.w / 2,
-                        (int64_t)it.y + it.h / 2);
-            ui_fill(&in, it, ui_col(UI_C_SURFACE_ACTIVE));
-            struct rect bar = { it.x, it.y + d4, ui_px(2, s), it.h - 2 * d4 };
+            continue;                       /* Trash (below the tree) may be out, This PC not */
+        bool sel = v->place == k;
+        int64_t mx = (int64_t)it.x + it.w / 2, my = (int64_t)it.y + it.h / 2;
+        if (sel) {
+            files_trace(&in, UI_TRACE_CARRIED_BAR, ui_col(UI_C_ROW_SEL), mx, my);
+            ui_fill_round(&in, it, R, UI_CORNERS_ALL, ui_col(UI_C_ROW_SEL));
+            struct rect bar = { it.x, it.y + d8, ui_px(2, s), it.h - 2 * d8 };
             files_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)bar.x, (int64_t)bar.y + bar.h / 2);
             ui_fill(&in, bar, ui_col(UI_C_ACCENT));
         }
         if (v->drop_on && v->drop_place == k) {     /* 1.5 stage 14b: the drop target */
-            files_trace(&in, UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), (int64_t)it.x + it.w / 2,
-                        (int64_t)it.y + it.h / 2);
-            ui_fill_round(&in, it, d4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
-            files_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)it.x + it.w / 2, it.y);
-            ui_frame_round(&in, it, d4, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
+            files_trace(&in, UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), mx, my);
+            ui_fill_round(&in, it, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
+            files_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), mx, it.y);
+            ui_frame_round(&in, it, R, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
         }
-        /* 1.5 stage 14b: every place is a place now (Trash since S13). */
-        ui_icon_draw(&in, ui_files_place_icons[k], it.x + d12, it.y + (it.h - ip) / 2, ip, ui_col(UI_C_ACCENT));
-        ui_text(&in, f, it.x + ui_px(36, s), it.y + (it.h - (int32_t)f->height) / 2, ui_files_place_names[k],
-                ui_col(UI_C_TEXT));
+        uint32_t ic = ui_col(files_place_tint[k]);
+        uint32_t tc = sel ? ui_col(UI_C_TEXT_SELECTED) : ui_col(UI_C_TEXT);
+        ui_icon_draw(&in, ui_files_place_icons[k], it.x + d8, it.y + (it.h - ip) / 2, ip, ic);
+        ui_text(&in, f, it.x + ui_px(32, s), it.y + (it.h - fh) / 2, ui_files_place_names[k], tc);
         if (k == UI_FILES_PLACES - 1)       /* 1.5 stage 15c: This PC's chevron */
-            ui_icon_draw(&in, v->tree_open ? UI_ICON_CHEVRON_DOWN : UI_ICON_CHEVRON, it.x + it.w - ui_px(28, s),
+            ui_icon_draw(&in, v->tree_open ? UI_ICON_CHEVRON_DOWN : UI_ICON_CHEVRON, it.x + it.w - d28,
                          it.y + (it.h - ip) / 2, ip, ui_col(UI_C_TEXT_MUTED));
     }
     /* 1.5 stage 15c: the This PC tree's rows (unfolded). */
-    for (uint32_t j = 0; v->tree_open && j < v->tree_n && j < UI_FILES_CARDS; j++) {
-        struct rect it = ui_files_tree_rect(lay, s, (int32_t)j);
+    for (int32_t j = 0; j < lay->tree_rows; j++) {
+        struct rect it = ui_files_tree_rect(lay, s, j);
         if (it.y >= (int64_t)sd.y + sd.h)
             break;
-        int32_t d28 = ui_px(28, s), d52 = ui_px(52, s);
-        ui_icon_draw(&in, v->tree_icon[j], it.x + d28, it.y + (it.h - ip) / 2, ip, ui_col(UI_C_TEXT));
-        files_text(&in, f, it.x + d52, it.y + (it.h - (int32_t)f->height) / 2, it.w - d52 - ui_px(8, s),
-                   v->tree_name[j], ui_col(UI_C_TEXT));
+        int32_t d24 = ui_px(24, s), d48 = ui_px(48, s);
+        ui_icon_draw(&in, v->tree_icon[j], it.x + d24, it.y + (it.h - ip) / 2, ip, ui_col(UI_C_TEXT));
+        files_text(&in, f, it.x + d48, it.y + (it.h - fh) / 2, it.w - d48 - d8, v->tree_name[j], ui_col(UI_C_TEXT));
     }
 }
 
@@ -619,7 +658,7 @@ static void files_panel(const struct ui_canvas *c, const struct ui_files_layout 
         if (cd && cd->bar)
             files_card_bar(&in, (struct rect){ lx, cr.y + d24 + 6 * d28 + ui_px(8, s) + ui_px(10, s), ui_px(200, s),
                                               ui_px(8, s) }, s, cd);
-        files_button(&in, v, lay->panel_close_card, UF_CLOSE, s, f);
+        files_close_button(&in, v, lay->panel_close_card, s, f);
         return;
     }
     for (int k = 0; k < 4; k++) {
@@ -630,7 +669,7 @@ static void files_panel(const struct ui_canvas *c, const struct ui_files_layout 
     int32_t my = cr.y + d24 + 4 * d28 + ui_px(8, s);
     if (!v->panel_has_app)                  /* 1.5 stage 13: Properties of a folder or a text file */
         ui_text(&in, f, lx, my + (d28 - fh) / 2, UI_FILES_NOAPP_TEXT, ui_col(UI_C_TEXT));
-    files_button(&in, v, lay->panel_close, UF_CLOSE, s, f);
+    files_close_button(&in, v, lay->panel_close, s, f);
 }
 
 /* 1.5 stage 13: the question panel (the rules in ui_files.h). */
@@ -658,17 +697,19 @@ void ui_files_draw(const struct ui_canvas *c, struct rect r, uint32_t s, const s
                    const struct ui_files_view *v)
 {
     const struct font *fr = f->regular;
-    int32_t E = ui_px(1, s), tb = ui_px(32, s), fh = (int32_t)fr->height;
-    struct rect inner = { r.x + E, r.y + tb, r.w - 2 * E, r.h - tb - E };
+    int32_t E = ui_px(1, s), fh = (int32_t)fr->height;
+    /* 1.6a R3: no title bar; the header is the client's own */
+    struct rect inner = { r.x + E, r.y + E, r.w - 2 * E, r.h - 2 * E };
     struct ui_canvas cv = { c->s, ui_rect_intersect(c->clip, inner) };
     if (ui_rect_empty(cv.clip))
         return;
     if (v->mode == UI_FILES_NOMEM) {
-        ui_text(&cv, fr, inner.x + ui_px(24, s), inner.y + ui_px(24, s), UI_FILES_NOMEM_TEXT, ui_col(UI_C_TEXT));
+        ui_text(&cv, fr, inner.x + ui_px(24, s), r.y + ui_px(UI_HEADER_H, s) + ui_px(24, s), UI_FILES_NOMEM_TEXT,
+                ui_col(UI_C_TEXT));
         return;
     }
     struct ui_files_layout lay;
-    ui_files_layout(r, s, fr, v->bar != UI_FILES_BAR_NONE, &lay);
+    ui_files_layout(r, s, fr, v, &lay);
     if (!ui_rect_empty(lay.bar)) {
         struct ui_canvas bc = { c->s, ui_rect_intersect(cv.clip, lay.bar) };
         ui_fill(&bc, lay.bar, ui_col(UI_C_SURFACE));
@@ -676,17 +717,15 @@ void ui_files_draw(const struct ui_canvas *c, struct rect r, uint32_t s, const s
                 v->bar == UI_FILES_BAR_LIVE ? UI_FILES_LIVE_TEXT : UI_FILES_RO_TEXT, ui_col(UI_C_TEXT));
         ui_fill(&bc, (struct rect){ lay.bar.x, lay.bar.y + lay.bar.h - E, lay.bar.w, E }, ui_col(UI_C_BORDER));
     }
-    for (int i = UF_BACK; i <= UF_UP; i++)
-        files_button(&cv, v, lay.button[i], i, s, fr);
     files_path(&cv, &lay, v->pb, s, fr,
                v->thispc ? UI_ICON_THISPC : v->trash ? UI_ICON_PLACE_TRASH : UI_ICON_PLACE_HOME);
-    for (int i = UF_LIST; i < UF_BUTTONS; i++)            /* 1.5 stage 13: the view's command row */
-        if (files_shown(v, i) && i != UF_BACK && i != UF_FORWARD && i != UF_UP)
-            files_button(&cv, v, files_brect(&lay, v, i), i, s, fr);
-    ui_fill(&cv, (struct rect){ lay.x0, lay.cmd.y + lay.cmd.h, lay.iw, E }, ui_col(UI_C_BORDER));
+    for (int i = UF_BACK; i < UF_BUTTONS; i++)            /* 1.6a R3: the header's buttons */
+        if (files_shown(&lay, v, i))
+            files_head_button(&cv, v, lay.button[i], i, s);
+    ui_fill(&cv, (struct rect){ lay.x0, lay.head.y + lay.head.h, lay.iw, E }, ui_col(UI_C_BORDER));
     ui_fill(&cv, (struct rect){ lay.side.x + lay.side.w, lay.body.y, E, lay.body.h }, ui_col(UI_C_BORDER));
     ui_fill(&cv, (struct rect){ lay.x0, lay.status.y - E, lay.iw, E }, ui_col(UI_C_BORDER));
-    files_side(&cv, &lay, v, s, fr);
+    files_side(&cv, &lay, v, s, f);
     if (v->mode == UI_FILES_PANEL) {
         files_panel(&cv, &lay, v, s, fr);
     } else if (v->mode == UI_FILES_ASK) {
@@ -712,14 +751,21 @@ void ui_files_draw(const struct ui_canvas *c, struct rect r, uint32_t s, const s
         }
     }
     struct ui_canvas sc = { c->s, ui_rect_intersect(cv.clip, lay.status) };
-    files_text(&sc, fr, lay.status.x + ui_px(12, s), lay.status.y + (lay.status.h - fh) / 2,
-               lay.status.w - ui_px(24, s), v->status, v->status_error ? ui_col(UI_C_DANGER) : ui_col(UI_C_TEXT_MUTED));
-    if (ui_files_square(v->tip) && files_shown(v, v->tip)) {     /* 1.5 stage 13: every square */
-        struct rect b = files_brect(&lay, v, v->tip);
-        const char *name = ui_files_tip_texts[v->tip];
+    files_status_text(&sc, fr, lay.status.x + ui_px(12, s), lay.status.y + (lay.status.h - fh) / 2,
+                      lay.status.w - ui_px(24, s), v->status,
+                      v->status_error ? ui_col(UI_C_DANGER_TEXT) : ui_col(UI_C_TEXT_MUTED2));
+    if (ui_files_square(v->tip) && files_shown(&lay, v, v->tip)) {   /* 1.5 stage 13: every square */
+        struct rect b = lay.button[v->tip];
+        const char *name = files_tip_text(v, v->tip);
         struct rect box = { b.x, b.y + b.h + ui_px(4, s), ui_text_width(fr, name) + 2 * ui_px(8, s), ui_px(24, s) };
-        ui_fill_round(&cv, box, ui_px(4, s), UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
-        ui_frame_round(&cv, box, ui_px(4, s), E, UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
+        int32_t bx1 = lay.x0 + lay.iw;      /* 1.6a R3: kept inside the window */
+        if (box.x + box.w > bx1)
+            box.x = bx1 - box.w;
+        if (box.x < lay.x0)
+            box.x = lay.x0;
+        int32_t TR = ui_px(UI_RADIUS_SEGMENT, s);
+        ui_fill_round(&cv, box, TR, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
+        ui_frame_round(&cv, box, TR, E, UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
         ui_text(&cv, fr, box.x + ui_px(8, s), box.y + (box.h - fh) / 2, name, ui_col(UI_C_TEXT));
     }
 }

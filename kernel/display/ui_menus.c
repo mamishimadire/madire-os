@@ -252,7 +252,7 @@ static void menus_dlg_open(struct ui_menus *m, bool ring)
 {
     ui_dialog_init(&m->dlg, m->wm->scale, &m->fonts, m->wm->width, m->wm->bar_y, ring);
     m->dlg_open = true;
-    menus_damage(m, m->dlg.w.r);
+    menus_damage(m, ui_window_extent(&m->dlg.w, m->dlg.w.r, m->wm->scale));     /* 1.6a R3: its shadow */
     struct ui_menus_event *e = menus_event(m, UI_MEV_DLG_OPEN);
     if (e) {
         e->r = m->dlg.w.r;
@@ -264,7 +264,7 @@ static void menus_dlg_open(struct ui_menus *m, bool ring)
 static void menus_dlg_close(struct ui_menus *m, enum ui_menus_why why)
 {
     m->dlg_open = false;
-    menus_damage(m, m->dlg.w.r);
+    menus_damage(m, ui_window_extent(&m->dlg.w, m->dlg.w.r, m->wm->scale));     /* 1.6a R3: its shadow */
     struct ui_menus_event *e = menus_event(m, UI_MEV_DLG_CLOSE);
     if (e)
         e->why = why;

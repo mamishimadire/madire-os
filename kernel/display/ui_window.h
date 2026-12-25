@@ -244,6 +244,13 @@ struct ui_window {
     int32_t min_w, min_h;
     bool grows;                 /* 1.5 stage 12: its client painted at the window's present size (Files) */
     bool fx;                    /* 1.6a R1: the v0.3 frame (smooth corners, shadow) */
+    /* 1.6a R3: the 48 dp integrated header (Files): no icon or title drawn
+     * (the client paints its header there), the title-bar buttons d(8)
+     * down; only `grip` (relative to r; set by the client as it lays out;
+     * empty: the whole header left of the buttons) drags, double-clicks
+     * and takes the window menu, the rest of the header is the body's. */
+    bool header;
+    struct rect grip;
     /* Kept by the window manager. */
     bool open;
     struct rect r;
@@ -383,8 +390,18 @@ int32_t ui_window_radius(uint32_t s);
  * inside the edge (the Console window: the 80 x 25 grid). */
 void ui_window_size_for_client(uint32_t s, int32_t cw, int32_t ch, int32_t *w, int32_t *h);
 
-/* The close button's target of a window at r. */
+/* The close button's target of a window at r. 1.6a R3: each title-bar
+ * button is ui_window_button_w(s) = 40 dp wide (it was tb) and tb tall,
+ * its icon 12 dp (it was 16); the close glyph is `text.on.danger` on its
+ * hover and pressed fills (ui_metrics.h; the Design Guide, section 4). */
+int32_t ui_window_button_w(uint32_t s);
 struct rect ui_window_close_rect(struct rect r, uint32_t s);
+
+/* 1.6a R3: the top part a window's frame owns: ui_window_title_h(s), or
+ * d(48) for a window with the integrated header. ui_window_part_rect's
+ * buttons lie d(8) down in a header (the close button's included: use it,
+ * not ui_window_close_rect, for a window that may have one). */
+int32_t ui_window_head_h(const struct ui_window *w, uint32_t s);
 
 /* Draws window w at r (the rules above) with the fonts of scale s. */
 void ui_window_draw(const struct ui_canvas *c, const struct ui_window *w, struct rect r, bool active,
@@ -398,6 +415,21 @@ int32_t ui_window_fx_radius(uint32_t s);
 struct rect ui_window_extent(const struct ui_window *w, struct rect r, uint32_t s);
 void ui_window_draw_fx(const struct ui_canvas *c, const struct ui_window *w, struct rect r, const struct surface *src,
                        bool active, enum ui_button_state close, uint32_t s, const struct ui_fonts *f);
+
+/* 1.6a R3 (decision Q1: translucent windows, "wallpaper only", the way C
+ * of the pre-code report): after a window at r is drawn on c, each pixel
+ * inside its shape (a corner pixel only where the v0.3 frame's coverage,
+ * radius ui_window_fx_radius(s) clamped to half the size, is 256) whose
+ * colour is exactly `surface.window` or `surface.side` (its background) is
+ * mixed over the wallpaper's pixel at the same place (`wall`, the cached
+ * wallpaper, the screen's size) by UI_WINDOW_SEE_A = 184 (0.72): the
+ * window shows the wallpaper softly through its background, never what
+ * lies between (icons, other windows), and every text, icon and edge
+ * stays as drawn. Null wall: nothing changes. The desktop calls it for
+ * every window at rest (not while it is dragged); the window stays an
+ * occluder (ui_window_solid). */
+#define UI_WINDOW_SEE_A 184
+void ui_window_see_through(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *wall);
 
 /* 1.6a R3 (the speed-up; compositor.h, comp_occlude): the part of a
  * window at r whose every pixel its drawing sets whatever lay under it

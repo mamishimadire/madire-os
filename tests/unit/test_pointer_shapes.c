@@ -98,7 +98,9 @@ static void test_kinds(void)
     pointer_hot(POINTER_HAND, 8, &hx, &hy);
     CHECK(hx == 10 && hy == 0);
     CHECK_EQ(pointer_colour(POINTER_PX_DANGER), UI_DANGER);
-    CHECK_EQ(pointer_colour(POINTER_PX_SPINE), UI_ACCENT);
+    /* 1.6a R3: the window accent became 0x1E90FF (DG v0.3); the pointer
+     * keeps the 1.2 accent its tables (pointer_ref.py) are drawn with. */
+    CHECK_EQ(pointer_colour(POINTER_PX_SPINE), 0x2987F3u);
 }
 
 static void test_busy(void)

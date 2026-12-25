@@ -455,13 +455,19 @@ section "[1.3] kernel/display/tokens.h against the Design Guide (stage 2)"
 # the same value and tokens.h has no other; the colour constants that
 # predate it (wallpaper_core.h's WP_*, pointer_core.h's POINTER_*) each
 # equal their token (the list is desktop_ref.py's TOKEN_TWINS).
+# 1.6a R3 (CHANGED, C-1): a fourth table, the Dark palette v2 (v0.3), lists
+# 9 tokens again with new values (in force in tokens.h) and 14 new ones;
+# the 13 constants stay at the 1.2 tables' values (frozen), and the count
+# of twin lines is fixed (13), not only of the equal ones.
 DREF=$(dirname "$0")/desktop_ref.py
 TOK=$(python3 "$DREF" --tokens 2>&1)
 printf '%s\n' "$TOK" | sed 's/^/      /'
 if [ "$(printf '%s\n' "$TOK" | tail -n 1)" = "TOKENS result: PASS" ] &&
-   printf '%s\n' "$TOK" | grep -q '^TOKENS guide: 27 tokens in 3 tables .*; tokens.h: 27 defines$' &&
-   [ "$(printf '%s\n' "$TOK" | grep -c '^TOKENS twin .* equal$')" -eq 13 ]; then
-    pass "[1.3] kernel/display/tokens.h equals the Design Guide's three colour tables (27 tokens), and the 13 colour constants of wallpaper_core.h and pointer_core.h equal their tokens"
+   printf '%s\n' "$TOK" | grep -q '^TOKENS guide: 41 tokens in 4 tables .*; tokens.h: 41 defines$' &&
+   printf '%s\n' "$TOK" | grep -q '^TOKENS v0.3: table 4, 23 tokens (9 replace a 1.2 value, 14 new)$' &&
+   [ "$(printf '%s\n' "$TOK" | grep -c '^TOKENS twin ')" -eq 13 ] &&
+   [ "$(printf '%s\n' "$TOK" | grep -c '^TOKENS twin .* (1.2) equal$')" -eq 13 ]; then
+    pass "[1.3] kernel/display/tokens.h equals the Design Guide's four colour tables (41 tokens: the v0.3 table's values in force), and the 13 colour constants of wallpaper_core.h and pointer_core.h equal the 1.2 tables' values (frozen)"
 else
     fail "[1.3] kernel/display/tokens.h or a 1.2 colour constant differs from the Design Guide's colour tables"
 fi

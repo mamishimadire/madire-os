@@ -617,6 +617,23 @@ bool files_clip_empty(const struct files_clip *c)
     return c->n == 0;
 }
 
+bool files_clip_has(const struct files_clip *c, const char *dir, uint32_t dlen, const char *name)
+{
+    if (!c->cut || !dir || !name || dlen == 0 || dlen > FILES_PATH_MAX)
+        return false;
+    uint32_t nlen = fc_strnlen(name, FILES_NAME_MAX + 1), sep = dir[dlen - 1] == '/' ? 0 : 1;
+    if (nlen == 0 || nlen > FILES_NAME_MAX)
+        return false;
+    uint32_t want = dlen + sep + nlen, n = c->n < FILES_CLIP_MAX ? c->n : FILES_CLIP_MAX;
+    for (uint32_t i = 0; i < n; i++) {
+        const char *p = c->store + c->off[i];
+        if (c->len[i] == want && fc_same(p, dir, dlen) && (!sep || p[dlen] == '/') &&
+            fc_same(p + dlen + sep, name, nlen))
+            return true;
+    }
+    return false;
+}
+
 const char *files_clip_path(const struct files_clip *c, uint32_t i, uint32_t *len)
 {
     if (i >= c->n || i >= FILES_CLIP_MAX)       /* the count, and the arrays' own size */

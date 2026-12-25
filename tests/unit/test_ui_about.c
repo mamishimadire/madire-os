@@ -44,7 +44,7 @@ static struct ui_fonts fonts_for(uint32_t s)
             *f = (struct font){ w[i], h[i], rb, font_bits[2 * i + b] };
         }
     }
-    return (struct ui_fonts){ &font_store[2 * i], &font_store[2 * i + 1] };
+    return (struct ui_fonts){ &font_store[2 * i], &font_store[2 * i + 1], 0, 0, 0 };
 }
 
 static const uint32_t scales[4] = { 4, 5, 6, 8 };

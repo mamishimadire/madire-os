@@ -24,6 +24,7 @@
 #include "kernel/display/ui_icon.c"
 #include "kernel/display/cicons.c"
 #include "kernel/display/ui_cicon.c"
+#include "kernel/display/ui_fx.h"            /* 1.6a R3: ui_mix, for the alpha draw's check */
 
 #define SW  120
 #define SH  120
@@ -110,9 +111,10 @@ static void test_stroke2(void)
     CHECK_EQ(next_point, icon_points2_count);
     /* 1.5 stage 15c (CHANGED: the This PC tree's chevron_down, 3 points in 1 polyline). 1.5 stage 15f
      * (CHANGED): pin (10 points in 3 polylines) and unpin (12 points in 4 polylines). */
-    CHECK_EQ(icon_points2_count, 267);      /* T4: counted from the table by hand (1.5 stage 13: 177 + 65; 15c: + 3; 15f: + 22) */
-    CHECK_EQ(icon_polys2_count, 71);        /* 51 + cut 4, copy 2, paste 4, restore 2; chevron_down 1; pin 3, unpin 4 */
-    CHECK_EQ(ICON_S12_COUNT, 23);           /* 16 + cut, copy, paste, restore; chevron_down; pin, unpin */
+    /* 1.6a R3 (CHANGED): more, 3 points in 3 polylines (one dot each). */
+    CHECK_EQ(icon_points2_count, 270);      /* T4: counted from the table by hand (1.5 stage 13: 177 + 65; 15c: + 3; 15f: + 22; R3: + 3) */
+    CHECK_EQ(icon_polys2_count, 74);        /* 51 + cut 4, copy 2, paste 4, restore 2; chevron_down 1; pin 3, unpin 4; more 3 */
+    CHECK_EQ(ICON_S12_COUNT, 24);           /* 16 + cut, copy, paste, restore; chevron_down; pin, unpin; more */
     CHECK_EQ(UI_SICON_END - UI_SICON_FIRST, ICON_S12_COUNT);
     CHECK(UI_SICON_FIRST >= UI_ICON_COUNT && UI_SICON_END <= UI_CICON_FIRST);
     CHECK_EQ(UI_ICON_COUNT, ICON_STROKED + 1);
@@ -141,6 +143,10 @@ static void test_refusals(void)
     CHECK(!ui_cicon_draw(&cv, UI_CICON_END, 0, 0, 16));
     CHECK(!ui_cicon_draw(&cv, UI_ICON_FOLDER, 0, 0, 0));
     CHECK(!ui_cicon_draw(&cv, UI_ICON_FOLDER, 0, 0, UI_ICON_MAX_PX + 1));
+    /* 1.6a R3: the grid's 52 dp icons at 200 % (104 px) are drawn (96 was the limit). */
+    CHECK_EQ(UI_ICON_MAX_PX, 104);
+    CHECK(ui_cicon_draw(&cv, UI_ICON_FOLDER, -500, -500, 104));
+    CHECK(ui_cicon_draw(&cv, UI_ICON_TEXTFILE, -500, -500, 104));
     CHECK(!ui_icon_draw(&cv, UI_CICON_END, 0, 0, 16, 0));
     CHECK(ui_cicon_draw(&cv, UI_ICON_FOLDER, -500, -500, 48));     /* off the surface: nothing */
     int changed = 0;
@@ -181,23 +187,82 @@ static void test_all_in_box(void)
 static void test_colours(void)
 {
     /* The 48 dp folder at 48 px (1 px a dp): the front fills (4, 15)-(44,
-     * 40), the tab holds (38, 10), its light line runs along y 15. */
+     * 40), the tab holds (38, 10), its light line runs along y 15. 1.6a R3
+     * (CHANGED-CHECK, the owner's flat tints): the front and the back both
+     * in icon.tint.folder (accent and accent.hover before); the line kept. */
     setup();
     ui_cicon_draw(&cv, UI_ICON_FOLDER, 0, 0, 48);
-    CHECK_EQ(at(24, 30), UI_ACCENT);
-    CHECK_EQ(at(38, 10), UI_ACCENT_HOVER);
+    CHECK_EQ(at(24, 30), UI_ICON_TINT_FOLDER);
+    CHECK_EQ(at(38, 10), UI_ICON_TINT_FOLDER);
     CHECK_EQ(at(24, 15), UI_ACCENT_LIGHT);
     CHECK_EQ(at(2, 30), BG);
     /* The 16 dp design at 40 px (2.5 px a dp): the front (1.5, 5.5)-(14.5,
      * 13.5); at 41 px the 48 dp design: (4, 15)-(44, 40) scaled. */
     setup();
     ui_cicon_draw(&cv, UI_ICON_FOLDER, 0, 0, 40);
-    CHECK_EQ(at(20, 25), UI_ACCENT);
+    CHECK_EQ(at(20, 25), UI_ICON_TINT_FOLDER);
     CHECK_EQ(at(20, 14), UI_ACCENT_LIGHT);          /* y 5.5-6.5 dp: 13.75-16.25 px */
     setup();
     ui_cicon_draw(&cv, UI_ICON_FOLDER, 0, 0, 41);
-    CHECK_EQ(at(20, 11), UI_ACCENT_HOVER);          /* the back: y 12-15 dp = 10.25-12.8 px */
-    CHECK_EQ(at(20, 14), UI_ACCENT);                /* the front, below its line (12.8-13.7 px) */
+    CHECK_EQ(at(20, 11), UI_ICON_TINT_FOLDER);      /* the back: y 12-15 dp = 10.25-12.8 px */
+    CHECK_EQ(at(20, 14), UI_ICON_TINT_FOLDER);      /* the front, below its line (12.8-13.7 px) */
+    /* 1.6a R3: the home folder in icon.tint.home, the Trash in
+     * icon.tint.trash, a page in icon.tint.page with accent.pressed lines;
+     * no folder tint on the home folder, none of the old colours left. */
+    static const int tinted[5] = { UI_ICON_HOME, UI_ICON_TRASH, UI_ICON_FILE, UI_ICON_TEXTFILE, UI_ICON_FOLDER };
+    static const uint32_t tint[5] = { UI_ICON_TINT_HOME, UI_ICON_TINT_TRASH, UI_ICON_TINT_PAGE, UI_ICON_TINT_PAGE,
+                                      UI_ICON_TINT_FOLDER };
+    for (int k = 0; k < 5; k++) {
+        int n = 0, old = 0, lines = 0, folder = 0;
+        setup();
+        ui_cicon_draw(&cv, tinted[k], 0, 0, 96);
+        for (int y = 0; y < 96; y++)
+            for (int x = 0; x < 96; x++) {
+                uint32_t p = at(x, y);
+                n += p == tint[k];
+                /* (text.muted stays: a page's folded corner, a detail kept as the lines are) */
+                old += p == UI_ACCENT || p == UI_ACCENT_HOVER || p == UI_TEXT;
+                lines += p == UI_ACCENT_PRESSED;
+                folder += p == UI_ICON_TINT_FOLDER;
+            }
+        CHECK(n > 1000);
+        CHECK_EQ(old, 0);
+        if (tinted[k] == UI_ICON_TEXTFILE)
+            CHECK(lines > 40);
+        if (tinted[k] == UI_ICON_HOME)
+            CHECK_EQ(folder, 0);
+    }
+    /* 1.6a R3: ui_cicon_draw_on_dim: 0 (and below) draws as
+     * ui_cicon_draw_on; 77 (a cut desktop icon) mixes each colour 77/256
+     * towards `on`: a fully covered pixel of the front, the tab and the
+     * light line each its colour mixed; above 256 clamped (all `on`). */
+    setup();
+    ui_cicon_draw_on(&cv, UI_ICON_FOLDER, 0, 0, 48, BG);
+    static uint32_t ref[48 * 48];
+    for (int k = 0; k < 48 * 48; k++)
+        ref[k] = at(k % 48, k / 48);
+    int same = 0, same2 = 0, all_bg = 0;
+    setup();
+    ui_cicon_draw_on_dim(&cv, UI_ICON_FOLDER, 0, 0, 48, BG, 0);
+    for (int k = 0; k < 48 * 48; k++)
+        same += at(k % 48, k / 48) == ref[k];
+    setup();
+    ui_cicon_draw_on_dim(&cv, UI_ICON_FOLDER, 0, 0, 48, BG, -5);
+    for (int k = 0; k < 48 * 48; k++)
+        same2 += at(k % 48, k / 48) == ref[k];
+    CHECK_EQ(same, 48 * 48);
+    CHECK_EQ(same2, 48 * 48);
+    setup();
+    ui_cicon_draw_on_dim(&cv, UI_ICON_FOLDER, 0, 0, 48, BG, 77);
+    CHECK_EQ(at(24, 30), ui_mix(UI_ICON_TINT_FOLDER, BG, 77));     /* the front over the back: still 0.70 */
+    CHECK_EQ(at(38, 10), ui_mix(UI_ICON_TINT_FOLDER, BG, 77));     /* the tab, the back alone */
+    CHECK_EQ(at(24, 15), ui_mix(UI_ACCENT_LIGHT, BG, 77));
+    CHECK_EQ(at(2, 30), BG);
+    setup();
+    ui_cicon_draw_on_dim(&cv, UI_ICON_FOLDER, 0, 0, 48, BG, 999);
+    for (int k = 0; k < 48 * 48; k++)
+        all_bg += at(k % 48, k / 48) == BG;
+    CHECK_EQ(all_bg, 48 * 48);
     /* The Trash: the full one's sheets, none in the empty one. */
     int light = 0, warn = 0;
     setup();
@@ -221,7 +286,7 @@ static void test_colours(void)
     /* The link: the file's page and the badge's disc and arrow. */
     setup();
     ui_cicon_draw(&cv, UI_ICON_LINK, 0, 0, 48);
-    CHECK_EQ(at(24, 24), UI_TEXT);                  /* the page */
+    CHECK_EQ(at(24, 24), UI_ICON_TINT_PAGE);        /* the page (1.6a R3: icon.tint.page; text before) */
     CHECK_EQ(at(4, 38), UI_SURFACE);                /* the disc, off the arrow */
 }
 

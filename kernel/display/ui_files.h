@@ -181,6 +181,49 @@
  *     `accent`, `text.muted` when read-only) at c.x + d(96), d(10) into the
  *     d(28) row d(8) below the last row; Close (as the item panel's) at
  *     (c.x + d(96), that row's bottom + d(8)): panel_close_card.
+ *
+ * 1.6a R3 (docs/plans/1.6a.md R-8, the R3 pre-code report and the owner's
+ * GO, 2026-12-25; these rules replace the ones above where they differ):
+ *   - the window has no title bar (ui_window.h's header window): the
+ *     header (x0, r.y, iw, d(48)) holds Back, Forward and Up (d(32)
+ *     squares at r.y + d(8), from x0 + d(8), d(4) apart), the path field
+ *     d(8) after Up, and the view's buttons, d(32) squares d(4) apart,
+ *     right-aligned to end d(8) before the window's three d(40) buttons:
+ *     in a folder New Folder, Cut, Copy, Paste, Move to Trash, View, "...";
+ *     in the Trash Restore, Restore all, Empty Trash, Delete permanently,
+ *     View, "..."; in This PC Open, "...". A button whose left end would
+ *     leave the path less than d(160) and the grip less than d(48) folds
+ *     into "..." (lay->fold, from the left; "..." never folds); the path
+ *     field is the room left less d(48), at most d(360) (less than d(160)
+ *     only when "..." alone does not fit); the grip is the header between
+ *     the path field and the first button shown; a d(1) `border` line
+ *     below the header; there is no command row, no List and Grid (View
+ *     shows the other view's icon) and no Show hidden files button (the
+ *     "..." menu, files_app.c);
+ *   - a header button: no resting fill; on hover a rounded rectangle of
+ *     radius d(8) filled `surface.hover`, while pressed `accent.pressed`;
+ *     its icon (16 dp) centred in `text` (`disabled` when greyed); every
+ *     header button has a tooltip ("New Folder", "Restore", "Restore all",
+ *     "Empty Trash", "Grid view" or "List view", "More"), a rounded
+ *     rectangle of radius d(6), kept inside the window;
+ *   - the path field: radius d(8), filled `surface.side`, a d(1) edge of
+ *     `surface.side` mixed with white by 102/256;
+ *   - the bar d(1) below the header, the body below it; the sidebar
+ *     d(190) wide, filled `surface.side`: FAVOURITES (the heading font,
+ *     `text.muted2`) at side.x + d(16) in the d(28) row at side.y + d(8),
+ *     the places Home to Videos below it, rows (side.x + d(8), ..,
+ *     side.w - d(16), d(32)); PLACES d(8) below them, then This PC, the
+ *     tree's rows (d(24), the icon at d(24), the name at d(48)), then
+ *     Trash; a row's icon (16 dp) at d(8) in its kind's flat tint (Home
+ *     `icon.tint.home`, Desktop to Videos `icon.tint.folder`, Trash
+ *     `icon.tint.trash`, This PC `text`; selected or not), its label in
+ *     `text` at d(32); the current place filled `row.sel` (radius d(7))
+ *     with a d(2) `accent` bar d(8) in from its top and bottom, its label
+ *     in `text.selected`; a drop target `surface.hover` with a d(1)
+ *     `accent` frame of radius d(7); the path field's icon in the same
+ *     tints (home, or the Trash's; This PC's colour icon);
+ *   - the status line in `text.muted2`, its error text in `danger.text`;
+ *   - no memory: the text at (x0 + d(24), r.y + d(48) + d(24)).
  */
 #define UI_FILES_W_DP     720
 #define UI_FILES_H_DP     552     /* 1.5 stage 15c: 480 -> 552, the This PC tree's three rows fit */
@@ -198,7 +241,9 @@ enum ui_files_mode { UI_FILES_LIST, UI_FILES_PANEL, UI_FILES_NOMEM,
 enum ui_files_part {
     UF_NONE, UF_BACK, UF_FORWARD, UF_UP, UF_LIST, UF_GRID, UF_NEWFOLDER, UF_NEWFILE, UF_OPEN, UF_RENAME,
     UF_HIDDEN, UF_CLOSE, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH, UF_RESTORE, UF_RESTORE_ALL, UF_EMPTY, UF_TDELETE,
-    UF_ASK_CANCEL, UF_ASK_OK, UF_BUTTONS,               /* the buttons above */
+    UF_ASK_CANCEL, UF_ASK_OK,
+    UF_VIEW, UF_MORE,                                   /* 1.6a R3: the header's View and "..." */
+    UF_BUTTONS,                                         /* the buttons above */
     UF_PATH = UF_BUTTONS, UF_PLACE, UF_CONTENT, UF_PANEL, UF_BAR, UF_STATUS,
     UF_TREE                                             /* 1.5 stage 15c: This PC's chevron */
 };
@@ -230,15 +275,20 @@ struct ui_files_card {
     uint64_t used, total;
 };
 
+#define UI_FILES_FOLD_MAX 6                 /* 1.6a R3: the most header buttons that fold into "..." (slots 1-6;
+                                             * "..." itself, slot 0, never folds) */
+
 struct ui_files_layout {
-    struct rect bar, toolbar, path, cmd, body, side, content, status;
-    struct rect pc_open;                    /* 1.5 stage 14b: the Open square in the This PC view */
-    struct rect button[UF_BUTTONS];         /* empty for UF_NONE; UF_CLOSE the panel's (below); both command
-                                             * rows' buttons (1.5 stage 13; the view chooses one) and the
-                                             * question panel's */
+    struct rect head, bar, path, body, side, content, status;
+    struct rect grip;                       /* 1.6a R3: the header's free part (the window moves by it) */
+    struct rect button[UF_BUTTONS];         /* empty for UF_NONE and for a button the view does not show (or
+                                             * folds); UF_CLOSE the panel's (below); the question panel's */
     struct rect panel_close;                /* in the info panel's content */
     struct rect panel_close_card;           /* 1.5 stage 15c: in a card's info panel */
     int32_t x0, iw;
+    int32_t tree_rows;                      /* 1.6a R3: the This PC tree's rows shown (Trash below them) */
+    int32_t nfold;                          /* 1.6a R3: the view's header buttons folded into "...", */
+    int fold[UI_FILES_FOLD_MAX];            /* from the left */
 };
 
 /* The view the caller keeps (files_app.c), drawn as it is. */
@@ -298,11 +348,14 @@ struct ui_files_view {
 enum ui_files_esc { UF_ESC_CANCEL_RENAME, UF_ESC_CLOSE_PANEL, UF_ESC_CLOSE_WINDOW, UF_ESC_CANCEL_ASK };
 enum ui_files_esc ui_files_esc(const struct ui_files_view *v);
 
-/* The status line's count (C6b, the S12 texts): "<n> items, <free> free",
- * "1 item, <free> free" for one; n is the folder's shown entries
- * (files_core.h: names starting with '.' are skipped and never counted
- * while Show hidden files is off). out: size bytes, cut to fit. */
-void ui_files_count_text(uint32_t n, const char *free_text, char *out, uint32_t size);
+/* The status line's count (C6b, the S12 texts; 1.6a R3, the concept's
+ * words): "<n> items \xFA <free> free on <mount>", "1 item \xFA <free> free
+ * on <mount>" for one (0xFA: code page 437's middle dot); mount is the
+ * shown folder's mount point ("/home" in Disk mode, "/" in Live mode); n
+ * is the folder's shown entries (files_core.h: names starting with '.'
+ * are skipped and never counted while Show hidden files is off). out:
+ * size bytes, cut to fit. */
+void ui_files_count_text(uint32_t n, const char *free_text, const char *mount, char *out, uint32_t size);
 
 /* A place's rectangle in the sidebar (k 0 to UI_FILES_PLACES - 1). */
 struct rect ui_files_place_rect(const struct ui_files_layout *lay, uint32_t s, int32_t k);
@@ -311,8 +364,10 @@ struct rect ui_files_place_rect(const struct ui_files_layout *lay, uint32_t s, i
  * bottom down). */
 struct rect ui_files_tree_rect(const struct ui_files_layout *lay, uint32_t s, int32_t j);
 
-/* The layout for the window at r (bar: the Live or read-only bar shown). */
-void ui_files_layout(struct rect r, uint32_t s, const struct font *f, bool bar, struct ui_files_layout *out);
+/* The layout for the window at r and the view v (1.6a R3: its bar, its
+ * header's buttons and the This PC tree's rows are the view's). */
+void ui_files_layout(struct rect r, uint32_t s, const struct font *f, const struct ui_files_view *v,
+                     struct ui_files_layout *out);
 
 /* The path bar's cells for files_pathbar (0 or more). */
 uint32_t ui_files_path_cells(const struct ui_files_layout *lay, uint32_t s, const struct font *f);

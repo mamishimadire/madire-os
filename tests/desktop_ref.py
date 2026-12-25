@@ -147,9 +147,10 @@ TOKEN_TWINS = {
 
 # ---- Tokens ----
 
-def guide_tokens(root=ROOT):
+def guide_tokens(root=ROOT, headers=None):
     """[(token, 0xRRGGBB, table number)]: every row of the guide's tables
-    whose header has an "Adopted" column, in order (the colour tables)."""
+    whose header has an "Adopted" column, in order (the colour tables).
+    headers, if given, gets {table number: that column's header}."""
     out, adopted, table = [], None, 0
     for line in open(os.path.join(root, "docs/design/design-guide.md"), encoding="utf-8"):
         s = line.strip()
@@ -160,8 +161,10 @@ def guide_tokens(root=ROOT):
         if cols[0] == "Token":
             adopted = next((i for i, c in enumerate(cols) if c.startswith("Adopted")), None)
             table += adopted is not None
+            if adopted is not None and headers is not None:
+                headers[table] = cols[adopted]
             continue
-        if adopted is None or not re.fullmatch(r"`[a-z.]+`", cols[0]):
+        if adopted is None or not re.fullmatch(r"`[a-z][a-z0-9.]*`", cols[0]):    # 1.6a R3: digits (accent.2)
             continue
         m = re.match(r"`#([0-9A-Fa-f]{6})`", cols[adopted])
         if not m:
@@ -193,12 +196,34 @@ def twin_defines(path, ui):
 
 
 def tokens_check():
-    rows = guide_tokens()
+    headers = {}
+    rows = guide_tokens(headers=headers)
     bad = 0
-    tok = {t: v for t, v, _ in rows}
-    if len(tok) != len(rows):
-        print("TOKENS FAIL: a token appears twice in the guide's tables")
+    # 1.6a R3: the Dark palette v2's table ("Adopted v0.3", one table, after
+    # the 1.2 ones) may list a token of the 1.2 tables again; its value is
+    # the one in force (tokens.h). The 1.2 tables keep the 1.2 values, which
+    # the 13 frozen twins below must still equal.
+    v3 = sorted(n for n, h in headers.items() if h == "Adopted v0.3")
+    if len(v3) > 1:
+        print("TOKENS FAIL: %d tables are headed Adopted v0.3" % len(v3))
         bad += 1
+    tok = {t: v for t, v, _ in rows}          # later rows win: v0.3's values
+    tok12 = {t: v for t, v, n in rows if n not in v3}
+    n12 = sum(1 for r in rows if r[2] not in v3)
+    if len(tok12) != n12:
+        print("TOKENS FAIL: a token appears twice in the guide's 1.2 tables")
+        bad += 1
+    v3rows = [r for r in rows if r[2] in v3]
+    if len({t for t, _, _ in v3rows}) != len(v3rows):
+        print("TOKENS FAIL: a token appears twice in the v0.3 table")
+        bad += 1
+    if v3 and any(n > v3[0] for _, _, n in rows if n not in v3):
+        print("TOKENS FAIL: a 1.2 colour table comes after the v0.3 table")
+        bad += 1
+    if v3:
+        print("TOKENS v0.3: table %d, %d tokens (%d replace a 1.2 value, %d new)" %
+              (v3[0], len(v3rows), sum(1 for t, _, _ in v3rows if t in tok12),
+               sum(1 for t, _, _ in v3rows if t not in tok12)))
     defs = c_defines("kernel/display/tokens.h")
     want = {"UI_" + t.upper().replace(".", "_"): (t, v) for t, v in tok.items()}
     for name, (t, v) in want.items():
@@ -220,9 +245,10 @@ def tokens_check():
             bad += 1
         for name, t in twins.items():
             v, ref = got.get(name, (None, None))
-            # A constant named by a token must name its own token's define.
-            ok = v is not None and v == tok.get(t) and ref in (None, "UI_" + t.upper().replace(".", "_"))
-            print("TOKENS twin %s %s = %s -> %s %s" % (path.split("/")[-1], name,
+            # A constant named by a token must name its own token's define;
+            # since 1.6a R3 each equals its token's 1.2 value (frozen).
+            ok = v is not None and v == tok12.get(t) and ref in (None, "UI_" + t.upper().replace(".", "_"))
+            print("TOKENS twin %s %s = %s -> %s (1.2) %s" % (path.split("/")[-1], name,
                   "0x%06X" % v if v is not None else "missing", t, "equal" if ok else "DIFFERENT"))
             bad += not ok
     print("TOKENS result: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
@@ -378,6 +404,21 @@ def text(scr, f, x, y, s, c):
                     scr.put(x + i * w + gx, y + gy, c)
 
 
+def text_alpha(scr, f, x, y, s, c, a):
+    """1.6a R3 (ui_text_alpha): text at a / 256: the interface font by its
+    coverage times a, a bitmap font's inked pixels each blended by a."""
+    if isinstance(f, UIFace):
+        f.draw(scr, x, y, s, c, min(a, 256))
+        return
+    glyphs, w, h = f
+    for i, byte in enumerate(s):
+        rows = glyphs[fbcon_ref.code_point(byte)]
+        for gy in range(h):
+            for gx in range(w):
+                if (rows[gy] >> (w - 1 - gx)) & 1:
+                    scr.blend(x + i * w + gx, y + gy, c, a)
+
+
 # ---- 1.6a R2: the interface font (Inter, the boot module madire-ui.font) ----
 #
 # The module's format and drawing rules are kernel/display/ui_font_aa.h's
@@ -432,9 +473,11 @@ class UIFace:
             out.append(pen)
         return out
 
-    def draw(self, scr, x, y, s, c):
+    def draw(self, scr, x, y, s, c, a=256):
+        """a < 256 (1.6a R3, uifont_draw_alpha): each coverage times a / 256,
+        rounded ((cov a + 128) >> 8)."""
         k = scr.clip
-        if k is None:
+        if k is None or a <= 0:
             return
         pens = self.pens(s)
         for i, b in enumerate(s):
@@ -449,10 +492,15 @@ class UIFace:
                     if not k[0] <= px_ < k[0] + k[2]:
                         continue
                     q = bits[r * stride + col // 2] >> (0 if col & 1 else 4) & 15
-                    if q == 15:
+                    if not q:
+                        continue
+                    cov = 256 if q == 15 else (q * 256 + 7) // 15
+                    if a < 256:
+                        cov = (cov * a + 128) >> 8
+                    if cov >= 256:
                         scr.put(px_, py, c)
-                    elif q:
-                        scr.put(px_, py, mix(get(scr, px_, py), c, (q * 256 + 7) // 15))
+                    else:
+                        scr.put(px_, py, mix(get(scr, px_, py), c, cov))
 
 
 def use_uifont(path, step):
@@ -489,6 +537,21 @@ def uifont_face(size, weight, step):
         if struct.unpack_from("<HHH", m, foff + 32 * i) == (size, weight, step * 25):
             return UIFace(m, foff + 32 * i)
     return None
+
+
+def font_small(s):
+    """1.6a R3: ui_fonts_small: the module's 12/400 where registered, else regular."""
+    return uifont_face(12, 400, s) or font(s, False)
+
+
+def font_label(s):
+    """1.6a R3: ui_fonts_label: the module's 12/500 where registered, else regular."""
+    return uifont_face(12, 500, s) or font(s, False)
+
+
+def font_heading(s):
+    """1.6a R3: ui_fonts_heading: the module's 11/600 where registered, else regular."""
+    return uifont_face(11, 600, s) or font(s, False)
 
 
 def mono(s):
@@ -635,11 +698,13 @@ ICONS.update({
     "pin": [[(6, 3), (18, 3)], [(8, 3), (8, 10), (4, 15), (20, 15), (16, 10), (16, 3)], [(12, 15), (12, 21)]],
     "unpin": [[(6, 3), (18, 3)], [(8, 3), (8, 10), (4, 15), (20, 15), (16, 10), (16, 3)], [(12, 15), (12, 21)],
               [(3, 3), (21, 21)]],
+    # 1.6a R3: Files' "..." button, three dots.
+    "more": [[(6, 12)], [(12, 12)], [(18, 12)]],
 })
 S12_ICON_ORDER = ["new_folder", "new_file", "open", "rename", "list", "grid", "check", "place_home", "place_desktop",
                   "place_documents", "place_downloads", "place_pictures", "place_music", "place_videos",
                   "place_trash", "place_thispc", "cut", "copy", "paste", "restore", "chevron_down",
-                  "pin", "unpin"]
+                  "pin", "unpin", "more"]
 ICON_ORDER = ["M", "console", "about", "restart", "calculator", "close", "plus", "minus", "times", "divide",
               "backspace", "chevron", "minimise", "maximise", "unmaximise", "power", "back", "forward", "up"]
 
@@ -695,20 +760,26 @@ def icon(scr, name, x, y, p, c):
 # None, "bg" (the pair it makes with the background is checked) or a token
 # (the pair with that token's shape under it).
 
-def _folder(sz):
+def _folder(sz, tint="icon.tint.folder"):
+    """1.6a R3 (the owner, 25 Dec 2026): the back and the front flat in the
+    tint (accent.hover and accent before)."""
     if sz == 16:
-        return [("rrect", "accent.hover", (1.5, 4, 14.5, 13.5, 1), "bg"),
-                ("poly", "accent.hover", [(9, 4.5), (10.25, 2.5), (14, 2.5), (14.5, 3), (14.5, 4.5)], "bg"),
-                ("rrect", "accent", (1.5, 5.5, 14.5, 13.5, 1), "bg"),
+        return [("rrect", tint, (1.5, 4, 14.5, 13.5, 1), "bg"),
+                ("poly", tint, [(9, 4.5), (10.25, 2.5), (14, 2.5), (14.5, 3), (14.5, 4.5)], "bg"),
+                ("rrect", tint, (1.5, 5.5, 14.5, 13.5, 1), "bg"),
                 ("rrect", "accent.light", (2.5, 5.5, 13.5, 6.5, 0), None)]
-    return [("rrect", "accent.hover", (4, 12, 44, 40, 2), "bg"),
-            ("poly", "accent.hover", [(28, 13), (31, 8), (42, 8), (44, 10), (44, 13)], "bg"),
-            ("rrect", "accent", (4, 15, 44, 40, 2), "bg"),
+    return [("rrect", tint, (4, 12, 44, 40, 2), "bg"),
+            ("poly", tint, [(28, 13), (31, 8), (42, 8), (44, 10), (44, 13)], "bg"),
+            ("rrect", tint, (4, 15, 44, 40, 2), "bg"),
             ("rrect", "accent.light", (6, 15, 42, 16, 0), None)]
 
 
+def _folder_tint(name):
+    return "icon.tint.home" if name == "home" else "icon.tint.folder"
+
+
 def _emblem(name, sz):
-    e, t = "text.on.accent", "accent"
+    e, t = "text.on.accent", _folder_tint(name)      # 1.6a R3: traced against the folder's tint
     if sz == 16:
         return {
             "home": [("poly", e, [(8, 7), (10.75, 9.5), (10, 9.5), (10, 12), (6, 12), (6, 9.5), (5.25, 9.5)], t)],
@@ -740,18 +811,21 @@ def _emblem(name, sz):
 
 
 def _file(sz, lines):
+    """1.6a R3: the page in icon.tint.page (text before), the lines in
+    accent.pressed (accent before: 2.16:1 on the page)."""
+    pg, ln = "icon.tint.page", "accent.pressed"
     if sz == 16:
-        out = [("poly", "text", [(3, 1.5), (10, 1.5), (13, 4.5), (13, 14.5), (3, 14.5)], "bg"),
+        out = [("poly", pg, [(3, 1.5), (10, 1.5), (13, 4.5), (13, 14.5), (3, 14.5)], "bg"),
                ("poly", "text.muted", [(10, 1.5), (13, 4.5), (10, 4.5)], None)]
         if lines:
-            out += [("rrect", "accent", (5, 7, 11, 8, 0), "text"), ("rrect", "accent", (5, 9.5, 11, 10.5, 0), "text"),
-                    ("rrect", "accent", (5, 12, 9, 13, 0), "text")]
+            out += [("rrect", ln, (5, 7, 11, 8, 0), pg), ("rrect", ln, (5, 9.5, 11, 10.5, 0), pg),
+                    ("rrect", ln, (5, 12, 9, 13, 0), pg)]
         return out
-    out = [("poly", "text", [(10, 4), (30, 4), (38, 12), (38, 44), (10, 44)], "bg"),
+    out = [("poly", pg, [(10, 4), (30, 4), (38, 12), (38, 44), (10, 44)], "bg"),
            ("poly", "text.muted", [(30, 4), (38, 12), (30, 12)], None)]
     if lines:
-        out += [("rrect", "accent", (15, 20, 33, 22, 0), "text"), ("rrect", "accent", (15, 26, 33, 28, 0), "text"),
-                ("rrect", "accent", (15, 32, 27, 34, 0), "text")]
+        out += [("rrect", ln, (15, 20, 33, 22, 0), pg), ("rrect", ln, (15, 26, 33, 28, 0), pg),
+                ("rrect", ln, (15, 32, 27, 34, 0), pg)]
     return out
 
 
@@ -766,26 +840,29 @@ def _badge(sz):
 
 
 def _trash(sz, full):
+    """1.6a R3: the can, its lid and handle in icon.tint.trash (text.muted
+    and text before)."""
+    tt = "icon.tint.trash"
     if sz == 16:
-        out = [("poly", "text.muted", [(4, 5.5), (12, 5.5), (11.25, 14.5), (4.75, 14.5)], "bg"),
+        out = [("poly", tt, [(4, 5.5), (12, 5.5), (11.25, 14.5), (4.75, 14.5)], "bg"),
                ("rrect", "bg.deep", (5.75, 7, 6.5, 13, 0), None), ("rrect", "bg.deep", (7.625, 7, 8.375, 13, 0), None),
                ("rrect", "bg.deep", (9.5, 7, 10.25, 13, 0), None),
-               ("rrect", "text", (3, 3.5, 13, 5, 0.5), "bg")]
+               ("rrect", tt, (3, 3.5, 13, 5, 0.5), "bg")]
         if full:
             out += [("poly", "accent.light", [(3.5, 3.5), (6.5, 1), (8, 2.5), (6, 3.5)], "bg"),
                     ("poly", "warning", [(8, 3.5), (11, 1.25), (12.5, 2.75), (11.5, 3.5)], "bg")]
         else:
-            out += [("rrect", "text", (6.5, 2, 9.5, 3.5, 0), "bg")]
+            out += [("rrect", tt, (6.5, 2, 9.5, 3.5, 0), "bg")]
         return out
-    out = [("poly", "text.muted", [(12, 15), (36, 15), (33.5, 44), (14.5, 44)], "bg"),
+    out = [("poly", tt, [(12, 15), (36, 15), (33.5, 44), (14.5, 44)], "bg"),
            ("rrect", "bg.deep", (18, 20, 20, 39, 0), None), ("rrect", "bg.deep", (23, 20, 25, 39, 0), None),
            ("rrect", "bg.deep", (28, 20, 30, 39, 0), None),
-           ("rrect", "text", (9, 10, 39, 14, 1), "bg")]
+           ("rrect", tt, (9, 10, 39, 14, 1), "bg")]
     if full:
         out += [("poly", "accent.light", [(12, 10), (20, 3.5), (23.5, 7.5), (17.5, 10)], "bg"),
                 ("poly", "warning", [(22, 10), (31, 4), (35, 8.5), (32, 10)], "bg")]
     else:
-        out += [("rrect", "text", (19, 6.5, 29, 10, 0), "bg")]
+        out += [("rrect", tt, (19, 6.5, 29, 10, 0), "bg")]
     return out
 
 
@@ -795,21 +872,21 @@ def _storage(name, sz):
     if name == "thispc":            # a monitor on a stand
         if sz == 16:
             return [("rrect", "text", (1.5, 2.5, 14.5, 11.5, 1), "bg"),
-                    ("rrect", "accent", (3, 4, 13, 10, 0), "text"),
+                    ("rrect", "accent.pressed", (3, 4, 13, 10, 0), "text"),    # 1.6a R3: accent 2.74:1
                     ("poly", "text.muted", [(6.5, 11.5), (9.5, 11.5), (10, 13), (6, 13)], "bg"),
                     ("rrect", "text", (4, 13, 12, 14.5, 0.5), "bg")]
         return [("rrect", "text", (5, 8, 43, 34, 2), "bg"),
-                ("rrect", "accent", (8, 11, 40, 31, 1), "text"),
+                ("rrect", "accent.pressed", (8, 11, 40, 31, 1), "text"),
                 ("poly", "text.muted", [(20, 34), (28, 34), (30, 40), (18, 40)], "bg"),
                 ("rrect", "text", (13, 40, 35, 43.5, 1.5), "bg")]
     if name == "disk":              # a drive with a slot and a light
         if sz == 16:
             return [("rrect", "text", (1, 4.5, 15, 11.5, 1), "bg"),
                     ("rrect", "bg.deep", (3, 7, 9, 8.5, 0), "text"),
-                    ("rrect", "accent", (11, 6.5, 13.5, 9, 1.25), "text")]
+                    ("rrect", "accent.pressed", (11, 6.5, 13.5, 9, 1.25), "text")]   # 1.6a R3
         return [("rrect", "text", (5, 15, 43, 35, 3), "bg"),
                 ("rrect", "bg.deep", (10, 23.5, 28, 26.5, 1), "text"),
-                ("rrect", "accent", (33, 22.5, 38, 27.5, 2.5), "text")]
+                ("rrect", "accent.pressed", (33, 22.5, 38, 27.5, 2.5), "text")]
     if name == "memory":            # a module with chips and contacts
         if sz == 16:
             return [("rrect", "accent", (1, 4, 15, 10.5, 0.5), "bg"),
@@ -842,7 +919,7 @@ def _cicon(name, sz):
     if name == "folder":
         return _folder(sz)
     if name in ("home", "desktop", "documents", "downloads", "pictures", "music", "videos"):
-        return _folder(sz) + _emblem(name, sz)
+        return _folder(sz, _folder_tint(name)) + _emblem(name, sz)
     if name == "file":
         return _file(sz, False)
     if name == "textfile":
@@ -996,16 +1073,19 @@ def cicon_cov(name, p):
     return _CICON_COV[key]
 
 
-def cicon(scr, name, x, y, p, mono=None):
+def cicon(scr, name, x, y, p, mono=None, on=None, dim=0):
     """Colour icon `name` in the p x p box at (x, y) (ui_cicon.h's rules);
     1.5 stage 15b: with mono, every shape in that one colour
-    (ui_cicon_draw_mono)."""
+    (ui_cicon_draw_mono); 1.6a R3: with on and dim, each colour first mixed
+    dim / 256 towards on (ui_cicon_draw_on_dim, a cut desktop icon)."""
     global _CICON_TOK
     if _CICON_TOK is None:
         _CICON_TOK = colours()
     tok = _CICON_TOK
     for colour, cov in cicon_cov(name, p):
         c = tok[colour] if mono is None else mono
+        if mono is None and on is not None and dim > 0:
+            c = mix(c, on, dim)
         for qx, qy, a in cov:
             scr.blend(x + qx, y + qy, c, a)
 
@@ -1390,6 +1470,22 @@ def shape_cov(r, R, x, y):
         return 0
     i, j = min(x - r[0], r[0] + r[2] - 1 - x), min(y - r[1], r[1] + r[3] - 1 - y)
     return corner_cov(R, i, j) if i < R and j < R else 256
+
+
+def fill_round_aa(scr, r, radius, c, a):
+    """ui_fill_round_aa: the smooth rounded rectangle, each pixel mixed by
+    its coverage times a (1.6a R3's model of it: the desktop's plate)."""
+    k = meet(scr.clip, r)
+    if k is None or a <= 0:
+        return
+    R = radius_of(r, radius)
+    for y in range(k[1], k[1] + k[3]):
+        for x in range(k[0], k[0] + k[2]):
+            cov = shape_cov(r, R, x, y)
+            if a != 256:
+                cov = K.mul(cov, a)
+            if cov > 0:
+                scr.put(x, y, mix(get(scr, x, y), c, cov))
 
 
 def frame_round_aa(scr, r, radius, width, c, a):
@@ -1791,11 +1887,16 @@ def about_client(scr, tok, s, r, values):
     text(scr, fm, r[0] + (r[2] - text_w(fm, ABOUT_FOOTER)) // 2, r[1] + px(337, s), ABOUT_FOOTER, tok["text.muted"])
 
 
-def part_rect(r, s, buttons, part):
+WINDOW_TITLE_H, WINDOW_BUTTON_W, WINDOW_BUTTON_ICON, HEADER_H = 32, 40, 12, 48     # 1.6a R3 (ui_metrics.h)
+
+
+def part_rect(r, s, buttons, part, header=False):
     """1.5 stage 8 (ui_window_part_rect): the title-bar button `part`
     (close, maximise, minimise) from the right: close, then maximise if
-    the window has it, then minimise; None if it has no such button."""
-    tb = px(32, s)
+    the window has it, then minimise; None if it has no such button. 1.6a
+    R3: each 40 dp wide, as tall as the title bar; in a header window d(8)
+    down."""
+    tb, bw = px(WINDOW_TITLE_H, s), px(WINDOW_BUTTON_W, s)
     if part == "close":
         k = 0
     elif part == "maximise" and "max" in buttons:
@@ -1804,7 +1905,12 @@ def part_rect(r, s, buttons, part):
         k = 2 if "max" in buttons else 1
     else:
         return None
-    return (r[0] + r[2] - (k + 1) * tb, r[1], tb, tb)
+    return (r[0] + r[2] - (k + 1) * bw, r[1] + (px(8, s) if header else 0), bw, tb)
+
+
+def head_h(s, header):
+    """1.6a R3 (ui_window_head_h): the part of the top a window's frame owns."""
+    return px(HEADER_H if header else WINDOW_TITLE_H, s)
 
 
 def window(scr, tok, s, r, title, icon_name, active, close, client, extra=None):
@@ -1820,7 +1926,8 @@ def window(scr, tok, s, r, title, icon_name, active, close, client, extra=None):
         window_fx(scr, tok, s, r, active,
                   lambda scr_: window(scr_, tok, s, r, title, icon_name, active, close, client, ex))
         return
-    R, tb = (0 if extra.get("square") else px(6, s)), px(32, s)
+    R, tb = (0 if extra.get("square") else px(6, s)), px(WINDOW_TITLE_H, s)
+    hd = bool(extra.get("header"))      # 1.6a R3: the integrated header (Files): no icon or title
     fill_round(scr, r, R, 15, tok["surface.window"])
     frame_round(scr, r, R, px(1, s), 15, tok["border.window" if active else "border.inactive"])
     # 1.5 stage 9: a resizable window's client too (its own size, centred
@@ -1832,25 +1939,29 @@ def window(scr, tok, s, r, title, icon_name, active, close, client, extra=None):
         client(scr, (r[0] + (r[2] - w) // 2, r[1], w, h))
     else:
         client(scr, r)
-    ip = px(16, s)
-    icon(scr, icon_name, r[0] + px(8, s), r[1] + (tb - ip) // 2, ip, tok["text"])
-    cr = (r[0] + r[2] - tb, r[1], tb, tb)
-    left = r[0] + r[2] - (1 + len(buttons)) * tb
-    tx = r[0] + px(32, s)
-    keep = scr.clip
-    scr.clip = meet(keep, (tx, r[1], left - px(8, s) - tx, tb))
-    if scr.clip is not None:
-        text(scr, font(s, True), tx, r[1] + (tb - FONT_PX[s]) // 2, title, tok["text" if active else "text.muted"])
-    scr.clip = keep
-    style = ([NONE, tok["danger"], tok["danger.pressed"]], [tok["text"]] * 3, False, 6, TR)
-    button(scr, tok, cr, style, close, False, s, ic="close", icon_dp=16)
+    if not hd:
+        ip = px(16, s)
+        icon(scr, icon_name, r[0] + px(8, s), r[1] + (tb - ip) // 2, ip, tok["text"])
+        left = r[0] + r[2] - (1 + len(buttons)) * px(WINDOW_BUTTON_W, s)
+        tx = r[0] + px(32, s)
+        keep = scr.clip
+        scr.clip = meet(keep, (tx, r[1], left - px(8, s) - tx, tb))
+        if scr.clip is not None:
+            text(scr, font(s, True), tx, r[1] + (tb - FONT_PX[s]) // 2, title,
+                 tok["text" if active else "text.muted"])
+        scr.clip = keep
+    # 1.6a R3: the close glyph text.on.danger on its fills; 12 dp icons
+    style = ([NONE, tok["danger"], tok["danger.pressed"]], [tok["text"], tok["text.on.danger"], tok["text.on.danger"]],
+             False, 6, TR)
+    button(scr, tok, part_rect(r, s, buttons, "close", hd), style, close, False, s, ic="close",
+           icon_dp=WINDOW_BUTTON_ICON)
     tstyle = ([NONE, tok["surface.hover"], tok["accent.pressed"]], [tok["text"]] * 3, False, 0, 0)
     if "max" in buttons:
-        button(scr, tok, part_rect(r, s, buttons, "maximise"), tstyle, extra["max"], False, s,
-               ic="unmaximise" if extra["maximised"] else "maximise", icon_dp=16)
+        button(scr, tok, part_rect(r, s, buttons, "maximise", hd), tstyle, extra["max"], False, s,
+               ic="unmaximise" if extra["maximised"] else "maximise", icon_dp=WINDOW_BUTTON_ICON)
     if "min" in buttons:
-        button(scr, tok, part_rect(r, s, buttons, "minimise"), tstyle, extra["min"], False, s,
-               ic="minimise", icon_dp=16)
+        button(scr, tok, part_rect(r, s, buttons, "minimise", hd), tstyle, extra["min"], False, s,
+               ic="minimise", icon_dp=WINDOW_BUTTON_ICON)
 
 
 def task_slots(wm):
@@ -2097,9 +2208,8 @@ class WM:
             x, y = x + step, y + step
         return self.clamp((x, y, w, h))
 
-    def close_rect(self, r):
-        tb = px(32, self.s)
-        return (r[0] + r[2] - tb, r[1], tb, tb)
+    def close_rect(self, r, header=False):
+        return part_rect(r, self.s, set(), "close", header)    # 1.6a R3: 40 dp wide
 
     @staticmethod
     def inside(r, x, y):
@@ -2109,15 +2219,20 @@ class WM:
         for win in reversed(self.z):
             if win["minimised"] or not self.inside(win["r"], x, y):
                 continue
-            if self.inside(self.close_rect(win["r"]), x, y):
+            hd = bool(win.get("header"))                # 1.6a R3
+            if self.inside(self.close_rect(win["r"], hd), x, y):
                 return "close", win
-            if self.inside(part_rect(win["r"], self.s, win["buttons"], "maximise"), x, y):
+            if self.inside(part_rect(win["r"], self.s, win["buttons"], "maximise", hd), x, y):
                 return "maximise", win
-            if self.inside(part_rect(win["r"], self.s, win["buttons"], "minimise"), x, y):
+            if self.inside(part_rect(win["r"], self.s, win["buttons"], "minimise", hd), x, y):
                 return "minimise", win
             if self.edges(win, x, y):                   # 1.5 stage 9: after the buttons
                 return "resize", win
-            return ("title" if y < win["r"][1] + px(32, self.s) else "body"), win
+            if hd:                                      # 1.6a R3: only a header's grip
+                # the grip as fa_grip_set sets it: the layout's (the view given, else a folder's)
+                g = files_layout(win["r"], self.s, win.get("view") or {"bar": "none"})["grip"]
+                return ("title" if self.inside(g, x, y) else "body"), win
+            return ("title" if y < win["r"][1] + px(WINDOW_TITLE_H, self.s) else "body"), win
         if y >= self.bar:
             for k, (pin, win) in enumerate(task_slots(self)):     # 1.5 stage 15f: the pins first
                 if self.inside(task_rect(self, k), x, y):
@@ -2339,7 +2454,8 @@ class WM:
                "snapped": 0,                                                # 1.5 stage 9b
                # 1.5 stage 15f: the key of the pin its button sits on (an app's name; the Text Viewer's
                # file, set by the caller; files_app.c, desktop.c)
-               "pin_key": name if name in ("Files", "Console", "About") else None}
+               "pin_key": name if name in ("Files", "Console", "About") else None,
+               "header": name == "Files"}       # 1.6a R3: files_app.c's 48 dp header
         win["r"] = self.place(w, h)
         self.changes += 1
         self.z.append(win)
@@ -2770,8 +2886,10 @@ def wm_shown(wm, values, grid=None):
         if z["minimised"]:
             continue
         one = {"name": z["name"], "r": z["r"], "active": z is wm.focus, "close": z["close"], "values": values,
+               "dragged": z is wm.drag,                     # 1.6a R3: drawn opaque while dragged
                "extra": {"buttons": z["buttons"], "min": z["min"], "max": z["max"], "maximised": z["maximised"],
-                         "size": (z["w"], z["h"]), "resizable": z.get("resizable", False)}}
+                         "size": (z["w"], z["h"]), "resizable": z.get("resizable", False),
+                         "fx": True}}                       # 1.6a R3: the v0.3 frame on every window
         if z["name"] == "Console":
             one["grid"] = grid() if callable(grid) else grid
         shown.append(one)
@@ -2792,14 +2910,57 @@ def scene_windows(scr, tok, s, close="normal"):
         close, a["r"][0], a["r"][1], b["r"][0], b["r"][1], w, h, values[1].decode("latin-1"))
 
 
-def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=None):
+# 1.6a R3 (decision Q1): translucent windows, "wallpaper only" (ui_window.h,
+# UI_WINDOW_SEE_A). Each window, once drawn, has every pixel inside its
+# smooth shape that is exactly surface.window or surface.side mixed over the
+# background cache (the wallpaper and its faint logo, without the icons) by
+# 184/256 (0.72); text, icons, lines and the frame's arc stay as drawn. A
+# dragged window stays opaque, and without the cache every window is.
+WINDOW_SEE_A = 184
+RADIUS_WINDOW = 14                     # ui_metrics.h UI_RADIUS_WINDOW
+_see_mix = {}
+
+
+def see_through(scr, tok, s, r, wall):
+    """ui_window_see_through: r's window over wall (bytes, the screen's
+    size, 3 per pixel), as the kernel does after drawing it."""
+    k = meet(scr.clip, r)
+    if k is None or wall is None:
+        return
+    win, side = rgb3(tok["surface.window"]), rgb3(tok["surface.side"])
+    R = radius_of(r, px(RADIUS_WINDOW, s))
+    pix, W, memo = scr.pix, scr.w, _see_mix
+    if len(memo) > 1 << 16:
+        memo.clear()
+    for y in range(k[1], k[1] + k[3]):
+        j = y - r[1] if y < r[1] + R else r[1] + r[3] - 1 - y if y >= r[1] + r[3] - R else -1
+        o = (y * W + k[0]) * 3
+        for x in range(k[0], k[0] + k[2]):
+            p = pix[o:o + 3]
+            if p == win or p == side:
+                i = x - r[0] if x < r[0] + R else r[0] + r[2] - 1 - x if x >= r[0] + r[2] - R else -1
+                if j < 0 or i < 0 or corner_cov(R, i, j) >= 256:
+                    key = bytes(wall[o:o + 3]) + bytes(p)
+                    v = memo.get(key)
+                    if v is None:
+                        v = rgb3(mix(key[0] << 16 | key[1] << 8 | key[2], key[3] << 16 | key[4] << 8 | key[5],
+                                     WINDOW_SEE_A))
+                        memo[key] = v
+                    pix[o:o + 3] = v
+            o += 3
+
+
+def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=None, see=True):
     """The desktop (desktop()) with windows on it, bottom to top: each a
     dict r, active, close, values (the About window, the only one in 4a);
     1.3 stage 4b: a dict with a "grid" (shadow_grid's) is a Console window.
     1.3 stage 5: shell (Menus.view()): the M button's state, then an open
     menu and the dialog above everything. 1.5 stage 15b: desk, the
     desktop's icons (desk_view's; None: the default); desk_dialog, the
-    desktop's dialog (desk_dialog_new's), above everything else."""
+    desktop's dialog (desk_dialog_new's), above everything else.
+    1.6a R3: see, the background cache present (the kernel's "background
+    not cached" line absent): each window not dragged (its "dragged") is
+    translucent (see_through)."""
     tok = colours()
     s = scale_of(w, h)
     scr = Screen(w, h, tok["bg.deep"])
@@ -2807,15 +2968,15 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
     for win in windows:
         if win.get("files") is not None:                            # 1.5 stage 12
             files_window(scr, tok, s, win["r"], win["active"], win["close"], win["files"], win.get("extra"))
-            continue
-        if win.get("viewer") is not None:
+        elif win.get("viewer") is not None:
             viewer_window(scr, tok, s, win["r"], win["active"], win["close"], win["viewer"]["title"],
                           win["viewer"], win.get("extra"))
-            continue
-        if win.get("grid") is not None:
+        elif win.get("grid") is not None:
             console_window(scr, tok, s, win["r"], win["active"], win["close"], win["grid"], win.get("extra"))
         else:
             about_window(scr, tok, s, win["r"], win["active"], win["close"], win["values"], win.get("extra"))
+        if see and not win.get("dragged"):                          # 1.6a R3 (decision Q1)
+            see_through(scr, tok, s, win["r"], _backgrounds[(w, h)])
     # 1.6a R1: the taskbar once, above the windows (translucent).
     taskbar(scr, tok, clock, shell["m"] if shell is not None else "normal")
     if shell is not None:
@@ -3091,8 +3252,17 @@ def scrollbar_draw(scr, tok, sb, lines, page, top, state, s):
         fill_round(scr, th, px(4, s), 15, tok["text.muted"] if state == "normal" else tok["text"])
 
 
+LIST_CELL_H, LIST_ICON, LIST_LABEL, LIST_CUT_A = 96, 52, 66, 77     # 1.6a R3 (ui_list.c): 88, 48, 64 before
+
+
+def item_cut(it):
+    """1.6a R3: an item's cut flag (a seventh element; absent: not cut)."""
+    return len(it) > 6 and bool(it[6])
+
+
 class ListView:
-    """struct ui_list: items are [name, size, type, modified, icon, selected]."""
+    """struct ui_list: items are [name, size, type, modified, icon, selected]
+    (1.6a R3: and cut, optional)."""
 
     def __init__(self, view, items, titles, r, s):
         self.view, self.items, self.titles, self.r, self.s = view, items, titles, r, s
@@ -3118,7 +3288,7 @@ class ListView:
         return (len(self.items) + c - 1) // c
 
     def page(self):
-        step, h = px(28 if self.view == "list" else 88, self.s), self.body()[3]
+        step, h = px(28 if self.view == "list" else LIST_CELL_H, self.s), self.body()[3]
         return h // step if step > 0 and h > 0 else 0
 
     def item_rect(self, i):
@@ -3127,7 +3297,7 @@ class ListView:
         if self.view == "list":
             rh = px(28, s)
             return (b[0], b[1] + line * rh, b[2], rh)
-        cw, ch = px(96, s), px(88, s)
+        cw, ch = px(96, s), px(LIST_CELL_H, s)
         return (b[0] + (i % cols) * cw, b[1] + line * ch, cw, ch)
 
 
@@ -3142,12 +3312,12 @@ def list_marks(scr, tok, lv, i, r):
     s = lv.s
     g, in4, grid = px(2, s), px(4, s), lv.view == "grid"
     shape = inflate(r, -g) if grid else r
-    if lv.items[i][5]:
+    if lv.items[i][5]:                  # 1.6a R3: cell.sel (surface.active before)
         if grid:
-            fill_round(scr, shape, in4, 15, tok["surface.active"])
+            fill_round(scr, shape, in4, 15, tok["cell.sel"])
             bar = (shape[0] + in4, shape[1] + shape[3] - in4, shape[2] - 2 * in4, g)
         else:
-            fill(scr, r, tok["surface.active"])
+            fill(scr, r, tok["cell.sel"])
             bar = (r[0], r[1] + in4, g, r[3] - 2 * in4)
         fill(scr, bar, tok["accent"])
     if lv.ring and i == lv.cursor:
@@ -3161,9 +3331,21 @@ def list_marks(scr, tok, lv, i, r):
         frame_round(scr, shape, in4, px(1, s), 15, tok["accent"])
 
 
+def list_icon(scr, tok, lv, i, x, y, ip):
+    """1.6a R3 (ui_list.c's list_icon): the icon in text; a cut item's box
+    then mixed towards the colour under it by LIST_CUT_A."""
+    it = lv.items[i]
+    if it[4] is None:
+        return
+    icon(scr, it[4], x, y, ip, tok["text"])
+    if item_cut(it):
+        under = "surface.hover" if lv.drop == i else "cell.sel" if it[5] else "surface.window"
+        fill_alpha(scr, (x, y, ip, ip), tok[under], LIST_CUT_A)
+
+
 def list_content_y(lv, y):
     """1.5 stage 14b: ui_list_content_y."""
-    return y - lv.body()[1] + lv.top * px(28 if lv.view == "list" else 88, lv.s)
+    return y - lv.body()[1] + lv.top * px(28 if lv.view == "list" else LIST_CELL_H, lv.s)
 
 
 def list_band(lv, ax, ay, bx, by, base=None, add=False):
@@ -3171,7 +3353,7 @@ def list_band(lv, ax, ay, bx, by, base=None, add=False):
     (content pixels) overlaps the band (x clamped to the body), or with add
     if base[i]."""
     s, b, grid = lv.s, lv.body(), lv.view == "grid"
-    cols, step, cw = lv.columns(), px(88 if grid else 28, s), px(96, s)
+    cols, step, cw = lv.columns(), px(LIST_CELL_H if grid else 28, s), px(96, s)
     x0, x1 = max(min(ax, bx), b[0]), min(max(ax, bx) + 1, b[0] + b[2])
     y0, y1 = min(ay, by), max(ay, by) + 1
     for i, it in enumerate(lv.items):
@@ -3185,10 +3367,34 @@ def list_band(lv, ax, ay, bx, by, base=None, add=False):
 
 def list_band_rect(lv, ax, ay, bx, by):
     """1.5 stage 14b: ui_list_band_rect (the band on the screen)."""
-    base = lv.body()[1] - lv.top * px(28 if lv.view == "list" else 88, lv.s)
+    base = lv.body()[1] - lv.top * px(28 if lv.view == "list" else LIST_CELL_H, lv.s)
     x0, x1 = min(ax, bx), max(ax, bx) + 1
     y0, y1 = min(ay, by) + base, max(ay, by) + 1 + base
     return (x0, y0, x1 - x0, y1 - y0)
+
+
+LIST_NAME_MIN = 120                     # ui_list.c LIST_NAME_MIN_DP (1.6a R3)
+
+
+def list_cols(lv):
+    """ui_list_details_cols (1.6a R3, the owner's decision: a narrow list
+    hides columns): (xs, x3, xm, size, third, mod): Modified hidden first,
+    then the third column, then Size, while the Name column's room would
+    be under d(120)."""
+    s, b = lv.s, lv.body()
+    e = b[0] + b[2]
+    wm, w3, ws = px(144, s), px(192 if lv.wide else 112, s), 0 if lv.wide else px(80, s)
+    need = px(LIST_NAME_MIN, s) + px(44, s)
+    size, third, mod = not lv.wide, True, True
+    if e - wm - w3 - ws - lv.r[0] < need:
+        mod, wm = False, 0
+    if e - wm - w3 - ws - lv.r[0] < need:
+        third, w3 = False, 0
+    if e - wm - w3 - ws - lv.r[0] < need:
+        size, ws = False, 0
+    xm = e - wm
+    x3 = xm - w3
+    return x3 - ws, x3, xm, size, third, mod
 
 
 def list_draw(scr, tok, lv):
@@ -3201,18 +3407,18 @@ def list_draw(scr, tok, lv):
     n = len(lv.items)
     if lv.view == "list":
         hd, rh, d8 = px(28, s), px(28, s), px(8, s)
-        xm = b[0] + b[2] - px(144, s)
-        xt = xm - px(112, s)
-        xs = xt - px(80, s)
+        xs, x3, xm, c_size, c_third, c_mod = list_cols(lv)        # 1.6a R3: the columns that fit
         hy = r[1] + (hd - fh) // 2
-        x3, room3 = (xs, px(192, s) - px(16, s)) if lv.wide else (xt, px(112, s) - px(16, s))   # 1.5 stage 13
+        room3 = px(192, s) - px(16, s) if lv.wide else px(112, s) - px(16, s)   # 1.5 stage 13
         if lv.titles:
             t = lv.titles
             text(scr, f, r[0] + px(36, s), hy, t[0], tok["text.muted"])
-            if not lv.wide:
+            if c_size:
                 text(scr, f, xs + px(80, s) - d8 - text_w(f, t[1]), hy, t[1], tok["text.muted"])
-            text(scr, f, x3 + d8, hy, t[2], tok["text.muted"])
-            text(scr, f, xm + d8, hy, t[3], tok["text.muted"])
+            if c_third:
+                text(scr, f, x3 + d8, hy, t[2], tok["text.muted"])
+            if c_mod:
+                text(scr, f, xm + d8, hy, t[3], tok["text.muted"])
         fill(scr, (r[0], r[1] + hd - px(1, s), b[2], px(1, s)), tok["border"])
         if body is not None:
             scr.clip = body
@@ -3220,33 +3426,34 @@ def list_draw(scr, tok, lv):
                 row = lv.item_rect(i)
                 if row[1] >= b[1] + b[3]:
                     break
-                name, size, typ, mod, ic, _ = lv.items[i]
+                name, size, typ, mod = lv.items[i][:4]
                 ty, ip = row[1] + (rh - fh) // 2, px(16, s)
                 # 1.5 stage 14b: text.muted on surface.hover is below rule T (3.87:1): the drop target in text
                 mc = tok["text" if lv.drop == i else "text.muted"]
                 list_marks(scr, tok, lv, i, row)
-                if ic is not None:
-                    icon(scr, ic, r[0] + px(12, s), row[1] + (rh - ip) // 2, ip, tok["text"])
+                list_icon(scr, tok, lv, i, r[0] + px(12, s), row[1] + (rh - ip) // 2, ip)
                 list_text(scr, f, r[0] + px(36, s), ty, xs - r[0] - px(44, s), name, tok["text"], False)
-                if not lv.wide:
+                if c_size:
                     list_text(scr, f, xs + px(80, s) - d8, ty, px(80, s) - px(16, s), size, mc, True)
-                list_text(scr, f, x3 + d8, ty, room3, typ, mc, False)
-                list_text(scr, f, xm + d8, ty, px(144, s) - px(16, s), mod, mc, False)
+                if c_third:
+                    list_text(scr, f, x3 + d8, ty, room3, typ, mc, False)
+                if c_mod:
+                    list_text(scr, f, xm + d8, ty, px(144, s) - px(16, s), mod, mc, False)
             scr.clip = keep
     elif body is not None:
         scr.clip = body
-        cols, cw, ip = lv.columns(), px(96, s), px(48, s)
+        cols, cw, ip = lv.columns(), px(96, s), px(LIST_ICON, s)
+        fs = font_small(s)              # 1.6a R3: the labels in 12/400
         for i in range(lv.top * cols, n):
             cell = lv.item_rect(i)
             if cell[1] >= b[1] + b[3]:
                 break
-            name, ic = lv.items[i][0], lv.items[i][4]
+            name = lv.items[i][0]
             list_marks(scr, tok, lv, i, cell)
-            if ic is not None:
-                icon(scr, ic, cell[0] + (cw - ip) // 2, cell[1] + px(8, s), ip, tok["text"])
+            list_icon(scr, tok, lv, i, cell[0] + (cw - ip) // 2, cell[1] + px(8, s), ip)
             if name is not None:
-                cut = fit(f, shown_name(name), px(96, s) - 4 * px(2, s), LIST_TEXT_MAX)
-                text(scr, f, cell[0] + (cw - text_w(f, cut)) // 2, cell[1] + px(64, s), cut, tok["text"])
+                cut = fit(fs, shown_name(name), px(96, s) - 4 * px(2, s), LIST_TEXT_MAX)
+                text(scr, fs, cell[0] + (cw - text_w(fs, cut)) // 2, cell[1] + px(LIST_LABEL, s), cut, tok["text"])
         scr.clip = keep
     scrollbar_draw(scr, tok, lv.sb_rect(), lv.lines(), lv.page(), lv.top, lv.sb, s)
 
@@ -3387,46 +3594,67 @@ FILES_PLACES = [b"Home", b"Desktop", b"Documents", b"Downloads", b"Pictures", b"
                 b"This PC"]
 FILES_PLACE_ICONS = ["place_home", "place_desktop", "place_documents", "place_downloads", "place_pictures",
                      "place_music", "place_videos", "place_trash", "place_thispc"]
+# 1.6a R3 (the owner's decision): each place's icon in its kind's flat tint,
+# selected or not; This PC in `text` (its body's colour in the list and grid)
+FILES_PLACE_TINTS = ["icon.tint.home"] + ["icon.tint.folder"] * 6 + ["icon.tint.trash", "text"]
 # The parts (ui_files.h's enum ui_files_part), the buttons first.
 # 1.5 stage 13: the buttons from UF_CUT on (after UF_CLOSE).
 UF_NONE, UF_BACK, UF_FORWARD, UF_UP, UF_LIST, UF_GRID, UF_NEWFOLDER, UF_NEWFILE, UF_OPEN, UF_RENAME, UF_HIDDEN, \
     UF_CLOSE, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH, UF_RESTORE, UF_RESTORE_ALL, UF_EMPTY, UF_TDELETE, UF_ASK_CANCEL, \
-    UF_ASK_OK = range(22)
-UF_BUTTONS = 22
+    UF_ASK_OK, UF_VIEW, UF_MORE = range(24)     # 1.6a R3: the header's View and "..."
+UF_BUTTONS = 24
 FILES_BUTTONS = [b"", b"Back", b"Forward", b"Up", b"List", b"Grid", b"New Folder", b"New File", b"Open", b"Rename",
                  b"Show hidden files", b"Close", b"Cut", b"Copy", b"Paste", b"Move to Trash", b"Restore",
-                 b"Restore all", b"Empty Trash", b"Delete permanently", b"Cancel", b"Ask OK"]
+                 b"Restore all", b"Empty Trash", b"Delete permanently", b"Cancel", b"Ask OK", b"View", b"More"]
 FILES_BUTTON_ICONS = [None, "back", "forward", "up", "list", "grid", "new_folder", "new_file", "open", "rename",
                       None, None, "cut", "copy", "paste", "place_trash", "restore", "restore", "place_trash",
-                      "place_trash", None, None]
+                      "place_trash", None, None, "grid", "more"]
 FILES_PART_NAMES = {b.decode(): i for i, b in enumerate(FILES_BUTTONS) if b}
 FILES_PANEL_LABELS = [b"Name", b"Size", b"Type", b"Modified"]
 FILES_TIPS = {UF_BACK: b"Back (Alt+Left)", UF_FORWARD: b"Forward (Alt+Right)", UF_UP: b"Up (Alt+Up)",
               UF_OPEN: b"Open (Enter)", UF_RENAME: b"Rename (F2)", UF_CUT: b"Cut (Ctrl+X)", UF_COPY: b"Copy (Ctrl+C)",
               UF_PASTE: b"Paste (Ctrl+V)", UF_TRASH: b"Move to Trash (Delete)",
-              UF_TDELETE: b"Delete permanently (Delete)"}
+              UF_TDELETE: b"Delete permanently (Delete)",
+              # 1.6a R3: every header button has a tooltip
+              UF_NEWFOLDER: b"New Folder", UF_RESTORE: b"Restore", UF_RESTORE_ALL: b"Restore all",
+              UF_EMPTY: b"Empty Trash", UF_VIEW: b"Grid view", UF_MORE: b"More"}
 TRASH_TITLES = [b"Name", b"", b"Original location", b"Deleted"]     # 1.5 stage 13 (Q4)
+# 1.6a R3 (ui_files.c's files_slot): a header button's slot from the right ("..." 0) by view
+FILES_SLOTS = {"folder": {UF_MORE: 0, UF_VIEW: 1, UF_TRASH: 2, UF_PASTE: 3, UF_COPY: 4, UF_CUT: 5, UF_NEWFOLDER: 6},
+               "trash": {UF_MORE: 0, UF_VIEW: 1, UF_TDELETE: 2, UF_EMPTY: 3, UF_RESTORE_ALL: 4, UF_RESTORE: 5},
+               "thispc": {UF_MORE: 0, UF_OPEN: 1}}
+FILES_FOLD_MAX = 6                     # slots 1-6 ("..." itself, slot 0, never folds)
 
 
 def files_square(p):
-    """ui_files_square (1.5 stage 13)."""
-    return UF_BACK <= p <= UF_UP or p in (UF_OPEN, UF_RENAME, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH, UF_TDELETE)
+    """ui_files_square (1.6a R3: every header button)."""
+    return (UF_BACK <= p <= UF_UP or p in (UF_NEWFOLDER, UF_OPEN, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH, UF_VIEW, UF_MORE)
+            or UF_RESTORE <= p <= UF_TDELETE)
 
 
-def files_shown(v, part):
-    """1.5 stage 13: the buttons view v shows and hits. 1.5 stage 14b: the
-    This PC view's row holds only Open."""
-    if part == UF_OPEN:
-        return not v.get("trash")
-    if part == UF_HIDDEN:
-        return not v.get("thispc")
-    if part in (UF_NEWFOLDER, UF_NEWFILE, UF_RENAME, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH):
-        return not v.get("trash") and not v.get("thispc")
-    if part in (UF_RESTORE, UF_RESTORE_ALL, UF_EMPTY, UF_TDELETE):
-        return bool(v.get("trash"))
-    if part in (UF_CLOSE, UF_ASK_CANCEL, UF_ASK_OK):
+def files_slots(v):
+    return FILES_SLOTS["thispc" if v.get("thispc") else "trash" if v.get("trash") else "folder"]
+
+
+def files_shown(v, part, L=None):
+    """files_shown (1.6a R3): Back, Forward, Up, and the view's header
+    buttons that did not fold (L given: its rectangle not empty)."""
+    if UF_BACK <= part <= UF_UP:
+        return True
+    if part not in files_slots(v):
         return False
-    return UF_NONE < part < UF_BUTTONS
+    return L is None or L["button"][part][2] > 0
+
+
+def files_grid_shown(v):
+    """1.6a R3: the grid is the view drawn (View shows the other one)."""
+    return v["list"].view == "grid" if v.get("list") is not None else bool(v["chosen"][UF_GRID])
+
+
+def files_tip_text(v, part):
+    if part == UF_VIEW:
+        return b"List view" if files_grid_shown(v) else b"Grid view"
+    return FILES_TIPS[part]
 FILES_LIVE = b"Live mode: files are kept in memory only and are lost at restart."
 FILES_RO = b"/home is read-only: changes can't be saved."
 FILES_NOMEM = b"Not enough memory to open Files."
@@ -3442,51 +3670,50 @@ def files_button_w(f, part, s):
     return px(36, s) + text_w(f, FILES_BUTTONS[part]) + px(12, s)
 
 
-def files_layout(r, s, bar):
-    """ui_files_layout: a dict of rectangles and buttons (a list by part)."""
+def files_layout(r, s, v):
+    """ui_files_layout (1.6a R3: the view's layout): a dict of rectangles
+    and buttons (a list by part); the header (head, path, grip, the folded
+    buttons fold), the bar, the body, the sidebar (190 dp), the content."""
     f = font(s, False)
     d = lambda n: px(n, s)  # noqa: E731
-    E = d(1)
+    E, d4, d8, d32, d48 = d(1), d(4), d(8), d(32), d(HEADER_H)
     x0, x1 = r[0] + E, r[0] + r[2] - E
-    iw, y = x1 - x0, r[1] + d(32)
-    L = {"x0": x0, "iw": iw, "button": [(0, 0, 0, 0)] * UF_BUTTONS}
+    iw, hy = x1 - x0, r[1] + d8
+    L = {"x0": x0, "iw": iw, "button": [(0, 0, 0, 0)] * UF_BUTTONS, "fold": []}
     b = L["button"]
+    tree = v.get("tree") or []
+    L["tree_rows"] = min(len(tree), 3) if v.get("tree_open") else 0
+    L["head"] = (x0, r[1], iw, d48)
+    for i in range(3):
+        b[UF_BACK + i] = (x0 + d8 + i * (d32 + d4), hy, d32, d32)
+    px0 = b[UF_UP][0] + d32 + d8
+    xr = r[0] + r[2] - 3 * d(WINDOW_BUTTON_W) - d8
+    lmin, left = px0 + d(160) + d48, xr
+    slots = files_slots(v)
+    for i in range(UF_BACK, UF_BUTTONS):
+        k = slots.get(i)
+        if k is None:
+            continue
+        bx = xr - (k + 1) * d32 - k * d4
+        if k == 0 or i == UF_VIEW or bx >= lmin:   # "..." and View never fold (the R3 pre-code report)
+            b[i] = (bx, hy, d32, d32)
+            left = min(left, bx)
+    for k in range(FILES_FOLD_MAX, 0, -1):     # the folded ones, from the left
+        for i in range(UF_BACK, UF_BUTTONS):
+            if slots.get(i) == k and b[i][2] == 0 and len(L["fold"]) < FILES_FOLD_MAX:
+                L["fold"].append(i)
+    pw = min(max(left - d48 - px0, 0), d(360))
+    L["path"] = (px0, hy, pw, d32)
+    L["grip"] = (px0 + pw, r[1], left - px0 - pw if left > px0 + pw else 0, d48)
+    y = r[1] + d48 + E
+    bar = v["bar"] != "none"
     L["bar"] = (x0, y, iw if bar else 0, d(28) if bar else 0)
     y += L["bar"][3]
-    L["toolbar"] = (x0, y, iw, d(40))
-    for i in range(3):
-        b[UF_BACK + i] = (x0 + d(8) + i * (d(32) + d(4)), y + d(4), d(32), d(32))
-    gw, lw = files_button_w(f, UF_GRID, s), files_button_w(f, UF_LIST, s)
-    b[UF_GRID] = (x1 - d(8) - gw, y + d(4), gw, d(32))
-    b[UF_LIST] = (b[UF_GRID][0] - d(4) - lw, y + d(4), lw, d(32))
-    p0, p1 = b[UF_UP][0] + d(32) + d(8), b[UF_LIST][0] - d(8)
-    L["path"] = (p0, y + d(4), max(p1 - p0, 0), d(32))
-    y += d(40)
-    L["cmd"] = (x0, y, iw, d(40))
-    L["pc_open"] = (x0 + d(8), y + d(4), d(32), d(32))      # 1.5 stage 14b: This PC's Open
-    bx = x0 + d(8)
-    for i in (UF_NEWFOLDER, UF_NEWFILE):
-        w = files_button_w(f, i, s)
-        b[i] = (bx, y + d(4), w, d(32))
-        bx += w + d(4)
-    bx += d(8)                          # 1.5 stage 13: six squares d(12) after New File
-    for i in (UF_OPEN, UF_RENAME, UF_CUT, UF_COPY, UF_PASTE, UF_TRASH):
-        b[i] = (bx, y + d(4), d(32), d(32))
-        bx += d(32) + d(4)
-    bx = x0 + d(8)                      # the Trash view's row
-    for i in (UF_RESTORE, UF_RESTORE_ALL, UF_EMPTY):
-        w = files_button_w(f, i, s)
-        b[i] = (bx, y + d(4), w, d(32))
-        bx += w + d(4)
-    b[UF_TDELETE] = (bx + d(8), y + d(4), d(32), d(32))
-    hw = files_button_w(f, UF_HIDDEN, s)
-    b[UF_HIDDEN] = (x1 - d(8) - hw, y + d(4), hw, d(32))
-    y += d(40)
     L["status"] = (x0, r[1] + r[3] - E - d(28), iw, d(28))
-    by, bb = y + E, L["status"][1] - E
+    by, bb = y, L["status"][1] - E
     bh = max(bb - by, 0)
     L["body"] = (x0, by, iw, bh)
-    sw = d(168)
+    sw = d(190)
     L["side"] = (x0, by, min(sw, iw), bh)
     cx = x0 + sw + E
     L["content"] = (cx, by, max(x1 - cx, 0), bh)
@@ -3503,9 +3730,8 @@ def files_layout(r, s, bar):
 
 
 def files_brect(L, v, part):
-    """1.5 stage 14b: where a button is in view v (Open at the row's start
-    in the This PC view)."""
-    return L["pc_open"] if v.get("thispc") and part == UF_OPEN else L["button"][part]
+    """Where a button is in view v (1.6a R3: the layout is the view's)."""
+    return L["button"][part]
 
 
 def files_card_rect(L, s, k):
@@ -3602,8 +3828,17 @@ def files_pathbar(L, s, view, path):
 
 
 def files_place_rect(L, s, k):
+    """ui_files_place_rect (1.6a R3): Home to Videos below FAVOURITES; This
+    PC below PLACES, then the tree's rows, then Trash."""
     sd = L["side"]
-    return (sd[0], sd[1] + px(8, s) + k * px(32, s) + (px(9, s) if k >= 7 else 0), sd[2], px(32, s))
+    d8, d28, d32 = px(8, s), px(28, s), px(32, s)
+    x, w, y0 = sd[0] + d8, max(sd[2] - 2 * d8, 0), sd[1] + d8 + d28
+    if k < 7:
+        return (x, y0 + k * d32, w, d32)
+    py = y0 + 7 * d32 + d8 + d28
+    if k == 8:
+        return (x, py, w, d32)
+    return (x, py + d32 + L["tree_rows"] * px(24, s), w, d32)
 
 
 def files_tree_rect(L, s, j):
@@ -3617,8 +3852,7 @@ def files_field_rect(lv, i):
     it = lv.item_rect(i)
     if lv.view == "grid":
         return (it[0] + px(2, s), it[1] + px(58, s), it[2] - px(4, s), px(26, s))
-    b = lv.body()
-    xs = b[0] + b[2] - px(144, s) - px(112, s) - px(80, s)
+    xs = list_cols(lv)[0]                       # 1.6a R3: the columns that fit
     return (it[0] + px(32, s), it[1], max(xs - lv.r[0] - px(36, s), 0), it[3])
 
 
@@ -3630,7 +3864,7 @@ def files_hit(L, v, s, x, y):
     if v["mode"] == "nomem":
         return None, -1
     for i in range(UF_BACK, UF_BUTTONS):
-        if files_shown(v, i) and inside(files_brect(L, v, i)):
+        if files_shown(v, i, L) and inside(files_brect(L, v, i)):
             return i, -1
     if inside(L["path"]):
         tx, f = L["path"][0] + px(32, s), font(s, False)
@@ -3734,7 +3968,7 @@ def files_draw(scr, tok, r, s, v):
     f = font(s, False)
     d = lambda n: px(n, s)  # noqa: E731
     E, fh = d(1), fheight(f)
-    inner = (r[0] + E, r[1] + d(32), r[2] - 2 * E, r[3] - d(32) - E)
+    inner = (r[0] + E, r[1] + E, r[2] - 2 * E, r[3] - 2 * E)     # 1.6a R3: no title bar
     keep = scr.clip
     scr.clip = meet(keep, inner)
     if scr.clip is None:
@@ -3742,10 +3976,10 @@ def files_draw(scr, tok, r, s, v):
         return
     cv = scr.clip
     if v["mode"] == "nomem":
-        text(scr, f, inner[0] + d(24), inner[1] + d(24), FILES_NOMEM, tok["text"])
+        text(scr, f, inner[0] + d(24), r[1] + d(HEADER_H) + d(24), FILES_NOMEM, tok["text"])
         scr.clip = keep
         return
-    L = files_layout(r, s, v["bar"] != "none")
+    L = files_layout(r, s, v)
     if L["bar"][2] > 0:
         scr.clip = meet(cv, L["bar"])
         if scr.clip is not None:
@@ -3754,17 +3988,17 @@ def files_draw(scr, tok, r, s, v):
                  FILES_LIVE if v["bar"] == "live" else FILES_RO, tok["text"])
             fill(scr, (L["bar"][0], L["bar"][1] + L["bar"][3] - E, L["bar"][2], E), tok["border"])
         scr.clip = cv
-    for i in range(UF_BACK, UF_UP + 1):
-        files_button(scr, tok, v, L["button"][i], i, s, f)
     p = L["path"]
     if p[2] > 0 and p[3] > 0:
-        fill_round(scr, p, d(4), 15, tok["surface"])
+        fill_round(scr, p, d(8), 15, tok["surface.side"])       # 1.6a R3: the path field
+        frame_round(scr, p, d(8), E, 15, mix(tok["surface.side"], 0xFFFFFF, 102))
         scr.clip = meet(cv, p)
         if scr.clip is not None:
             ip = d(16)
             icon(scr, "thispc" if v.get("thispc") else "place_trash" if v.get("trash") else "place_home",
                  p[0] + d(8), p[1] + (p[3] - ip) // 2, ip,
-                 tok["accent"])            # 1.5 stage 13: the Trash view's icon; 14b: This PC's
+                 tok["icon.tint.trash" if v.get("trash") and not v.get("thispc") else "icon.tint.home"])
+            # 1.5 stage 13: the Trash view's icon; 14b: This PC's; 1.6a R3: the flat tints
             pb = v.get("pb")
             if pb:
                 # 1.6a R2: the parts' x in the bar's units (files_pb_x), " > " and "..." measured
@@ -3779,41 +4013,47 @@ def files_draw(scr, tok, r, s, v):
                         text(scr, f, tx + x_ - sep, ty, b" > ", tok["text.muted"])
                     text(scr, f, tx + x_, ty, shown_name_n(t[:255], 256), tok["text"])
         scr.clip = cv
-    for i in range(UF_LIST, UF_BUTTONS):        # 1.5 stage 13: the view's command row
-        if files_shown(v, i):
-            files_button(scr, tok, v, files_brect(L, v, i), i, s, f)
-    fill(scr, (L["x0"], L["cmd"][1] + L["cmd"][3], L["iw"], E), tok["border"])
+    for i in range(UF_BACK, UF_BUTTONS):        # 1.6a R3: the header's buttons
+        if files_shown(v, i, L):
+            files_head_button(scr, tok, v, L["button"][i], i, s)
+    fill(scr, (L["x0"], L["head"][1] + L["head"][3], L["iw"], E), tok["border"])
     fill(scr, (L["side"][0] + L["side"][2], L["body"][1], E, L["body"][3]), tok["border"])
     fill(scr, (L["x0"], L["status"][1] - E, L["iw"], E), tok["border"])
     sd = L["side"]
-    if sd[2] > 0 and sd[3] > 0:
-        fill(scr, sd, tok["surface"])
+    if sd[2] > 0 and sd[3] > 0:                 # 1.6a R3: the sidebar (ui_files.c's files_side)
+        fill(scr, sd, tok["surface.side"])
         scr.clip = meet(cv, sd)
         if scr.clip is not None:
-            ip = d(16)
-            fill(scr, (sd[0] + d(12), sd[1] + d(8) + 7 * d(32) + d(4), sd[2] - 2 * d(12), d(1)), tok["border"])
+            hf = font_heading(s)                # ui_fonts_heading: regular without the module's (desktopdump)
+            ip, d8, d28, R = d(16), d(8), d(28), d(7)
+            hh = fheight(hf)
+            hy, py = sd[1] + d8, sd[1] + d8 + d28 + 7 * d(32) + d8
+            text(scr, hf, sd[0] + d(16), hy + (d28 - hh) // 2, b"FAVOURITES", tok["text.muted2"])
+            text(scr, hf, sd[0] + d(16), py + (d28 - hh) // 2, b"PLACES", tok["text.muted2"])
             for k in range(9):
                 it = files_place_rect(L, s, k)
                 if it[1] >= sd[1] + sd[3]:
-                    break
-                if v["place"] == k:
-                    fill(scr, it, tok["surface.active"])
-                    fill(scr, (it[0], it[1] + d(4), d(2), it[3] - 2 * d(4)), tok["accent"])
+                    continue                    # Trash (below the tree) may be out, This PC not
+                sel = v["place"] == k
+                if sel:
+                    fill_round(scr, it, R, 15, tok["row.sel"])
+                    fill(scr, (it[0], it[1] + d8, d(2), it[3] - 2 * d8), tok["accent"])
                 if v.get("drop_on") and v.get("drop_place") == k:     # 1.5 stage 14b: the drop target
-                    fill_round(scr, it, d(4), 15, tok["surface.hover"])
-                    frame_round(scr, it, d(4), d(1), 15, tok["accent"])
-                # 1.5 stage 14b: every place is a place now (Trash since stage 13)
-                icon(scr, FILES_PLACE_ICONS[k], it[0] + d(12), it[1] + (it[3] - ip) // 2, ip, tok["accent"])
-                text(scr, f, it[0] + d(36), it[1] + (it[3] - fh) // 2, FILES_PLACES[k], tok["text"])
+                    fill_round(scr, it, R, 15, tok["surface.hover"])
+                    frame_round(scr, it, R, d(1), 15, tok["accent"])
+                ic, tc = tok[FILES_PLACE_TINTS[k]], tok["text.selected"] if sel else tok["text"]
+                icon(scr, FILES_PLACE_ICONS[k], it[0] + d8, it[1] + (it[3] - ip) // 2, ip, ic)
+                text(scr, f, it[0] + d(32), it[1] + (it[3] - fh) // 2, FILES_PLACES[k], tc)
                 if k == 8:                      # 1.5 stage 15c: This PC's chevron
-                    icon(scr, "chevron_down" if v.get("tree_open") else "chevron", it[0] + it[2] - d(28),
+                    icon(scr, "chevron_down" if v.get("tree_open") else "chevron", it[0] + it[2] - d28,
                          it[1] + (it[3] - ip) // 2, ip, tok["text.muted"])
-            for j, (ic, name) in enumerate((v.get("tree") or [])[:3] if v.get("tree_open") else []):
+            for j in range(L["tree_rows"]):
+                ic, name = v["tree"][j]
                 it = files_tree_rect(L, s, j)       # 1.5 stage 15c: the tree's rows (24 dp)
                 if it[1] >= sd[1] + sd[3]:
                     break
-                icon(scr, ic, it[0] + d(28), it[1] + (it[3] - ip) // 2, ip, tok["text"])
-                files_text(scr, f, it[0] + d(52), it[1] + (it[3] - fh) // 2, it[2] - d(52) - d(8), name, tok["text"])
+                icon(scr, ic, it[0] + d(24), it[1] + (it[3] - ip) // 2, ip, tok["text"])
+                files_text(scr, f, it[0] + d(48), it[1] + (it[3] - fh) // 2, it[2] - d(48) - d8, name, tok["text"])
         scr.clip = cv
     c = L["content"]
     if v["mode"] == "panel":
@@ -3879,18 +4119,47 @@ def files_draw(scr, tok, r, s, v):
     st = L["status"]
     scr.clip = meet(cv, st)
     if scr.clip is not None:
-        files_text(scr, f, st[0] + d(12), st[1] + (st[3] - fh) // 2, st[2] - d(24), v.get("status"),
-                   tok["danger" if v.get("status_error") else "text.muted"])
+        t = v.get("status")             # 1.6a R3: files_status_text keeps 0xFA (the separator)
+        if t is not None:
+            t = bytes(c if 0x20 <= c <= 0x7E or c == 0xFA else 0x3F for c in t[:FILES_TEXT_MAX - 1])
+            text(scr, f, st[0] + d(12), st[1] + (st[3] - fh) // 2, fit(f, t, max(st[2] - d(24), 0), FILES_TEXT_MAX),
+                 tok["danger.text" if v.get("status_error") else "text.muted2"])  # 1.6a R3: both tokens v0.3's
     scr.clip = cv
     tip = v.get("tip", 0)
-    if files_square(tip) and files_shown(v, tip):
+    if files_square(tip) and files_shown(v, tip, L):
         b = files_brect(L, v, tip)
-        name = FILES_TIPS[tip]
-        box = (b[0], b[1] + b[3] + d(4), text_w(f, name) + 2 * d(8), d(24))
-        fill_round(scr, box, d(4), 15, tok["surface"])
-        frame_round(scr, box, d(4), E, 15, tok["border.panel"])
+        name = files_tip_text(v, tip)
+        bx = b[0]
+        w = text_w(f, name) + 2 * d(8)
+        bx1 = L["x0"] + L["iw"]             # 1.6a R3: kept inside the window
+        if bx + w > bx1:
+            bx = bx1 - w
+        if bx < L["x0"]:
+            bx = L["x0"]
+        box = (bx, b[1] + b[3] + d(4), w, d(24))
+        fill_round(scr, box, d(6), 15, tok["surface"])
+        frame_round(scr, box, d(6), E, 15, tok["border.panel"])
         text(scr, f, box[0] + d(8), box[1] + (box[3] - fh) // 2, name, tok["text"])
     scr.clip = keep
+
+
+def files_head_button(scr, tok, v, b, part, s):
+    """1.6a R3 (ui_files.c's files_head_button): no resting fill; on hover
+    a radius d(8) rectangle in surface.hover, while pressed accent.pressed;
+    its 16 dp icon centred in text (disabled when greyed); View shows the
+    other view's icon."""
+    on = v["enabled"][part]
+    pressed = on and v["pressed"] == part
+    hover = on and not pressed and v["hover"] == part
+    R, ip = px(8, s), px(16, s)
+    if pressed:
+        fill_round(scr, b, R, 15, tok["accent.pressed"])
+    elif hover:
+        fill_round(scr, b, R, 15, tok["surface.hover"])
+    ic = FILES_BUTTON_ICONS[part]
+    if part == UF_VIEW:
+        ic = "list" if files_grid_shown(v) else "grid"
+    icon(scr, ic, b[0] + (b[2] - ip) // 2, b[1] + (b[3] - ip) // 2, ip, tok["text" if on else "disabled"])
 
 
 def ASK_STYLES(t):
@@ -3905,6 +4174,7 @@ def files_window(scr, tok, s, r, active, close, v, extra=None):
     extra = dict(extra or {"buttons": {"min", "max"}, "min": "normal", "max": "normal", "maximised": False,
                            "size": (r[2], r[3])})
     extra["grows"] = True
+    extra["header"] = True              # 1.6a R3: files_app.c's window (its header, no title)
     if v["mode"] == "nomem":
         extra["buttons"] = set()
     window(scr, tok, s, r, b"Files", "folder", active, close, lambda scr_, r_: files_draw(scr_, tok, r_, s, v),
@@ -4091,8 +4361,9 @@ SCENE_FILES_ITEMS = [   # name, kind, size text, type, modified, icon (tests/des
 
 
 def scene_files_view(r, s):
-    """The view of the files scene at window r."""
-    L = files_layout(r, s, True)
+    """The view of the files scene at window r (1.6a R3: the layout is the
+    view's: the Live bar, the folder's header)."""
+    L = files_layout(r, s, {"bar": "live"})
     items = [[n, sz, t, m, ic, i in (3, 4)] for i, (n, _, sz, t, m, ic) in enumerate(SCENE_FILES_ITEMS)]
     lv = ListView("list", items, LIST_TITLES, L["content"], s)
     lv.cursor = 4
@@ -4104,9 +4375,10 @@ def scene_files_view(r, s):
     chosen[UF_LIST] = chosen[UF_HIDDEN] = True
     import files_ref
     pb = files_pathbar(L, s, files_ref.V_FOLDER, b"/home/user/Documents")
-    return {"mode": "list", "bar": "live", "enabled": enabled, "chosen": chosen, "hover": UF_NEWFILE,
-            "pressed": UF_OPEN, "tip": UF_BACK, "place": 2, "pb": pb, "list": lv, "renaming": True,
-            "field": field, "status": b"7 items, 300.0 MiB free", "status_error": False}
+    return {"mode": "list", "bar": "live", "trash": False, "thispc": False, "enabled": enabled, "chosen": chosen,
+            "hover": UF_NEWFOLDER, "pressed": UF_COPY, "tip": UF_BACK,     # 1.6a R3: header buttons
+            "place": 2, "pb": pb, "list": lv, "renaming": True,
+            "field": field, "status": b"7 items \xfa 300.0 MiB free on /", "status_error": False}
 
 
 def scene_files_grid(scr, tok, s):
@@ -4132,14 +4404,14 @@ def scene_files(scr, tok, s):
     """tests/desktopdump.c's files scene: the Files window at (16, 4) dp
     (1.5 stage 15c: (16, 16) before; 4 + 552 fits above 800x600's taskbar),
     FILES_W x FILES_H dp, active: the Live bar, the path Home > Documents, Forward
-    greyed, List chosen, Show hidden files on, New File on hover, Open
-    pressed, the tooltip of Back, Documents the current place, seven items
+    greyed, List chosen, Show hidden files on, New Folder on hover, Copy
+    pressed (1.6a R3: header buttons), the tooltip of Back, Documents the current place, seven items
     (folders, a hidden file, text files, a link, a file), two selected, the
     rename field on the fifth."""
     r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
     v = scene_files_view(r, s)
     files_window(scr, tok, s, r, True, "normal", v)
-    return "the window %dx%d, %d path cells" % (r[2], r[3], files_path_cells(files_layout(r, s, True), s))
+    return "the window %dx%d, %d path cells" % (r[2], r[3], files_path_cells(files_layout(r, s, v), s))
 
 
 # 1.5 stage 13: the Trash view, the question over it, the selected rename
@@ -4206,7 +4478,7 @@ def scene_files_s14(scr, tok, s, name):
     import files_ref
     r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
     v = scene_files_view(r, s)
-    L = files_layout(r, s, True)
+    L = files_layout(r, s, v)
     lv = v["list"]
     v.update({"hover": 0, "pressed": 0, "tip": 0, "renaming": False})
     for it in lv.items:
@@ -4217,7 +4489,7 @@ def scene_files_s14(scr, tok, s, name):
         key = "files_thispc_cd" if name in FILES_S15C_SCENES else name
         cards, sel, hover = S14_CARDS[key]
         bar = {"files_thispc": "live", "files_thispc_cd": "none", "files_thispc_ro": "ro"}[key]
-        L = files_layout(r, s, bar != "none")
+        L = files_layout(r, s, {"bar": bar, "thispc": True})     # 1.6a R3: the layout is the view's
         v["enabled"] = [True] * UF_BUTTONS
         for p in (UF_FORWARD, UF_UP, UF_LIST, UF_GRID):
             v["enabled"][p] = False
@@ -4294,13 +4566,13 @@ def scene_files_s13(scr, tok, s, name):
     import files_ref
     r = (px(16, s), px(4, s), px(FILES_W, s), px(FILES_H, s))     # 1.5 stage 15c: (16, 4) dp
     v = scene_files_view(r, s)
-    L = files_layout(r, s, True)
+    L = files_layout(r, s, {"bar": "live", "trash": name in ("files_trash", "files_ask")})     # 1.6a R3
     if name in ("files_trash", "files_ask"):
         rows = [[n, None, loc, date, ic, i == 1] for i, (n, loc, date, ic) in enumerate(SCENE_TRASH_ROWS)]
         lv = ListView("list", rows, TRASH_TITLES, L["content"], s)
         lv.wide, lv.cursor = True, 1
         v.update({"list": lv, "trash": True, "place": 7, "renaming": False, "pressed": 0, "tip": 0,
-                  "hover": UF_RESTORE_ALL if name == "files_trash" else 0, "status": b"4 items, 300.0 MiB free",
+                  "hover": UF_RESTORE_ALL if name == "files_trash" else 0, "status": b"4 items \xfa 300.0 MiB free on /",
                   "pb": files_pathbar(L, s, files_ref.V_TRASH, b"")})
         if name == "files_ask":
             v.update({"mode": "ask", "ask_line1": b"Empty the Trash?",
@@ -4325,6 +4597,39 @@ def scene_files_s13(scr, tok, s, name):
         else:
             m["sel"], m["ring"] = 0, True
         menu_draw(scr, tok, m)
+    return "the window %dx%d, %d path cells" % (r[2], r[3], files_path_cells(L, s))
+
+
+# 1.6a R3 (part 10): the header's "..." menu open (files_more), the window
+# 480 dp wide with its buttons folded into "..." and the menu open
+# (files_narrow), Work and Plan.md cut in the list and the grid (files_cut,
+# files_cut_grid); tests/desktopdump.c's DUMP_MORE .. DUMP_CUT_GRID.
+FILES_R3_SCENES = ("files_more", "files_narrow", "files_cut", "files_cut_grid")
+
+
+def scene_files_r3(scr, tok, s, name):
+    r = (px(16, s), px(4, s), px(480 if name == "files_narrow" else FILES_W, s), px(FILES_H, s))
+    v = scene_files_view(r, s)
+    lv = v["list"]
+    if name == "files_cut_grid":
+        lv.view, lv.cursor, lv.ring = "grid", 3, True
+    for i, it in enumerate(lv.items):
+        if name == "files_cut_grid":
+            it[5] = i == 3
+        del it[6:]
+        it.append(name in ("files_cut", "files_cut_grid") and i in (1, 4))
+    v.update({"renaming": False, "hover": 0, "pressed": 0, "tip": 0})
+    files_window(scr, tok, s, r, True, "normal", v)
+    L = files_layout(r, s, v)
+    if name in ("files_more", "files_narrow"):
+        rows, greyed, ticked = files_more_rows(v, L)
+        menu_more_set(rows)
+        x, y = files_more_point(L, s, r)
+        m = menu_new("Files more", s, menu_place_at(s, scr.w, scr.h - px(40, s), x, y, "Files more"),
+                     greyed=greyed, ticked=ticked)
+        menu_draw(scr, tok, m)
+        return "the \"...\" menu: %d rows (%d folded buttons) at (%d, %d); the window %dx%d" % (
+            len(rows), len(L["fold"]), m["r"][0], m["r"][1], r[2], r[3])
     return "the window %dx%d, %d path cells" % (r[2], r[3], files_path_cells(L, s))
 
 
@@ -4505,7 +4810,75 @@ MENU_DEFS = {
     "Taskbar pin": {"w": 264, "h": 89, "header": False, "rows": [4, 49], "dividers": [44],
                     "labels": [b"Open", b"Unpin from taskbar"], "icons": ["open", "unpin"],
                     "actions": ["f_open", "tunpin"], "hints": [b"Enter", None]},
+    # 1.6a R3: the Files header's "..." menu, its rows set by menu_more_set (ui_menu_more_set).
+    "Files more": {"w": 264, "h": 8, "header": False, "rows": [], "dividers": [], "labels": [], "icons": [],
+                   "actions": [], "hints": []},
 }
+
+MENU_ROWS_MAX = 10                  # ui_menu.h's UI_MENU_ROWS_MAX
+# 1.6a R3: a header button's action in the "..." menu (files_app.c's fa_more_act).
+FILES_MORE_ACTS = {UF_NEWFOLDER: "f_new_folder", UF_NEWFILE: "f_new_file", UF_CUT: "f_cut", UF_COPY: "f_copy",
+                   UF_PASTE: "f_paste", UF_TRASH: "f_trash", UF_TDELETE: "f_delete", UF_RESTORE: "f_restore",
+                   UF_RESTORE_ALL: "f_restore_all", UF_EMPTY: "f_empty", UF_OPEN: "f_open", UF_RENAME: "f_rename",
+                   UF_HIDDEN: "f_hidden", UF_VIEW: "f_view"}
+
+
+def menu_more_set(rows):
+    """ui_menu_more_set (1.6a R3): rows [(label, icon, action, hint,
+    divider)], 36 dp apart from 4 dp; a divider (at most four; past four
+    the row is kept without it, and never above the first row) 4 dp below
+    the row above it and its row 5 dp below the divider; 264 dp wide, the
+    last row's bottom + 4 dp tall."""
+    d = {"w": 264, "header": False, "rows": [], "dividers": [], "labels": [], "icons": [], "actions": [],
+         "hints": []}
+    y = 4
+    for label, icon, act, hint, div in rows[:MENU_ROWS_MAX]:
+        if div and d["rows"] and len(d["dividers"]) < 4:
+            d["dividers"].append(y + 4)
+            y += 9
+        d["rows"].append(y)
+        d["labels"].append(label)
+        d["icons"].append(icon)
+        d["actions"].append(act)
+        d["hints"].append(hint)
+        y += 36
+    d["h"] = y + 4
+    MENU_DEFS["Files more"] = d
+
+
+def files_more_rows(v, L):
+    """files_app.c's fa_more_open (1.6a R3): the "..." menu of view v laid
+    out as L: the header buttons that folded (L["fold"], from the left),
+    then a folder's New File, Open (Enter), Rename (F2), a divider and Show
+    hidden files (ticked while shown); the Trash's divider and Show hidden
+    files; This PC's Refresh (F5). (rows, greyed, ticked), a button's row
+    greyed while the button is."""
+    rows, greyed, ticked = [], 0, 0
+    own = [] if v.get("thispc") else [UF_HIDDEN] if v.get("trash") else [UF_NEWFILE, UF_OPEN, UF_RENAME, UF_HIDDEN]
+    for p in list(L["fold"]) + own:
+        n = len(rows)
+        if p == UF_VIEW:
+            grid = files_grid_shown(v)
+            label, icon = (b"List view", "list") if grid else (b"Grid view", "grid")
+        else:
+            label, icon = FILES_BUTTONS[p], FILES_BUTTON_ICONS[p]
+        hint = b"Enter" if p == UF_OPEN else b"F2" if p == UF_RENAME else None
+        rows.append((label, icon, FILES_MORE_ACTS[p], hint, p == UF_HIDDEN))
+        if not v["enabled"][p]:
+            greyed |= 1 << n
+        if p == UF_HIDDEN and v["chosen"][UF_HIDDEN]:
+            ticked |= 1 << n
+    if v.get("thispc"):
+        rows.append((b"Refresh", None, "f_refresh", b"F5", False))
+    keep = (1 << MENU_ROWS_MAX) - 1     # the kernel stops at UI_MENU_ROWS_MAX rows
+    return rows[:MENU_ROWS_MAX], greyed & keep, ticked & keep
+
+
+def files_more_point(L, s, win_r):
+    """Where fa_more_open opens the menu: its right edge at the "..."
+    button's, 4 dp below it, never left of the window."""
+    b = L["button"][UF_MORE]
+    return max(b[0] + b[2] - px(264, s), win_r[0]), b[1] + b[3] + px(4, s)
 
 # 1.5 stage 15e: the rows with an alternative, shown while the menu's alt bit is set (ui_menu.c's menu_alts).
 MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin", "unpin"),
@@ -4952,7 +5325,9 @@ def dialog_draw(scr, tok, s, dlg):
         for b in (0, 1, 2):
             button(scr_, tok, dialog_button(r, s, b), st[1 if b == 2 else 0], dlg["btn"][b],
                    dlg["ring"] and dlg["focus"] == b, s, lab=DIALOG_LABELS[b])
-    window(scr, tok, s, dlg["r"], b"Power", "power", True, dlg["close"], client)
+    # 1.6a R3: the v0.3 frame (ui_dialog_draw through ui_window_draw_fx), opaque (Q1)
+    window(scr, tok, s, dlg["r"], b"Power", "power", True, dlg["close"], client,
+           {"buttons": set(), "min": "normal", "max": "normal", "maximised": False, "size": None, "fx": True})
 
 
 # 1.5 stage 15e: the M menu is the M panel.
@@ -4968,6 +5343,7 @@ MENU_NAMES = {"M": "M panel", "desktop": "desktop", "Files item": "Files item", 
               **{k: k for k in ("M app tile", "M pinned tile")},                   # 1.5 stage 15e
               **{k: k for k in ("Taskbar button", "Taskbar button maximised", "Taskbar button min only",
                                 "Taskbar button close only", "Taskbar pin")},      # 1.5 stage 15f
+              "Files more": "Files more",                                           # 1.6a R3: the header's "..."
               **{b + t: b for b in ("desktop", "Files space")                       # 1.6 stage 3: logged as
                  for t in (" undo", " redo", " undo redo")}}                       # the menu without the rows
 
@@ -5749,34 +6125,49 @@ DESK_DLG_TITLE = b"Desktop"
 DESK_AROUND = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
 
 
+DESK_CELL_W, DESK_CELL_H, DESK_GAP, DESK_MARGIN_X, DESK_MARGIN_Y = 92, 82, 10, 20, 22
+DESK_ICON, DESK_ICON_Y, DESK_LABEL, DESK_RADIUS = 44, 6, 56, 10
+DESK_PLATE_A, DESK_EDGE_A, DESK_SHADOW_A, DESK_CUT_A = 72, 192, 128, 77   # edge 0.75 (the owner, 1.6a R3)
+
+
+def desk_metrics(s):
+    """ui_deskicons.c's di_metrics (1.6a R3): margins x and y, cell w and h, gap."""
+    return (px(DESK_MARGIN_X, s), px(DESK_MARGIN_Y, s), px(DESK_CELL_W, s), px(DESK_CELL_H, s), px(DESK_GAP, s))
+
+
+def _c_div(a, b):
+    """C's integer division (towards zero)."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b > 0) else -q
+
+
 def desk_layout(w, h, s, items):
-    """ui_deskicons.h: Files' grid cells (96 x 88 dp) in columns from the
-    top left of the area above the taskbar, 8 dp in; the Trash and `items`
-    items, as many as fit, at most DESK_ICONS_MAX."""
+    """ui_deskicons.h (1.6a R3, the concept's column): 92 x 82 dp cells
+    10 dp apart in columns from the top left of the area above the taskbar,
+    20 dp in across and 22 dp down; the Trash and `items` items, as many as
+    fit, at most DESK_ICONS_MAX."""
     bar = h - px(40, s)
-    m, cw, ch = px(8, s), px(96, s), px(88, s)
-    cols = max((w - 2 * m) // cw if w - 2 * m > 0 else 0, 1)
-    rows = max((bar - 2 * m) // ch if bar - 2 * m > 0 else 0, 1)
+    mx, my, cw, ch, g = desk_metrics(s)
+    cols = max(_c_div(w - 2 * mx + g, cw + g), 1)
+    rows = max(_c_div(bar - 2 * my + g, ch + g), 1)
     return {"s": s, "rows": rows, "cols": cols, "n": min(items + 1, rows * cols, DESK_ICONS_MAX)}
 
 
 def desk_cell(d, i):
     if not 0 <= i < d["n"]:
         return (0, 0, 0, 0)
-    s = d["s"]
-    m, cw, ch = px(8, s), px(96, s), px(88, s)
-    return (m + (i // d["rows"]) * cw, m + (i % d["rows"]) * ch, cw, ch)
+    mx, my, cw, ch, g = desk_metrics(d["s"])
+    return (mx + (i // d["rows"]) * (cw + g), my + (i % d["rows"]) * (ch + g), cw, ch)
 
 
 def desk_at(d, x, y):
-    """desk_icons_at: the icon whose cell holds (x, y), or -1."""
-    s = d["s"]
-    m, cw, ch = px(8, s), px(96, s), px(88, s)
-    rx, ry = x - m, y - m
+    """desk_icons_at: the icon whose cell holds (x, y), or -1 (the gaps too)."""
+    mx, my, cw, ch, g = desk_metrics(d["s"])
+    rx, ry = x - mx, y - my
     if rx < 0 or ry < 0:
         return -1
-    col, row = rx // cw, ry // ch
-    if col >= d["cols"] or row >= d["rows"]:
+    col, row = rx // (cw + g), ry // (ch + g)
+    if col >= d["cols"] or row >= d["rows"] or rx % (cw + g) >= cw or ry % (ch + g) >= ch:
         return -1
     i = col * d["rows"] + row
     return i if i < d["n"] else -1
@@ -5784,7 +6175,7 @@ def desk_at(d, x, y):
 
 def desk_field_rect(d, i):
     s, c = d["s"], desk_cell(d, i)
-    return (c[0] + px(2, s), c[1] + px(58, s), c[2] - px(4, s), px(26, s))
+    return (c[0] + px(2, s), c[1] + px(DESK_LABEL - 6, s), c[2] - px(4, s), px(26, s))
 
 
 def desk_view(w, h, items=(), sel=(), cursor=-1, ring=False, drop=-1, renaming=-1, field=None, trash=False,
@@ -5804,53 +6195,60 @@ def desk_key(v):
             v["renaming"], (f.buf, f.pos, f.first, getattr(f, "sel", False)) if f else None, v["trash"], v["band"])
 
 
-def desk_icon(scr, tok, name, x, y, p, s):
+def desk_icon(scr, tok, name, x, y, p, s, cut=False):
     """A desktop icon with its 1 dp bg.deep edge: the icon in bg.deep alone,
-    shifted by 1 dp to each of its eight neighbours, then in its colours."""
+    shifted by 1 dp to each of its eight neighbours, then in its colours;
+    1.6a R3: a cut icon on its bg.deep silhouette, its colours mixed
+    DESK_CUT_A towards bg.deep (the icon at 0.70)."""
     e = px(1, s)
     for dx, dy in DESK_AROUND:
         cicon(scr, name, x + dx * e, y + dy * e, p, mono=tok["bg.deep"])
-    cicon(scr, name, x, y, p)
+    if cut:
+        cicon(scr, name, x, y, p, mono=tok["bg.deep"])
+        cicon(scr, name, x, y, p, on=tok["bg.deep"], dim=DESK_CUT_A)
+    else:
+        cicon(scr, name, x, y, p)
 
 
 def desk_draw(scr, tok, v):
-    """ui_desk_draw: each icon's marks (Files' grid cell's), its icon with
-    its edge, its name on a bg.deep plate (on the selection's fill when
-    selected) or the rename field; then the band."""
+    """ui_desk_draw (1.6a R3, the concept): each icon's marks (the accent
+    plate at 0.28 with its accent.2 edge at 0.75, radius 10 dp; the focus
+    ring in `text`), its 44 dp icon with its edge, its name in the label
+    face over a black 0.50
+    shadow 1 dp lower (no plate) or the rename field; then the band."""
     d = v["layout"]
     s = d["s"]
-    f = font(s, False)
-    ip, g, in4 = px(48, s), px(2, s), px(4, s)
+    f = font_label(s)
+    ip, g, R = px(DESK_ICON, s), px(2, s), px(DESK_RADIUS, s)
     keep = scr.clip
     for i in range(d["n"]):
         cell = desk_cell(d, i)
         scr.clip = meet(keep, cell)
         if scr.clip is None:
             continue
-        shape = inflate(cell, -g)
-        selected = i in v["sel"]
-        if selected:
-            fill_round(scr, shape, in4, 15, tok["surface.active"])
-            fill(scr, (shape[0] + in4, shape[1] + shape[3] - in4, shape[2] - 2 * in4, g), tok["accent"])
-        if v["ring"] and v["cursor"] == i:
-            frame_round(scr, shape, in4, g, 15, tok["accent"])
+        if i in v["sel"]:
+            fill_round_aa(scr, cell, R, tok["accent"], DESK_PLATE_A)
+            frame_round_aa(scr, cell, R, px(1, s), tok["accent.2"], DESK_EDGE_A)
+        if v["ring"] and v["cursor"] == i:      # `text` since R3-2 (the owner): `accent` was 1.80:1 on the plate
+            frame_round(scr, inflate(cell, -g), R - g, g, 15, tok["text"])
         if v["drop"] == i:
-            fill_round(scr, shape, in4, 15, tok["surface.hover"])
-            frame_round(scr, shape, in4, px(1, s), 15, tok["accent"])
+            fill_round(scr, cell, R, 15, tok["surface.hover"])
+            frame_round(scr, cell, R, px(1, s), 15, tok["accent"])
+        cut_ = False
         if i == 0:
             name, ic = DESK_TRASH_NAME, "trash_full" if v["trash"] else "trash"
         else:
-            name, ic = v["items"][i - 1]
+            name, ic = v["items"][i - 1][:2]
+            cut_ = len(v["items"][i - 1]) > 2 and bool(v["items"][i - 1][2])
         if ic:
-            desk_icon(scr, tok, ic, cell[0] + (cell[2] - ip) // 2, cell[1] + px(8, s), ip, s)
+            desk_icon(scr, tok, ic, cell[0] + (cell[2] - ip) // 2, cell[1] + px(DESK_ICON_Y, s), ip, s, cut_)
         if v["renaming"] == i and v["field"] is not None:
             field_draw(scr, tok, v["field"], desk_field_rect(d, i), s, True)
         else:
             cut = fit(f, shown_name(name), cell[2] - 4 * g, LIST_TEXT_MAX)
             cw_ = text_w(f, cut)
-            tx, ty = cell[0] + (cell[2] - cw_) // 2, cell[1] + px(64, s)
-            if not selected:
-                fill_round(scr, (tx - in4, ty - g, cw_ + 2 * in4, fheight(f) + 2 * g), in4, 15, tok["bg.deep"])
+            tx, ty = cell[0] + (cell[2] - cw_) // 2, cell[1] + px(DESK_LABEL, s)
+            text_alpha(scr, f, tx, ty + px(1, s), cut, 0x000000, DESK_SHADOW_A)
             text(scr, f, tx, ty, cut, tok["text"])
     scr.clip = keep
     if v["band"] is not None:
@@ -5891,11 +6289,14 @@ def desk_dialog_draw(scr, tok, s, dlg):
         for b in range(n):
             button(scr_, tok, desk_dialog_button(r, s, n, b), st[1 if b == n - 1 else 0], dlg["st"][b],
                    dlg["ring"] and dlg["focus"] == b, s, lab=dlg["labels"][b])
-    window(scr, tok, s, dlg["r"], DESK_DLG_TITLE, "desktop", True, dlg["close"], client)
+    # 1.6a R3: the v0.3 frame (ui_deskdraw.c's dialog through ui_window_draw_fx), opaque (Q1)
+    window(scr, tok, s, dlg["r"], DESK_DLG_TITLE, "desktop", True, dlg["close"], client,
+           {"buttons": set(), "min": "normal", "max": "normal", "maximised": False, "size": None, "fx": True})
 
 
 # The desktop's static scenes (tests/desktopdump.c builds the same; part static compares them).
-DESK_SCENE_ITEMS = [(b"Projects", "folder"), (b"notes.txt", "textfile"), (b"photo.png", "file"),
+# 1.6a R3: photo.png (icon 3) cut, drawn dimmed.
+DESK_SCENE_ITEMS = [(b"Projects", "folder"), (b"notes.txt", "textfile"), (b"photo.png", "file", True),
                     (b"A name much longer than its cell.txt", "textfile"), (b"shortcut", "link"),
                     (b"caf\xe9 \x01menu.txt", "textfile")]
 DESK_SCENES = ("desk_icons", "desk_selected", "desk_band", "desk_drop", "desk_rename", "desk_full", "desk_ask",
@@ -5979,8 +6380,8 @@ def contrast_tables(root=ROOT):
             cols = [c.strip() for c in s.strip("|").split("|")]
             if len(cols) != 6 or cols[0] == "Foreground" or set(cols[0]) <= set("-"):
                 continue
-            fg = re.findall(r"`([a-z.]+)`", cols[0])
-            bgs = re.findall(r"`([a-z.]+)`", cols[1])
+            fg = re.findall(r"`([a-z][a-z0-9.]*)`", cols[0])     # 1.6a R3: digits (text.muted2)
+            bgs = re.findall(r"`([a-z][a-z0-9.]*)`", cols[1])
             ratios = [float(v) for v in re.findall(r"(\d+\.\d\d)", cols[3])]
             if len(fg) == 1 and bgs and len(ratios) == len(bgs):
                 cur.append((fg[0], bgs, ratios, cols[4], cols[5], cols[2]))
@@ -6001,12 +6402,15 @@ def contrast_check(path):
     the recomputed one; carried-bar: the row's result names the `accent`
     bar, and in every scene that recorded the pair, the same scene also
     recorded the bar as a state pair (`accent` on that fill) that passes;
-    carried-pointer: the row's result names the pointer."""
+    carried-pointer: the row's result names the pointer. 1.6a R3: a pair
+    on the selected desktop icon's plate (`accent` at DESK_PLATE_A over a
+    token, no token itself) is computed against its rule, and the plate's
+    `accent.2` edge against the token under the plate (N)."""
     defs = c_defines("kernel/display/tokens.h")
     names = {}
     for t, _, _ in guide_tokens():
         v = defs.get("UI_" + t.upper().replace(".", "_"))
-        if v is not None:
+        if v is not None and t not in names.get(v, []):    # 1.6a R3: v0.3 lists 9 tokens again
             names.setdefault(v, []).append(t)
     tables = contrast_tables()
     pairs, scenes, lost = {}, set(), 0
@@ -6034,7 +6438,34 @@ def contrast_check(path):
     # (Subtle 0.96, Medium 0.88, Strong 0.80) over the Glow's three stops,
     # and the pressed (or hover) cell, whatever the scenes recorded.
     logo_n = sum(n for (kind, _, _), n in pairs.items() if kind == "logo")
-    edge = {k: n for k, n in pairs.items() if k[0] == "edge"}
+    # 1.6a R3: the selected desktop icon's plate (`accent` at DESK_PLATE_A
+    # over a token; the trace scenes draw it over bg.deep) has no token: the
+    # Design Guide's section 12 judges it as computed (its paragraph "Text
+    # on the wallpaper"; over the wallpaper itself part 10's labels check).
+    # plates: the plate's colour -> (the token under it, its colour).
+    acc_p = defs.get("UI_ACCENT")
+    plates = {mix(c, acc_p, DESK_PLATE_A): ("/".join(nms), c) for c, nms in names.items()} if acc_p is not None else {}
+    # Its 1 dp `accent.2` edge is drawn by the frame that also draws the M
+    # button's edge (ui_fx.c traces both as "edge"): an edge pair in
+    # `accent.2` on a plate is that edge, judged at >= 3:1 (N) as drawn
+    # (accent.2 at DESK_EDGE_A over the plate) against the token under the
+    # plate; only white edges are the M button's.
+    acc2_p = defs.get("UI_ACCENT_2")
+    # The edge lies on the plate's rim too, where its anti-aliased fill
+    # covers less: `accent` at 0 to DESK_PLATE_A over the token.
+    rims = {mix(c, acc_p, a): ("/".join(nms), c) for c, nms in names.items()
+            for a in range(DESK_PLATE_A + 1)} if acc_p is not None else {}
+    pedge = {k: n for k, n in pairs.items() if k[0] == "edge" and k[1] == acc2_p and k[1] != M_EDGE_RGB}
+    if pedge:
+        worst = min((contrast(mix(bg, fg, DESK_EDGE_A), rims[bg][1]) if bg in rims else 0.0, bg)
+                    for (_, fg, bg) in pedge)
+        ok = worst[0] >= RULES["N"]
+        print("CONTRAST %s plate edge >= 3:1: accent.2 at %d/256 over the selected plate (%d pixels, %d colours under "
+              "it), at worst %.2f (on #%06X%s)" % (
+                  "pass" if ok else "FAIL", DESK_EDGE_A, sum(pedge.values()), len(pedge), worst[0], worst[1],
+                  ", the plate over " + rims[worst[1]][0] if worst[1] in rims else ", no plate"))
+        bad += not ok
+    edge = {k: n for k, n in pairs.items() if k[0] == "edge" and k not in pedge}
     if logo_n or edge:
         bar, active = defs.get("UI_SURFACE_BAR"), defs.get("UI_SURFACE_ACTIVE")
         under = [("surface.bar at %.2f over #%06X" % (a / 256, g), mix(g, bar, a))
@@ -6055,8 +6486,18 @@ def contrast_check(path):
               "the edge (white at %d/256, %d pixels) at worst %.2f on %s" % (
                   "pass" if ok else "FAIL", logo_n, M_EDGE_ALPHA, sum(edge.values()), worst[0], worst[1]))
         bad += not ok
+    # 1.6a R3 (the owner's icon rule, every icon >= 3:1 everywhere): a cut
+    # item's icon on the desktop, its colours mixed towards the background
+    # (UI_TRACE_CUT), has no token: each pair must reach 3:1 as computed.
+    cut = {k: n for k, n in pairs.items() if k[0] == "cut"}
+    if cut:
+        worst = min((contrast(fg, bg), fg, bg) for (_, fg, bg) in cut)
+        ok = worst[0] >= RULES["N"]
+        print("CONTRAST %s cut icons >= 3:1: %d pairs (%d pixels), at worst %.2f (%06X on %06X)" % (
+            "pass" if ok else "FAIL", len(cut), sum(cut.values()), worst[0], worst[1], worst[2]))
+        bad += not ok
     for (kind, fg, bg), n in sorted(pairs.items()):
-        if kind in ("logo", "edge"):
+        if kind in ("logo", "edge", "cut"):
             continue
         table = tables.get("Text" if kind == "text" else "Icons", [])
         found = None
@@ -6066,6 +6507,18 @@ def contrast_check(path):
                     if row[0] == fname and bname in row[1]:
                         found = (fname, bname, row)
         desc = "%s %06X on %06X (%d pixels)" % (kind, fg, bg, n)
+        if not found and bg in plates and kind not in CARRIED:
+            # 1.6a R3: on the selected plate (above): computed, rule T for
+            # text, N for an icon or a mark; the foreground must be a token.
+            rule = "T" if kind == "text" else "N"
+            got = contrast(fg, bg)
+            ok = fg in names and got >= RULES[rule]
+            print("CONTRAST %s %s: %s on the selected plate (`accent` at %d/256 over %s; no token: computed, the "
+                  "Design Guide's section 12), rule %s, ratio %.2f" % (
+                      "pass" if ok else "FAIL", desc, "/".join(names.get(fg, ["no token"])), DESK_PLATE_A,
+                      plates[bg][0], rule, got))
+            bad += not ok
+            continue
         if not found:
             print("CONTRAST FAIL %s: %s on %s is no row of the %s table" % (
                 desc, "/".join(names.get(fg, ["no token"])), "/".join(names.get(bg, ["no token"])),
@@ -6108,6 +6561,7 @@ def contrast_check(path):
 
 SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scene_files_grid,  # 1.5 stage 12
           **{n: (lambda scr, tok, s, n=n: scene_files_s13(scr, tok, s, n)) for n in FILES_S13_SCENES},  # 13
+          **{n: (lambda scr, tok, s, n=n: scene_files_r3(scr, tok, s, n)) for n in FILES_R3_SCENES},   # 1.6a R3
           **{n: (lambda scr, tok, s, n=n: scene_files_s14(scr, tok, s, n)) for n in FILES_S14_SCENES},  # 14b
           "storageicons": scene_storageicons,                                                     # 14b
           **{n: (lambda scr, tok, s, n=n: scene_files_s14(scr, tok, s, n)) for n in FILES_S15C_SCENES},  # 15c
@@ -6312,9 +6766,122 @@ def coverage_table(path):
     return 0
 
 
+# ---- 1.6a R3: the spacing and radius tokens (kernel/display/ui_metrics.h) ----
+
+METRICS_NAMED = {"UI_WINDOW_TITLE_H": "a %d dp title bar", "UI_WINDOW_BUTTON_W": "%d\u00d732 dp targets",
+                 "UI_WINDOW_BUTTON_ICON": "with %d dp stroke icons", "UI_HEADER_H": "the %d dp integrated header"}
+
+
+def metrics_check(root=ROOT):
+    """ui_metrics.h against the Design Guide's section 4: the UI_SPACE_n
+    defines are exactly its "Spacing tokens" list (each n its value); the
+    UI_RADIUS_* defines are exactly its "Radius tokens" list (each entry's
+    value, and the define's comment equal to the entry's words); each
+    named size is the number in the sentence that names it. A define none
+    of these accounts for fails."""
+    src = open(os.path.join(root, "kernel/display/ui_metrics.h"), encoding="ascii").read()
+    defs = re.findall(r"^#define\s+(UI_\w+)\s+(\d+)\s*(?:/\*\s*(.*?)\s*\*/)?\s*$", src, re.M)
+    guide = open(os.path.join(root, "docs/design/design-guide.md"), encoding="utf-8").read()
+    sec = re.search(r"^## 4\. .*?(?=^## 5\. )", guide, re.M | re.S)
+    sec = sec.group(0) if sec else ""
+    bad, seen = 0, set()
+    sp = re.search(r"\*\*Spacing tokens:\*\* ([0-9, ]+) dp\.", sec)
+    want = [int(v) for v in sp.group(1).split(",")] if sp else []
+    got = sorted(int(v) for n, v, _ in defs if n.startswith("UI_SPACE_") and n == "UI_SPACE_%s" % v)
+    names = [n for n, _, _ in defs if n.startswith("UI_SPACE_")]
+    ok = bool(want) and got == sorted(want) and len(names) == len(want)
+    print("METRICS %s spacing: the guide %s, ui_metrics.h %s" % ("pass" if ok else "FAIL", want, got))
+    bad += not ok
+    seen.update(names)
+    corners = re.search(r"Radius tokens:\n((?:  - .*\n)+)", sec)
+    entries = re.findall(r"^  - (\d+) dp: (.*?);?$", corners.group(1), re.M) if corners else []
+    radii = [(n, int(v), (c or "")) for n, v, c in defs if n.startswith("UI_RADIUS_")]
+    ok = bool(entries) and len(radii) == len(entries) and \
+        all(v == int(ev) and c == ew for (n, v, c), (ev, ew) in zip(radii, entries))
+    print("METRICS %s radius: %d entries in the guide, %d defines%s" % (
+        "pass" if ok else "FAIL", len(entries), len(radii),
+        "" if ok else ": " + "; ".join("%s %d '%s' / %s '%s'" % (n, v, c, ev, ew) for (n, v, c), (ev, ew) in
+                                       zip(radii + [("-", 0, "")] * len(entries), entries + [("-", "")] * len(radii)))))
+    bad += not ok
+    seen.update(n for n, _, _ in radii)
+    for n, v, _ in defs:
+        if n in METRICS_NAMED:
+            phrase = METRICS_NAMED[n] % int(v)
+            ok = phrase in sec
+            print("METRICS %s named: %s %s, the guide says '%s'" % ("pass" if ok else "FAIL", n, v, phrase))
+            bad += not ok
+            seen.add(n)
+    missing = sorted(set(METRICS_NAMED) - seen)
+    rest = [n for n, _, _ in defs if n not in seen]
+    if missing or rest:
+        print("METRICS FAIL: not in ui_metrics.h %s; not accounted for %s" % (missing, rest))
+        bad += 1
+    print("METRICS result: %s (%d defines)" % ("PASS" if bad == 0 else "FAIL (%d)" % bad, len(defs)))
+    return 0 if bad == 0 else 1
+
+
+def labels_check(modes):
+    """1.6a R3 (the report's section 2.5): the desktop's labels on the
+    rendered wallpaper, in each mode (w, h): in every cell of the icon
+    column (as many as fit), every background pixel of the label band (from
+    the label's top to the cell's bottom, the cell's width) against `text`
+    (rule T), and under the selected plate (`accent` at DESK_PLATE_A) too;
+    the plate's edge (`accent.2` at DESK_EDGE_A over the plate) against the
+    wallpaper just outside it (rule N), every pixel of the cell's outline.
+    R3-2 (the owner's decision): the focus ring (`text`, 2 dp on the cell
+    shrunk by 2 dp) on the plate and on the bare wallpaper (rule N), every
+    pixel of its band."""
+    tok, bad = colours(), 0
+    text, acc, acc2 = tok["text"], tok["accent"], tok["accent.2"]
+    for w, h in modes:
+        s = scale_of(w, h)
+        desktop_base(w, h)
+        wall = _backgrounds[(w, h)]
+        d = desk_layout(w, h, s, DESK_ICONS_MAX)
+        tw, pw, ew, n = (99.0, 0), (99.0, 0), (99.0, 0), 0
+        g, under = px(2, s), set()
+        for i in range(d["n"]):
+            c = desk_cell(d, i)
+            for y in range(c[1] + g, min(c[1] + c[3] - g, h)):
+                for x in range(c[0] + g, min(c[0] + c[2] - g, w)):
+                    if c[0] + 2 * g <= x < c[0] + c[2] - 2 * g and c[1] + 2 * g <= y < c[1] + c[3] - 2 * g:
+                        continue
+                    o = (y * w + x) * 3
+                    under.add(wall[o] << 16 | wall[o + 1] << 8 | wall[o + 2])
+            for y in range(c[1] + px(DESK_LABEL, s), min(c[1] + c[3], h)):
+                for x in range(c[0], min(c[0] + c[2], w)):
+                    o = (y * w + x) * 3
+                    p = wall[o] << 16 | wall[o + 1] << 8 | wall[o + 2]
+                    tw = min(tw, (contrast(text, p), p))
+                    pw = min(pw, (contrast(text, mix(p, acc, DESK_PLATE_A)), p))
+                    n += 1
+            for y in range(c[1], min(c[1] + c[3], h)):
+                for x in range(c[0], min(c[0] + c[2], w)):
+                    if c[0] < x < c[0] + c[2] - 1 and c[1] < y < c[1] + c[3] - 1:
+                        continue
+                    o = (y * w + x) * 3
+                    p = wall[o] << 16 | wall[o + 1] << 8 | wall[o + 2]
+                    ew = min(ew, (contrast(mix(mix(p, acc, DESK_PLATE_A), acc2, DESK_EDGE_A), p), p))
+        rw = min([(min(contrast(text, mix(p, acc, DESK_PLATE_A)), contrast(text, p)), p) for p in under] or
+                 [(0.0, 0)])
+        ok = tw[0] >= RULES["T"] and pw[0] >= RULES["T"] and ew[0] >= RULES["N"] and rw[0] >= RULES["N"] and n > 0
+        print("LABELS %s %dx%d: %d cells, %d label pixels: text on the wallpaper at worst %.2f (#%06X), on the "
+              "selected plate %.2f (#%06X); the plate's edge %.2f (#%06X); the focus ring (%d colours under it, "
+              "plate or bare) %.2f (#%06X)" % (
+                  "pass" if ok else "FAIL", w, h, d["n"], n, tw[0], tw[1], pw[0], pw[1], ew[0], ew[1], len(under),
+                  rw[0], rw[1]))
+        bad += not ok
+    print("LABELS result: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
+    return 0 if bad == 0 else 1
+
+
 def main():
     if sys.argv[1:] == ["--tokens"]:
         return tokens_check()
+    if sys.argv[1:] == ["--metrics"]:                   # 1.6a R3
+        return metrics_check()
+    if len(sys.argv) >= 4 and sys.argv[1] == "--labels" and len(sys.argv) % 2 == 0:    # 1.6a R3
+        return labels_check([(int(sys.argv[i]), int(sys.argv[i + 1])) for i in range(2, len(sys.argv), 2)])
     if len(sys.argv) == 3 and sys.argv[1] == "--coverage-table":
         return coverage_table(sys.argv[2])
     if len(sys.argv) == 3 and sys.argv[1] == "--contrast":

@@ -244,6 +244,10 @@ void files_clip_init(struct files_clip *c, char *store);
 void files_clip_begin(struct files_clip *c, bool cut);
 enum files_clip_add files_clip_add(struct files_clip *c, const char *path, uint32_t len);
 bool files_clip_empty(const struct files_clip *c);     /* Paste greyed */
+/* 1.6a R3 (cut items dimmed): true if the clipboard holds a cut and one of
+ * its paths is exactly dir (dlen bytes; "/" or no trailing slash) + "/" +
+ * name: never a copy, never a name of another folder, never a prefix. */
+bool files_clip_has(const struct files_clip *c, const char *dir, uint32_t dlen, const char *name);
 const char *files_clip_path(const struct files_clip *c, uint32_t i, uint32_t *len);
 void files_clip_clear(struct files_clip *c);
 /* 1.6a S3c: a cut pasted with items skipped keeps only those: path i

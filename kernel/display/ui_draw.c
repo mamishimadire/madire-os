@@ -226,6 +226,24 @@ void ui_text(const struct ui_canvas *c, const struct font *f, int32_t x, int32_t
     }
 }
 
+void ui_text_alpha(const struct ui_canvas *c, const struct font *f, int32_t x, int32_t y, const char *text, uint32_t rgb,
+                   int64_t a)
+{
+    const struct uifont_face *aa = uifont_face_of(f);
+    if (aa) {
+        uifont_draw_alpha(c->s, c->clip, aa, x, y, text, udraw_len(text), rgb, a);
+        return;
+    }
+    for (uint32_t i = 0; text[i]; i++) {
+        const uint8_t *glyph = f->bits + (uint32_t)(uint8_t)text[i] * f->height * f->row_bytes;
+        int64_t gx = (int64_t)x + (int64_t)i * f->width;
+        for (uint32_t row = 0; row < f->height; row++)
+            for (uint32_t col = 0; col < f->width; col++)
+                if (glyph[row * f->row_bytes + (col >> 3)] & (0x80u >> (col & 7)))
+                    ui_blend(c, gx + col, (int64_t)y + row, rgb, a);   /* clipped there; never traced */
+    }
+}
+
 int32_t ui_text_width(const struct font *f, const char *text)
 {
     return ui_text_width_n(f, text, udraw_len(text));

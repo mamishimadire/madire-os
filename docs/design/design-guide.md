@@ -63,6 +63,36 @@ Each token was **sampled** from the mockup (the average of a flat area, or the b
 | `accent.pressed` | `#206CC2` | a dialog button while pressed (primary and secondary): `accent` × 0.8, rounded down (as `danger.pressed`). **Derived** |
 | `surface.hover` | `#173C72` | the secondary button on hover: each `surface.active` channel moved 1/4 of the way to `accent`, rounded down. **Derived** |
 
+**The Dark palette v2 (v0.3, 1.6a R3)** (the desktop concept's palette; [plans/1.6.md](../plans/1.6.md), C7.3). A token listed here and in a table above takes **this table's value**; the tables above keep the 1.2 values, which the splash, the wallpaper and the pointer still use (their 13 colour constants are frozen at them: `wallpaper_core.h`, `pointer_core.h`). Every other token keeps its value.
+
+| Token | Before (1.2) | Adopted v0.3 | Use |
+|---|---|---|---|
+| `surface.window` | `#0A1325` | `#111B2E` | window body, title bar and header; at rest blended with the wallpaper at 0.72 (section 4) |
+| `border` | `#1F2B40` | `#22304A` | dividers |
+| `accent` | `#2987F3` | `#1E90FF` | focus, selection marks, the primary button, icons. **Never as text on a window** (on a translucent one it reaches only 4.39:1) |
+| `text` | `#FAF9FE` | `#E6EDF3` | primary text, line icons |
+| `text.muted` | `#8B9BB4` | `#9AA9C0` | secondary text, an inactive window's title |
+| `text.on.accent` | `#011239` | `#04121F` | the primary button's label on `accent` |
+| `accent.hover` | `#5EA5F6` | `#56ABFF` | the primary button on hover: each `accent` channel c → c + (255 − c) / 4, rounded down. **Derived** |
+| `accent.pressed` | `#206CC2` | `#166CBF` | a dialog button while pressed: `accent` × 0.75, rounded down (× 0.8 left `text` below 4.5:1). **Derived** |
+| `surface.hover` | `#173C72` | `#143F75` | the secondary button and a title-bar button on hover: each `surface.active` channel moved 1/4 of the way to `accent`, rounded down. **Derived** |
+| `text.muted2` | – | `#8B9BB4` | sidebar section headings, the status line |
+| `accent.2` | – | `#22D3EE` | the desktop selection plate's edge |
+| `text.selected` | – | `#5CB8FF` | the selected sidebar row's label (its icon keeps its tint) |
+| `surface.side` | – | `#0D1626` | Files' sidebar and path field; blended like `surface.window` |
+| `switch.off` | – | `#5B6B84` | a switch that is off (drawn from 1.6a S4c) |
+| `disabled` | – | `#5B6B84` | a control that cannot be used now (Back and Forward with nowhere to go); exempt from the contrast rule |
+| `text.on.danger` | – | `#FFFFFF` | the close glyph on `danger` and `danger.pressed` |
+| `danger.text` | – | `#F36D6D` | error text on a window (Files' status line) |
+| `icon.tint.folder` | – | `#3BA7FF` | the folder icon; the sidebar's folder places (Desktop to Videos) |
+| `icon.tint.home` | – | `#22D3EE` | the home icon (`accent.2`'s value, named for the icon); the sidebar's Home |
+| `icon.tint.trash` | – | `#8B9BB4` | the Trash icon; the sidebar's Trash |
+| `icon.tint.page` | – | `#C9D4E3` | the document icon |
+| `row.sel` | – | `#102B4C` | the selected sidebar row: `accent` at 0.18 (46/256) over `surface.side`, rounded down. **Derived, opaque** (so translucency never changes its contrast) |
+| `cell.sel` | – | `#133257` | a selected grid cell or list row: `accent` at 0.20 (51/256) over `surface.window`, rounded down. **Derived, opaque** |
+
+**The icon tints (1.6a R3, the owner's decision, 2026-12-25):** one flat tint per icon kind wherever the icon appears (the desktop, the Files list, grid and sidebar, selected or not); emblems, lines, badges and the desktop icons' 1 dp `bg.deep` edge are kept. This PC, the disk, the memory and the CD drive have no tint: their bodies keep `text` (`text.muted` for the disc), in the sidebar and the This PC tree too. Every tint passes 3:1 on every background it lies on (section 12).
+
 Other numbers read on 2026-10-24, for the record: the About title bar averages `#0B1426` and its body `#0B1527` (v0.1's `surface.window` `#0A1325` kept); the About divider `#1F2B40` (= `border`); the menu header's divider `#1A273B` and the divider above Shut Down `#151F34` (v0.1's menu divider `#171F37` lies between them; dividers keep `border`); the close and minimise glyphs, the chevrons and the About window's labels peak at `#F7F3FB`–`#FCFAFE` (= `text`); the M button's cell `#132654`/`#102349` (v0.1's `surface.active` `#112447` kept). The mockup is static, so **no hover or pressed state can be sampled**: every hover and pressed colour below is chosen, and says so.
 
 **Contrast:** computed for every pair in use in section 12. **Rule:** text needs at least 4.5:1 against its background; large text (at least 18 dp, or 14 dp bold) at least 3:1; icons and other non-text interface parts (a control's identifying graphic, a focus ring, a selection mark) at least 3:1.
@@ -80,7 +110,8 @@ Other numbers read on 2026-10-24, for the record: the About title bar averages `
 Every text pair is at least 4.5:1 and every control at least 3:1; disabled controls are exempt (section 12; the pairs are in plans/1.6.md C7.3).
 
 **Depth (v0.3):**
-- **Opaque:** windows, dialogs and menus' content areas.
+- **Opaque:** dialogs and menus' content areas; a window while it is dragged by its title bar or header.
+- **Windows at rest (1.6a R3, decision Q1):** a window's own background pixels (`surface.window`, `surface.side`) are blended with the **wallpaper alone** (the cached wallpaper with its faint logo, never the icons or windows under it) at 0.72 (184/256), inside the window's rounded shape; text, icons, selections and edges stay opaque. Every pair passes against the wallpaper's brightest pixel (section 12). The strengths and whether windows stay translucent while dragged are the owner's choice after R4.
 - **Translucent:** the taskbar (Medium 0.88), the widgets' cards (0.78), the M panel and Quick settings (0.96). They blend over the wallpaper and the layers under them, with no live blur. Subtle adds 0.08 and Strong takes 0.08 off. The Transparency switch off makes them opaque. A text on them is checked over the wallpaper's brightest and darkest colours.
 - **Shadows:** soft, downwards, from one integer profile as 9-slices:
   - windows `0 16 40` at 0.40;
@@ -189,7 +220,7 @@ Nothing resembles another system's icons; Papirus is study only, Fluent UI Syste
 - **Smallest supported screen:** 800×600 (decision 2 of 1.2: any mode from 800×600 at 32 or 24 bpp).
 - **The desktop's composition (v0.3):**
   - the Glow wallpaper (section 2) with the logo at 10 %, right of centre;
-  - the desktop icons in a column (left 20, top 22, 92 dp wide, 10 dp apart);
+  - the desktop icons in a column (left 20, top 22, 92 dp wide, 10 dp apart); **as built in 1.6a R3:** cells 92 × 82 dp, the icon in its flat tint with its 1 dp `bg.deep` edge, the name below it in the 12/500 face, `text` with a 1 dp shadow (black at 0.50, one dp down) and no plate; a selected icon on a plate (radius 10 dp, `accent` at 0.28) with a 1 dp `accent.2` edge at 0.75 (the owner's decision; 0.60 was 2.68:1 at worst) and a soft shadow; a cut icon dimmed to 0.70 (its name not); the names are checked against the rendered wallpaper (section 12);
   - the widgets at the right (224 dp wide, 16 dp from the edge; not at 800x600);
   - the floating taskbar.
 
@@ -201,6 +232,8 @@ Nothing resembles another system's icons; Papirus is study only, Fluent UI Syste
 **"SIMPLE · SECURE · FURTHER TOGETHER"** (decision 15 of 1.2), in small capitals with the middle dot `·` between the words, in `text.muted`, below the wordmark. The mockup's taglines are not used.
 
 ## 8. Windows (v0.2)
+
+**As built in 1.6a R3 (v0.3; these rules replace the ones below where they differ):** 14 dp corners, anti-aliased, with the window shadow (section 2) on every window and dialog; at rest a window's background is translucent over the wallpaper (section 2, Depth). The title bar stays 32 dp; minimise, maximise and close are 40 × 32 dp targets with 12 dp icons, at the right end; the close icon on hover and while pressed is `text.on.danger` (white) on `danger` and `danger.pressed` (`text` was 2.95:1 on `danger`). **The integrated header (Files):** no title bar; a 48 dp header holds the window's own controls (section 14) with the three window buttons at its right end, 8 dp down; the window moves by the header's free part (its grip), which also maximises on a double click and opens the window menu on a right click. Dialogs take the same frame (14 dp corners, the shadow) and stay opaque.
 
 - **The frame:** the title bar and the body both in `surface.window` (no line between them, as in the mockup); a 1 dp edge all round, `border.window` on the active window and `border.inactive` on the others; 6 dp corners.
 - **The title bar (32 dp):** the window's icon (16 dp) 8 dp from the left edge, centred vertically; the title 8 dp after it, in bold, `text` on the active window and `text.muted` on the others; at the right end the close button, a 32×32 dp target. No minimise or maximise button in 1.3 (decision 10). **1.5 stage 8 (C4):** left of the close button, the maximise button (the restore icon while maximised) and then the minimise button, each a 32×32 dp target with its 16 dp icon in `text`; no fill when normal, `surface.hover` on hover (shown by the pointer, as Cancel's), `accent.pressed` while pressed (*chosen*), square corners; the title is clipped 8 dp before the leftmost button. The Console window has minimise only (its 80×25 grid stays); the About window both; a dialog neither. **Minimise** hides the window to its taskbar button (the focus passes to the top window not minimised); **maximise** fills the area above the taskbar, and restore puts back the rectangle it had; a maximised window is not dragged, and a window whose content has its own size (the About window) shows it centred across, from the top; a **double click** on the title bar (the second press within 500 ms of the first click, within 4 dp) toggles maximise.
@@ -221,7 +254,7 @@ Nothing resembles another system's icons; Papirus is study only, Fluent UI Syste
 - **Closing:** a click outside the menu, Esc, or choosing a row closes it; Up and Down move the selection, Enter chooses. **A click outside a menu only closes it (1.3 stage 5, the owner):** the click does nothing else (no window is raised or focused by it).
 - **The power dialog (1.5 stages 6 and 8; it replaced the Restart dialog below):** the same window and layout, titled "Power" with the power icon, the text "Shut down or restart Madire OS?" over the mode's second line ("Files in Live mode are lost." in Live mode), and three buttons 96×32 dp at 32, 136 and 240 dp across: **Cancel** and **Restart** in the secondary style, **Shut down** in the primary style (bold), with the Restart dialog's states, focus and keys (Cancel focused first; Tab moves through the three).
 - **The confirmation dialog (Restart, decision 9; 1.3–1.4):** a window of the section 8 style, 360 dp wide, titled "Restart", with no close button other than the title bar's; 24 dp padding; the text "Restart Madire OS now? Files in Live mode are lost." in `text`; 24 dp below it, right-aligned with 8 dp between them, two buttons 96×32 dp, 4 dp corners: **Cancel** (secondary: `surface.active`, label `text`) and **Restart** (primary: `accent`, label `text.on.accent`, bold). **Hover:** Cancel `surface.hover`, Restart `accent.hover`, labels unchanged. **Pressed:** both filled with `accent.pressed`, label `text` (`text.on.accent` would be 3.47:1 there). *Chosen, not sampled.* Cancel has the focus when the dialog opens; Enter presses the focused button, Esc and the close button cancel, Tab moves the focus. While the dialog is open it keeps the keys and clicks (other windows don't react). **Its layout (1.3 stage 5, the owner):** 172 dp high (the 32 dp title bar, 24 dp, two text lines, 24 dp, the buttons, 24 dp); the text in two lines in the console's font, "Restart Madire OS now?" at 56 dp and "Files in Live mode are lost." at 76 dp from the dialog's top (39 characters of 8 dp fit its 312 dp); the buttons at 116 dp, Cancel from 136 to 232 dp across and Restart from 240 to 336 dp; centred in the area above the taskbar. A dialog opened by the keyboard (Enter on the Restart row) shows its focus ring at once.
-- **The focus ring:** a 2 dp ring in `accent`, 2 dp outside the focused button or key, drawn only after the keyboard has moved the focus (or a menu was opened with the Super key); in a menu the keyboard-selected row's ring lies 2 dp inside the panel's edge. **Its place in a menu (1.3 stage 5, the owner):** a 2 dp `accent` frame of radius 4 dp around the row, from 2 dp after the row's left end (just right of the 2 dp selection bar) to 2 dp before its right end, the row's full height.
+- **The focus ring:** a 2 dp ring in `accent`, 2 dp outside the focused button or key, drawn only after the keyboard has moved the focus (or a menu was opened with the Super key); in a menu the keyboard-selected row's ring lies 2 dp inside the panel's edge. **Its place in a menu (1.3 stage 5, the owner):** a 2 dp `accent` frame of radius 4 dp around the row, from 2 dp after the row's left end (just right of the 2 dp selection bar) to 2 dp before its right end, the row's full height. **On a desktop icon (1.6a R3-2, the owner's decision):** in `text`, 2 dp inside the icon's cell (radius 8 dp), since over the wallpaper and the selection plate `accent` fell to 1.80:1 (section 12).
 
 ## 10. The taskbar and its clock (v0.2)
 
@@ -240,90 +273,118 @@ Nothing resembles another system's icons; Papirus is study only, Fluent UI Syste
 
 ## 12. Contrast (v0.2)
 
-Every text and icon colour against each background it appears on. Ratios are WCAG 2.x contrast ratios (relative luminance from the sRGB channels), computed on 2026-10-24 from the adopted token values with a standard-library script outside the repository, rounded to two decimals. **Rules:** **T** text, at least 4.5:1; **L** large text (at least 18 dp, or 14 dp bold), at least 3:1; **N** icons and non-text interface parts (a control's identifying graphic, a focus ring, a selection or state mark), at least 3:1. The stage 4 checks (and every later stage that draws one of these pairs) follow this table; a pair not in it is added here, with its ratio, before it is drawn. **The Calculator rows (1.3 checkpoint):** the Calculator is skipped in 1.3; the rows below that name its display, keys, operator icons or focus ring keep their ratios, since the key styles are drawn in the toolkit's scenes (1.3 stage 2) and checked; no Calculator window is drawn in 1.3.
+Every text and icon colour against each background it appears on. Ratios are WCAG 2.x contrast ratios (relative luminance from the sRGB channels), computed on 2026-10-24 from the adopted token values with a standard-library script outside the repository, rounded to two decimals; **recomputed for v0.3 on 2026-12-25 (1.6a R3)** from `kernel/display/tokens.h`, with the rows of the new tokens added (a row's "1.x to 1.6a R2" names a use that R3 ended; the row stays for the record). **Rules:** **T** text, at least 4.5:1; **L** large text (at least 18 dp, or 14 dp bold), at least 3:1; **N** icons and non-text interface parts (a control's identifying graphic, a focus ring, a selection or state mark), at least 3:1. The stage 4 checks (and every later stage that draws one of these pairs) follow this table; a pair not in it is added here, with its ratio, before it is drawn. **The Calculator rows (1.3 checkpoint):** the Calculator is skipped in 1.3; the rows below that name its display, keys, operator icons or focus ring keep their ratios, since the key styles are drawn in the toolkit's scenes (1.3 stage 2) and checked; no Calculator window is drawn in 1.3.
 
 **Text**
 
 | Foreground | Background | Where | Ratio | Rule | Result |
 |---|---|---|---|---|---|
-| `text` | `surface.window` | window titles (active), About values, dialog text; list names and grid labels (1.5 stage 10) | 17.70:1 | T | pass |
-| `text` | `surface` | menu labels, the M menu's wordmark, the Calculator's display; a text field's text (1.5 stage 10) | 16.99:1 | T | pass |
-| `text` | `surface.bar` | the clock | 17.98:1 | T | pass |
-| `text` | `surface.active` | a selected menu row's label, the Cancel button, Calculator key labels; a selected list row's name, a selected grid cell's label (1.5 stage 10) | 14.66:1 | T | pass |
-| `text.muted` | `surface.window` | inactive window titles, About labels, the About footer (the tagline); the list's column titles and its Size, Type and Modified texts (1.5 stage 10) | 6.57:1 | T | pass |
-| `text.muted` | `surface.active` | the list's Size, Type and Modified texts on a selected row (1.5 stage 10) | 5.45:1 | T | pass |
-| `text.muted` | `surface` | a menu row's key hint and a greyed menu row's label (1.5 stage 13; reserved until then) | 6.31:1 | T | pass |
-| `text.on.accent` | `accent` | the Restart button's label, the `=` key, a pressed Calculator key | 5.10:1 | T | pass |
-| `text` | `bg.deep` / `bg.low` / `bg.base` | the splash's wordmark on the wallpaper (its darkest to brightest flat areas; the desktop has no text on the wallpaper since 1.3 stage 3b) | 17.48 / 15.99 / 14.56:1 | L | pass |
-| `text.muted` | `bg.deep` / `bg.low` / `bg.base` | the splash's text line and ready line on the wallpaper | 6.49 / 5.94 / 5.41:1 | T | pass |
-| `text` | `accent.glow` | the wordmark over a curve's blue core | 2.74:1 | L | **fail: not allowed** |
-| `text.muted` | `accent.glow` | the tagline or hint over a curve's core | 1.02:1 | T | **fail: not allowed** |
-| `text` | `accent` | (not used: below T) | 3.42:1 | T | not used |
-| `text.on.accent` | `accent.hover` | the Restart button's label on hover | 7.14:1 | T | pass |
-| `text` | `accent.pressed` | a pressed dialog button's label | 5.03:1 | T | pass |
-| `text` | `surface.hover` | the Cancel button's label on hover | 10.41:1 | T | pass |
-| `text.on.accent` | `accent.pressed` | (not used: below T) | 3.47:1 | T | not used |
-| `danger` | `surface.window` | the Files window's status line: a message about something that failed (1.5 stage 12) | 5.33:1 | T | pass |
-| `text` | `bg.deep` | a desktop icon's name on its `bg.deep` plate (1.5 stage 15b; never on the wallpaper itself) | 17.48:1 | T | pass |
+| `text` | `surface.window` | window titles (active), About values, dialog text; list names and grid labels (1.5 stage 10) | 14.57:1 | T | pass |
+| `text` | `surface` | menu labels, the M menu's wordmark, the Calculator's display; a text field's text (1.5 stage 10) | 15.07:1 | T | pass |
+| `text` | `surface.bar` | the clock | 15.94:1 | T | pass |
+| `text` | `surface.active` | a selected menu row's label, the Cancel button, Calculator key labels (a selected list row and grid cell: `cell.sel` since 1.6a R3) | 13.00:1 | T | pass |
+| `text.muted` | `surface.window` | inactive window titles, About labels, the About footer (the tagline); the list's column titles and its Size, Type and Modified texts (1.5 stage 10) | 7.22:1 | T | pass |
+| `text.muted` | `surface.active` | a selected menu row's key hint (the list's selected row: `cell.sel` since 1.6a R3) | 6.44:1 | T | pass |
+| `text.muted` | `surface` | a menu row's key hint and a greyed menu row's label (1.5 stage 13; reserved until then) | 7.47:1 | T | pass |
+| `text.on.accent` | `accent` | the Restart button's label, the `=` key, a pressed Calculator key | 5.84:1 | T | pass |
+| `text` | `bg.deep` / `bg.low` / `bg.base` | the splash's wordmark on the wallpaper (its darkest to brightest flat areas; the desktop has no text on the wallpaper since 1.3 stage 3b) | 15.50 / 14.18 / 12.91:1 | L | pass |
+| `text.muted` | `bg.deep` / `bg.low` / `bg.base` | the splash's text line and ready line on the wallpaper | 7.68 / 7.03 / 6.40:1 | T | pass |
+| `text` | `accent.glow` | the wordmark over a curve's blue core | 2.43:1 | L | **fail: not allowed** |
+| `text.muted` | `accent.glow` | the tagline or hint over a curve's core | 1.20:1 | T | **fail: not allowed** |
+| `text` | `accent` | (not used: below T) | 2.74:1 | T | not used |
+| `text.on.accent` | `accent.hover` | the Restart button's label on hover | 7.80:1 | T | pass |
+| `text` | `accent.pressed` | a pressed dialog button's label | 4.52:1 | T | pass |
+| `text` | `surface.hover` | the Cancel button's label on hover | 8.90:1 | T | pass |
+| `text.on.accent` | `accent.pressed` | (not used: below T) | 3.54:1 | T | not used |
+| `danger` | `surface.window` | (1.5 stage 12 to 1.6a R2: the Files window's status line about something that failed; since R3 `danger.text`) | 4.95:1 | T | pass |
+| `text` | `bg.deep` | (1.5 stage 15b to 1.6a R2: a desktop icon's name on its `bg.deep` plate; since R3 the name lies on the wallpaper with a shadow: the paragraph below) | 15.50:1 | T | pass |
+| `text` | `surface.side` | Files' sidebar: a place's name; the path field's text (1.6a R3) | 15.32:1 | T | pass |
+| `text.muted` | `surface.side` | the path field's ` > ` between folders and its `...` (1.6a R3) | 7.60:1 | T | pass |
+| `text.muted2` | `surface.window` / `surface.side` | the status line; the sidebar's headings, FAVOURITES and PLACES (1.6a R3) | 6.10 / 6.42:1 | T | pass |
+| `text.selected` | `row.sel` | the selected sidebar row's name (1.6a R3) | 6.63:1 | T | pass |
+| `text` | `cell.sel` | a selected list row's name, a selected grid cell's label (1.6a R3) | 10.96:1 | T | pass |
+| `text.muted` | `cell.sel` | a selected list row's Size, Type and Modified texts (1.6a R3) | 5.43:1 | T | pass |
+| `danger.text` | `surface.window` | the Files window's status line: a message about something that failed (1.6a R3) | 5.92:1 | T | pass |
 
-**Text on the wallpaper:** the wallpaper is not flat, so its rows above give only the flat areas. **The desktop's icon names (1.5 stage 15b)** lie on a `bg.deep` plate (radius 4 dp, 4 dp wider than the name on each side, 2 dp above and below its font height), or on a selected icon's `surface.active` fill, never on the wallpaper itself; so the desktop still has no text on the wallpaper, and its names are checked against the plate (`text` on `bg.deep`, 17.48:1) or the fill (`text` on `surface.active`, 14.66:1). **No text may lie over a curve's core or its glow** (`accent.glow`, `accent.light`, `glow.hot`). Since 1.3 stage 3b the wallpaper rows above apply to the splash only: the desktop puts no text on the wallpaper (section 6), so its text-box check has nothing to check. The 1.2 splash's text does not meet these rules over the rendered wallpaper (measured in 1.3 stage 3b: the wordmark about 2.11:1, the ready line about 1.01:1, "Booting Madire OS" 4.32–5.21:1); this is a recorded follow-up, not changed in 1.3. A new text box on the wallpaper is checked against the rendered wallpaper under it before it is drawn; if it fails, the layout is raised before it is changed (the colours are not).
+**Text on the wallpaper:** the wallpaper is not flat, so its rows above give only the flat areas. **The desktop's icon names (1.5 stage 15b to 1.6a R2)** lay on a `bg.deep` plate or on a selected icon's `surface.active` fill, never on the wallpaper itself. **Since 1.6a R3** a name lies on the wallpaper itself, in `text` with a 1 dp shadow (black at 0.50, one dp down), and is checked against the rendered wallpaper under every one of its pixels in five modes (part 10's labels check: at worst 6.26:1, T); a selected icon's name lies on its plate (`accent` at 0.28 over the wallpaper, at worst 4.92:1, T), whose 1 dp `accent.2` edge at 0.75 is checked as a non-text part over the wallpaper (N; at worst 3.16:1); the focus ring on a desktop icon is drawn in `text` (since R3-2, the owner's decision; `accent` fell to 1.80:1 there) and checked on the plate and on the bare wallpaper (N; at worst 4.92:1). The trace scenes of part 8 draw the plate over `bg.deep`: what lies on it is judged there as computed, the same way. With a user-chosen wallpaper these are checked again (backlog, 1.6b). **No text may lie over a curve's core or its glow** (`accent.glow`, `accent.light`, `glow.hot`). From 1.3 stage 3b to 1.6a R2 the wallpaper rows above applied to the splash only (the desktop put no text on the wallpaper); since R3 the desktop's names are the one exception, checked as above. The 1.2 splash's text does not meet these rules over the rendered wallpaper (measured in 1.3 stage 3b: the wordmark about 2.11:1, the ready line about 1.01:1, "Booting Madire OS" 4.32–5.21:1); this is a recorded follow-up, not changed in 1.3. A new text box on the wallpaper is checked against the rendered wallpaper under it before it is drawn; if it fails, the layout is raised before it is changed (the colours are not).
 
 **Icons and non-text parts**
 
 | Foreground | Background | Where | Ratio | Rule | Result |
 |---|---|---|---|---|---|
-| `text` | `surface.window` | title-bar icons, the close icon; list and grid icons, the scroll bar's thumb on hover or dragged (1.5 stage 10) | 17.70:1 | N | pass |
-| `text.muted` | `surface.window` | a text field's edge, the scroll bar's thumb (1.5 stage 10) | 6.57:1 | N | pass |
-| `text` | `surface` | menu row icons; a focused text field's cursor, against the field's fill (1.5 stage 10) | 16.99:1 | N | pass |
-| `text` | `surface.active` | a selected row's icon, Calculator operator icons; a selected list row's or grid cell's icon (1.5 stage 10) | 14.66:1 | N | pass |
-| `text` | `surface.bar` | the taskbar window buttons' icons (1.5 stage 8) | 17.98:1 | N | pass |
-| `text` | `surface.hover` | a minimise or maximise icon on hover (1.5 stage 8) | 10.41:1 | N | pass |
-| `text` | `accent.pressed` | a minimise or maximise icon while pressed (1.5 stage 8) | 5.03:1 | N | pass |
-| `text` | `danger` | the close icon on hover | 3.32:1 | N | pass |
-| `text` | `danger.pressed` | the close icon while pressed | 4.92:1 | N | pass |
-| `text.on.accent` | `accent` | a pressed Calculator key's operator icon | 5.10:1 | N | pass |
-| `accent` | `surface.bar` | the M in the M button | 5.25:1 | N | pass |
-| `accent` | `surface.active` | the M in the M button while hovered, pressed or open; the selection bars on a selected row and on the open M button; the bar and the ring on a selected list row or grid cell (1.5 stage 10) | 4.28:1 | N | pass |
-| `accent` | `surface` | the M in the M menu's header; the menu focus ring; the selection bar beside a row | 4.96:1 | N | pass |
-| `accent` | `surface.window` | the focus ring on dialog buttons and Calculator keys; a focused text field's edge, the ring on a focused list row or grid cell (1.5 stage 10) | 5.17:1 | N | pass |
-| `danger` | `surface.window` | the close button's hover fill (a state) | 5.33:1 | N | pass |
-| `danger.pressed` | `surface.window` | the close button's pressed fill (a state) | 3.60:1 | N | pass |
+| `text` | `surface.window` | title-bar icons; the scroll bar's thumb on hover or dragged (1.5 stage 10); the This PC and drive icons' bodies in the list and grid | 14.57:1 | N | pass |
+| `text.muted` | `surface.window` | a text field's edge, the scroll bar's thumb (1.5 stage 10) | 7.22:1 | N | pass |
+| `text` | `surface` | menu row icons; a focused text field's cursor, against the field's fill (1.5 stage 10) | 15.07:1 | N | pass |
+| `text` | `surface.active` | a selected row's icon, Calculator operator icons (a selected list row and grid cell: `cell.sel` since 1.6a R3) | 13.00:1 | N | pass |
+| `text` | `surface.bar` | the taskbar window buttons' icons (1.5 stage 8) | 15.94:1 | N | pass |
+| `text` | `surface.hover` | a minimise or maximise icon on hover (1.5 stage 8) | 8.90:1 | N | pass |
+| `text` | `accent.pressed` | a minimise or maximise icon while pressed (1.5 stage 8) | 4.52:1 | N | pass |
+| `text` | `danger` | (1.3 to 1.6a R2: the close icon on hover) | 2.95:1 | N | **fail**: so the close icon on hover and while pressed is `text.on.danger` since 1.6a R3 |
+| `text` | `danger.pressed` | (1.3 to 1.6a R2: the close icon while pressed; since R3 `text.on.danger`) | 4.36:1 | N | pass |
+| `text.on.danger` | `danger` / `danger.pressed` | the close icon on hover and while pressed (1.6a R3) | 3.48 / 5.15:1 | N | pass |
+| `text.on.accent` | `accent` | a pressed Calculator key's operator icon | 5.84:1 | N | pass |
+| `accent` | `surface.bar` | the M in the M button | 5.82:1 | N | pass |
+| `accent` | `surface.active` | the M in the M button while hovered, pressed or open; the selection bars on a selected row and on the open M button (a selected list row and grid cell: `cell.sel` since 1.6a R3) | 4.75:1 | N | pass |
+| `accent` | `surface` | the M in the M menu's header; the menu focus ring; the selection bar beside a row | 5.50:1 | N | pass |
+| `accent` | `surface.window` | the focus ring on dialog buttons and Calculator keys; a focused text field's edge, the ring on a focused list row or grid cell (1.5 stage 10) | 5.32:1 | N | pass |
+| `danger` | `surface.window` | the close button's hover fill (a state) | 4.95:1 | N | pass |
+| `danger.pressed` | `surface.window` | the close button's pressed fill (a state) | 3.34:1 | N | pass |
 | white at 0.40 (102/256) over the bar | the taskbar at alpha 246, 225 and 205 over each Glow stop, and `surface.active` (the pressed cell) | the M button's 1 px edge (1.6a R1, decision Q6; every app tile's edge from R4): the worst case, the pressed cell #112447. **Logo exempt; button edge >= 3:1:** the logo itself, logo.c's six colours at every size, is exempt as a logo and never recoloured; the button carries the edge, which the static contrast check and `tests/unit/test_ui_desktop.c` require | 3.60:1 | N | pass |
-| `accent.hover` | `surface.window` | the Restart button's hover fill (a state) | 7.23:1 | N | pass |
-| `accent.pressed` | `surface.window` | a dialog button's pressed fill (a state) | 3.52:1 | N | pass |
-| `surface.hover` | `surface.window` | the Cancel button's hover fill | 1.70:1 | N | **fail alone**: hover is shown by the pointer over the button (as the M button's hover); no action depends on it |
-| `accent.deep` | `surface` / `surface.window` / `surface.bar` / `surface.active` | (the M's gradient deep end) | 1.83 / 1.91 / 1.94 / 1.58:1 | N | **fail**: so the M inside a control is `accent`, not the gradient (section 5) |
-| `accent.light` | the same four surfaces | (the gradient's light end) | 13.23 / 13.78 / 14.00 / 11.42:1 | – | for the record |
-| `surface.active` | `surface` / `surface.bar` / `surface.window` | the selected-row and M-cell fills alone; a selected list row's or grid cell's fill (1.5 stage 10) | 1.16 / 1.23 / 1.21:1 | N | **fail alone**: a selected row and the pressed or open M button also carry their `accent` bar (sections 9, 10), which passes, and so do a selected list row and grid cell (section 13); the M button's hover is shown by the pointer over it |
-| `border` | `surface.active` | (a pressed key one step lighter: the draft) | 1.08:1 | N | **fail**: a pressed key fills with `accent` instead (section 8) |
-| `accent.hover` | `surface.window` / `surface` / `surface.active` | the folder icon's back and tab (1.5 stage 12) | 7.23 / 6.94 / 5.99:1 | N | pass |
-| `accent` | `text` | a text file icon's lines on its page (1.5 stage 12) | 3.42:1 | N | pass |
-| `text.muted` | `surface` / `surface.active` | a greyed button's icon (Forward with no history), the sidebar's places of later stages; the Trash icon's bin (1.5 stage 12) | 6.31 / 5.45:1 | N | pass |
-| `accent.light` | `surface.window` / `surface` / `surface.active` | the full Trash icon's sheet (1.5 stage 12) | 13.78 / 13.23 / 11.42:1 | N | pass |
-| `warning` | `surface.window` / `surface` / `surface.active` | the full Trash icon's sheet (1.5 stage 12) | 9.08 / 8.72 / 7.53:1 | N | pass |
-| `accent` | `surface.hover` | a drop target's 1 dp frame; the memory icon's module on a hovered This PC card (1.5 stage 14b) | 3.04:1 | N | pass |
-| `text.muted` | `surface.hover` | the This PC icon's stand and the CD icon's disc on a hovered card (1.5 stage 14b; as text it is below T, so a hovered card's figures, and a drop target row's Size, Type and Modified texts, are in `text`) | 3.87:1 | N | pass |
-| `warning` | `surface.hover` | the memory icon's contacts on a hovered card (1.5 stage 14b) | 5.34:1 | N | pass |
-| `accent.hover` | `surface.hover` | the folder icon's back and tab on a drop target row (1.5 stage 14b) | 4.25:1 | N | pass |
-| `bg.deep` | `text` / `accent` / `text.muted` | the disk icon's slot, the memory icon's chips, the CD icon's hole (emblems on their fills, 1.5 stage 14b) | 17.48 / 5.10 / 6.49:1 | N | pass |
-| `accent` | `border` | a This PC bar's used part on its track (1.5 stage 14b) | 3.96:1 | N | pass |
-| `text.muted` | `border` | a read-only storage area's bar (1.5 stage 14b) | 5.04:1 | N | pass |
-| `surface.hover` | `surface` | a sidebar place as a drop target (1.5 stage 14b) | 1.63:1 | N | **fail alone**: the drop target is shown by the pointer over it (the drag pointer and the badge at the pointer) and by its 1 dp `accent` frame, which passes (3.04:1 on `surface.hover`) |
-| `accent.hover` | `bg.deep` | the folder icon's back and tab on the desktop, against its 1 dp `bg.deep` edge (1.5 stage 15b) | 7.14:1 | N | pass |
-| `accent` | `bg.deep` | the text file icon's lines and the memory icon's module where they meet the desktop icon's edge; the ring on a focused desktop icon, the band (box selection) on the desktop (1.5 stage 15b) | 5.10:1 | N | pass |
-| `text` | `bg.deep` | a desktop icon's outline (the page, the link badge, the Trash's lid) against its 1 dp `bg.deep` edge (1.5 stage 15b) | 17.48:1 | N | pass |
-| `text.muted` | `bg.deep` | the Trash icon's bin on the desktop, against its edge (1.5 stage 15b) | 6.49:1 | N | pass |
+| `accent.hover` | `surface.window` | the Restart button's hover fill (a state) | 7.10:1 | N | pass |
+| `accent.pressed` | `surface.window` | a dialog button's pressed fill (a state) | 3.22:1 | N | pass |
+| `surface.hover` | `surface.window` | the Cancel button's hover fill | 1.64:1 | N | **fail alone**: hover is shown by the pointer over the button (as the M button's hover); no action depends on it |
+| `accent.deep` | `surface` / `surface.window` / `surface.bar` / `surface.active` | (the M's gradient deep end) | 1.83 / 1.77 / 1.94 / 1.58:1 | N | **fail**: so the M inside a control is `accent`, not the gradient (section 5) |
+| `accent.light` | the same four surfaces | (the gradient's light end) | 13.23 / 12.79 / 14.00 / 11.42:1 | – | for the record |
+| `surface.active` | `surface` / `surface.bar` / `surface.window` | the selected-row and M-cell fills alone (a selected list row and grid cell: `cell.sel` since 1.6a R3) | 1.16 / 1.23 / 1.12:1 | N | **fail alone**: a selected row and the pressed or open M button also carry their `accent` bar (sections 9, 10), which passes; the M button's hover is shown by the pointer over it |
+| `border` | `surface.active` | (a pressed key one step lighter: the draft) | 1.16:1 | N | **fail**: a pressed key fills with `accent` instead (section 8) |
+| `accent.hover` | `surface.window` / `surface` / `surface.active` | (1.5 stage 12 to 1.6a R2: the folder icon's back and tab; since R3 `icon.tint.folder`) | 7.10 / 7.34 / 6.34:1 | N | pass |
+| `accent` | `text` | (1.5 stage 12 to 1.6a R2: the text file icon's lines; 1.5 stage 14b to R2: the This PC icon's screen and the disk icon's light) | 2.74:1 | N | **fail** with R3's `accent`: so these are `accent.pressed` since 1.6a R3 (the owner, 25 Dec 2026) |
+| `accent.pressed` | `text` | the This PC icon's screen and the disk icon's light, on their `text` bodies (1.6a R3, the owner's decision) | 4.52:1 | N | pass |
+| `text.muted` | `surface` / `surface.active` | a greyed button's icon (Forward with no history), the sidebar's places of later stages (the Trash icon's bin until 1.6a R2) | 7.47 / 6.44:1 | N | pass |
+| `accent.light` | `surface.window` / `surface` / `surface.active` | the full Trash icon's sheet (1.5 stage 12) | 12.79 / 13.23 / 11.42:1 | N | pass |
+| `warning` | `surface.window` / `surface` / `surface.active` | the full Trash icon's sheet (1.5 stage 12) | 8.43 / 8.72 / 7.53:1 | N | pass |
+| `accent` | `surface.hover` | a drop target's 1 dp frame; the memory icon's module on a hovered This PC card (1.5 stage 14b) | 3.25:1 | N | pass |
+| `text.muted` | `surface.hover` | the This PC icon's stand and the CD icon's disc on a hovered card (1.5 stage 14b; as text, a hovered card's figures and a drop target row's Size, Type and Modified texts stay in `text`) | 4.41:1 | N | pass |
+| `warning` | `surface.hover` | the memory icon's contacts on a hovered card (1.5 stage 14b) | 5.15:1 | N | pass |
+| `accent.hover` | `surface.hover` | (1.5 stage 14b to 1.6a R2: the folder icon's back and tab on a drop target row) | 4.34:1 | N | pass |
+| `bg.deep` | `text` / `accent` / `text.muted` | the disk icon's slot, the memory icon's chips, the CD icon's hole (emblems on their fills, 1.5 stage 14b) | 15.50 / 5.66 / 7.68:1 | N | pass |
+| `accent` | `border` | a This PC bar's used part on its track (1.5 stage 14b) | 4.08:1 | N | pass |
+| `text.muted` | `border` | a read-only storage area's bar (1.5 stage 14b) | 5.54:1 | N | pass |
+| `surface.hover` | `surface` | a sidebar place as a drop target (1.5 stage 14b to 1.6a R2) | 1.69:1 | N | **fail alone**: the drop target is shown by the pointer over it (the drag pointer and the badge at the pointer) and by its 1 dp `accent` frame, which passes (3.25:1 on `surface.hover`) |
+| `accent.hover` | `bg.deep` | (1.5 stage 15b to 1.6a R2: the folder icon's back and tab on the desktop, against its 1 dp `bg.deep` edge) | 7.56:1 | N | pass |
+| `accent` | `bg.deep` | the memory icon's module where it meets the desktop icon's edge; the band (box selection) on the desktop (1.5 stage 15b); (1.5 stage 15b to 1.6a R3-1: the ring on a focused desktop icon; since R3-2 in `text`, the row below) | 5.66:1 | N | pass |
+| `text` | `bg.deep` | a desktop icon's outline (the link badge, This PC) against its 1 dp `bg.deep` edge (1.5 stage 15b); the ring on a focused desktop icon (1.6a R3-2, the owner's decision: `accent` fell to 1.80:1 over the wallpaper; in `text` at worst 4.92:1 on the plate, 6.26:1 bare, part 10's labels check) | 15.50:1 | N | pass |
+| `text.muted` | `bg.deep` | (1.5 stage 15b to 1.6a R2: the Trash icon's bin on the desktop, against its edge) | 7.68:1 | N | pass |
 | `accent.light` | `bg.deep` | the full Trash icon's sheet on the desktop (1.5 stage 15b) | 13.61:1 | N | pass |
 | `warning` | `bg.deep` | the full Trash icon's sheet on the desktop (1.5 stage 15b) | 8.97:1 | N | pass |
-| `surface.active` | `bg.deep` | a selected desktop icon's fill alone (1.5 stage 15b) | 1.19:1 | N | **fail alone**: a selected desktop icon also carries its `accent` bar, which passes (4.28:1 on `surface.active`), as a selected grid cell (section 13) |
-| `surface.hover` | `bg.deep` | a desktop icon as a drop target (1.5 stage 15b) | 1.68:1 | N | **fail alone**: the drop target is shown by the pointer over it (the drag pointer and the badge at the pointer) and by its 1 dp `accent` frame, which passes (3.04:1 on `surface.hover`) |
-| `accent.hover` | `surface.bar` | the folder icon's back and tab on an icon-only taskbar button (1.5 stage 15f) | 7.35:1 | N | pass |
+| `surface.active` | `bg.deep` | (1.5 stage 15b to 1.6a R2: a selected desktop icon's fill alone) | 1.19:1 | N | **fail alone**: a selected desktop icon also carried its `accent` bar, which passes (4.75:1 on `surface.active`); since 1.6a R3 it has the plate (section 6) |
+| `surface.hover` | `bg.deep` | a desktop icon as a drop target (1.5 stage 15b) | 1.74:1 | N | **fail alone**: the drop target is shown by the pointer over it (the drag pointer and the badge at the pointer) and by its 1 dp `accent` frame, which passes (3.25:1 on `surface.hover`) |
+| `accent.hover` | `surface.bar` | (1.5 stage 15f to 1.6a R2: the folder icon's back and tab on an icon-only taskbar button) | 7.77:1 | N | pass |
+| `icon.tint.folder` | `surface.window` / `surface` / `surface.active` / `cell.sel` / `surface.hover` / `surface.bar` / `surface.side` / `row.sel` / `bg.deep` | the folder icon: the list, the grid, a selected cell or row, a drop target, the taskbar, the sidebar's folder places, selected or not, and the desktop against its 1 dp `bg.deep` edge (1.6a R3) | 6.69 / 6.91 / 5.97 / 5.03 / 4.08 / 7.32 / 7.03 / 5.54 / 7.11:1 | N | pass |
+| `icon.tint.home` | `surface.window` / `surface` / `surface.active` / `cell.sel` / `surface.hover` / `surface.bar` / `surface.side` / `row.sel` / `bg.deep` | the home icon, in the same places (1.6a R3) | 9.52 / 9.85 / 8.50 / 7.17 / 5.82 / 10.42 / 10.02 / 7.89 / 10.13:1 | N | pass |
+| `icon.tint.trash` | `surface.window` / `surface` / `surface.active` / `cell.sel` / `surface.hover` / `surface.bar` / `surface.side` / `row.sel` / `bg.deep` | the Trash icon, in the same places (1.6a R3) | 6.10 / 6.31 / 5.45 / 4.59 / 3.73 / 6.68 / 6.42 / 5.06 / 6.49:1 | N | pass |
+| `icon.tint.page` | `surface.window` / `surface` / `surface.active` / `cell.sel` / `surface.hover` / `surface.bar` / `surface.side` / `row.sel` / `bg.deep` | the document icon (the page), in the same places (1.6a R3) | 11.48 / 11.88 / 10.25 / 8.64 / 7.01 / 12.57 / 12.08 / 9.52 / 12.22:1 | N | pass |
+| `text.on.accent` | `icon.tint.folder` / `icon.tint.home` | the folder icon's emblems (the place folders' marks), the home icon's door and window (1.6a R3) | 7.34 / 10.45:1 | N | pass |
+| `accent.pressed` | `icon.tint.page` | the text file icon's lines on its page (1.6a R3: `accent` was 2.16:1 on the page) | 3.56:1 | N | pass |
+| `text` | `surface.side` / `row.sel` / `cell.sel` | This PC's icon in the sidebar, selected or not, and the This PC tree's icons; a drive's body in a selected grid cell or list row (1.6a R3) | 15.32 / 12.07 / 10.96:1 | N | pass |
+| `text.muted` | `surface.side` / `row.sel` | This PC's chevron in the sidebar, its row selected or not (1.6a R3) | 7.60 / 5.99:1 | N | pass |
+| `accent` | `surface.side` | the tree's memory icon's module; a sidebar place's drop frame (1.6a R3) | 5.59:1 | N | pass |
+| `warning` | `surface.side` | the tree's memory icon's contacts (1.6a R3) | 8.87:1 | N | pass |
+| `accent` | `row.sel` / `cell.sel` | the selection bar on the selected sidebar row; the bar on a selected list row or grid cell (1.6a R3) | 4.41 / 4.00:1 | N | pass |
+| `row.sel` | `surface.side` | the selected sidebar row's fill alone (1.6a R3) | 1.27:1 | N | **fail alone**: the selected sidebar row also carries its `accent` bar, which passes (4.41:1 on `row.sel`) |
+| `cell.sel` | `surface.window` | a selected list row's or grid cell's fill alone (1.6a R3) | 1.33:1 | N | **fail alone**: a selected list row and grid cell also carry their `accent` bar, which passes (4.00:1 on `cell.sel`) |
+| `disabled` | `surface.window` | Back and Forward with nowhere to go (1.6a R3; a disabled control is exempt, and passes anyway) | 3.18:1 | N | pass |
+| `accent.2` | `bg.deep` | the selected desktop icon's plate edge, as a token pair (1.6a R3; drawn at 0.75 over the wallpaper, the owner's decision: 0.60 was 2.68:1 at worst; part 10's labels check) | 10.13:1 | N | pass |
 
-**Not under a rule (1.5 stage 12):** the colour icons' inner details (the folder's `accent.light` line, the file's folded corner, the Trash's slots, the link badge's disc against the icon under it: each icon is identified by its outline and emblem, which pass above); a button's resting `surface` fill and its 1 dp `border` edge (decorative: a button is identified by its icon and label, which pass); the Files window's dividers and the tooltip's `border.panel` frame. **The chosen view button** (List or Grid) is told by its `accent` edge on `surface.active` (`accent` on `surface.active` passes, 4.28:1), as a selected row by its bar.
+**Not under a rule (1.5 stage 12):** the colour icons' inner details (the folder's `accent.light` line, the file's folded corner, the Trash's slots, the link badge's disc against the icon under it: each icon is identified by its outline and emblem, which pass above); a button's resting `surface` fill and its 1 dp `border` edge (decorative: a button is identified by its icon and label, which pass); the Files window's dividers and the tooltip's `border.panel` frame. **The chosen view button** (List or Grid) is told by its `accent` edge on `surface.active` (`accent` on `surface.active` passes, 4.75:1), as a selected row by its bar.
+
+**Cut items (1.6a R3):** an item cut to the clipboard is drawn dimmed, its icon at 0.70 over the background it lies on (a list row, a grid cell or a selected one; on the desktop, over the icon's own `bg.deep` silhouette, so the wallpaper never shows through it); its name is not dimmed. The contrast check judges every dimmed icon pixel against the pixel under it and requires at least 3:1 (N): at worst the folder at 3.90:1 on `surface.window` and 3.23:1 on `cell.sel` (0.50 was rejected: 2.65 and 2.36). **Translucent windows (1.6a R3):** a window's own `surface.window` and `surface.side` pixels are blended with the wallpaper alone at 0.72 (184/256), never with icons or windows under it; every text and icon pair above then passes against the wallpaper's brightest pixel (`#19598A`, the faint logo): `text` 12.02, `text.muted` 5.96, `text.muted2` 5.03, `accent` 4.39 (N; so `accent` is never text on a window), `danger.text` 4.88. Menus and dialogs stay opaque; a window being dragged is drawn opaque.
 
 **Not under a rule:** the logo in its gradient where it is not a control (the splash, the desktop, the About window: a logo, identified by the wordmark beside it); the one-pixel edges of windows, panels and the taskbar's top line, and the surfaces against the wallpaper (`surface.window`, `surface` and `surface.bar` on the wallpaper 1.12–1.22:1, `border.window` on `bg.base` 1.15:1): these edges are decorative, and each window, menu and the taskbar is identified by its title text, labels and controls, which pass above; dividers (decorative). **The active window** is told from the others by its title's colour (`text` against `text.muted`, both passing on `surface.window`) and by being on top. **The console's grid** keeps 1.2's VGA palette (its own colours, unchanged) and is outside this table.
 
 ## 13. Text fields, lists, grids and scroll bars (1.5 stage 10)
+
+**1.6a R3 (the owner's decision, 25 Dec 2026): a narrow list hides columns.** While the Name column would keep under 120 dp (from 36 dp in to 8 dp before the shown columns), Modified is hidden first, then Type (the Trash's location), then Size, titles and texts with them; Files' 720 dp window shows them all, its 480 dp minimum Size alone (before, the columns ran over the icons and names there). **1.6a R3:** a selected list row or grid cell is filled with `cell.sel` (`accent` at 0.20 over `surface.window`, opaque) in place of `surface.active`, with the same `accent` bar; the grid's cells are 96 × 96 dp with 52 dp icons and names in the 12/400 face (section 14); an item in a cut has its icon drawn at 0.70 (section 12).
 
 The toolkit's widgets for the Files app (docs/plans/1.5.md, C5; `kernel/display/ui_textfield.h`, `kernel/display/ui_list.h`). Every size is in dp at the screen's scale; the font is the console font, regular. *Chosen, not sampled* (the mockup shows none of them).
 
@@ -334,6 +395,14 @@ The toolkit's widgets for the Files app (docs/plans/1.5.md, C5; `kernel/display/
 - **The scroll bar:** a column 24 dp wide at the view's right (the targets' minimum, section 4), the whole column the target; only when the items do not all fit, a thumb 8 dp wide, centred in the column, with rounded ends (4 dp), in `text.muted`, in `text` on hover and while dragged; no track fill, no arrows. Its track is the column less 4 dp at the top and the bottom; the thumb's length is the track's share of the lines shown, at least 24 dp. A click above or below the thumb moves one page; dragging the thumb scrolls.
 
 ## 14. The Files window and the Text Viewer (1.5 stage 12)
+
+**As built in 1.6a R3 (v0.3, the owner's GO of 25 Dec 2026, Q2 to Q5 and Q10; these rules replace the ones below where they differ; the full rules are in `kernel/display/ui_files.h`):**
+- **The header (48 dp, no title bar, section 8):** Back, Forward and Up, 32 dp squares 8 dp down, 4 dp apart, from 8 dp in; the path field 8 dp after Up (radius 8 dp, `surface.side`, a 1 dp edge of `surface.side` mixed with white at 0.40; the home or Trash icon in its tint, This PC's colour icon), as wide as the room less 48 dp, at most 360 dp; the free header part after it (the grip, at least 48 dp); then the view's icon buttons, 32 dp squares 4 dp apart, ending 8 dp before the window buttons: in a folder New Folder, Cut, Copy, Paste, Move to Trash, View, `⋯`; in the Trash Restore, Restore all, Empty Trash, Delete permanently, View, `⋯`; in This PC Open, `⋯`; a 1 dp `border` line below. A header button has no resting fill; on hover `surface.hover`, while pressed `accent.pressed` (radius 8 dp); its 16 dp icon in `text`, `disabled` when greyed (Back and Forward with nowhere to go). Every button has a tooltip (`New Folder`, `Restore`, `Restore all`, `Empty Trash`, `Grid view` or `List view`, `More`, and the earlier ones). There is no command row, no List and Grid pair (View shows the other view's icon) and no Show hidden files box.
+- **Narrow windows:** a button that would leave the path field under 160 dp or the grip under 48 dp folds into `⋯`, from the left (`⋯` and View never fold); folded buttons are the `⋯` menu's first rows. At 480 dp a folder shows View and `⋯`, and the path field takes the room left (115 dp, under its 160 dp only there).
+- **The `⋯` menu (the Files menu style, 264 dp):** in a folder New File, Open (`Enter`), Rename (`F2`), a divider, Show hidden files (with its tick); in the Trash Show hidden files; in This PC Refresh (`F5`).
+- **The sidebar (190 dp, `surface.side`):** FAVOURITES (the 11/600 heading face, `text.muted2`) above Home, Desktop, Documents, Downloads, Pictures, Music and Videos; PLACES above This PC (with its tree) and Trash; rows 32 dp, radius 7 dp; the icon in its kind's flat tint (section 2), the name in `text`; the current place `row.sel` with a 2 dp `accent` bar, its name in `text.selected`.
+- **The content:** the grid's cells 96 × 96 dp, 52 dp icons, names in the 12/400 face 66 dp from the cell's top; a selected row or cell is filled `cell.sel` with its `accent` bar (section 13); a cut item's icon at 0.70 (section 12).
+- **The status line:** `<n> items · <X> free on <mount>` (`1 item · ...`; the mount point of the folder shown: `/home` in Disk mode, `/` in Live mode) in `text.muted2`; a message about something that failed in `danger.text`.
 
 The Files app's window (docs/plans/1.5.md, C5; `kernel/display/ui_files.h`, `ui_viewer.h`), with the owner's decisions on the mockup comparison (S12): button boxes, icons beside the labels, a checkbox, `accent` sidebar icons with a divider, a home icon in the path bar. Every size in dp at the screen's scale; the console font, regular. *Chosen, not sampled.*
 

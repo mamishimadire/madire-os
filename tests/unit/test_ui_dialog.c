@@ -46,7 +46,7 @@ static struct ui_fonts fonts_for(uint32_t s)
             *f = (struct font){ w[i], h[i], rb, font_bits[2 * i + b] };
         }
     }
-    return (struct ui_fonts){ &font_store[2 * i], &font_store[2 * i + 1] };
+    return (struct ui_fonts){ &font_store[2 * i], &font_store[2 * i + 1], 0, 0, 0 };
 }
 
 static bool same_rect(struct rect a, int32_t x, int32_t y, int32_t w, int32_t h)
@@ -172,7 +172,14 @@ static void test_picture(void)
     ui_dialog_draw(&c, &dlg);
     CHECK_EQ(ring_at(&s, UI_DLG_RESTART), UI_ACCENT);
     CHECK_EQ(ring_at(&s, UI_DLG_SHUTDOWN), UI_SURFACE_WINDOW);
-    /* The same dialog painted in tiles of 37 x 29 from (-3, -11). */
+    /* The same dialog painted in tiles of 37 x 29 from (-3, -11). 1.6a R3:
+     * against one paint on a fresh screen (every dialog has the v0.3
+     * frame's shadow, a blend: the paints above, one over another, darken
+     * it each time). */
+    free(s.pixels);
+    s = screen(1024, 768, 4);
+    ui_canvas_init(&c, &s);
+    ui_dialog_draw(&c, &dlg);
     struct surface t = screen(1024, 768, 4);
     for (int32_t y = -11; y < 768; y += 29)
         for (int32_t x = -3; x < 1024; x += 37) {

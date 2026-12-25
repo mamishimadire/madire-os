@@ -510,11 +510,19 @@ FONT_SIZES = [(8, 16), (10, 20), (12, 24), (16, 32)]
 
 def read_tokens(root=ROOT):
     """{token: (r, g, b)}: the adopted column of the Design Guide's colour
-    table (docs/design/design-guide.md, section 2)."""
-    out = {}
+    table (docs/design/design-guide.md, section 2). 1.6a R3: only the 1.2
+    table (its header has "Provisional (1.1 wallpaper)"), so the Dark palette
+    v2 (v0.3) never recolours the wallpaper or the splash."""
+    out, on = {}, False
     for line in open(os.path.join(root, "docs/design/design-guide.md"), encoding="utf-8"):
+        if not line.strip().startswith("|"):
+            on = False
+            continue
         cols = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cols) >= 4 and re.fullmatch(r"`[a-z.]+`", cols[0]):
+        if cols[0] == "Token":
+            on = any(c.startswith("Provisional (1.1 wallpaper)") for c in cols)
+            continue
+        if on and len(cols) >= 4 and re.fullmatch(r"`[a-z.]+`", cols[0]):
             m = re.match(r"`#([0-9A-Fa-f]{6})`", cols[3])
             if m:
                 v = int(m.group(1), 16)

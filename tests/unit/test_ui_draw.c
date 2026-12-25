@@ -265,6 +265,36 @@ static void test_text(void)
     CHECK(guards_ok());
 }
 
+/* 1.6a R3 (the review, R3-2): ui_text_alpha with a bitmap font blends each
+ * inked pixel by a (ui_blend's rounding), leaves the others, is clipped as
+ * ui_text is; a = 256 is ui_text's picture, a = 0 changes nothing. */
+static void test_text_alpha(void)
+{
+    for (int c = 0; c < 256; c++)
+        one_bits[c * 16 + (c / 8) % 16] = (uint8_t)(0x80u >> (c % 8));
+    memset(wide_bits, 0xFF, sizeof(wide_bits));
+    setup(4);
+    ui_fill(&cv, (struct rect){ 0, 0, W, H }, 0x000000);
+    ui_text_alpha(&cv, &one, 2, 3, "\x01\x0A", 0xFFFFFF, 128);
+    CHECK_EQ(count(0x808080), 2);
+    CHECK_EQ(at(2 + 1, 3 + 0), 0x808080);          /* 0x01: (1, 0) at 0.50 */
+    CHECK_EQ(at(10 + 2, 3 + 1), 0x808080);         /* 0x0A: (2, 1) */
+    CHECK_EQ(count(0x000000), W * H - 2);          /* nothing else */
+    setup(4);
+    ui_text_alpha(&cv, &one, 2, 3, "\x01", 0xFFFFFF, 0);
+    CHECK_EQ(count(BG), W * H);                    /* a = 0: unchanged */
+    setup(4);
+    ui_text_alpha(&cv, &one, 2, 3, "\x01\x0A\x7F", 0xFFFFFF, 256);
+    CHECK_EQ(count(0xFFFFFF), 3);                  /* a = 256: as ui_text */
+    CHECK_EQ(at(18 + 7, 3 + 15), 0xFFFFFF);
+    setup(4);
+    ui_canvas_clip(&cv, (struct rect){ 3, 0, 4, 2 });
+    ui_fill(&cv, (struct rect){ 0, 0, W, H }, 0x000000);
+    ui_text_alpha(&cv, &wide, 0, 0, "AB", 0xFFFFFF, 64);
+    CHECK_EQ(count(0x404040), 8);                  /* only inside the clip */
+    CHECK(guards_ok());
+}
+
 /* 1.6a R2: measuring by boundaries (ui_draw.h). A small interface-font face:
  * 'A' 640/64 px, 'V' 448, 'i' 200, every other byte the box (640); A then V
  * kerned -205 units (-83/64 at em64 832), V then A +100 (+41). "AVi": pens
@@ -335,6 +365,7 @@ int main(void)
     RUN(test_frame);
     RUN(test_blend);
     RUN(test_text);
+    RUN(test_text_alpha);
     RUN(test_measure);
     return unit_report("test_ui_draw");
 }

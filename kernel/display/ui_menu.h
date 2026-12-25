@@ -243,6 +243,8 @@ enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILE
                      * UI_MENU_FILES_SPACE, unchanged) */
                     UI_MENU_DESKTOP_UNDO, UI_MENU_DESKTOP_REDO, UI_MENU_DESKTOP_UNDO_REDO,
                     UI_MENU_FILES_SPACE_UNDO, UI_MENU_FILES_SPACE_REDO, UI_MENU_FILES_SPACE_UNDO_REDO,
+                    /* 1.6a R3: the Files header's "..." menu, its rows set by ui_menu_more_set */
+                    UI_MENU_FILES_MORE,
                     UI_MENU_KINDS };
 enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
                       /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
@@ -267,7 +269,27 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                       /* 1.5 stage 15f: Pin to taskbar and Unpin from taskbar */
                       UI_MENU_TPIN, UI_MENU_TUNPIN,
                       /* 1.6 stage 3: Undo and Redo (files_app_menu) */
-                      UI_MENU_F_UNDO, UI_MENU_F_REDO };
+                      UI_MENU_F_UNDO, UI_MENU_F_REDO,
+                      /* 1.6a R3: the "..." menu's Grid view or List view (the header's View folded) */
+                      UI_MENU_F_VIEW };
+
+/* 1.6a R3: a row of the Files header's "..." menu (UI_MENU_FILES_MORE):
+ * its label, icon, action and hint (or 0), and a divider above it. */
+struct ui_menu_more_row {
+    const char *label;
+    int icon;
+    enum ui_menu_action act;
+    const char *hint;
+    bool divider;
+};
+
+/* 1.6a R3: the "..." menu's rows (n of them, at most UI_MENU_ROWS_MAX, more
+ * are left out; at most 4 dividers, a row asking for a fifth is kept without
+ * it). Rows are 36 dp apart
+ * from 4 dp, a divider 4 dp below the row above it and its row 5 dp below
+ * the divider (the fixed menus' rule); 264 dp wide, the last row's bottom
+ * + 4 dp tall. The texts must outlive the menu. */
+void ui_menu_more_set(const struct ui_menu_more_row *rows, int n);
 
 /* 1.5 stage 15e: an M panel tile as drawn: its label and its icon (an app's
  * stroke icon, drawn in `accent`, or a colour icon). */

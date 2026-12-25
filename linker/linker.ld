@@ -64,7 +64,12 @@ SECTIONS
     {
         __bss_start = .;
         *(COMMON)
-        *(.bss .bss.*)
+        /* 1.6a R3-2: sorted by alignment, so that the page-aligned objects
+         * (target.2, nx_test_page, uspace_live_pml4) come first (COMMON
+         * above is empty: gcc 10 and later default to -fno-common) and no
+         * object's growth pushes one past a page boundary (R3-2's ~400
+         * bytes had added 3,744 bytes of padding before target.2). */
+        *(SORT_BY_ALIGNMENT(.bss) SORT_BY_ALIGNMENT(.bss.*))
         . = ALIGN(4K);
         *(.boot_tables)     /* the stub's temporary PML4, PDPTs and PDs */
         . = ALIGN(4K);

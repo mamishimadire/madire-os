@@ -53,9 +53,16 @@ enum { CICON_RRECT, CICON_POLY, CICON_STROKE };
 
 /* The colours a shape may have (cicon_colours: the tokens' references,
  * UI_TOK, resolved by ui_rgb when drawn; 1.6a stage 4a, ui_theme.h). */
+/* 1.6a R3 (the owner's decision, 25 Dec 2026: the concept's flat tints
+ * everywhere an icon appears): the folders' backs and fronts in
+ * icon.tint.folder (the Home folder's in icon.tint.home), the pages in
+ * icon.tint.page (a text file's lines in accent.pressed), the Trash's can
+ * and lid in icon.tint.trash; the emblems, the folders' light top line,
+ * the badge, the Trash's slits and papers and the storage icons unchanged. */
 enum {
     CI_ACCENT, CI_ACCENT_HOVER, CI_ACCENT_LIGHT, CI_TEXT, CI_TEXT_MUTED, CI_TEXT_ON_ACCENT, CI_SURFACE,
-    CI_BG_DEEP, CI_WARNING, CI_COLOURS
+    CI_BG_DEEP, CI_WARNING, CI_TINT_FOLDER, CI_TINT_HOME, CI_TINT_TRASH, CI_TINT_PAGE, CI_ACCENT_PRESSED,
+    CI_COLOURS
 };
 
 #define CI_TRACE_NONE 0xFFu
@@ -93,5 +100,12 @@ bool ui_cicon_draw(const struct ui_canvas *c, int icon, int32_t x, int32_t y, in
  * `on` (the edge drawn around it) instead of the pixel under its corner. */
 bool ui_cicon_draw_mono(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t rgb);
 bool ui_cicon_draw_on(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t on);
+
+/* 1.6a R3 (a cut item on the desktop, backlog 8.10): as ui_cicon_draw_on,
+ * each shape's colour first mixed dim / 256 towards `on` (ui_mix; dim
+ * clamped to 0..256; 0 draws as ui_cicon_draw_on), its pairs recorded in
+ * the mixed colours. On a silhouette in `on`, the icon at 1 - dim / 256. */
+bool ui_cicon_draw_on_dim(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t on,
+                          int64_t dim);
 
 #endif

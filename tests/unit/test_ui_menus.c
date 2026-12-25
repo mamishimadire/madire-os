@@ -55,7 +55,7 @@ static struct ui_fonts fonts_4(void)
             *f = (struct font){ 8, 16, 1, font_bits[b] };
         }
     }
-    return (struct ui_fonts){ &font_store[0], &font_store[1] };
+    return (struct ui_fonts){ &font_store[0], &font_store[1], 0, 0, 0 };
 }
 
 static bool same_rect(struct rect a, int32_t x, int32_t y, int32_t w, int32_t h)

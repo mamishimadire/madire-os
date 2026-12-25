@@ -54,10 +54,13 @@
 #define POINTER_MAX_W  44       /* at scale 8 (200 %): 22 dp (1.5 stage 14b; the arrow's 24 x 36 before) */
 #define POINTER_MAX_H  44
 
-/* The Design Guide's tokens (section 2), from tokens.h (1.3 stage 3). */
+/* The Design Guide's tokens (section 2), from tokens.h (1.3 stage 3).
+ * 1.6a R3: the 1.2 colours of text and accent, kept (the pointer is
+ * unchanged by the Dark palette v2; the owner's go on R3's pre-code
+ * report); part static checks them against the guide's 1.2 tables. */
 #define POINTER_EDGE   UI_BG_DEEP       /* bg.deep */
-#define POINTER_FILL   UI_TEXT          /* text */
-#define POINTER_SPINE  UI_ACCENT        /* accent */
+#define POINTER_FILL   0xFAF9FEu        /* text, 1.2 */
+#define POINTER_SPINE  0x2987F3u        /* accent, 1.2 */
 #define POINTER_DANGER UI_DANGER        /* danger (1.5 stage 14b: not allowed) */
 
 extern const char *const pointer_shape[POINTER_DP_H];

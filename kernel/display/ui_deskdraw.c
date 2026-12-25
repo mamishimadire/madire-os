@@ -5,12 +5,25 @@
 #include "kernel/display/ui_deskdraw.h"
 #include "kernel/display/ui_about.h"        /* ui_text_fit */
 #include "kernel/display/ui_cicon.h"
+#include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
 
 #define DD_NAME_MAX (UI_TEXTFIELD_MAX + 1)
+/* 1.6a R3 (the concept, report G20-G23): a 44 dp icon 6 dp down the 92 x 82
+ * cell, its name 56 dp down over a 1 dp black shadow at 0.50, the selected
+ * plate accent at 0.28 with a 1 dp accent.2 edge at 0.75 (the owner; 0.60
+ * planned), radius 10. */
+#define DD_ICON_DP   44
+#define DD_ICON_Y_DP 6
+#define DD_LABEL_DP  56
+#define DD_RADIUS_DP 10
+#define DD_PLATE_A   72
+#define DD_EDGE_A    192                /* 1.6a R3: 0.75 (the owner, 0.60 was 2.68:1 at worst) */
+#define DD_SHADOW_A  128
+#define DD_CUT_A     77                 /* as ui_list.c's LIST_CUT_A */
 
 /* A pair for the contrast trace (ui_trace.h): rgb against `bg.deep`, the
  * edge and plate colour between the desktop's marks and the wallpaper. */
@@ -29,7 +42,8 @@ struct rect ui_desk_field_rect(const struct desk_icons *d, uint32_t i)
 {
     uint32_t s = d->scale;
     struct rect it = desk_icons_cell(d, i);
-    return (struct rect){ it.x + ui_px(2, s), it.y + ui_px(58, s), it.w - ui_px(4, s), ui_px(26, s) };
+    /* 1.6a R3: on the 82 dp cell, its text where the name is (DD_LABEL_DP). */
+    return (struct rect){ it.x + ui_px(2, s), it.y + ui_px(DD_LABEL_DP - 6, s), it.w - ui_px(4, s), ui_px(26, s) };
 }
 
 struct rect ui_desk_bounds(const struct desk_icons *d, uint32_t n)
@@ -40,45 +54,53 @@ struct rect ui_desk_bounds(const struct desk_icons *d, uint32_t n)
     return b;
 }
 
-/* Icon i's marks (ui_list.h's grid cell). */
+/* Icon i's marks (1.6a R3: the concept's plate on the cell). */
 static void dd_marks(const struct ui_canvas *c, const struct desk_icons *d, uint32_t i, struct rect cell)
 {
     uint32_t s = d->scale;
-    int32_t g = ui_px(2, s), in4 = ui_px(4, s);
-    struct rect shape = ui_rect_inflate(cell, -g);
+    int32_t g = ui_px(2, s), R = ui_px(DD_RADIUS_DP, s);
     bool sel = d->sel[i] != 0;
     if (sel) {
-        dd_trace(UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE), ui_col(UI_C_BG_DEEP));
-        ui_fill_round(c, shape, in4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_ACTIVE));
-        struct rect bar = { shape.x + in4, shape.y + shape.h - in4, shape.w - 2 * in4, g };
-        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_SURFACE_ACTIVE));
-        ui_fill(c, bar, ui_col(UI_C_ACCENT));
+        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT_2), ui_col(UI_C_BG_DEEP));
+        ui_fill_round_aa(c, cell, R, ui_col(UI_C_ACCENT), DD_PLATE_A);
+        ui_frame_round_aa(c, cell, R, ui_px(1, s), ui_col(UI_C_ACCENT_2), DD_EDGE_A);
     }
     if (d->ring && d->cursor >= 0 && (uint32_t)d->cursor == i) {
-        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), sel ? ui_col(UI_C_SURFACE_ACTIVE) : ui_col(UI_C_BG_DEEP));
-        ui_frame_round(c, shape, in4, g, UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
+        /* 1.6a R3-2 (the owner's decision): `text`, over the wallpaper and
+         * the plate at least 4.92:1; `accent` fell to 1.80:1 there. */
+        dd_trace(UI_TRACE_STATE, ui_col(UI_C_TEXT), sel ? ui_mix(ui_col(UI_C_BG_DEEP), ui_col(UI_C_ACCENT), DD_PLATE_A)
+                                                        : ui_col(UI_C_BG_DEEP));
+        ui_frame_round(c, ui_rect_inflate(cell, -g), R - g, g, UI_CORNERS_ALL, ui_col(UI_C_TEXT));
     }
     if (d->drop >= 0 && (uint32_t)d->drop == i) {
         dd_trace(UI_TRACE_CARRIED_POINTER, ui_col(UI_C_SURFACE_HOVER), ui_col(UI_C_BG_DEEP));
-        ui_fill_round(c, shape, in4, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
+        ui_fill_round(c, cell, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_HOVER));
         dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_SURFACE_HOVER));
-        ui_frame_round(c, shape, in4, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
+        ui_frame_round(c, cell, R, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
     }
 }
 
-/* The icon at (x, y), px pixels, with its 1 dp bg.deep edge. */
-static void dd_icon(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t s)
+/* The icon at (x, y), px pixels, with its 1 dp bg.deep edge; a cut icon
+ * (1.6a R3) on a bg.deep silhouette, its colours mixed DD_CUT_A (LIST_CUT_A's
+ * 77/256) towards bg.deep: the icon at 0.70. */
+static void dd_icon(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t s, bool cut)
 {
     static const int8_t around[8][2] = { { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 },
                                          { 1, 0 },   { -1, 1 }, { 0, 1 },  { 1, 1 } };
     int32_t e = ui_px(1, s);
     for (int k = 0; k < 8; k++)
         ui_cicon_draw_mono(c, icon, x + around[k][0] * e, y + around[k][1] * e, px, ui_col(UI_C_BG_DEEP));
-    ui_cicon_draw_on(c, icon, x, y, px, ui_col(UI_C_BG_DEEP));
+    if (!cut) {
+        ui_cicon_draw_on(c, icon, x, y, px, ui_col(UI_C_BG_DEEP));
+        return;
+    }
+    ui_cicon_draw_mono(c, icon, x, y, px, ui_col(UI_C_BG_DEEP));
+    ui_cicon_draw_on_dim(c, icon, x, y, px, ui_col(UI_C_BG_DEEP), DD_CUT_A);
 }
 
-/* Icon i's name, centred 64 dp down its cell (on its plate unless selected). */
-static void dd_name(const struct ui_canvas *c, const struct desk_icons *d, uint32_t i, struct rect cell, const char *name,
+/* Icon i's name, centred DD_LABEL_DP down its cell, over its shadow (1.6a
+ * R3: no plate). */
+static void dd_name(const struct ui_canvas *c, const struct desk_icons *d, struct rect cell, const char *name,
                     const struct font *f)
 {
     uint32_t s = d->scale;
@@ -87,12 +109,23 @@ static void dd_name(const struct ui_canvas *c, const struct desk_icons *d, uint3
         return;
     ui_name_shown(name, shown, sizeof(shown));
     ui_text_fit(f, shown, cell.w - 4 * ui_px(2, s), cut, sizeof(cut));
-    int32_t tw = ui_text_width(f, cut), tx = cell.x + (cell.w - tw) / 2, ty = cell.y + ui_px(64, s);
-    if (!d->sel[i]) {
-        int32_t px4 = ui_px(4, s), py2 = ui_px(2, s);
-        struct rect plate = { tx - px4, ty - py2, tw + 2 * px4, (int32_t)f->height + 2 * py2 };
-        ui_fill_round(c, plate, px4, UI_CORNERS_ALL, ui_col(UI_C_BG_DEEP));
-    }
+    int32_t tw = ui_text_width(f, cut), tx = cell.x + (cell.w - tw) / 2, ty = cell.y + ui_px(DD_LABEL_DP, s);
+    /* The trace (ui_trace.h): the shadow on bg.deep stands for bg.deep (it
+     * only darkens), so the name's pixels on it are judged on bg.deep; every
+     * shade of it (the interface font's shadow is anti-aliased: bg.deep
+     * mixed towards black by 1 to DD_SHADOW_A / 256). Likewise on what a
+     * name can lie on in the trace scenes besides: a selected icon's plate
+     * (`accent` at DD_PLATE_A over bg.deep, no token: the tool judges it as
+     * computed) and a drop target's surface.hover. The trace build only. */
+#ifdef UI_TRACE
+    const uint32_t dd_under[3] = { ui_col(UI_C_BG_DEEP),
+                                   ui_mix(ui_col(UI_C_BG_DEEP), ui_col(UI_C_ACCENT), DD_PLATE_A),
+                                   ui_col(UI_C_SURFACE_HOVER) };
+    for (int u = 0; u < 3; u++)
+        for (int64_t k = 1; k <= DD_SHADOW_A; k++)
+            dd_trace(UI_TRACE_UNDER, ui_mix(dd_under[u], 0x000000u, k), dd_under[u]);
+#endif
+    ui_text_alpha(c, f, tx, ty + ui_px(1, s), cut, 0x000000u, DD_SHADOW_A);
     ui_text(c, f, tx, ty, cut, ui_col(UI_C_TEXT));
 }
 
@@ -102,7 +135,7 @@ void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const
     uint32_t s = d->scale;
     if (ui_rect_empty(c->clip))
         return;
-    int32_t ip = ui_px(48, s);
+    int32_t ip = ui_px(DD_ICON_DP, s);
     for (uint32_t i = 0; i < d->n; i++) {
         struct rect cell = desk_icons_cell(d, i);
         struct ui_canvas cc = { c->s, ui_rect_intersect(c->clip, cell) };
@@ -112,11 +145,12 @@ void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const
         int icon = i == 0 ? (v->trash_full ? UI_ICON_TRASH_FULL : UI_ICON_TRASH) : v->items[i - 1u].icon;
         const char *name = i == 0 ? UI_DESK_TRASH_NAME : v->items[i - 1u].name;
         if (icon != UI_ICON_NONE)
-            dd_icon(&cc, icon, cell.x + (cell.w - ip) / 2, cell.y + ui_px(8, s), ip, s);
+            dd_icon(&cc, icon, cell.x + (cell.w - ip) / 2, cell.y + ui_px(DD_ICON_Y_DP, s), ip, s,
+                    i > 0 && v->items[i - 1u].cut);
         if (v->renaming >= 0 && (uint32_t)v->renaming == i && v->field)
             ui_textfield_draw(&cc, v->field, ui_desk_field_rect(d, i), s, f, true);
         else
-            dd_name(&cc, d, i, cell, name, f->regular);
+            dd_name(&cc, d, cell, name, ui_fonts_label(f));
     }
     if (v->band_on) {
         dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_BG_DEEP));
@@ -156,6 +190,7 @@ void ui_desk_dialog_init3(struct ui_desk_dialog *d, uint32_t s, const struct ui_
     d->w.maximised = false;
     d->w.min_st = UI_BUTTON_NORMAL;
     d->w.max_st = UI_BUTTON_NORMAL;
+    d->w.fx = true;                     /* 1.6a R3: the v0.3 frame (opaque: Q1) */
     d->w.paint = ui_desk_dialog_paint;
     d->w.ctx = d;
     d->w.open = true;
@@ -212,7 +247,7 @@ void ui_desk_dialog_paint(const struct ui_canvas *c, struct rect r, void *ctx)
 
 void ui_desk_dialog_draw(const struct ui_canvas *c, const struct ui_desk_dialog *d)
 {
-    ui_window_draw(c, &d->w, d->w.r, true, d->w.close, d->scale, &d->fonts);
+    ui_window_draw_fx(c, &d->w, d->w.r, 0, true, d->w.close, d->scale, &d->fonts);    /* 1.6a R3 */
 }
 
 /* One line of text into line (size bytes): as much as fits in max_px,

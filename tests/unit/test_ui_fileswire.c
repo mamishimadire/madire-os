@@ -450,7 +450,7 @@ static void fw_setup(void)
             fw_font_bits[b][k] = (uint8_t)((k * (37u + 6u * b) + (k >> 3)) & (b ? 0xB5u : 0xA5u));
         fw_font_store[b] = (struct font){ 8, 16, 1, fw_font_bits[b] };
     }
-    fw_fonts = (struct ui_fonts){ &fw_font_store[0], &fw_font_store[1] };
+    fw_fonts = (struct ui_fonts){ &fw_font_store[0], &fw_font_store[1], 0, 0, 0 };
     /* The filesystem: /home/user with a folder and a file, a hidden
      * .local holding the Trash with one item and its info file. */
     CHECK_EQ(ramfs_init(&fw_fs, &fw_mem, RAMFS_MAX_NODES), 0);
@@ -501,7 +501,7 @@ static void fw_setup(void)
 static struct ui_files_layout fw_layout(void)
 {
     struct ui_files_layout lay;
-    ui_files_layout(fw_files_win.r, 4, fw_fonts.regular, fa_m->view.bar != UI_FILES_BAR_NONE, &lay);
+    ui_files_layout(fw_files_win.r, 4, fw_fonts.regular, &fa_m->view, &lay);
     fa_m->list.r = lay.content;
     return lay;
 }
@@ -647,6 +647,41 @@ static void fw_ctrl(char c)
 {
     struct key_event e = { KEY_CHAR, c, KEY_PRESSED | KEY_CTRL, 0 };
     CHECK(files_app_key(&fw_files_win, &e));
+}
+
+/* 1.6a R3: Forward enabled only with forward history (Home read afresh:
+ * none; after Alt+Left: some); Ctrl+X on a.txt marks it cut (drawn
+ * dimmed), Documents not; the Trash view marks nothing, even an item whose
+ * path the clipboard holds as a cut (the marks are a folder's only). */
+static void test_cut_marks_forward(void)
+{
+    fw_place(0);
+    CHECK(!files_history_can_forward(&fa_m->hist) && !fa_m->view.enabled[UF_FORWARD]);
+    CHECK(fa_m->view.enabled[UF_BACK]);
+    struct rect ir = ui_list_item_rect(&fa_m->list, 1);
+    fw_click(ir.x + 40, ir.y + ir.h / 2);
+    CHECK(fa_m->list.items[1].selected);
+    fw_ctrl('x');
+    CHECK(fa_m->clip.cut);
+    CHECK_EQ(fa_cut_marks(), 1);                /* as files_app_paint marks them */
+    CHECK(fa_m->items[1].cut);
+    CHECK(!fa_m->items[0].cut);
+    struct key_event e = { KEY_LEFT, 0, KEY_PRESSED | KEY_ALT, 0 };
+    CHECK(files_app_key(&fw_files_win, &e));
+    fw_settle();
+    CHECK(fa_m->view.trash && fa_m->view.enabled[UF_FORWARD]);
+    char p[FILES_PATH_MAX + 16];
+    uint32_t pl = fa_len(fa_m->path);
+    memcpy(p, fa_m->path, pl);
+    memcpy(p + pl, "/old.txt", 9);
+    files_clip_begin(&fa_m->clip, true);
+    CHECK_EQ(files_clip_add(&fa_m->clip, p, pl + 8), FILES_CLIP_OK);
+    CHECK(files_clip_has(&fa_m->clip, fa_m->path, pl, files_entry_name(&fa_m->folder, 0)));
+    CHECK_EQ(fa_cut_marks(), 0);
+    CHECK(!fa_m->items[0].cut);
+    files_clip_clear(&fa_m->clip);              /* as before this case, for the cases after */
+    fa_clip_changed();                          /* (the Trash view, as test_trash_menus left it) */
+    fw_now += 1000;                             /* the next case's first click is no double click */
 }
 
 /* The bytes of file path (at most n - 1, NUL-terminated), or -1. */
@@ -1123,6 +1158,24 @@ static void test_desktop_wired(void)
     CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/notes 2.txt", &n) == -FS_ENOENT);
     CHECK(vfs_lookup(&fw_vfs, fw_vfs.root, "/home/user/Desktop/notes.txt", &n) == 0);
     CHECK_EQ(fa_di.n, 3);
+    /* 1.6a R3 (backlog 8.10): the desktop's cut marks, from the clipboard as
+     * the keys leave it: Ctrl+X on Work marks it (drawn dimmed), Ctrl+C on
+     * notes.txt (a copy) clears every mark; a cut kept across a reading. */
+    CHECK(!fa_d->ditems[0].cut && !fa_d->ditems[1].cut);
+    fw_desk_click(1);
+    CHECK(fw_desk_key(KEY_CHAR, 'x', KEY_CTRL));
+    CHECK(fa_m->clip.cut && fa_d->ditems[0].cut && !fa_d->ditems[1].cut);
+    fw_desk_click(2);
+    CHECK(fw_desk_key(KEY_CHAR, 'c', KEY_CTRL));
+    CHECK(!fa_m->clip.cut && !fa_d->ditems[0].cut && !fa_d->ditems[1].cut);
+    CHECK(fw_desk_key(KEY_CHAR, 'x', KEY_CTRL));
+    CHECK(!fa_d->ditems[0].cut && fa_d->ditems[1].cut);
+    files_app_desk_focus();                     /* read again: notes.txt still cut */
+    fw_desk_settle();
+    CHECK(strcmp(fa_d->ditems[1].name, "notes.txt") == 0 && fa_d->ditems[1].cut && !fa_d->ditems[0].cut);
+    files_clip_clear(&fa_m->clip);              /* as before this case, for the cases after */
+    fa_clip_changed();
+    CHECK(!fa_d->ditems[1].cut);
 }
 
 /* 1.5 stage 15d (note (17)(c)): Files at Home (Documents, a.txt) wired as
@@ -4225,6 +4278,7 @@ int main(void)
     RUN(test_env_copied);
     RUN(test_files_menus);
     RUN(test_trash_menus);
+    RUN(test_cut_marks_forward);        /* 1.6a R3 */
     RUN(test_copy_writes);
     RUN(test_drag_wired);               /* 1.5 stage 14b */
     RUN(test_s15c_wired);               /* 1.5 stage 15c */

@@ -20,6 +20,7 @@
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
 #include "kernel/display/ui_font_aa.c"
+#include "kernel/display/ui_fx.c"            /* 1.6a R3: a cut icon's dimming (ui_fill_alpha) */
 #include "kernel/display/icons.c"
 #include "kernel/display/ui_icon.c"
 #include "kernel/display/cicons.c"            /* 1.5 stage 12: ui_icon.c draws the colour icons */
@@ -38,7 +39,7 @@ static struct ui_canvas cv;
 
 static uint8_t blank_bits[256 * 16];
 static const struct font blank = { 8, 16, 1, blank_bits };
-static const struct ui_fonts fonts = { &blank, &blank };
+static const struct ui_fonts fonts = { &blank, &blank, 0, 0, 0 };
 static const char *const titles[4] = { "Name", "Size", "Type", "Modified" };
 
 static struct ui_list_item items[20];
@@ -52,6 +53,7 @@ static void make_items(uint32_t n)
         items[i].modified = "2026-11-20 14:05";
         items[i].icon = UI_ICON_NONE;
         items[i].selected = false;
+        items[i].cut = false;
     }
     (void)n;
 }
@@ -125,17 +127,18 @@ static void grid_geometry(void)
     CHECK_EQ(ui_list_body(&l).y, 0);        /* no header */
     CHECK_EQ(ui_list_columns(&l), 5);       /* 480 / 96 */
     CHECK_EQ(ui_list_lines(&l), 3);
-    CHECK_EQ(ui_list_page(&l), 2);          /* 216 / 88 */
+    CHECK_EQ(ui_list_page(&l), 2);          /* 216 / 96 (1.6a R3: 96 x 96 cells; 88 high before) */
     CHECK_EQ(ui_list_max_top(&l), 1);
     CHECK_EQ(r7.x, 192);
-    CHECK_EQ(r7.y, 88);
+    CHECK_EQ(r7.y, 96);
     CHECK_EQ(r7.w, 96);
-    CHECK_EQ(r7.h, 88);
+    CHECK_EQ(r7.h, 96);
     CHECK_EQ(ui_list_item_at(&l, 200, 100), 7);
     CHECK_EQ(ui_list_item_at(&l, 479, 0), 4);
     CHECK_EQ(ui_list_item_at(&l, 490, 0), -1);
-    CHECK_EQ(ui_list_item_at(&l, 0, 180), 10);
-    CHECK_EQ(ui_list_item_at(&l, 400, 180), -1);    /* past the last item */
+    CHECK_EQ(ui_list_item_at(&l, 0, 180), 5);       /* 1.6a R3: still the second line */
+    CHECK_EQ(ui_list_item_at(&l, 0, 200), 10);
+    CHECK_EQ(ui_list_item_at(&l, 400, 200), -1);    /* past the last item */
     ui_list_init(&l, UI_LIST_GRID, items, 14, 0, (struct rect){ 0, 0, 500, 216 }, 4);
     CHECK_EQ(ui_list_columns(&l), 4);       /* 476 / 96 */
     ui_list_init(&l, UI_LIST_GRID, items, 14, 0, (struct rect){ 0, 0, 60, 216 }, 4);
@@ -349,12 +352,12 @@ static void draw_marks(void)
     CHECK_EQ(at(300, 47), UI_BORDER);       /* the header's divider */
     CHECK_EQ(at(585, 47), UI_BORDER);
     CHECK_EQ(at(586, 47), UI_SURFACE_WINDOW);
-    CHECK_EQ(at(300, 90), UI_SURFACE_ACTIVE);       /* row 1: 76 to 103 */
+    CHECK_EQ(at(300, 90), UI_CELL_SEL);     /* row 1: 76 to 103 (1.6a R3: cell.sel, surface.active before) */
     CHECK_EQ(at(10, 90), UI_ACCENT);        /* its bar, 2 px, 80 to 99 */
     CHECK_EQ(at(11, 80), UI_ACCENT);
-    CHECK_EQ(at(12, 90), UI_SURFACE_ACTIVE);
-    CHECK_EQ(at(10, 78), UI_SURFACE_ACTIVE);
-    CHECK_EQ(at(10, 100), UI_SURFACE_ACTIVE);
+    CHECK_EQ(at(12, 90), UI_CELL_SEL);
+    CHECK_EQ(at(10, 78), UI_CELL_SEL);
+    CHECK_EQ(at(10, 100), UI_CELL_SEL);
     CHECK_EQ(at(300, 104), UI_ACCENT);      /* row 2's ring */
     CHECK_EQ(at(300, 105), UI_ACCENT);
     CHECK_EQ(at(300, 106), UI_SURFACE_WINDOW);
@@ -383,20 +386,95 @@ static void draw_marks(void)
     l.cursor = 7;
     l.ring = true;
     ui_list_draw(&cv, &l, &fonts);
-    CHECK_EQ(at(150, 60), UI_SURFACE_ACTIVE);       /* the shape (108, 22) 92 x 84 */
+    /* 1.6a R3 (CHANGED-CHECK): 96 x 96 cells, the selection in cell.sel. */
+    CHECK_EQ(at(150, 60), UI_CELL_SEL);     /* the shape (108, 22) 92 x 92 */
     CHECK_EQ(at(107, 60), UI_SURFACE_WINDOW);
-    CHECK_EQ(at(150, 102), UI_ACCENT);      /* its bar: y 102 and 103 */
-    CHECK_EQ(at(150, 103), UI_ACCENT);
-    CHECK_EQ(at(150, 101), UI_SURFACE_ACTIVE);
-    CHECK_EQ(at(150, 104), UI_SURFACE_ACTIVE);
-    CHECK_EQ(at(111, 102), UI_SURFACE_ACTIVE);
-    CHECK_EQ(at(112, 102), UI_ACCENT);
-    CHECK_EQ(at(250, 110), UI_ACCENT);      /* cell 7's ring */
-    CHECK_EQ(at(250, 111), UI_ACCENT);
-    CHECK_EQ(at(250, 112), UI_SURFACE_WINDOW);
+    CHECK_EQ(at(150, 110), UI_ACCENT);      /* its bar: y 110 and 111 */
+    CHECK_EQ(at(150, 111), UI_ACCENT);
+    CHECK_EQ(at(150, 109), UI_CELL_SEL);
+    CHECK_EQ(at(150, 112), UI_CELL_SEL);
+    CHECK_EQ(at(111, 110), UI_CELL_SEL);
+    CHECK_EQ(at(112, 110), UI_ACCENT);
+    CHECK_EQ(at(250, 118), UI_ACCENT);      /* cell 7's ring: the shape (204, 118) */
+    CHECK_EQ(at(250, 119), UI_ACCENT);
+    CHECK_EQ(at(250, 120), UI_SURFACE_WINDOW);
     CHECK_EQ(at(501, 90), UI_TEXT_MUTED);   /* the thumb: 208 x 2 / 3 = 138 px from y 24 */
     CHECK_EQ(at(501, 161), UI_TEXT_MUTED);
     CHECK_EQ(at(501, 163), UI_SURFACE_WINDOW);
+}
+
+/* 1.6a R3 (backlog 8.10): a cut item's 52 dp icon box, 8 dp down its cell
+ * and centred across, mixed 77/256 towards the colour under it (the
+ * window, cell.sel when selected, surface.hover as the drop target); the
+ * same item not cut is the reference, pixel for pixel; its label as before. */
+static int cut_box_ok(int32_t xc, int32_t xr, int32_t y, uint32_t under, int *differ)
+{
+    int bad = 0;
+    for (int32_t dy = 0; dy < 52; dy++)
+        for (int32_t dx = 0; dx < 52; dx++) {
+            uint32_t ref = at(xr + dx, y + dy), got = at(xc + dx, y + dy);
+            bad += got != ui_mix(ref, under, LIST_CUT_A);
+            *differ += got != ref;
+        }
+    for (int32_t dy = 56; dy < 92; dy++)        /* the label's band (from 66 dp down the cell): unchanged */
+        for (int32_t dx = -22; dx < 74; dx++)
+            bad += at(xc + dx, y + dy) != at(xr + dx, y + dy);
+    return bad;
+}
+
+static void draw_cut(void)
+{
+    struct ui_list l;
+    surface_init(&surf, buf, SW, SH, SW * 4, 4);
+    ui_canvas_init(&cv, &surf);
+    ui_fill(&cv, (struct rect){ 0, 0, SW, SH }, UI_BG_DEEP);
+    make_items(6);
+    for (int i = 0; i < 6; i++)
+        items[i].icon = UI_ICON_FOLDER;
+    items[0].cut = true;                /* cells 0 and 1: on the window */
+    items[2].cut = items[2].selected = items[3].selected = true;    /* 2 and 3: on cell.sel */
+    items[4].cut = true;                /* 4 and 5: the drop target */
+    ui_list_init(&l, UI_LIST_GRID, items, 6, 0, (struct rect){ 10, 20, 604, 216 }, 4);
+    l.drop = 4;
+    ui_list_draw(&cv, &l, &fonts);
+    int differ = 0;
+    /* Cell i at (10 + 96 i, 20); its icon box from (cell.x + 22, 28). */
+    CHECK_EQ(cut_box_ok(32, 128, 28, UI_SURFACE_WINDOW, &differ), 0);
+    CHECK_EQ(cut_box_ok(224, 320, 28, UI_CELL_SEL, &differ), 0);
+    CHECK(differ > 200);                /* the icon itself dimmed */
+    /* The drop target (cell 4) cut, against itself drawn not cut. */
+    static uint32_t keep[52 * 52];
+    int bad = 0;
+    differ = 0;
+    items[4].cut = false;
+    ui_list_draw(&cv, &l, &fonts);
+    for (int32_t k = 0; k < 52 * 52; k++)
+        keep[k] = at(416 + k % 52, 28 + k / 52);
+    items[4].cut = true;
+    ui_list_draw(&cv, &l, &fonts);
+    for (int32_t k = 0; k < 52 * 52; k++) {
+        uint32_t got = at(416 + k % 52, 28 + k / 52);
+        bad += got != ui_mix(keep[k], UI_SURFACE_HOVER, LIST_CUT_A);
+        differ += got != keep[k];
+    }
+    CHECK_EQ(bad, 0);
+    CHECK(differ > 200);
+    /* The list view: row 0 cut against row 1, across the row's start (its icon). */
+    make_items(2);
+    items[0].icon = items[1].icon = UI_ICON_FOLDER;
+    items[0].cut = true;
+    ui_list_init(&l, UI_LIST_DETAILS, items, 2, titles, (struct rect){ 10, 20, 600, 266 }, 4);
+    ui_list_draw(&cv, &l, &fonts);
+    int32_t rh = ui_px(LIST_ROW_DP, 4), y0 = ui_list_body(&l).y;
+    differ = bad = 0;
+    for (int32_t dy = 0; dy < rh; dy++)
+        for (int32_t dx = 0; dx < 40; dx++) {
+            uint32_t ref = at(10 + dx, y0 + rh + dy), got = at(10 + dx, y0 + dy);
+            bad += got != ui_mix(ref, UI_SURFACE_WINDOW, LIST_CUT_A);
+            differ += got != ref;
+        }
+    CHECK_EQ(bad, 0);
+    CHECK(differ > 10);
 }
 
 /* 1.5 stage 13 (Q4): three columns (`wide`): no Size column, the third
@@ -405,7 +483,7 @@ static void draw_marks(void)
  * text's first cell. */
 static uint8_t corner_bits[256 * 16];
 static const struct font corner = { 8, 16, 1, corner_bits };
-static const struct ui_fonts cfonts = { &corner, &corner };
+static const struct ui_fonts cfonts = { &corner, &corner, 0, 0, 0 };
 
 static void list_wide(void)
 {
@@ -431,6 +509,63 @@ static void list_wide(void)
     CHECK_EQ(at(312, 34), UI_TEXT_MUTED);       /* its fourth cell */
     CHECK_EQ(at(288, 6), UI_TEXT_MUTED);        /* its title */
     CHECK_EQ(at(480, 34), UI_TEXT_MUTED);       /* Modified as before (472 + 8) */
+}
+
+/* 1.6a R3 (the owner's decision, 25 Dec 2026): a narrow list hides
+ * columns, Modified first, then Type, then Size, while the name's room
+ * (xs - r.x - 44) would be under 120. By hand, at 100 %, the body the
+ * width less 24: 527 (Files' 720 dp window): body 503, all columns room
+ * 503 - 336 - 44 = 123, all shown (xm 359, x3 247, xs 167, as before);
+ * 407: body 383, all 3, without Modified 147: Size and Type (x3 271, xs
+ * 191); 287 (the 480 dp window): body 263, without Modified 27, without
+ * Type 139: Size alone (xs 183); wide (the Trash, no Size) at 287: 27
+ * with its 192 dp column: none (xs 263). */
+static void list_narrow(void)
+{
+    struct ui_list l;
+    struct ui_list_cols k;
+    make_items(1);
+    ui_list_init(&l, UI_LIST_DETAILS, items, 1, titles, (struct rect){ 0, 0, 527, 300 }, 4);
+    k = ui_list_details_cols(&l);
+    CHECK(k.size && k.third && k.mod && k.xm == 359 && k.x3 == 247 && k.xs == 167);
+    ui_list_init(&l, UI_LIST_DETAILS, items, 1, titles, (struct rect){ 0, 0, 407, 300 }, 4);
+    k = ui_list_details_cols(&l);
+    CHECK(k.size && k.third && !k.mod && k.xm == 383 && k.x3 == 271 && k.xs == 191);
+    ui_list_init(&l, UI_LIST_DETAILS, items, 1, titles, (struct rect){ 0, 0, 287, 300 }, 4);
+    k = ui_list_details_cols(&l);
+    CHECK(k.size && !k.third && !k.mod && k.xm == 263 && k.x3 == 263 && k.xs == 183);
+    /* Drawn: "1 KiB" right-aligned to 183 + 72 = 255 (its last cell from
+     * 247) and its title; after it, to the body's end (263), nothing (no
+     * Type or Modified text); before 1.6a R3 the columns began at
+     * 263 - 336 < 0, over the icon and the name. */
+    for (int g = 0; g < 256; g++)
+        corner_bits[g * 16] = 0x80;
+    surface_init(&surf, buf, SW, SH, SW * 4, 4);
+    ui_canvas_init(&cv, &surf);
+    ui_list_draw(&cv, &l, &cfonts);
+    CHECK_EQ(at(247, 34), UI_TEXT_MUTED);
+    CHECK_EQ(at(247, 6), UI_TEXT_MUTED);
+    for (int x = 255; x < 263; x++)
+        CHECK_EQ(at(x, 34), UI_SURFACE_WINDOW);
+    for (int x = 12; x < 183 - 8; x++)          /* the icon and the name: never a muted pixel */
+        CHECK(at(x, 34) != UI_TEXT_MUTED);
+    int titles_after = 0;                       /* no Type or Modified title (not clipped to the body) */
+    for (int x = 255; x < 287; x++)
+        titles_after += at(x, 6) == UI_TEXT_MUTED;
+    CHECK_EQ(titles_after, 0);
+    l.wide = true;
+    k = ui_list_details_cols(&l);
+    CHECK(!k.size && !k.third && !k.mod && k.xs == 263);
+    /* The name's room never under 120 while any column is shown, at every
+     * width from 200 to 900 (one check: the widths that break it). */
+    int bad = 0;
+    for (int32_t w = 200; w <= 900; w++) {
+        ui_list_init(&l, UI_LIST_DETAILS, items, 1, titles, (struct rect){ 0, 0, w, 300 }, 4);
+        k = ui_list_details_cols(&l);
+        if ((k.size || k.third || k.mod) && k.xs - 44 < 120)
+            bad++;
+    }
+    CHECK_EQ(bad, 0);
 }
 
 /* 1.5 stage 14b: box selection's hit testing (the content's pixels, the
@@ -508,7 +643,9 @@ int main(void)
     RUN(grid_keys);
     RUN(wheel_and_double);
     RUN(draw_marks);
+    RUN(draw_cut);
     RUN(list_wide);                 /* 1.5 stage 13 */
+    RUN(list_narrow);               /* 1.6a R3 */
     RUN(list_band);                 /* 1.5 stage 14b */
     RUN(list_drop_mark);
     return unit_report("test_ui_list");

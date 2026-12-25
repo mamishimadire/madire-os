@@ -39,7 +39,7 @@ static uint8_t corner_bits[256 * 16];
 static uint8_t block_bits[256 * 16];
 static const struct font corner = { 8, 16, 1, corner_bits };
 static const struct font block = { 8, 16, 1, block_bits };
-static const struct ui_fonts fonts = { &corner, &block };
+static const struct ui_fonts fonts = { &corner, &block, 0, 0, 0 };
 
 static void setup(void)
 {
