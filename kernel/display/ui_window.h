@@ -426,10 +426,18 @@ void ui_window_draw_fx(const struct ui_canvas *c, const struct ui_window *w, str
  * window shows the wallpaper softly through its background, never what
  * lies between (icons, other windows), and every text, icon and edge
  * stays as drawn. Null wall: nothing changes. The desktop calls it for
- * every window at rest (not while it is dragged); the window stays an
- * occluder (ui_window_solid). */
+ * every window (1.6a R4, the owner's decision Q7: dragged ones too); the
+ * window stays an occluder (ui_window_solid). */
 #define UI_WINDOW_SEE_A 184
 void ui_window_see_through(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *wall);
+
+/* 1.6a R4 (blend while copying): ui_window_draw_fx and then
+ * ui_window_see_through, pixel for pixel; with a source and a wallpaper
+ * in one pass (ui_fx_round_compose_see: each pixel of the surface read and
+ * written once). Null wall: ui_window_draw_fx alone. */
+void ui_window_draw_fx_see(const struct ui_canvas *c, const struct ui_window *w, struct rect r,
+                           const struct surface *src, bool active, enum ui_button_state close, uint32_t s,
+                           const struct ui_fonts *f, const struct surface *wall);
 
 /* 1.6a R3 (the speed-up; compositor.h, comp_occlude): the part of a
  * window at r whose every pixel its drawing sets whatever lay under it

@@ -398,6 +398,9 @@ $(BUILD)/unit/test_blit_fast: kernel/display/surface_core.c tests/unit/surface_b
 # 1.6a R3-2: test_ui_see_fast compares the fast translucency pass with its
 # oracle (R3-2's first, per-pixel loop).
 $(BUILD)/unit/test_ui_see_fast: tests/unit/see_through_r3.h
+# 1.6a R4: test_ui_see_copy compares the blend while copying with R3-2's
+# compose and see-through (its oracles).
+$(BUILD)/unit/test_ui_see_copy: tests/unit/see_through_r3.h tests/unit/see_compose_r32.h
 
 # 1.5 stage 16a: every suite is built (-k: one that does not compile does
 # not stop the others) and run; each failed or unbuilt suite is named, and

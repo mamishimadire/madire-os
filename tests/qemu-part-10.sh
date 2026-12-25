@@ -5,8 +5,10 @@
 # unchanged (A3) from part 6, where it was the first section: the Trash,
 # Cut, Copy and Paste, the rename field's selection and the Files menus
 # (1.5 stage 13); R3's changes to its steps and checks are marked
-# "1.6a R3 (CHANGED". R3's new checks follow it. Each section boots or
-# builds what it reads itself (no file or variable from another part).
+# "1.6a R3 (CHANGED". R3's new checks follow it. 1.6a R4 (docs/plans/1.6.md,
+# R-14): part 3's userio section moved unchanged to the end. Each section
+# boots or builds what it reads itself (no file or variable from another
+# part).
 # Part 9 is 1.6 stage 4b's (S4b).
 
 section "[1.5] The Trash, Cut, Copy and Paste, the rename field's selection and the Files menus: Live boots E1-E3, links and the Trash on disk (boot F) (test=desktop, 1024x768x32; stage 13)"
@@ -588,10 +590,11 @@ section "[1.6] R3: translucent windows, cut items, the \"...\" menu and the narr
 # Each boot as stage 13's (desktoplog, mouselog, livehome; tests/qmp_desktop.py
 # follows every packet and key with desktop_ref.py's model, which draws each
 # window translucent the C way: its surface.window and surface.side pixels
-# over the background cache by 184/256, opaque while dragged). L1: Files at
-# rest (with no window focused before it: the desktop's icons), a title
-# drag (the "drawn opaque" line, a screen mid-drag, the "translucent again"
-# line, the screen after); the Desktop folder's two items cut (dimmed in
+# over the background cache by 184/256; since R4, the owner's decision Q7,
+# dragged ones too). L1: Files at rest (with no window focused before it:
+# the desktop's icons), a title drag (a screen mid-drag, the screen after,
+# both translucent; R3's "drawn opaque" and "translucent again" lines gone
+# since R4); the Desktop folder's two items cut (dimmed in
 # Files and on the desktop: "files: cut", "files: desk cut"), pasted into
 # Documents (no cut mark after); a copy (no cut mark); the "..." menu's
 # Rename; Back, then Forward (Forward's en flag); the window narrowed to
@@ -667,11 +670,13 @@ if r3l_ws 1 1024x768 "$R3L_O1" &&
 else
     fail "[1.6] R3: L1: Files at rest: $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$R3L_O1" | tr '\n' ' ')"
 fi
-if r3l_order "$R3L_L1" "desktop: drag: 'Files' drawn opaque" "desktop: drag: 'Files' translucent again" &&
+# 1.6a R4 (the owner's decision Q7): CHANGED from "drawn opaque" mid-drag
+# and "translucent again" after: Files stays translucent while dragged.
+if ! grep -q "^desktop: drag: " "$R3L_L1" && grep -qxF "desktop: drag Files to (192, 118) 720x552" "$R3L_L1" &&
    r3l_ws 2 1024x768 "$R3L_O1" && r3l_ws 3 1024x768 "$R3L_O1"; then
-    pass "[1.6] R3: L1: a title drag draws Files opaque ('drawn opaque'; the screen mid-drag equals the opaque model) and translucent again at the release ('translucent again'; the screen after equals the model)"
+    pass "[1.6] R3: L1: a title drag keeps Files translucent (R4, the owner's decision Q7: no 'drawn opaque' or 'translucent again' line; 'desktop: drag Files to (192, 118) 720x552'; the screen mid-drag and the screen after each equal the translucent model)"
 else
-    fail "[1.6] R3: L1: the drag: $(grep -E "^desktop: drag: " "$R3L_L1" | tr '\n' ' ') $(grep -E '^WSCREEN [23] ' <<< "$R3L_O1" | tr '\n' ' ')"
+    fail "[1.6] R3: L1: the drag: $(grep -E "^desktop: drag" "$R3L_L1" | tr '\n' ' ') $(grep -E '^WSCREEN [23] ' <<< "$R3L_O1" | tr '\n' ' ')"
 fi
 if r3l_order "$R3L_L1" "Files: 2 items cut from $R3L_DESK" "files: cut 0,1" "files: desk cut 1,2" && r3l_ws 4 1024x768 "$R3L_O1"; then
     pass "[1.6] R3: L1: Ctrl+X on the Desktop folder's two items dims them in Files ('files: cut 0,1') and on the desktop ('files: desk cut 1,2'), the screen pixel for pixel"
@@ -725,10 +730,82 @@ if grep -qE "^Display: framebuffer 800x600x24 " "$R3L_L2" && r3l_ws 1 800x600 "$
 else
     fail "[1.6] R3: L2: translucent at 24 bits: $(grep -E '^Display: framebuffer ' "$R3L_L2" | head -n 1) $(grep -E '^WSCREEN [13] ' <<< "$R3L_O2" | tr '\n' ' ')"
 fi
-if r3l_order "$R3L_L2" "desktop: drag: 'Files' drawn opaque" "desktop: drag: 'Files' translucent again" &&
+# 1.6a R4 (the owner's decision Q7): CHANGED from opaque mid-drag.
+if ! grep -q "^desktop: drag: " "$R3L_L2" && grep -qxF "desktop: drag Files to (10, 0) 720x552" "$R3L_L2" &&
    r3l_ws 2 800x600 "$R3L_O2" && r3l_health "$R3L_L2" "$R3L_O2"; then
-    pass "[1.6] R3: L2: mid-drag at 800x600x24 Files is opaque (the screen equals the opaque model); the model's lines equal the kernel's, no panic"
+    pass "[1.6] R3: L2: mid-drag at 800x600x24 Files stays translucent (R4, the owner's decision Q7: no 'drawn opaque' or 'translucent again' line; 'desktop: drag Files to (10, 0) 720x552'; the screen equals the translucent model); the model's lines equal the kernel's, no panic"
 else
-    fail "[1.6] R3: L2: the drag or the lines: $(grep -E '^desktop: drag: ' "$R3L_L2" | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |EVENTS|MENUS|qmp_desktop)' <<< "$R3L_O2" | tr '\n' ' ')"
+    fail "[1.6] R3: L2: the drag or the lines: $(grep -E '^desktop: drag' "$R3L_L2" | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |EVENTS|MENUS|qmp_desktop)' <<< "$R3L_O2" | tr '\n' ' ')"
 fi
 echo "      [1.6] R3: sessions L1 and L2: $(( $(date +%s) - R3L_T0 )) s (report only)"
+
+# 1.6a R4 (docs/plans/1.6.md, R-14): moved unchanged from part 3, where it
+# came after [0.10] usersys (66.2 s in run 51809551219).
+section "[0.10] System calls with pointer arguments: write, nanosleep, bad pointers (test=userio)"
+LOG=$OUT/serial-userio.log
+boot_text "$LOG" 90 "System ready." "x{ret}version{ret}echo end-of-io-test{ret}" 0.05 \
+    $'\nend-of-io-test\n' -m 32M -kernel "$KERNEL" -append "test=userio"
+grep -E "^(User I/O test: |\[pid )" "$LOG" | grep -vE ': (PASS|FAIL)$|bad pointers\.\.\.$|^\[pid [0-9]+\] [a-z]{100}$' | sed 's/^/      /'
+# uio_pid <case text>: the process ID of a case, from its result line
+uio_pid() { grep -m1 -E "^User I/O test: $1.*: process [0-9]+ exited" "$LOG" | sed -nE 's/.*: process ([0-9]+) exited.*/\1/p'; }
+for c in "hello 0" "hello 1" "hello 2" "sleep 0" "sleep 1" "badptr 0" "isolate 1" "isolate 2"; do
+    expect "$LOG" "^User I/O test: $c \(.*\): process [0-9]+ exited, status 0 \(expected 0\): OK$" \
+                                                      "[0.10] userio: $c exited with status 0 (every result it checked was right)"
+done
+P=$(uio_pid "hello 0")
+expect "$LOG" "^\[pid $P\] Hello from user mode$"     "[0.10] userio: hello's line in the log, prefixed [pid $P]"
+P=$(uio_pid "hello 1")
+expect "$LOG" "^\[pid $P\] A\?\[2JB\?C\?D\?E\?F\?G$" \
+                                                      "[0.10] userio: ESC, BEL, CR, TAB, DEL and 0xFF written by a program reach the log as '?'"
+expect "$LOG" "^\[pid $P\] Process 99 'spin' ended by CPU exception 13 \(#GP General Protection Fault\); the kernel continues$" \
+                                                      "[0.10] userio: a fake kernel line written by a program carries its [pid $P] prefix"
+reject "$LOG" "^Process 99 "                          "[0.10] userio: no unprefixed fake kernel line in the log"
+n=$(LC_ALL=C grep -cE '^\[pid [0-9]+\] .*[^ -~]' "$LOG")
+if [ "$n" -eq 0 ]; then pass "[0.10] userio: no program line in the log holds a byte outside 0x20-0x7E"
+else fail "[0.10] userio: $n program lines hold control or non-ASCII bytes"; fi
+P=$(uio_pid "hello 2")
+nl=$(grep -cE "^\[pid $P\] " "$LOG")
+nc=$(grep -E "^\[pid $P\] " "$LOG" | sed -E "s/^\[pid $P\] //" | tr -d '\n' | wc -c)
+n100=$(grep -cE "^\[pid $P\] [a-z]{100}$" "$LOG")
+if [ "$nl" -eq 41 ] && [ "$nc" -eq 4096 ] && [ "$n100" -eq 40 ]; then
+    pass "[0.10] userio: a 5000-byte write took 4096 bytes (short count), logged as 40 lines of 100 and one of 96"
+else
+    fail "[0.10] userio: 5000-byte write logged as $nl lines, $nc characters ($n100 of 100)"
+fi
+expect "$LOG" "^User I/O test: nanosleep 100 ms: 10 ticks asked for, 1[01] slept: OK$" \
+                                                      "[0.10] userio: nanosleep 100 ms = 10 ticks, slept 10 or 11"
+P=$(uio_pid "sleep 1")
+expect "$LOG" "^\[pid $P\] sleep: wrong results: 0$"  "[0.10] userio: nanosleep argument errors: -EINVAL (tv_nsec 1e9 and -1, tv_sec -1), -EFAULT (NULL, kernel, across the top), 0 for 0, rem never written"
+P=$(uio_pid "badptr 0")
+BL=$(grep -E "^\[pid $P\] " "$LOG")
+if [ "$BL" = "[pid $P] badptr: valid write
+[pid $P] xxxxxxx
+[pid $P] badptr: wrong results: 0" ]; then
+    pass "[0.10] userio: badptr: every bad pointer gave -EFAULT (bad fd -EBADF) and logged nothing; only its 3 valid writes reached the log"
+else
+    fail "[0.10] userio: badptr's log lines: $(echo "$BL" | tr '\n' '|')"
+fi
+n=$(grep -cE "^\[pid [0-9]+\] isolate: foreign values seen: 0$" "$LOG")
+if [ "$n" -eq 2 ]; then pass "[0.10] userio: two isolate processes at the same addresses, at the same time, each saw only its own data"
+else fail "[0.10] userio: $n of 2 isolate processes saw only their own data"; fi
+expect "$LOG" "^User I/O test: spin kept running in ring 3 meanwhile, then was killed: OK$" \
+                                                      "[0.10] userio: another process kept running in ring 3"
+TD=$(grep -m1 -E '^User I/O test: [0-9]+ address spaces torn down' "$LOG")
+F0=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\1/p' <<< "$TD")
+F1=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\2/p' <<< "$TD")
+if grep -qE '^User I/O test: 9 address spaces torn down by their own threads, 0 wrong; .*processes left 0: OK$' <<< "$TD" &&
+   [ -n "$F0" ] && [ "$F0" = "$F1" ]; then
+    pass "[0.10] userio: free pages ($F0 -> $F1), page tables, stack slots, threads and process table exactly restored"
+else
+    fail "[0.10] userio: teardown or free pages wrong (${TD:-no line})"
+fi
+expect "$LOG" "^User I/O test: PASS$"                 "[0.10] userio: PASS"
+reject "$LOG" "PANIC"                                 "[0.10] userio: no crash screen, no panic"
+expect "$LOG" "System ready\."                        "[0.10] userio: System ready afterwards"
+expect_next "$LOG" "[0.10] userio: the console still works afterwards (version)" \
+    "^madire> version$" "^Madire OS v$VRE \(64-bit x86-64, Multiboot 1\)$"
+LOG=$OUT/serial-userio-smap.log
+boot "$LOG" 60 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=userio"
+expect "$LOG" "^User I/O test: PASS$"                 "[0.10] userio with SMEP and SMAP on: PASS (copy_from_user's stac/clac)"
+reject "$LOG" "PANIC"                                 "[0.10] userio with SMEP and SMAP on: no crash screen, no panic"
+expect "$LOG" "System ready\."                        "[0.10] userio with SMEP and SMAP on: System ready afterwards"

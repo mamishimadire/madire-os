@@ -11,6 +11,9 @@
 # part 5, at the end (docs/plans/1.5.md note (16): part 5 at 925 s).
 # 1.5 stage 15f: that section moved unchanged to part 6, at its end
 # (docs/plans/1.5.md note (16): part 3 at 896 s in run 47966178236).
+# 1.6a R4: the userio section ([0.10] System calls with pointer arguments,
+# after usersys) moved unchanged to part 10, at its end (docs/plans/1.6.md,
+# R-14: part 3 at 872 s in run 51809551219).
 
 fixture_normal_boot     # 0.12: tests/qemu-lib.sh (the normal boot is read below)
 # Logs of part 1 that this part reads: the most-modules check reads the 32M
@@ -76,75 +79,6 @@ boot "$LOG" 60 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=us
 expect "$LOG" "^User syscall test: PASS$"             "[0.10] usersys with SMEP and SMAP on: PASS"
 reject "$LOG" "PANIC"                                 "[0.10] usersys with SMEP and SMAP on: no crash screen, no panic"
 expect "$LOG" "System ready\."                        "[0.10] usersys with SMEP and SMAP on: System ready afterwards"
-
-section "[0.10] System calls with pointer arguments: write, nanosleep, bad pointers (test=userio)"
-LOG=$OUT/serial-userio.log
-boot_text "$LOG" 90 "System ready." "x{ret}version{ret}echo end-of-io-test{ret}" 0.05 \
-    $'\nend-of-io-test\n' -m 32M -kernel "$KERNEL" -append "test=userio"
-grep -E "^(User I/O test: |\[pid )" "$LOG" | grep -vE ': (PASS|FAIL)$|bad pointers\.\.\.$|^\[pid [0-9]+\] [a-z]{100}$' | sed 's/^/      /'
-# uio_pid <case text>: the process ID of a case, from its result line
-uio_pid() { grep -m1 -E "^User I/O test: $1.*: process [0-9]+ exited" "$LOG" | sed -nE 's/.*: process ([0-9]+) exited.*/\1/p'; }
-for c in "hello 0" "hello 1" "hello 2" "sleep 0" "sleep 1" "badptr 0" "isolate 1" "isolate 2"; do
-    expect "$LOG" "^User I/O test: $c \(.*\): process [0-9]+ exited, status 0 \(expected 0\): OK$" \
-                                                      "[0.10] userio: $c exited with status 0 (every result it checked was right)"
-done
-P=$(uio_pid "hello 0")
-expect "$LOG" "^\[pid $P\] Hello from user mode$"     "[0.10] userio: hello's line in the log, prefixed [pid $P]"
-P=$(uio_pid "hello 1")
-expect "$LOG" "^\[pid $P\] A\?\[2JB\?C\?D\?E\?F\?G$" \
-                                                      "[0.10] userio: ESC, BEL, CR, TAB, DEL and 0xFF written by a program reach the log as '?'"
-expect "$LOG" "^\[pid $P\] Process 99 'spin' ended by CPU exception 13 \(#GP General Protection Fault\); the kernel continues$" \
-                                                      "[0.10] userio: a fake kernel line written by a program carries its [pid $P] prefix"
-reject "$LOG" "^Process 99 "                          "[0.10] userio: no unprefixed fake kernel line in the log"
-n=$(LC_ALL=C grep -cE '^\[pid [0-9]+\] .*[^ -~]' "$LOG")
-if [ "$n" -eq 0 ]; then pass "[0.10] userio: no program line in the log holds a byte outside 0x20-0x7E"
-else fail "[0.10] userio: $n program lines hold control or non-ASCII bytes"; fi
-P=$(uio_pid "hello 2")
-nl=$(grep -cE "^\[pid $P\] " "$LOG")
-nc=$(grep -E "^\[pid $P\] " "$LOG" | sed -E "s/^\[pid $P\] //" | tr -d '\n' | wc -c)
-n100=$(grep -cE "^\[pid $P\] [a-z]{100}$" "$LOG")
-if [ "$nl" -eq 41 ] && [ "$nc" -eq 4096 ] && [ "$n100" -eq 40 ]; then
-    pass "[0.10] userio: a 5000-byte write took 4096 bytes (short count), logged as 40 lines of 100 and one of 96"
-else
-    fail "[0.10] userio: 5000-byte write logged as $nl lines, $nc characters ($n100 of 100)"
-fi
-expect "$LOG" "^User I/O test: nanosleep 100 ms: 10 ticks asked for, 1[01] slept: OK$" \
-                                                      "[0.10] userio: nanosleep 100 ms = 10 ticks, slept 10 or 11"
-P=$(uio_pid "sleep 1")
-expect "$LOG" "^\[pid $P\] sleep: wrong results: 0$"  "[0.10] userio: nanosleep argument errors: -EINVAL (tv_nsec 1e9 and -1, tv_sec -1), -EFAULT (NULL, kernel, across the top), 0 for 0, rem never written"
-P=$(uio_pid "badptr 0")
-BL=$(grep -E "^\[pid $P\] " "$LOG")
-if [ "$BL" = "[pid $P] badptr: valid write
-[pid $P] xxxxxxx
-[pid $P] badptr: wrong results: 0" ]; then
-    pass "[0.10] userio: badptr: every bad pointer gave -EFAULT (bad fd -EBADF) and logged nothing; only its 3 valid writes reached the log"
-else
-    fail "[0.10] userio: badptr's log lines: $(echo "$BL" | tr '\n' '|')"
-fi
-n=$(grep -cE "^\[pid [0-9]+\] isolate: foreign values seen: 0$" "$LOG")
-if [ "$n" -eq 2 ]; then pass "[0.10] userio: two isolate processes at the same addresses, at the same time, each saw only its own data"
-else fail "[0.10] userio: $n of 2 isolate processes saw only their own data"; fi
-expect "$LOG" "^User I/O test: spin kept running in ring 3 meanwhile, then was killed: OK$" \
-                                                      "[0.10] userio: another process kept running in ring 3"
-TD=$(grep -m1 -E '^User I/O test: [0-9]+ address spaces torn down' "$LOG")
-F0=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\1/p' <<< "$TD")
-F1=$(sed -nE 's/.*free pages ([0-9]+) -> ([0-9]+),.*/\2/p' <<< "$TD")
-if grep -qE '^User I/O test: 9 address spaces torn down by their own threads, 0 wrong; .*processes left 0: OK$' <<< "$TD" &&
-   [ -n "$F0" ] && [ "$F0" = "$F1" ]; then
-    pass "[0.10] userio: free pages ($F0 -> $F1), page tables, stack slots, threads and process table exactly restored"
-else
-    fail "[0.10] userio: teardown or free pages wrong (${TD:-no line})"
-fi
-expect "$LOG" "^User I/O test: PASS$"                 "[0.10] userio: PASS"
-reject "$LOG" "PANIC"                                 "[0.10] userio: no crash screen, no panic"
-expect "$LOG" "System ready\."                        "[0.10] userio: System ready afterwards"
-expect_next "$LOG" "[0.10] userio: the console still works afterwards (version)" \
-    "^madire> version$" "^Madire OS v$VRE \(64-bit x86-64, Multiboot 1\)$"
-LOG=$OUT/serial-userio-smap.log
-boot "$LOG" 60 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=userio"
-expect "$LOG" "^User I/O test: PASS$"                 "[0.10] userio with SMEP and SMAP on: PASS (copy_from_user's stac/clac)"
-reject "$LOG" "PANIC"                                 "[0.10] userio with SMEP and SMAP on: no crash screen, no panic"
-expect "$LOG" "System ready\."                        "[0.10] userio with SMEP and SMAP on: System ready afterwards"
 
 section "[0.10] User processes under preemption: per-process longest turn (test=userpreempt)"
 thread_diag userpreempt 40

@@ -406,6 +406,7 @@ The owner's complete feature list of 18 Dec 2026 (1.6a S3c's docs commit), one r
 | Search index (search itself: section 3, row "Tabs; search; filter") | later | section 8.10, row "Live refresh everywhere" (watching folders) | later |
 | ZIP archives: open and extract (making one: section 3, row "Compress to ZIP") | later | a ZIP reader (Madire's own, or an approved permissive library) | later |
 | Network places | after v1.9 | networking; a file-sharing protocol | later |
+| Dropping a file into the 10 dp gap between desktop icons lands it on the desktop | 1.6c | - | planned |
 | Cut items drawn dimmed until pasted (like other systems) | R3 Files redesign | - | **done in 1.6a R3**: the icon at 0.70 (77/256 towards what is under it) in Files' list and grid and on the desktop, its label unchanged; marked from the clipboard as it is (files_clip_has), no state of its own |
 | Live refresh everywhere: the desktop, every Files window, Trash and This PC watch the per-filesystem change counter and update themselves when their folder changes; F5 and right-click Refresh refresh ALL open views at once (manual fallback); apps (Notepad etc.) never reload by themselves: they ask 'This file was changed on disk. Reload?' so unsaved work is safe | 1.6b (with Notepad) | change counter (S3) | planned (owner, 25 Dec 2026) |
 

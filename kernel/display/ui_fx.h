@@ -147,6 +147,52 @@ bool ui_fx_round_save(const struct ui_canvas *c, struct rect r, int32_t radius);
 void ui_fx_round_compose(const struct ui_canvas *c, struct rect r, int32_t radius, int32_t edge,
                          uint32_t border, const struct surface *src);
 
+/* 1.6a R4 (blend while copying): what a translucent window is mixed over.
+ * row(bd, y, x0, x1) gives pixel x0 of the backdrop's row y (bpp bytes a
+ * pixel, pixels x0 to x1 - 1 readable), for 0 <= y < h and
+ * 0 <= x0 < x1 <= w. ui_backdrop_plain: a surface's pixels in place (the
+ * desktop's background cache; null: w = h = 0, nothing seen through). */
+struct ui_backdrop {
+    const uint8_t *(*row)(const struct ui_backdrop *bd, int32_t y, int32_t x0, int32_t x1);
+    const void *ctx;
+    int32_t w, h;
+    uint32_t bpp;
+};
+void ui_backdrop_plain(struct ui_backdrop *bd, const struct surface *wall);
+
+/* The two colours seen through (a window's surface.window and
+ * surface.side) and the strength (ui_mix's, clamped to 0..256), with their
+ * lanes multiplied once (ui_mix_pre's trb and tg; the ...2 fields the same
+ * for two 4-byte pixels, ui_mix_pre2). */
+struct ui_see_k {
+    uint32_t win, side, na, wrb, wg, srb, sg;
+    uint64_t win2, side2, wrb2, wg2, srb2, sg2;
+};
+void ui_see_keys(struct ui_see_k *k, uint32_t win, uint32_t side, int64_t alpha);
+
+/* ui_mix_pre for two 4-byte pixels at once (below: their colours, the
+ * fourth bytes 0): red and blue in the four 16-bit lanes of
+ * 0x00FF00FF00FF00FF, green in the two of 0x0000FF000000FF00, each lane
+ * below 65,536 as in ui_mix_pre, so no carry crosses into the next. */
+static inline uint64_t ui_mix_pre2(uint64_t below, uint64_t na, uint64_t trb, uint64_t tg)
+{
+    uint64_t rb = (below & 0x00FF00FF00FF00FFull) * na + trb, g = (below & 0x0000FF000000FF00ull) * na + tg;
+    rb = (rb + 0x007F007F007F007Full + (rb >> 8 & 0x0001000100010001ull)) >> 8 & 0x00FF00FF00FF00FFull;
+    g = (g + 0x00007F0000007F00ull + (g >> 8 & 0x0000010000000100ull)) >> 8 & 0x0000FF000000FF00ull;
+    return rb | g;
+}
+
+/* ui_fx_round_compose with a source (null: nothing drawn), each pixel
+ * written once: a composed pixel exactly k->win or k->side, inside the
+ * smooth shape (a corner pixel only at coverage 256) and inside bd, is
+ * mixed over bd's pixel at the same place by k's strength, as
+ * ui_window_see_through would mix it after the compose. Only clip, r and
+ * src's size meet here: the caller blends the rest of r (a source smaller
+ * than r) itself. */
+void ui_fx_round_compose_see(const struct ui_canvas *c, struct rect r, int32_t radius, int32_t edge,
+                             uint32_t border, const struct surface *src, const struct ui_see_k *k,
+                             const struct ui_backdrop *bd);
+
 /* The shadow styles (the Design Guide, section 2, Depth): dy and blur in
  * dp, alpha 0-256. */
 struct ui_shadow_style {

@@ -280,23 +280,27 @@ static void desk_draw_window(struct desk_window *d, struct surface *b, struct re
      * resizable window's surface is screen-wide, so maximised and
      * resized windows too; stage 8 drew a maximised one on exposure).
      * 1.6a R1: a window with the v0.3 frame (fx) through ui_fx. */
+    /* 1.6a R3 (decision Q1): translucent, the wallpaper only (the cache;
+     * without it, opaque); 1.6a R4 (the owner's decision Q7): dragged
+     * windows too. 1.6a R4 (blend while copying): an fx window seen
+     * through as it is composed (ui_window_draw_fx_see). */
     if (d->w.fx) {
         /* 1.6a R3-2: the Console with a selection painted here, inside
          * the frame (desk_csel_in_paint), not from its surface. */
         bool sel = d == &console_win && desk_console_sel_shown();
         desk_csel_in_paint = sel;
-        ui_window_draw_fx(&c, &d->w, d->w.r, desk_from_surface(d) && !sel ? &d->surf : 0, wm.focus == &d->w,
-                          d->w.close, scale, &fonts);
+        ui_window_draw_fx_see(&c, &d->w, d->w.r, desk_from_surface(d) && !sel ? &d->surf : 0, wm.focus == &d->w,
+                              d->w.close, scale, &fonts, cached ? &cache : 0);
         desk_csel_in_paint = false;
-    } else if (desk_from_surface(d))
+        return;
+    }
+    if (desk_from_surface(d))
         ui_blit_round(&c, d->w.r, &d->surf, ui_window_radius(scale), UI_CORNERS_ALL);
     else
         ui_window_draw(&c, &d->w, d->w.r, wm.focus == &d->w, d->w.close, scale, &fonts);
-    if (d == &console_win && !d->w.fx)
+    if (d == &console_win)
         desk_console_sel_paint(&c, d->w.r);     /* 1.5 stage 15d: its selection, reversed */
-    /* 1.6a R3 (decision Q1): translucent at rest, the wallpaper only (the
-     * cache; without it, opaque), opaque while it is dragged. */
-    if (cached && wm.drag != &d->w)
+    if (cached)
         ui_window_see_through(&c, d->w.r, scale, &cache);
 }
 
@@ -786,31 +790,11 @@ static void desk_files_check(void)
  * after a window opened or closed. */
 static bool desk_relayout;
 
-/* 1.6a R3 (decision Q1): a window is drawn opaque while it is dragged and
- * translucent again after (desk_draw_window); when the dragged window
- * changes, both are drawn again, and desktoplog says so. */
-static struct ui_window *desk_drag_seen;
-
-static void desk_drag_watch(void)
-{
-    if (wm.drag == desk_drag_seen)
-        return;
-    if (desk_drag_seen) {
-        comp_damage(&comp, ui_window_extent(desk_drag_seen, desk_drag_seen->r, scale));
-        if (logging)
-            kserialf("desktop: drag: '%s' translucent again\n", desk_drag_seen->title);     /* not a WIN_EVENT */
-    }
-    if (wm.drag) {
-        comp_damage(&comp, ui_window_extent(wm.drag, wm.drag->r, scale));
-        if (logging)
-            kserialf("desktop: drag: '%s' drawn opaque\n", wm.drag->title);
-    }
-    desk_drag_seen = wm.drag;
-}
-
+/* 1.6a R4 (the owner's decision Q7): a dragged window stays translucent,
+ * so R3's drag watch (its redraw and its "drawn opaque" and "translucent
+ * again" lines when the dragged window changed) is gone. */
 static void log_events(void)
 {
-    desk_drag_watch();
     desk_files_check();
     for (uint32_t i = 0; i < wm.n_ev; i++) {
         enum ui_wm_event_kind k = wm.ev[i].kind;

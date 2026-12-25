@@ -525,6 +525,167 @@ void ui_fx_round_compose(const struct ui_canvas *c, struct rect r, int32_t radiu
         fx->saved_r = 0;
 }
 
+/* ---- 1.6a R4: blend while copying ---- */
+
+static const uint8_t *fx_backdrop_plain_row(const struct ui_backdrop *bd, int32_t y, int32_t x0, int32_t x1)
+{
+    const struct surface *w = bd->ctx;
+    (void)x1;
+    return w->pixels + (uint64_t)(uint32_t)y * w->pitch + (uint64_t)(uint32_t)x0 * w->bytes_per_pixel;
+}
+
+void ui_backdrop_plain(struct ui_backdrop *bd, const struct surface *wall)
+{
+    bd->row = fx_backdrop_plain_row;
+    bd->ctx = wall;
+    bd->w = wall ? (int32_t)wall->width : 0;
+    bd->h = wall ? (int32_t)wall->height : 0;
+    bd->bpp = wall ? wall->bytes_per_pixel : 4;
+}
+
+void ui_see_keys(struct ui_see_k *k, uint32_t win, uint32_t side, int64_t alpha)
+{
+    uint32_t ua = alpha <= 0 ? 0u : alpha >= ONE ? (uint32_t)ONE : (uint32_t)alpha;
+    k->win = win & 0x00FFFFFFu;
+    k->side = side & 0x00FFFFFFu;
+    k->na = (uint32_t)ONE - ua;
+    k->wrb = (k->win & 0x00FF00FFu) * ua;
+    k->wg = (k->win & 0x0000FF00u) * ua;
+    k->srb = (k->side & 0x00FF00FFu) * ua;
+    k->sg = (k->side & 0x0000FF00u) * ua;
+    k->win2 = (uint64_t)k->win << 32 | k->win;
+    k->side2 = (uint64_t)k->side << 32 | k->side;
+    k->wrb2 = (uint64_t)k->wrb << 32 | k->wrb;
+    k->wg2 = (uint64_t)k->wg << 32 | k->wg;
+    k->srb2 = (uint64_t)k->srb << 32 | k->srb;
+    k->sg2 = (uint64_t)k->sg << 32 | k->sg;
+}
+
+/* rgb seen through: k->win or k->side mixed over the backdrop's pixel b
+ * (bbpp bytes), any other colour as it is. */
+static inline uint32_t fx_see_one(uint32_t rgb, const uint8_t *b, uint32_t bbpp, const struct ui_see_k *k)
+{
+    if (rgb == k->win)
+        return ui_mix_pre(fx_ld(b, bbpp), k->na, k->wrb, k->wg);
+    if (rgb == k->side)
+        return ui_mix_pre(fx_ld(b, bbpp), k->na, k->srb, k->sg);
+    return rgb;
+}
+
+/* n pixels to d copied from the source s and seen through over the
+ * backdrop b (each with its own pixel size): 4-byte pixels on all three
+ * two at a time when both are the same seen colour (as win_see_span pairs
+ * them), the fourth byte written 0 as fx_put writes it. */
+static __attribute__((noinline)) void fx_see_span(uint8_t *d, uint32_t dbpp, const uint8_t *s, uint32_t sbpp,
+                                                  const uint8_t *b, uint32_t bbpp, int64_t n,
+                                                  const struct ui_see_k *k)
+{
+    if (dbpp == 4 && sbpp == 4 && bbpp == 4) {
+        for (; n >= 2; n -= 2, d += 8, s += 8, b += 8) {
+            uint64_t p2 = *(const fx_qword *)(const void *)s & 0x00FFFFFF00FFFFFFull;
+            if (p2 == k->win2)
+                *(fx_qword *)(void *)d = ui_mix_pre2(*(const fx_qword *)(const void *)b & 0x00FFFFFF00FFFFFFull,
+                                                     k->na, k->wrb2, k->wg2);
+            else if (p2 == k->side2)
+                *(fx_qword *)(void *)d = ui_mix_pre2(*(const fx_qword *)(const void *)b & 0x00FFFFFF00FFFFFFull,
+                                                     k->na, k->srb2, k->sg2);
+            else {
+                *(fx_word *)(void *)d = fx_see_one((uint32_t)p2 & 0x00FFFFFFu, b, 4, k);
+                *(fx_word *)(void *)(d + 4) = fx_see_one((uint32_t)(p2 >> 32), b + 4, 4, k);
+            }
+        }
+        if (n > 0)
+            *(fx_word *)(void *)d = fx_see_one(fx_ld(s, 4), b, 4, k);
+        return;
+    }
+    for (; n > 0; n--, d += dbpp, s += sbpp, b += bbpp)
+        fx_st(d, dbpp, fx_see_one(fx_ld(s, sbpp), b, bbpp, k));
+}
+
+/* Pixels x0 to x1 - 1 of row y copied from src, as ui_fx_round_compose
+ * copies its middle columns. */
+static void fx_copy_span(const struct ui_canvas *c, struct rect r, const struct surface *src, int64_t y, int64_t x0,
+                         int64_t x1)
+{
+    if (x1 <= x0)
+        return;
+    if (src->bytes_per_pixel == c->s->bytes_per_pixel)
+        fx_span_blit(fx_pixel(c->s, x0, y), fx_pixel(src, x0 - r.x, y - r.y), c->s->bytes_per_pixel, x1 - x0, ONE);
+    else
+        for (int64_t x = x0; x < x1; x++)
+            fx_put(c->s, x, y, fx_get(src, x - r.x, y - r.y));
+}
+
+/* One pixel of a corner row (fx_compose_px's rule with a source), then
+ * seen through if it is inside the shape (coverage 256 in a corner square)
+ * and b (its backdrop pixel) is not null. */
+static void fx_see_px(const struct ui_canvas *c, struct rect r, int32_t R, struct rect in, int32_t Rin, int32_t edge,
+                      uint32_t border, const struct surface *src, int64_t x, int64_t y, const uint8_t *b,
+                      uint32_t bbpp, const struct ui_see_k *k)
+{
+    int q;
+    int32_t i, j;
+    uint32_t v = fx_get(src, x - r.x, y - r.y);
+    bool inside = true;
+    if (fx_corner_at(r, R, x, y, &q, &i, &j)) {
+        int64_t outer = ui_fx_corner(R, i, j);
+        v = ui_mix(fx_get(c->s, x, y), v, outer);
+        if (edge > 0)
+            v = ui_mix(v, border, outer - fx_shape(in, Rin, x, y));
+        inside = outer >= ONE;
+    }
+    if (b && inside)
+        v = fx_see_one(v, b, bbpp, k);
+    fx_put(c->s, x, y, v);
+}
+
+void ui_fx_round_compose_see(const struct ui_canvas *c, struct rect r, int32_t radius, int32_t edge,
+                             uint32_t border, const struct surface *src, const struct ui_see_k *k,
+                             const struct ui_backdrop *bd)
+{
+    if (!src)
+        return;
+    int32_t R = fx_clamp_radius(r, radius);
+    struct rect kr = ui_rect_intersect(ui_rect_intersect(c->clip, r),
+                                       (struct rect){ r.x, r.y, (int32_t)src->width, (int32_t)src->height });
+    if (ui_rect_empty(kr))
+        return;
+    struct rect in = ui_rect_inflate(r, -edge);
+    int32_t Rin = fx_clamp_radius(in, R - edge);
+    uint32_t db = c->s->bytes_per_pixel, sb = src->bytes_per_pixel, bb = bd ? bd->bpp : 4;
+    int64_t xe = (int64_t)kr.x + kr.w, lend = (int64_t)r.x + R, rbeg = (int64_t)r.x + r.w - R;
+    /* the backdrop's columns of kr (the same in every row) */
+    int64_t lo = kr.x > 0 ? kr.x : 0, hi = bd && xe > bd->w ? bd->w : xe;
+    for (int64_t y = kr.y; y < (int64_t)kr.y + kr.h; y++) {
+        const uint8_t *b = 0;
+        int64_t blo = xe, bhi = xe;         /* the row's seen columns [blo, bhi) */
+        if (bd && y >= 0 && y < bd->h && lo < hi) {
+            b = bd->row(bd, (int32_t)y, (int32_t)lo, (int32_t)hi);
+            blo = lo;
+            bhi = hi;
+        }
+        bool crow = y - r.y < R || (int64_t)r.y + r.h - 1 - y < R;
+        int64_t x = kr.x, mid0 = crow ? (lend > x ? lend : x) : x, mid1 = crow ? (rbeg < xe ? rbeg : xe) : xe;
+        for (; x < xe && x < mid0; x++)
+            fx_see_px(c, r, R, in, Rin, edge, border, src, x, y,
+                      b && x >= blo && x < bhi ? b + (uint64_t)(x - blo) * bb : 0, bb, k);
+        if (x < mid1) {
+            /* the middle: copied where there is no backdrop, copied and
+             * seen through where there is */
+            int64_t s0 = blo > x ? blo : x, s1 = bhi < mid1 ? bhi : mid1;
+            fx_copy_span(c, r, src, y, x, s0 < mid1 ? s0 : mid1);
+            if (s1 > s0)
+                fx_see_span(fx_pixel(c->s, s0, y), db, fx_pixel(src, s0 - r.x, y - r.y), sb,
+                            b + (uint64_t)(s0 - blo) * bb, bb, s1 - s0, k);
+            fx_copy_span(c, r, src, y, s1 > x ? s1 : x, mid1);
+            x = mid1;
+        }
+        for (; x < xe; x++)
+            fx_see_px(c, r, R, in, Rin, edge, border, src, x, y,
+                      b && x >= blo && x < bhi ? b + (uint64_t)(x - blo) * bb : 0, bb, k);
+    }
+}
+
 /* ---- Shadows ---- */
 
 struct rect ui_shadow_extent(struct rect r, const struct ui_shadow_style *st, uint32_t s)

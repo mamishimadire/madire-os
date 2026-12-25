@@ -2886,7 +2886,6 @@ def wm_shown(wm, values, grid=None):
         if z["minimised"]:
             continue
         one = {"name": z["name"], "r": z["r"], "active": z is wm.focus, "close": z["close"], "values": values,
-               "dragged": z is wm.drag,                     # 1.6a R3: drawn opaque while dragged
                "extra": {"buttons": z["buttons"], "min": z["min"], "max": z["max"], "maximised": z["maximised"],
                          "size": (z["w"], z["h"]), "resizable": z.get("resizable", False),
                          "fx": True}}                       # 1.6a R3: the v0.3 frame on every window
@@ -2914,8 +2913,9 @@ def scene_windows(scr, tok, s, close="normal"):
 # UI_WINDOW_SEE_A). Each window, once drawn, has every pixel inside its
 # smooth shape that is exactly surface.window or surface.side mixed over the
 # background cache (the wallpaper and its faint logo, without the icons) by
-# 184/256 (0.72); text, icons, lines and the frame's arc stay as drawn. A
-# dragged window stays opaque, and without the cache every window is.
+# 184/256 (0.72); text, icons, lines and the frame's arc stay as drawn.
+# Without the cache every window is opaque; 1.6a R4 (the owner's decision
+# Q7): a dragged window stays translucent.
 WINDOW_SEE_A = 184
 RADIUS_WINDOW = 14                     # ui_metrics.h UI_RADIUS_WINDOW
 _see_mix = {}
@@ -2959,8 +2959,8 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
     desktop's icons (desk_view's; None: the default); desk_dialog, the
     desktop's dialog (desk_dialog_new's), above everything else.
     1.6a R3: see, the background cache present (the kernel's "background
-    not cached" line absent): each window not dragged (its "dragged") is
-    translucent (see_through)."""
+    not cached" line absent): each window is translucent (see_through);
+    1.6a R4 (the owner's decision Q7): dragged ones too."""
     tok = colours()
     s = scale_of(w, h)
     scr = Screen(w, h, tok["bg.deep"])
@@ -2975,7 +2975,7 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
             console_window(scr, tok, s, win["r"], win["active"], win["close"], win["grid"], win.get("extra"))
         else:
             about_window(scr, tok, s, win["r"], win["active"], win["close"], win["values"], win.get("extra"))
-        if see and not win.get("dragged"):                          # 1.6a R3 (decision Q1)
+        if see:                                                     # 1.6a R3 (decision Q1); R4 (Q7)
             see_through(scr, tok, s, win["r"], _backgrounds[(w, h)])
     # 1.6a R1: the taskbar once, above the windows (translucent).
     taskbar(scr, tok, clock, shell["m"] if shell is not None else "normal")

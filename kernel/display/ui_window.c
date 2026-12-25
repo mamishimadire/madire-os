@@ -125,33 +125,20 @@ struct rect ui_window_solid(const struct ui_window *w, struct rect r, uint32_t s
  * row tests the coverage only in its two corners, never in the span
  * between them; 4-byte pixels move as whole words (a stored pixel's fourth
  * byte 0, as surface_put stores it), two at a time when both are the same
- * background colour (win_mix2), 3-byte ones by bytes. */
+ * background colour (ui_mix_pre2), 3-byte ones by bytes. 1.6a R4: the
+ * keys (struct ui_see_k, ui_see_keys) and the pair mix (ui_mix_pre2) moved
+ * to ui_fx.h for the blend while copying, the same arithmetic (ui_see_keys
+ * also masks the two colours to 24 bits, which ui_col's 0xRRGGBB values
+ * already are). */
 typedef uint32_t win_word __attribute__((may_alias, aligned(1)));
 typedef uint64_t win_qword __attribute__((may_alias, aligned(1)));
 #define WIN_PAIR_RGB 0x00FFFFFF00FFFFFFull
-
-struct win_see {
-    uint32_t win, side, na, wrb, wg, srb, sg;
-    uint64_t win2, side2, wrb2, wg2, srb2, sg2;     /* the same for two 4-byte pixels */
-};
-
-/* ui_mix_pre for two 4-byte pixels at once (below: their colours, the
- * fourth bytes 0): red and blue in the four 16-bit lanes of
- * 0x00FF00FF00FF00FF, green in the two of 0x0000FF000000FF00, each lane
- * below 65,536 as in ui_mix_pre, so no carry crosses into the next. */
-static inline uint64_t win_mix2(uint64_t below, uint64_t na, uint64_t trb, uint64_t tg)
-{
-    uint64_t rb = (below & 0x00FF00FF00FF00FFull) * na + trb, g = (below & 0x0000FF000000FF00ull) * na + tg;
-    rb = (rb + 0x007F007F007F007Full + (rb >> 8 & 0x0001000100010001ull)) >> 8 & 0x00FF00FF00FF00FFull;
-    g = (g + 0x00007F0000007F00ull + (g >> 8 & 0x0000010000000100ull)) >> 8 & 0x0000FF000000FF00ull;
-    return rb | g;
-}
 
 /* n pixels from d (the screen, dbpp bytes each) and w (the wallpaper at
  * the same place, wbpp bytes each): each one exactly `win` or `side` mixed
  * over the wallpaper's pixel. */
 static void win_see_span(uint8_t *d, uint32_t dbpp, const uint8_t *w, uint32_t wbpp, int32_t n,
-                         const struct win_see *k)
+                         const struct ui_see_k *k)
 {
     if (dbpp == 4 && wbpp == 4) {
         /* two pixels of one background colour (the common case) in one
@@ -159,9 +146,9 @@ static void win_see_span(uint8_t *d, uint32_t dbpp, const uint8_t *w, uint32_t w
         for (; n >= 2; n -= 2, d += 8, w += 8) {
             uint64_t p2 = *(const win_qword *)d & WIN_PAIR_RGB;
             if (p2 == k->win2)
-                *(win_qword *)d = win_mix2(*(const win_qword *)w & WIN_PAIR_RGB, k->na, k->wrb2, k->wg2);
+                *(win_qword *)d = ui_mix_pre2(*(const win_qword *)w & WIN_PAIR_RGB, k->na, k->wrb2, k->wg2);
             else if (p2 == k->side2)
-                *(win_qword *)d = win_mix2(*(const win_qword *)w & WIN_PAIR_RGB, k->na, k->srb2, k->sg2);
+                *(win_qword *)d = ui_mix_pre2(*(const win_qword *)w & WIN_PAIR_RGB, k->na, k->srb2, k->sg2);
             else
                 for (int h = 0; h < 8; h += 4) {
                     uint32_t p = *(const win_word *)(d + h) & 0x00FFFFFFu;
@@ -207,21 +194,8 @@ static void win_see_through(const struct ui_canvas *c, struct rect r, uint32_t s
     struct rect a = ui_rect_intersect(c->clip, r);
     if (!wall || !rect_clip(&a, wall->width, wall->height))
         return;
-    uint32_t ua = alpha <= 0 ? 0u : alpha >= 256 ? 256u : (uint32_t)alpha;
-    struct win_see k;
-    k.win = ui_col(UI_C_SURFACE_WINDOW);
-    k.side = ui_col(UI_C_SURFACE_SIDE);
-    k.na = 256u - ua;
-    k.wrb = (k.win & 0x00FF00FFu) * ua;
-    k.wg = (k.win & 0x0000FF00u) * ua;
-    k.srb = (k.side & 0x00FF00FFu) * ua;
-    k.sg = (k.side & 0x0000FF00u) * ua;
-    k.win2 = (uint64_t)k.win << 32 | k.win;
-    k.side2 = (uint64_t)k.side << 32 | k.side;
-    k.wrb2 = (uint64_t)k.wrb << 32 | k.wrb;
-    k.wg2 = (uint64_t)k.wg << 32 | k.wg;
-    k.srb2 = (uint64_t)k.srb << 32 | k.srb;
-    k.sg2 = (uint64_t)k.sg << 32 | k.sg;
+    struct ui_see_k k;
+    ui_see_keys(&k, ui_col(UI_C_SURFACE_WINDOW), ui_col(UI_C_SURFACE_SIDE), alpha);
     int32_t R = ui_window_fx_radius(s);
     if (R > r.w / 2)
         R = r.w / 2;
@@ -256,6 +230,50 @@ static void win_see_through(const struct ui_canvas *c, struct rect r, uint32_t s
 void ui_window_see_through(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *wall)
 {
     win_see_through(c, r, s, wall, UI_WINDOW_SEE_A);
+}
+
+/* 1.6a R4 (blend while copying; docs/plans/1.6.md, R-13): a window's
+ * surface composed (ui_fx_round_compose's corners and frame) and seen
+ * through in one pass, each pixel written once, pixel for pixel what
+ * ui_fx_round_compose and then win_see_through at alpha give
+ * (tests/unit/test_ui_see_copy.c compares the two). The pixels of r
+ * outside src (a surface smaller than r), which the compose leaves, still
+ * get win_see_through, as before. */
+static void win_compose_see(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *src,
+                            uint32_t border, const struct surface *wall, int64_t alpha)
+{
+    struct ui_see_k k;
+    struct ui_backdrop bd;
+    ui_see_keys(&k, ui_col(UI_C_SURFACE_WINDOW), ui_col(UI_C_SURFACE_SIDE), alpha);
+    ui_backdrop_plain(&bd, wall);
+    ui_fx_round_compose_see(c, r, ui_window_fx_radius(s), ui_window_edge(s), border, src, &k, &bd);
+    int32_t sw = (int32_t)src->width, sh = (int32_t)src->height;
+    struct rect strip[2] = {
+        { r.x + sw, r.y, r.w - sw, r.h },                       /* right of src (empty if src is as wide) */
+        { r.x, r.y + sh, sw < r.w ? sw : r.w, r.h - sh },        /* below it, as far as src reaches */
+    };
+    for (int i = 0; i < 2; i++) {
+        struct ui_canvas cs = { c->s, ui_rect_intersect(c->clip, strip[i]) };
+        if (!ui_rect_empty(cs.clip))
+            win_see_through(&cs, r, s, wall, alpha);
+    }
+}
+
+void ui_window_draw_fx_see(const struct ui_canvas *c, const struct ui_window *w, struct rect r,
+                           const struct surface *src, bool active, enum ui_button_state close, uint32_t s,
+                           const struct ui_fonts *f, const struct surface *wall)
+{
+    if (!wall || !src) {
+        ui_window_draw_fx(c, w, r, src, active, close, s, f);
+        if (wall)
+            ui_window_see_through(c, r, s, wall);
+        return;
+    }
+    uint32_t border = active ? ui_col(UI_C_BORDER_WINDOW) : ui_col(UI_C_BORDER_INACTIVE);
+    if (ui_rect_empty(ui_rect_intersect(c->clip, ui_window_extent(w, r, s))))
+        return;
+    ui_shadow(c, r, ui_window_fx_radius(s), &ui_shadow_window, s);
+    win_compose_see(c, r, s, src, border, wall, UI_WINDOW_SEE_A);
 }
 
 struct rect ui_window_extent(const struct ui_window *w, struct rect r, uint32_t s)
