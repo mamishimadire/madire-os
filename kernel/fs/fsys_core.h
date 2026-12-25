@@ -133,6 +133,13 @@ int fsys_at_flags(uint64_t flags, bool *empty_path);
 /* Seconds since 1970-01-01 00:00 of a decoded RTC date (no time zone). */
 int64_t fsys_epoch(const struct rtc_time *t);
 
+/* 1.6a R3-1c: the file clock now: `base` (epoch seconds at uptime 0) plus
+ * the uptime; held (test=desktop and test=perf boots without clockrun,
+ * kernel.c), plus the uptime when the RTC was read instead, so every file
+ * time of the boot is the moment it read the RTC. Not held (every other
+ * boot, the default path included): base plus the uptime, as before. */
+int64_t fsys_clock_now(int64_t base, uint32_t uptime, uint32_t read_uptime, bool held);
+
 /* The bytes from addr to the end of its page, at most left. */
 uint64_t fsys_page_step(uint64_t addr, uint64_t left);
 

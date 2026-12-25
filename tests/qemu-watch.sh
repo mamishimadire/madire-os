@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stall watch (0.11, a test-harness diagnostic; it decides no check).
+# Stall watch (0.11, a test-harness diagnostic; it decides no check; since
+# 1.6a R3-1c it also starts every boot's clock at the test time, below).
 # qemu-tests.sh runs every QEMU boot through this wrapper (as
 # "qemu-system-x86_64" first in PATH). It starts the real QEMU with one
 # more monitor (HMP on a unix socket) and watches the serial log. If the
@@ -31,7 +32,13 @@ mon="$dir/mon-$$.sock"
 rm -f "$mon"
 # Keep QEMU outside timeout's process group so stop() can read the monitor
 # before it terminates QEMU and records the IRQ 1 counts.
-setsid "$real" "$@" -monitor unix:"$mon",server=on,wait=off &
+#
+# 1.6a R3-1c: every test boot's real-time clock starts at the same moment,
+# QEMU_TEST_RTC (qemu-tests.sh), and runs on from there; no check can
+# change with the time of day the run happens at.
+rtc=()
+[ -n "${QEMU_TEST_RTC:-}" ] && rtc=(-rtc "base=$QEMU_TEST_RTC")
+setsid "$real" "$@" ${rtc[@]+"${rtc[@]}"} -monitor unix:"$mon",server=on,wait=off &
 qpid=$!
 captured=0
 

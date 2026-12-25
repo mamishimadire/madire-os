@@ -92,6 +92,20 @@ bool desktop_layout(struct desktop_layout *l, uint32_t width, uint32_t height, u
  * layout's font, which draws the clock right-aligned in the box. */
 void desktop_layout_clock(struct desktop_layout *l, const struct font *f);
 
+/* 1.6a R3-1c: the area drawn again when the clock's text changes: the
+ * taskbar's full height from d(8) left of the clock's box to the screen's
+ * right edge. The box alone is too narrow: the interface font's glyphs
+ * may reach past their advance (a time of the widest digits, "00:00",
+ * fills the box, and the first 0's edge falls 1 px left of it). */
+struct rect desktop_clock_damage(const struct desktop_layout *l);
+
+/* 1.6a R3-1c: whether the taskbar clock and the file clock are held at
+ * their first read for the whole boot: on a test boot of the desktop
+ * (test=desktop or test=perf) unless clockrun is given, so no screen check
+ * can change with the runner's speed; never on any other boot (the default
+ * path a user boots keeps both clocks running). */
+bool desktop_clock_held(bool desktop_test, bool clockrun);
+
 /* Draws the background inside clip on s (a screen of the layout's size). */
 void desktop_draw_background(struct surface *s, const struct desktop_layout *l, const struct wallpaper *wp,
                              struct rect clip);

@@ -1021,6 +1021,11 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
     desktop_files_options(cmdline_word("livehome"), cmdline_word("filesnomem"), cmdline_word("filesfill"),
                           cmdline_has("test=move-hold"));                   /* 1.6a S3c */
     desktop_perf_option(cmdline_has("test=perf"));                          /* 1.6a R0 */
+    /* 1.6a R3-1c: a desktop test boot holds the taskbar clock and the file
+     * clock at their first read (no screen check then changes with the
+     * runner's speed); clockrun lets them run (part 3's minute turn). */
+    vfs_clock_hold(desktop_clock_hold(cmdline_has("test=desktop") || cmdline_has("test=perf"),
+                                      cmdline_word("clockrun")));
 
     bootscreen_draw_header();
 

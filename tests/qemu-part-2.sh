@@ -64,11 +64,14 @@ expect_lines "$LOG" "[0.9.1] hostname: the fixed name" "^madire> hostname$" "^ma
 expect_lines "$LOG" "[0.9.1] date: YYYY-MM-DD HH:MM:SS from the RTC, no time zone" \
     "^madire> date$" "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} \(RTC; time zone not set\)$"
 D=$(grep -aA1 '^madire> date$' "$LOG" | grep -oE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}')
-DIFF=$(( $(date -u +%s) - $(date -u -d "${D:-1970-01-01 00:00:00}" +%s) ))
-if [ -n "$D" ] && [ "${DIFF#-}" -le 600 ]; then
-    pass "[0.9.1] date: within 10 minutes of the host's UTC clock (QEMU's RTC is UTC; ${DIFF} s)"
+# 1.6a R3-1c: QEMU's RTC starts at the test time (qemu-tests.sh's
+# QEMU_TEST_RTC), no longer at the host's clock: the date shown is that
+# moment plus the boot's run so far (never before it, at most 10 minutes on).
+DIFF=$(( $(date -u -d "${D:-1970-01-01 00:00:00}" +%s) - $(date -u -d "${QEMU_TEST_RTC/T/ }" +%s) ))
+if [ -n "$D" ] && [ "$DIFF" -ge 0 ] && [ "$DIFF" -le 600 ]; then
+    pass "[0.9.1] date: within 10 minutes after the test time $QEMU_TEST_RTC (QEMU's RTC starts there; ${DIFF} s)"
 else
-    fail "[0.9.1] date: '${D}' is ${DIFF} s from the host's UTC clock"
+    fail "[0.9.1] date: '${D}' is ${DIFF} s from the test time $QEMU_TEST_RTC"
 fi
 # dmesg 5: its 5 lines are the last 5 kernel-log lines, which are also the 5
 # serial lines just before the command's own log line (the keys typed are

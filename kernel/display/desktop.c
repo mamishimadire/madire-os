@@ -190,11 +190,32 @@ bool desktop_showing(void)
     return showing;
 }
 
+/* 1.6a R3-1c: on a test boot the clock shown is the first one read
+ * (desktop_clock_hold). */
+static bool desk_clock_held, desk_clock_kept;
+static char desk_clock_first[DESKTOP_CLOCK_SIZE];
+
+bool desktop_clock_hold(bool desktop_test, bool clockrun)
+{
+    desk_clock_held = desktop_clock_held(desktop_test, clockrun);
+    return desk_clock_held;
+}
+
 static void read_clock(char out[DESKTOP_CLOCK_SIZE])
 {
+    if (desk_clock_held && desk_clock_kept) {
+        ksnprintf(out, DESKTOP_CLOCK_SIZE, "%s", desk_clock_first);
+        return;
+    }
     struct rtc_raw raw;
     bool ok = cmos_rtc_read(&raw);
     rtc_clock_text(&raw, ok, out);
+    if (desk_clock_held) {
+        ksnprintf(desk_clock_first, DESKTOP_CLOCK_SIZE, "%s", out);
+        desk_clock_kept = true;
+        kserialf("desktop: the clock held at %s, file times at the RTC's read at boot (a test boot; clockrun lets "
+                 "them run)\n", out);
+    }
 }
 
 /* ---- The layers and the present step (compositor.h) ---- */
@@ -1767,7 +1788,7 @@ void desktop_poll(void)
         if (!same(now, clock)) {
             for (int i = 0; i < DESKTOP_CLOCK_SIZE; i++)
                 clock[i] = now[i];
-            comp_damage(&comp, lay.clock_box);
+            comp_damage(&comp, desktop_clock_damage(&lay));     /* 1.6a R3-1c: the glyphs' edges too */
         }
     }
     files_app_poll(timer_ticks());      /* 1.5 stage 12: one hold of a folder or file read */

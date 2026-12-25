@@ -681,5 +681,10 @@
 # 1.6a R3, first commit (the compositor speed-up, pixel-identical; the
 # owner's go, Q6): no check added or changed. One unit suite added
 # (test_blit_fast: surface_blit and surface_fill against R2's own code).
-1.6 66
+# 1.6a R3-1c (the clock's whole area redrawn; the fixed test time; the held
+# clocks of desktop test boots): 2 checks added in part 3 (the clock's minute
+# turn, one boot started at 00:00:50 with clockrun, the owner's option A;
+# the held clocks, one boot started at 00:00:50 without it); 1 changed
+# (part 2's [0.9.1] date, against the test time).
+1.6 68
 unit-suites 133

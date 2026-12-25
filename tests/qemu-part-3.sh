@@ -886,6 +886,66 @@ section "[1.3] The desktop at 800x600x24: test=desktop (tests/qmp_desktop.py), d
 # The smallest mode, at 3 bytes per pixel. desktop_case: 8 checks, two boots.
 desktop_case 800 800x600x24 100 "desktop at 800x600x24" "resolution: 800x600x24"
 
+# ---- 1.6a R3-1c: the clock's minute turn (the owner's decision, option A) ----
+
+section "[1.6] The clock's minute turn at 800x600x24: one boot started at the test time 00:00:50, the screen after 00:01 (R3-1c)"
+# Every other boot starts at QEMU_TEST_RTC (00:00:00) and ends its screens
+# before the clock turns, so this boot alone starts 10 s before a minute
+# (QEMU_TEST_RTC for this boot only, tests/qemu-watch.sh's -rtc base=): its
+# first frame shows 00:00, then the clock turns to 00:01 and only the
+# clock's damage is drawn again. At 100 % the 00:00 glyphs reach 1 px left
+# of the clock's box (runs 51688668715, 51693301324): the screen after the
+# turn equals the reference only if that damage covers them. 1 check.
+# A desktop test boot holds its clocks (the next check), so this one boot
+# lets the clock run (clockrun).
+CT_LOG=$OUT/serial-desktop-clockturn-800.log
+desktop_iso "clockturn-800" "test=desktop desktoplog clockrun" "resolution: 800x600x24"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    QEMU_TEST_RTC=2026-12-01T00:00:50 DT_UNTIL="" desktop_boot "$CT_LOG" "$DT_ISO" 800x600 \
+        "trywait:40:desktop: clock 00:01" screen
+else : > "$CT_LOG"; fi
+grep -E "^Filesystem: clock: |^display: frame |^desktop: clock " "$CT_LOG" | head -n 8 | sed 's/^/      /'
+CT_FIRST=$(sed -nE 's/^desktop: clock (.*)$/\1/p' "$CT_LOG" | head -n 1)
+if grep -qE "^Filesystem: clock: the RTC read 2026-12-01 00:00:5[0-9] at boot " "$CT_LOG" &&
+   [ "$CT_FIRST" = "00:00" ] && grep -qxF "desktop: clock 00:01" "$CT_LOG" &&
+   grep -qE "^SCREEN 1 size=800x600 differ=0 clock=00:01 " <<< "$DT_OUT" &&
+   ! grep -qE "PANIC|FAILED|MISMATCH" "$CT_LOG"; then
+    pass "[1.6] the clock's minute turn at 800x600x24 (scale 100 %): the boot read the RTC at 00:00:5x, its first clock 00:00, then 00:01; the screen after the turn equals tests/desktop_ref.py's rendering pixel for pixel (the old glyphs' edges drawn again)"
+else
+    fail "[1.6] the clock's minute turn at 800x600x24: no RTC read at 00:00:5x, the first clock not 00:00, no turn to 00:01, or the screen after it differs (first clock '${CT_FIRST}'; $(grep -E '^(SCREEN 1|TRYWAIT|MARKER|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
+fi
+
+section "[1.6] The held clocks of a desktop test boot at 800x600x24: started at 00:00:50, the taskbar and a file's time after the minute (R3-1c)"
+# A test=desktop (or test=perf) boot without clockrun holds the taskbar
+# clock at its first read and the file clock at the RTC's read at boot
+# (desktop_clock_held, fsys_clock_now), so no screen of a long boot changes
+# with the runner's speed (in run 51693301324 20 test boots' clocks turned
+# while they ran). Started 10 s before a minute, the boot waits 20 s, then
+# its screen still shows 00:00, and a file written from the Console
+# window has the time the RTC was read at boot. 1 check.
+HC_LOG=$OUT/serial-desktop-clockheld-800.log
+HC_HELD="desktop: the clock held at 00:00, file times at the RTC's read at boot (a test boot; clockrun lets them run)"
+desktop_iso "clockheld-800" "test=desktop desktoplog" "resolution: 800x600x24"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    QEMU_TEST_RTC=2026-12-01T00:00:50 DT_UNTIL="held-done" desktop_boot "$HC_LOG" "$DT_ISO" 800x600 \
+        "trywait:40:$HC_HELD" "type:{wait:20}" screen \
+        "type:{ctrl+alt+t}{wait:1}echo h > /tmp/held.txt{ret}{wait:1}stat /tmp/held.txt{ret}{wait:1}echo held-done{ret}"
+else : > "$HC_LOG"; fi
+grep -E "^Filesystem: clock: |^desktop: (the )?clock |^Modify: " "$HC_LOG" | head -n 8 | sed 's/^/      /'
+HC_RTC=$(sed -nE 's/^Filesystem: clock: the RTC read (2026-12-01 00:00:5[0-9]) at boot .*/\1/p' "$HC_LOG" | head -n 1)
+HC_MOD=$(awk '/^madire> stat \/tmp\/held\.txt$/ { on = 1 } on && /^Modify: / { print substr($0, 9); exit }' "$HC_LOG")
+echo "      the RTC read at boot '$HC_RTC'; the file's Modify '$HC_MOD'"
+if [ -n "$HC_RTC" ] && [ "$HC_MOD" = "$HC_RTC" ] && [ "$(grep -cxF "$HC_HELD" "$HC_LOG")" -eq 1 ] &&
+   [ "$(grep -cE '^desktop: clock ' "$HC_LOG")" -ge 1 ] && ! grep -E '^desktop: clock ' "$HC_LOG" | grep -qvxF "desktop: clock 00:00" &&
+   grep -qE "^SCREEN 1 size=800x600 differ=0 clock=00:00 " <<< "$DT_OUT" && grep -qxF "held-done" "$HC_LOG" &&
+   ! grep -qE "PANIC|FAILED|MISMATCH" "$HC_LOG"; then
+    pass "[1.6] the held clocks at 800x600x24: started at 00:00:50, 20 s after the first frame the screen still shows 00:00 (held once, every clock line 00:00) and equals the reference pixel for pixel; a file written then has the time the RTC was read at boot ($HC_MOD)"
+else
+    fail "[1.6] the held clocks at 800x600x24: no held line, a clock line other than 00:00, the screen differs, or the file's time '$HC_MOD' is not the RTC's at boot '$HC_RTC' ($(grep -E '^(SCREEN 1|TRYWAIT|UNTIL|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' '))"
+fi
+
 section "[1.3] Windows at 800x600x24: the About window (test=desktop desktopabout), drag, clamp, close, desktopnosurface (stage 4a)"
 # desktop_about_case (tests/qemu-lib.sh): 13 checks, two boots.
 desktop_about_case 800 800x600x24 100 "windows at 800x600x24" "resolution: 800x600x24"

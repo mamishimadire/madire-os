@@ -9,11 +9,14 @@
  * path against the cached one), at 4 and 3 bytes per pixel; the clock's
  * box redrawn alone equal to the taskbar drawn at once with the new time.
  * Fonts of the right sizes are made here (a fixed bit
- * pattern), so the suite needs no generated font. The pixel-exact
+ * pattern); 1.6a R3-1c: the clock case reads the real interface font
+ * module (build/madire-ui.font), whose glyphs reach past their box. The
+ * pixel-exact
  * comparison with tests/desktop_ref.py is part static's. The toolkit's
  * modules are included directly; surface_core.c, wallpaper_core.c and
  * coverage_core.c are linked as separate files (the Makefile). */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "tests/unit/unit.h"
@@ -141,11 +144,134 @@ static void test_tiles(uint32_t bpp)
     desktop_draw_background(&sb, &l, &wp, all);
     desktop_draw_taskbar(&sb, &l, all, "88:88");
     CHECK(memcmp(a, b, (size_t)w * h * bpp) != 0);
-    desktop_draw_background(&sb, &l, &wp, l.clock_box);
-    desktop_draw_taskbar(&sb, &l, l.clock_box, "12:34");
+    desktop_draw_background(&sb, &l, &wp, desktop_clock_damage(&l));     /* 1.6a R3-1c: the kernel's area */
+    desktop_draw_taskbar(&sb, &l, desktop_clock_damage(&l), "12:34");
     CHECK(memcmp(a, b, (size_t)w * h * bpp) == 0);
     free(a);
     free(b);
+}
+
+/* ---- 1.6a R3-1c: the clock's area in the interface font ---- */
+
+static uint8_t *tdk_mod;
+static uint32_t tdk_size;
+
+/* The real font module (build/madire-ui.font, made by `make all`). */
+static int tdk_load(void)
+{
+    FILE *f = fopen("build/madire-ui.font", "rb");
+    if (!f)
+        return 0;
+    long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (n > 64 && fseek(f, 0, SEEK_SET) == 0 && (tdk_mod = malloc((size_t)n)) != 0 &&
+        fread(tdk_mod, 1, (size_t)n, f) == (size_t)n)
+        tdk_size = (uint32_t)n;
+    fclose(f);
+    return tdk_size != 0;
+}
+
+/* The pixels of r that differ between a and b, and how many of them lie
+ * outside the rectangle in (in: an empty rectangle counts them all). */
+static uint32_t tdk_differ(const struct surface *a, const struct surface *b, struct rect r, struct rect in,
+                           uint32_t *outside)
+{
+    uint32_t n = 0;
+    *outside = 0;
+    for (int32_t y = r.y; y < r.y + r.h; y++)
+        for (int32_t x = r.x; x < r.x + r.w; x++)
+            if (surface_get(a, (uint32_t)x, (uint32_t)y) != surface_get(b, (uint32_t)x, (uint32_t)y)) {
+                n++;
+                if (!ui_rect_contains(in, x, y))
+                    (*outside)++;
+            }
+    return n;
+}
+
+/* r of src copied into dst (the background drawn once, put back where the
+ * compositor would draw it again: the same pixels, faster). */
+static void tdk_copy(struct surface *dst, const struct surface *src, struct rect r)
+{
+    for (int32_t y = r.y; y < r.y + r.h; y++)
+        memcpy(dst->pixels + (size_t)y * dst->pitch + (size_t)r.x * 4,
+               src->pixels + (size_t)y * src->pitch + (size_t)r.x * 4, (size_t)r.w * 4);
+}
+
+/* The desktop's clock (13 px, weight 400, the real module) at each scale,
+ * on a screen of 256 x 192 dp:
+ *   1. 23:59 turning to 00:00 (the run of 2026-12-25, part 2: the widest
+ *      time fills the box and its first 0 reaches 1 px left of it), drawn
+ *      again only inside desktop_clock_damage over the background drawn
+ *      again there (the compositor's way), equals the taskbar drawn whole
+ *      with 00:00; so does every minute turning to the next;
+ *   2. every one of the 1,440 times, drawn whole, differs from the taskbar
+ *      with no time only inside desktop_clock_damage;
+ *   3. the area keeps to the taskbar, from 8 dp left of the box (the task
+ *      buttons end 16 dp left of it) to the screen's right edge.
+ * The comparisons cover the taskbar from one box width left of the box. */
+static void test_clock_aa(void)
+{
+    CHECK(tdk_load());
+    if (!tdk_size)
+        return;
+    struct uifont_check ck;
+    CHECK_EQ(uifont_check(tdk_mod, tdk_size, &ck), UIFONT_OK);
+    static const uint32_t scales[4] = { 4, 5, 6, 8 };
+    for (int k = 0; k < 4; k++) {
+        uint32_t s = scales[k], w = 256 * s, h = 192 * s;
+        struct uifont_face face;
+        static struct uifont_font aa;
+        CHECK(uifont_find(tdk_mod, tdk_size, 13, 400, s * 25, &face));
+        uifont_as_font(&face, font_for(s), &aa);
+        struct desktop_layout l;
+        struct wallpaper wp;
+        CHECK(desktop_layout(&l, w, h, s, font_for(s)));
+        desktop_layout_clock(&l, &aa.f);
+        wallpaper_setup_glow(&wp, w, h, s);
+        struct rect dmg = desktop_clock_damage(&l);
+        CHECK_EQ(dmg.x, l.clock_box.x - ui_px(8, s));
+        CHECK_EQ(dmg.x + dmg.w, (int32_t)w);
+        CHECK_EQ(dmg.y, l.bar.y);
+        CHECK_EQ(dmg.h, l.bar.h);
+        struct rect cmp = { l.clock_box.x - l.clock_box.w, l.bar.y, (int32_t)w - (l.clock_box.x - l.clock_box.w),
+                            l.bar.h };
+        uint8_t *pa = calloc((size_t)w * h, 4), *pb = calloc((size_t)w * h, 4), *pn = calloc((size_t)w * h, 4);
+        uint8_t *pg = calloc((size_t)w * h, 4);
+        struct surface sa, sb, sn, sg;
+        surface_init(&sa, pa, w, h, w * 4, 4);
+        surface_init(&sb, pb, w, h, w * 4, 4);
+        surface_init(&sn, pn, w, h, w * 4, 4);
+        surface_init(&sg, pg, w, h, w * 4, 4);
+        desktop_draw_background(&sg, &l, &wp, cmp);     /* the background, once */
+        tdk_copy(&sn, &sg, cmp);
+        desktop_draw_taskbar(&sn, &l, cmp, "");         /* the taskbar with no time */
+        uint32_t bad_turn = 0, bad_ink = 0, out;
+        char was[6], now[6];
+        for (int t = 0; t < 1440; t++) {
+            int u = (t + 1) % 1440;
+            snprintf(was, sizeof(was), "%02d:%02d", t / 60, t % 60);
+            snprintf(now, sizeof(now), "%02d:%02d", u / 60, u % 60);
+            tdk_copy(&sa, &sg, cmp);
+            desktop_draw_taskbar(&sa, &l, cmp, now);
+            tdk_copy(&sb, &sg, cmp);
+            desktop_draw_taskbar(&sb, &l, cmp, was);
+            tdk_copy(&sb, &sg, dmg);
+            desktop_draw_taskbar(&sb, &l, dmg, now);
+            if (tdk_differ(&sa, &sb, cmp, (struct rect){ 0, 0, 0, 0 }, &out) != 0) {
+                if (bad_turn++ == 0 || u == 0)
+                    printf("  scale %u: %s -> %s drawn in the clock's area differs from %s drawn whole\n", s * 25,
+                           was, now, now);
+            }
+            tdk_differ(&sa, &sn, cmp, dmg, &out);
+            if (out != 0 && bad_ink++ == 0)
+                printf("  scale %u: %s draws %u pixels outside the clock's area\n", s * 25, now, out);
+        }
+        CHECK_EQ(bad_turn, 0);
+        CHECK_EQ(bad_ink, 0);
+        free(pa);
+        free(pb);
+        free(pn);
+        free(pg);
+    }
 }
 
 static void test_tiles_32(void)
@@ -201,6 +327,16 @@ static void test_m_edge(void)
     free(a);
 }
 
+/* 1.6a R3-1c: the clocks are held only on a desktop test boot without
+ * clockrun; never on any other boot (the default path: no test= option). */
+static void test_clock_held(void)
+{
+    CHECK(!desktop_clock_held(false, false));       /* the default path, every other boot */
+    CHECK(!desktop_clock_held(false, true));
+    CHECK(desktop_clock_held(true, false));         /* test=desktop or test=perf */
+    CHECK(!desktop_clock_held(true, true));         /* with clockrun */
+}
+
 int main(void)
 {
     printf("test_ui_desktop\n");
@@ -209,5 +345,7 @@ int main(void)
     RUN(test_tiles_32);
     RUN(test_tiles_24);
     RUN(test_m_edge);
+    RUN(test_clock_aa);                 /* 1.6a R3-1c */
+    RUN(test_clock_held);               /* 1.6a R3-1c */
     return unit_report("test_ui_desktop");
 }

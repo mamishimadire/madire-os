@@ -57,6 +57,17 @@ void desktop_layout_clock(struct desktop_layout *l, const struct font *f)
                                   (int32_t)l->height - bar + (bar - f->height) / 2, clock_w, f->height };
 }
 
+struct rect desktop_clock_damage(const struct desktop_layout *l)
+{
+    int32_t x = l->clock_box.x - ui_px(8, l->scale);
+    return (struct rect){ x, l->bar.y, (int32_t)l->width - x, l->bar.h };
+}
+
+bool desktop_clock_held(bool desktop_test, bool clockrun)
+{
+    return desktop_test && !clockrun;
+}
+
 void desktop_draw_background(struct surface *s, const struct desktop_layout *l, const struct wallpaper *wp,
                              struct rect clip)
 {

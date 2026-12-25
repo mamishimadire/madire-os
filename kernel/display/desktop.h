@@ -139,6 +139,16 @@ void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold);
  * "perf: ..." lines. Never on a boot without test=perf. */
 void desktop_perf_option(bool on);
 
+/* 1.6a R3-1c: the taskbar clock held at its first read for the whole boot
+ * when desktop_clock_held (desktop_core.h) says so for a desktop test boot
+ * (test=desktop or test=perf) and the option clockrun; returned, for the
+ * file clock (vfs_clock_hold). Logged once, at the first read: "desktop:
+ * the clock held at HH:MM, file times at the RTC's read at boot (a test
+ * boot; clockrun lets them run)" (the filesystem's own boot line still says
+ * "plus uptime": it is logged for every boot). Never held on the default
+ * path or any other boot. */
+bool desktop_clock_hold(bool desktop_test, bool clockrun);
+
 /* 1.3 stage 4a: the About window's values the desktop cannot read itself:
  * the boot loader's name (Multiboot's, or none) and the usable memory in
  * MB (the boot's "Memory: ... MB usable" figure). */

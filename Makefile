@@ -375,6 +375,10 @@ $(R1_UNITS): $(BUILD)/unit/%: tests/unit/%.c tests/unit/unit.h $(TOOLKIT_SRCS) k
 	$(UNIT_CC) $(UNIT_CFLAGS) -I$(GEN) $< kernel/display/wallpaper_core.c kernel/display/surface_core.c \
 	    kernel/display/coverage_core.c -o $@
 
+# 1.6a R3-1c: test_ui_desktop's clock case reads the built module too (the
+# pattern rule above builds it; this only adds the module to its inputs).
+$(BUILD)/unit/test_ui_desktop: $(UIFONT)
+
 # 1.6a R2: test_uifont includes ui_font_aa.c, links the surface core as the
 # toolkit's suites do, and reads the built module (build/madire-ui.font).
 $(BUILD)/unit/test_uifont: tests/unit/test_uifont.c tests/unit/unit.h kernel/display/ui_font_aa.c \

@@ -187,6 +187,22 @@ static void test_epoch(void)
     CHECK_EQ(fsys_epoch(&t), 4102444799ll);
 }
 
+/* 1.6a R3-1c: the file clock. Not held (every boot but a desktop test
+ * boot, the default path included): the base plus the uptime now, so it
+ * runs on as before; held: the base plus the uptime when the RTC was read,
+ * whatever the uptime now. */
+static void test_clock_now(void)
+{
+    int64_t base = 1796083200 - 3;                  /* 2026-12-01 00:00:00 read at uptime 3 s */
+    CHECK_EQ(fsys_clock_now(base, 3, 3, false), 1796083200);
+    CHECK_EQ(fsys_clock_now(base, 75, 3, false), 1796083272);
+    CHECK_EQ(fsys_clock_now(base, 4000000000u, 3, false), base + 4000000000ll);
+    CHECK_EQ(fsys_clock_now(base, 3, 3, true), 1796083200);
+    CHECK_EQ(fsys_clock_now(base, 75, 3, true), 1796083200);
+    CHECK_EQ(fsys_clock_now(base, 4000000000u, 3, true), 1796083200);
+    CHECK_EQ(fsys_clock_now(0, 75, 0, false), 75);  /* no RTC: seconds of uptime */
+}
+
 static void test_page_step(void)
 {
     CHECK_EQ(fsys_page_step(0x1000, 10), 10);
@@ -398,6 +414,7 @@ int main(void)
     RUN(test_lseek);
     RUN(test_at_flags);
     RUN(test_epoch);
+    RUN(test_clock_now);                /* 1.6a R3-1c */
     RUN(test_page_step);
     RUN(test_wmark);
     RUN(test_wmark_wrap);

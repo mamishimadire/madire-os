@@ -49,6 +49,7 @@ static int64_t clock_base;              /* stage 5: epoch seconds at uptime 0 */
 static bool clock_rtc;                  /* the RTC was read */
 static struct rtc_time clock_read;      /* what it read */
 static uint32_t clock_uptime;           /* the uptime when it was read */
+static bool vfs_clock_held;             /* 1.6a R3-1c: a test boot's file clock held (vfs_clock_hold) */
 
 static void *heap_alloc_fn(size_t bytes)
 {
@@ -57,7 +58,12 @@ static void *heap_alloc_fn(size_t bytes)
 
 static int64_t uptime_now(void)
 {
-    return clock_base + (int64_t)timer_uptime_seconds();
+    return fsys_clock_now(clock_base, timer_uptime_seconds(), clock_uptime, vfs_clock_held);    /* 1.6a R3-1c */
+}
+
+void vfs_clock_hold(bool held)
+{
+    vfs_clock_held = held;
 }
 
 /* Stage 5: the clock's base, read before the root folder is made. */

@@ -49,7 +49,18 @@ QMPPOWER=$(dirname "$0")/qmp_power.py     # 1.5 stage 6: QEMU's SHUTDOWN event (
 QEMU_REAL=$(command -v qemu-system-x86_64)
 QEMU_WATCH_DIR=$OUT/stall
 QEMU_WATCH_ELF=$OUT/madire.elf
-export QEMU_REAL QEMU_WATCH_DIR QEMU_WATCH_ELF
+# 1.6a R3-1c (the owner's decision, 2026-12-25): the test time. Every boot
+# through the wrapper starts its real-time clock at this moment (QEMU's
+# -rtc base=), so no screen, date or file time depends on when the run
+# happens (runs 51688668715 and 51693301324 ran in the hour from 00:00 UTC,
+# whose times reach past the clock's box). It runs on from there: the
+# desktop's clock shows 00:00 and turns to 00:01 a minute after QEMU starts,
+# the widest time and its turn (desktop_clock_damage), in every boot that
+# long; no boot lasts long enough to reach another day. After the test disk
+# images' and the Trash fixtures' dates (2026-10-12, 2026-11-20), so file
+# times only move forward.
+QEMU_TEST_RTC=2026-12-01T00:00:00
+export QEMU_REAL QEMU_WATCH_DIR QEMU_WATCH_ELF QEMU_TEST_RTC
 rm -rf "$QEMU_WATCH_DIR"
 mkdir -p "$QEMU_WATCH_DIR/bin"
 : > "$QEMU_WATCH_DIR/stalls.txt"

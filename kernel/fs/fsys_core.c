@@ -141,6 +141,11 @@ int64_t fsys_epoch(const struct rtc_time *t)
     return days * 86400 + (int64_t)t->hour * 3600 + (int64_t)t->minute * 60 + t->second;
 }
 
+int64_t fsys_clock_now(int64_t base, uint32_t uptime, uint32_t read_uptime, bool held)
+{
+    return base + (int64_t)(held ? read_uptime : uptime);
+}
+
 uint64_t fsys_page_step(uint64_t addr, uint64_t left)
 {
     uint64_t to_end = 4096 - (addr & 4095);
