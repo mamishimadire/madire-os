@@ -48,6 +48,14 @@ struct rect {
 bool surface_init(struct surface *s, void *pixels, uint32_t width, uint32_t height,
                   uint32_t pitch, uint32_t bytes_per_pixel);
 
+/* 1.6a R4-2 (Files' surface): *v becomes a view of s in which pixel
+ * (x, y) is s's pixel (x - ox, y - oy): the same rows and pixel size, its
+ * first pixel ox pixels and oy rows before s's, its size grown by ox and
+ * oy. Only pixels at or after (ox, oy) are s's: a caller draws on the view
+ * through a canvas whose clip stays inside (ox, oy, s's width, s's
+ * height). False (and *v unchanged) if ox or oy is negative. */
+bool surface_view_at(struct surface *v, const struct surface *s, int32_t ox, int32_t oy);
+
 /* Clips *r to [0, width) x [0, height); false if nothing is left (then *r
  * is the empty rectangle at 0, 0). */
 bool rect_clip(struct rect *r, uint32_t width, uint32_t height);

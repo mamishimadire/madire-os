@@ -1387,8 +1387,9 @@ if grep -qE "^PAGETABLES_DESKTOP label=iso-desktop cache=present computed=([0-9]
 else
     fail "[1.3] real ISO: tests/pagetables.py, the background cache: $(grep -E '^PAGETABLES_(RESULT|DESKTOP)' <<< "$DP_PT" | tr '\n' ' ')"
 fi
-if grep -qE "^PAGETABLES_SURFACES label=iso-desktop cache=present surfaces=Console,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$DP_PT"; then
-    pass "[1.3] real ISO: tests/pagetables.py models slot 506 with the window surfaces (Console, then About, after the cache): its tables and pages equal the kernel's walk"
+# 1.6a R4-2 (CHANGED: Files' surface, the owner's option (a)): Console, Files, then About.
+if grep -qE "^PAGETABLES_SURFACES label=iso-desktop cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$DP_PT"; then
+    pass "[1.3] real ISO: tests/pagetables.py models slot 506 with the window surfaces (Console, then Files since 1.6a R4-2, then About, after the cache): its tables and pages equal the kernel's walk"
 else
     fail "[1.3] real ISO: tests/pagetables.py, the window surfaces: $(grep -E '^PAGETABLES_SURFACES' <<< "$DP_PT" | tr '\n' ' ')"
 fi

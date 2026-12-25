@@ -16,6 +16,7 @@
 #include "kernel/display/fbcon.h"
 #include "kernel/display/fbcon_core.h"
 #include "kernel/display/files_app.h"
+#include "kernel/display/ui_files.h"     /* 1.6a R4-2: Files' default size (its surface's) */
 #include "kernel/display/perf_probe.h"   /* 1.6a R0: test=perf */
 #include "kernel/display/pointer.h"
 #include "kernel/display/splash.h"
@@ -64,14 +65,25 @@ struct desk_window {
     bool has_surface;
     bool painted;               /* the surface painted whole once */
     int32_t painted_w, painted_h;   /* 1.5 stage 9: the size it was painted whole at */
+    /* 1.6a R4-2 (Files' surface, the owner's option (a)): painted in the
+     * screen's coordinates (surface_view_at), since its paint keeps
+     * rectangles in them; the part of it damaged since it was last painted
+     * (desk_files_damage), relative to the window (so a move between the
+     * damage and the paint cannot misplace it). */
+    bool screen_paint;
+    struct rect pend;
 };
 
 /* 1.5 stage 9: d is drawn from its surface: it has one and the window's
  * rectangle fits in it (a resizable window's surface is the largest it can
- * be, desktop_surface_size); otherwise it is drawn on exposure. */
+ * be, desktop_surface_size); otherwise it is drawn on exposure. 1.6a R4-2:
+ * a window painted in the screen's coordinates only while its top-left
+ * corner is on the screen (surface_view_at); partly off its left or top
+ * edge it is drawn on exposure, as before. */
 static bool desk_from_surface(const struct desk_window *d)
 {
-    return d->has_surface && (uint32_t)d->w.r.w <= d->surf.width && (uint32_t)d->w.r.h <= d->surf.height;
+    return d->has_surface && (uint32_t)d->w.r.w <= d->surf.width && (uint32_t)d->w.r.h <= d->surf.height &&
+           (!d->screen_paint || (d->w.r.x >= 0 && d->w.r.y >= 0));
 }
 
 static bool nosurface, about_at_start;
@@ -404,6 +416,49 @@ static void present(void *ctx, struct rect r)
         pointer_unhide();
 }
 
+/* 1.6a R4-2: a window painted in the screen's coordinates (Files): its
+ * surface painted through surface_view_at at the window's rectangle,
+ * whole the first time or when its look changed (dirty: the window manager
+ * sets it on every change of size, maximise, restore and resize), else
+ * only where it was damaged since (d->pend). A move alone paints nothing:
+ * every pixel painted is relative to the window (the surface's pixel (0, 0)
+ * is its top-left corner). The only move without dirty is a pointer drag,
+ * and every pointer packet reaches files_app_pointer after the window
+ * manager (desktop_pointer; no menu or dialog is open during a drag),
+ * which takes Files' rectangles (fa_m->list.r) from
+ * the window's present rectangle again; the grip is kept relative to it.
+ * A move added later that sets no dirty and is followed by no
+ * files_app_pointer must set dirty (or refresh those rectangles). Each
+ * pixel gets the same value whatever the clip, as below. Drawn on exposure
+ * (partly off the screen's left or top edge), it is painted whole again
+ * when it is back. */
+static void refresh_screen_painted(struct desk_window *d)
+{
+    bool dirty = d->w.dirty;
+    struct rect r = d->w.r, clip = d->pend;
+    clip.x += r.x;                      /* d->pend is relative to the window */
+    clip.y += r.y;
+    clip = ui_rect_intersect(clip, r);
+    d->w.dirty = false;
+    d->pend = (struct rect){ 0, 0, 0, 0 };
+    if (!desk_from_surface(d)) {
+        d->painted = false;
+        return;
+    }
+    if (!d->painted || dirty)
+        clip = r;
+    if (ui_rect_empty(clip))
+        return;
+    struct surface v;
+    if (!surface_view_at(&v, &d->surf, r.x, r.y))
+        return;                         /* not reached: desk_from_surface checked r.x, r.y >= 0 */
+    struct ui_canvas c;
+    ui_canvas_init(&c, &v);
+    ui_canvas_clip(&c, clip);
+    ui_window_draw(&c, &d->w, r, wm.focus == &d->w, d->w.close, scale, &fonts);
+    d->painted = true;
+}
+
 /* 1.3 stage 4a: a window's surface painted again where its look changed:
  * whole the first time, then its title bar and edges (with the corners'
  * squares). Each pixel gets the same value whatever the clip. 1.5 stage 9:
@@ -413,6 +468,10 @@ static void refresh_surfaces(void)
 {
     for (uint32_t i = 0; i < wm.n; i++) {
         struct desk_window *d = (struct desk_window *)wm.z[i];
+        if (d->screen_paint) {
+            refresh_screen_painted(d);
+            continue;
+        }
         if (!d->w.dirty)
             continue;
         d->w.dirty = false;
@@ -1058,6 +1117,34 @@ static void plan_surfaces(uint32_t free_pages)
     if (cached)
         area.pages = desktop_surface_pages(cache.width, cache.height, cache.bytes_per_pixel);
     plan_surface(&area, &console_win);
+    /* 1.6a R4-2 (the owner's option (a)): Files' surface, painted in the
+     * screen's coordinates, planned before About's (Files is opened far
+     * more often); screen-wide as a resizable window's where the share has
+     * room for it (files_app_open makes Files resizable; here before
+     * files_app_setup names it), else at Files' own size (its default
+     * window, UI_FILES_W_DP x UI_FILES_H_DP: from it while it is no
+     * larger, on exposure when larger, maximised for example); with no room
+     * for that either, drawn on exposure as before (plan_surface's line).
+     * At 128 MiB: screen-wide at 1024x768 and 1920x1080 (where About is
+     * then drawn on exposure), its own size at 2560x1440 (part 10's
+     * sessions F1-F3). */
+    files_win.w.name = "Files";
+    files_win.w.resizable = true;
+    files_win.screen_paint = true;
+    {
+        const struct fb_info *fi = display_info();
+        uint32_t wide = desktop_surface_pages(fi->width, (uint32_t)lay.bar.y, fi->bytes_per_pixel);
+        struct desktop_area_item it;
+        if (!nosurface && !desktop_area_plan(&area, wide, &it)) {
+            klogf("Desktop: window Files: the screen-wide surface, %u pages, does not fit the share: %u pages over; "
+                  "its own size tried (drawn on exposure while larger)\n", wide, it.over);
+            files_win.w.resizable = false;
+            files_win.w.w = ui_px(UI_FILES_W_DP, scale);
+            files_win.w.h = ui_px(UI_FILES_H_DP, scale);
+        }
+    }
+    plan_surface(&area, &files_win);
+    files_win.w.resizable = true;
     plan_surface(&area, &about_win);
     uint32_t tables, pages;
     paging_slot_figures(VM_DISPLAY_INDEX, &tables, &pages);
@@ -1338,6 +1425,17 @@ static bool desk_text_key(struct ui_window *w, uint8_t keycode, char ascii, bool
 static void desk_files_damage(struct rect r)
 {
     comp_damage(&comp, r);
+    /* 1.6a R4-2: Files' surface painted again there before it is drawn
+     * (refresh_screen_painted; the part on the Files window only, kept
+     * relative to the window). */
+    if (files_win.has_surface) {
+        struct rect on = ui_rect_intersect(r, files_win.w.r);
+        if (!ui_rect_empty(on)) {
+            on.x -= files_win.w.r.x;
+            on.y -= files_win.w.r.y;
+            files_win.pend = ui_rect_union(files_win.pend, on);
+        }
+    }
 }
 
 static bool desk_files_open(struct ui_window *w)
@@ -1605,6 +1703,7 @@ static void desk_perf_present(struct rect r)
  * are painted already: the probe changes none of them). */
 static void desk_perf_compose_full(void)
 {
+    refresh_surfaces();                 /* 1.6a R4-2: Files' surface after files_open, as compose() does */
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)back->width, (int32_t)back->height });
     comp_compose(&comp);
 }

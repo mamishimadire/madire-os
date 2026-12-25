@@ -680,7 +680,13 @@ static void test_cut_marks_forward(void)
     CHECK_EQ(fa_cut_marks(), 0);
     CHECK(!fa_m->items[0].cut);
     files_clip_clear(&fa_m->clip);              /* as before this case, for the cases after */
+    /* 1.6a R4-2: a change of the clipboard damages the Files window (its
+     * own surface painted again there: the cut marks come from the
+     * clipboard), whoever changed it, through the damage hook */
+    CHECK(fw_files_win.open);
+    fw_damage_calls = 0;
     fa_clip_changed();                          /* (the Trash view, as test_trash_menus left it) */
+    CHECK(fw_damaged(fw_files_win.r));
     fw_now += 1000;                             /* the next case's first click is no double click */
 }
 

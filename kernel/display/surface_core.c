@@ -17,6 +17,21 @@ bool surface_init(struct surface *s, void *pixels, uint32_t width, uint32_t heig
     return true;
 }
 
+bool surface_view_at(struct surface *v, const struct surface *s, int32_t ox, int32_t oy)
+{
+    if (ox < 0 || oy < 0)
+        return false;
+    /* the address moved back as a number (the view's first pixel lies
+     * before s's; no pixel there is ever drawn) */
+    v->pixels = (uint8_t *)((uintptr_t)s->pixels - (uintptr_t)(uint32_t)oy * s->pitch -
+                            (uintptr_t)(uint32_t)ox * s->bytes_per_pixel);
+    v->width = s->width + (uint32_t)ox;
+    v->height = s->height + (uint32_t)oy;
+    v->pitch = s->pitch;
+    v->bytes_per_pixel = s->bytes_per_pixel;
+    return true;
+}
+
 bool rect_clip(struct rect *r, uint32_t width, uint32_t height)
 {
     int64_t x0 = r->x, y0 = r->y;

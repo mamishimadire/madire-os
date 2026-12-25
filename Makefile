@@ -401,6 +401,9 @@ $(BUILD)/unit/test_ui_see_fast: tests/unit/see_through_r3.h
 # 1.6a R4: test_ui_see_copy compares the blend while copying with R3-2's
 # compose and see-through (its oracles).
 $(BUILD)/unit/test_ui_see_copy: tests/unit/see_through_r3.h tests/unit/see_compose_r32.h
+# 1.6a R4-2: test_ui_screen_paint draws the Files picture (files_core.c
+# included, as test_ui_files does).
+$(BUILD)/unit/test_ui_screen_paint: kernel/files/files_core.c kernel/files/files_core.h
 
 # 1.5 stage 16a: every suite is built (-k: one that does not compile does
 # not stop the others) and run; each failed or unbuilt suite is named, and

@@ -1280,10 +1280,11 @@ if grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$R9_L" &&
 else
     fail "[1.5] window resize: the Console window's edge: $(grep -E '^(WSCREEN 8 |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ')"
 fi
+# 1.6a R4-2 (CHANGED: Files' surface, the owner's option (a)): Console, Files, then About.
 if grep -qE "^Desktop: slot 506: window surface About at 0xfffffd00[0-9a-f]{8} \(728 pages of free RAM, 1024x728, pitch 4096\), [0-9]+ page tables; " "$R9_L" &&
-   grep -qE "^PAGETABLES_SURFACES label=window-resize cache=present surfaces=Console,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$R9_PT" &&
+   grep -qE "^PAGETABLES_SURFACES label=window-resize cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$R9_PT" &&
    ! grep -q "^Desktop: window About drawn on exposure" "$R9_L" && r9_ws 4 "$R9_OUT" && r9_ws 7 "$R9_OUT"; then
-    pass "[1.5] window resize: About's surface is the screen's width by the area above the taskbar (1024x728, 728 pages, pitch 4096), so its resized and maximised screens are drawn from it (pixel for pixel); tests/pagetables.py models slot 506 with it: tables and pages equal the kernel's walk"
+    pass "[1.5] window resize: About's surface is the screen's width by the area above the taskbar (1024x728, 728 pages, pitch 4096), so its resized and maximised screens are drawn from it (pixel for pixel); tests/pagetables.py models slot 506 with it (and Files' surface before it, 1.6a R4-2): tables and pages equal the kernel's walk"
 else
     fail "[1.5] window resize: About's full-width surface: $(grep -E '^Desktop: (slot 506: window surface About|window About)' "$R9_L" | tr '\n' ' ') $(grep -E '^PAGETABLES_SURFACES' <<< "$R9_PT")"
 fi

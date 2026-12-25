@@ -809,3 +809,115 @@ boot "$LOG" 60 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=us
 expect "$LOG" "^User I/O test: PASS$"                 "[0.10] userio with SMEP and SMAP on: PASS (copy_from_user's stac/clac)"
 reject "$LOG" "PANIC"                                 "[0.10] userio with SMEP and SMAP on: no crash screen, no panic"
 expect "$LOG" "System ready\."                        "[0.10] userio with SMEP and SMAP on: System ready afterwards"
+
+section "[1.6] R4-2: Files' own window surface: screen-wide at 1024x768 and 1920x1080, its own size at 2560x1440 (maximised: on exposure); dragged partly off the screen and back (sessions F1-F3)"
+# 1.6a R4-2 (the owner's option (a), 25 Dec 2026): Files is painted into
+# its own surface in the screen's coordinates and drawn from it through the
+# blend while copying. Its surface is planned after the Console's and
+# before About's, screen-wide (as a resizable window's) where the display
+# share has room for it; else (2560x1440 at 128 MiB) at Files' own default
+# size, Files drawn on exposure while it is larger (maximised). Partly off
+# the screen's left edge Files is drawn on exposure, and painted whole
+# again when it is back. Each session as R3's (desktoplog, mouselog,
+# livehome; tests/qmp_desktop.py follows every packet and key with
+# desktop_ref.py's model). F1 (1024x768): Files opened, dragged 400 px left
+# (partly off the screen), every item selected there (Ctrl+A: drawn on
+# exposure, the selection shown), dragged back, then 100 px left on the
+# screen (painted again: it moved), then a sidebar place clicked (the
+# rectangles its paint keeps followed it). F2 (1920x1080) and F3
+# (2560x1440): Files opened, maximised (Super+Up; F3: drawn on exposure)
+# and restored (Super+Down: from its surface).
+R4F_T0=$(date +%s)
+R4F_L1=$OUT/serial-r4f-1.log
+R4F_L2=$OUT/serial-r4f-2.log
+R4F_L3=$OUT/serial-r4f-3.log
+R4F_HOME="Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown"
+R4F_DOCS="Files: read /home/user/Documents: 0 entries in 1 holds of at most 16, 0 shown"
+desktop_iso "r4f1" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$R4F_L1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$R4F_HOME" fsync wshot \
+        to:title@Files press rel:-400,0 fsync wshot release fsync wshot \
+        "kseq:ctrl:down,a,ctrl:up" fsync wshot \
+        to:title@Files press rel:400,0 release fsync wshot \
+        to:title@Files press rel:-100,0 release fsync wshot \
+        to:fplace@2 click "wait:$R4F_DOCS" fsync wshot
+else : > "$R4F_L1"; fi
+R4F_O1=$DT_OUT
+grep -E "^(Desktop: (slot 506: window surface Files|window Files)|desktop: drag Files|Files: read )" "$R4F_L1" | head -n 9 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R4F_O1" | sed 's/^/      F1: /'
+R4F_PT1=$(python3 "$(dirname "$0")/pagetables.py" "$R4F_L1" --label r4f-1)
+grep -E "^PAGETABLES_SURFACES" <<< "$R4F_PT1" | sed 's/^/      /'
+if grep -qE "^Desktop: slot 506: window surface Files at 0xfffffd00[0-9a-f]{8} \(728 pages of free RAM, 1024x728, pitch 4096\), [0-9]+ page tables; " "$R4F_L1" &&
+   grep -qE "^PAGETABLES_SURFACES label=r4f-1 cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$R4F_PT1" &&
+   r3l_ws 1 1024x768 "$R4F_O1"; then
+    pass "[1.6] R4-2: F1: at 1024x768 Files has its own surface (728 pages, 1024x728, pitch 4096, after the Console's in slot 506; tests/pagetables.py models it) and is drawn from it: the screen equals tests/desktop_ref.py's pixel for pixel"
+else
+    fail "[1.6] R4-2: F1: Files' surface: $(grep -E '^Desktop: (slot 506: window surface Files|window Files)' "$R4F_L1" | tr '\n' ' ') $(grep -E '^PAGETABLES_SURFACES' <<< "$R4F_PT1") $(grep -E '^WSCREEN 1 ' <<< "$R4F_O1")"
+fi
+if grep -qxF "desktop: drag Files to (-248, 88) 720x552" "$R4F_L1" && grep -qxF "desktop: drag Files to (152, 88) 720x552" "$R4F_L1" &&
+   grep -qxF "desktop: drag Files to (52, 88) 720x552" "$R4F_L1" &&
+   r3l_ws 2 1024x768 "$R4F_O1" && r3l_ws 3 1024x768 "$R4F_O1" && r3l_ws 4 1024x768 "$R4F_O1" &&
+   r3l_ws 5 1024x768 "$R4F_O1" && r3l_ws 6 1024x768 "$R4F_O1"; then
+    pass "[1.6] R4-2: F1: Files dragged partly off the screen's left edge ('desktop: drag Files to (-248, 88) 720x552': drawn on exposure there, every item selected there with Ctrl+A), back ('desktop: drag Files to (152, 88) 720x552': painted whole again into its surface) and 100 px left on the screen ('desktop: drag Files to (52, 88) 720x552'): mid-drag, released, selected, back and moved, each screen pixel for pixel"
+else
+    fail "[1.6] R4-2: F1: the drags: $(grep -E '^desktop: drag Files' "$R4F_L1" | tr '\n' ' ') $(grep -E '^WSCREEN [2-6] ' <<< "$R4F_O1" | tr '\n' ' ')"
+fi
+if r3l_order "$R4F_L1" "desktop: drag Files to (52, 88) 720x552" "$R4F_DOCS" && r3l_ws 7 1024x768 "$R4F_O1" &&
+   r3l_health "$R4F_L1" "$R4F_O1"; then
+    pass "[1.6] R4-2: F1: after the drags a click on the sidebar's Documents opens it ('$R4F_DOCS'; the rectangles Files' paint keeps followed the window), the screen pixel for pixel; the model's window and menu lines equal the kernel's, every packet exact, no panic"
+else
+    fail "[1.6] R4-2: F1: the click after the drags, or the lines: $(grep -E '^Files: read /home/user/Documents' "$R4F_L1" | head -n 1) $(grep -E '^(WSCREEN 7 |EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$R4F_O1" | tr '\n' ' ')"
+fi
+desktop_iso "r4f2" "test=desktop livehome desktoplog mouselog" "resolution: 1920x1080x32"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$R4F_L2" "$DT_ISO" 1920x1080 ready rel:-1000,-1000 \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$R4F_HOME" fsync wshot \
+        "kseq:meta_l:down,up,meta_l:up" fsync wshot "kseq:meta_l:down,down,meta_l:up" fsync wshot
+else : > "$R4F_L2"; fi
+R4F_O2=$DT_OUT
+grep -E "^(Display: framebuffer |Desktop: (slot 506: window surface|window Files))" "$R4F_L2" | head -n 6 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R4F_O2" | sed 's/^/      F2: /'
+R4F_PT2=$(python3 "$(dirname "$0")/pagetables.py" "$R4F_L2" --label r4f-2)
+# r4f_own <log> <pagetables.py's output>: at 2560x1440 (scale 200 %, no
+# background cache) Files' surface at its own size (the screen-wide one
+# not fitting the share): 720x552 dp = 1440x1104, 1553 pages, after the
+# Console's (tests/pagetables.py models it); Files maximised to 2560 px,
+# wider than its surface (so drawn on exposure), and restored.
+r4f_own() {
+    grep -qE "^Desktop: window Files: the screen-wide surface, [0-9]+ pages, does not fit the share: [0-9]+ pages over; its own size tried \(drawn on exposure while larger\)$" "$1" &&
+        grep -qE "^Desktop: slot 506: window surface Files at 0xfffffd00[0-9a-f]{8} \(1553 pages of free RAM, 1440x1104, pitch 5760\), [0-9]+ page tables; " "$1" &&
+        grep -qE "^PAGETABLES_SURFACES label=r4f-3 cache=absent surfaces=Console,Files computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$2" &&
+        grep -qE "^desktop: maximise Files to \(0, 0\) 2560x[0-9]+$" "$1" && grep -qE "^desktop: unmaximise Files to " "$1"
+}
+if grep -qE "^Desktop: slot 506: window surface Files at 0xfffffd00[0-9a-f]{8} \([0-9]+ pages of free RAM, 1920x[0-9]+, pitch 7680\), [0-9]+ page tables; " "$R4F_L2" &&
+   grep -qE "^Desktop: window About drawn on exposure \(its surface, [0-9]+ pages, does not fit the share: [0-9]+ pages over\)$" "$R4F_L2" &&
+   grep -qE "^PAGETABLES_SURFACES label=r4f-2 cache=present surfaces=Console,Files computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$R4F_PT2" &&
+   grep -qE "^desktop: maximise Files to \(0, 0\) 1920x[0-9]+$" "$R4F_L2" && grep -qE "^desktop: unmaximise Files to " "$R4F_L2" &&
+   r3l_ws 1 1920x1080 "$R4F_O2" && r3l_ws 2 1920x1080 "$R4F_O2" && r3l_ws 3 1920x1080 "$R4F_O2" &&
+   r3l_health "$R4F_L2" "$R4F_O2"; then
+    pass "[1.6] R4-2: F2: at 1920x1080 Files' surface is screen-wide (pitch 7680; planned before About's, which no longer fits and is drawn on exposure; tests/pagetables.py models it): Files drawn from it, maximised and restored, each screen pixel for pixel; no panic"
+else
+    fail "[1.6] R4-2: F2: Files' surface at 1920x1080: $(grep -E '^Desktop: (slot 506: window surface Files|window Files)|^desktop: (un)?maximise Files' "$R4F_L2" | tr '\n' ' ') $(grep -E '^PAGETABLES_SURFACES' <<< "$R4F_PT2") $(grep -E '^(WSCREEN [123] |EVENTS|qmp_desktop)' <<< "$R4F_O2" | tr '\n' ' ')"
+fi
+desktop_iso "r4f3" "test=desktop livehome desktoplog mouselog" "resolution: 2560x1440x32"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$R4F_L3" "$DT_ISO" 2560x1440 ready rel:-1000,-1000 \
+        "kseq:meta_l:down,e,meta_l:up" "wait:$R4F_HOME" fsync wshot \
+        "kseq:meta_l:down,up,meta_l:up" fsync wshot "kseq:meta_l:down,down,meta_l:up" fsync wshot
+else : > "$R4F_L3"; fi
+R4F_O3=$DT_OUT
+grep -E "^(Display: framebuffer |Desktop: (slot 506: window surface|window ))" "$R4F_L3" | head -n 6 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R4F_O3" | sed 's/^/      F3: /'
+R4F_PT3=$(python3 "$(dirname "$0")/pagetables.py" "$R4F_L3" --label r4f-3)
+grep -E "^PAGETABLES_SURFACES" <<< "$R4F_PT3" | sed 's/^/      /'
+if r4f_own "$R4F_L3" "$R4F_PT3" && r3l_ws 1 2560x1440 "$R4F_O3" && r3l_ws 2 2560x1440 "$R4F_O3" &&
+   r3l_ws 3 2560x1440 "$R4F_O3" && r3l_health "$R4F_L3" "$R4F_O3"; then
+    pass "[1.6] R4-2: F3: at 2560x1440 (no background cache there) Files' surface has its own size (1440x1104, 1553 pages; tests/pagetables.py models it): Files drawn from it, maximised to 2560 px (wider than its surface: drawn on exposure, the fallback) and restored (from it again), each screen pixel for pixel; no panic"
+else
+    fail "[1.6] R4-2: F3: Files at 2560x1440: $(grep -E '^Desktop: (slot 506: window surface Files|window Files)|^desktop: (un)?maximise Files' "$R4F_L3" | tr '\n' ' ') $(grep -E '^PAGETABLES_SURFACES' <<< "$R4F_PT3") $(grep -E '^(WSCREEN [123] |EVENTS|qmp_desktop)' <<< "$R4F_O3" | tr '\n' ' ')"
+fi
+echo "      [1.6] R4-2: sessions F1-F3: $(( $(date +%s) - R4F_T0 )) s (report only)"

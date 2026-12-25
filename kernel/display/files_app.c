@@ -7244,6 +7244,11 @@ static void fa_clip_changed(void)
 {
     if (fa_desk_cut_marks())
         fa_desk_changed();
+    /* 1.6a R4-2: Files' cut marks come from the clipboard when it is
+     * painted (fa_cut_marks); with its own surface (desktop.c) it is
+     * painted again only where damaged, so the window is damaged here,
+     * whoever changed the clipboard (Files or the desktop). */
+    fa_damage(fa_env.files);
 }
 
 static int fa_desk_icon_for(const struct files_entry *e, const char *name)
