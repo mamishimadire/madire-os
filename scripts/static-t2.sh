@@ -4,8 +4,9 @@
 # scripts/kali-trial.sh, on the folder that script printed, its src/; or
 # scripts/remote-regress.ps1 -Target Kali -Trial -StaticT2 runs it).
 # It builds build/desktopdump there, extracts the section "[1.5] The M
-# panel with pins ... (stage 15e)" from tests/qemu-part-static.sh
-# unchanged except its mode list (one mode, 1024x768x32; its five scenes
+# panel with pins ... (stage 15e)" from tests/qemu-part-10.sh (since 1.6a
+# R4-3a: moved there unchanged from tests/qemu-part-static.sh, where this
+# script read it before) unchanged except its mode list (one mode, 1024x768x32; its five scenes
 # panel_pins, panel_hover, panel_ring, panel_power, panel_tilemenu and its
 # contrast check unchanged), and runs it three times in three new
 # folders, each with a wrapper in place of build/desktopdump:
@@ -26,7 +27,7 @@ set -u
 export PYTHONDONTWRITEBYTECODE=1        # no bytecode cache in the source tree (the trial's final hash check)
 SRC=${1:?usage: bash static-t2.sh <source folder>}
 cd "$SRC" || { echo "static-t2: cannot enter $SRC" >&2; exit 2; }
-[ -f tests/qemu-part-static.sh ] || { echo "static-t2: $SRC is not a Madire OS source folder" >&2; exit 2; }
+[ -f tests/qemu-part-10.sh ] || { echo "static-t2: $SRC is not a Madire OS source folder" >&2; exit 2; }
 if command -v gcc-15 > /dev/null && ! gcc --version | head -n 1 | grep -q ' 15\.'; then
     mkdir -p build/t2bin && ln -sf "$(command -v gcc-15)" build/t2bin/gcc && export PATH="$PWD/build/t2bin:$PATH"
 fi
@@ -35,7 +36,7 @@ make build/desktopdump > build/static-t2-make.log 2>&1 ||
 T2=$PWD/build/static-t2-$(date +%Y%m%d-%H%M%S)
 mkdir "$T2" || exit 2                   # no -p: never reuse a folder
 sed -n '/^section "\[1\.5\] The M panel with pins .*(stage 15e)"$/,/^echo "      \[1\.5\] the S15e static section: /p' \
-    tests/qemu-part-static.sh |
+    tests/qemu-part-10.sh |
     sed 's/^for mode in "800 600 4" .*; do$/for mode in "1024 768 4"; do/' > "$T2/section.sh"
 grep -q '^for mode in "1024 768 4"; do$' "$T2/section.sh" &&
     grep -q '^    for scene in panel_pins panel_hover panel_ring panel_power panel_tilemenu; do$' "$T2/section.sh" &&

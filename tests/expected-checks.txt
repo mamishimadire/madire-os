@@ -748,5 +748,9 @@
 # or changed; part static's stage 15f section (26 [1.5] checks) moved
 # unchanged to part 10, and test_ui_desktop's clock case draws fewer times
 # for the same comparisons. Counts per tag unchanged.
+# 1.6a R4-3a (the owner's Q6, 26 Dec 2026): no check added or changed;
+# part static's stage 15e section (26 [1.5] checks: the M panel with pins)
+# moved unchanged to part 10, and scripts/static-t2.sh reads it there.
+# Counts per tag unchanged.
 1.6 107
 unit-suites 139
