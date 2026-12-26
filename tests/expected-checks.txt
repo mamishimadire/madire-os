@@ -744,5 +744,9 @@
 # contrast check (the tile edges and the focus ring in place of the carried
 # bar), part 8's perf format and figures and R1's re-runs (24 operations:
 # magnify-step).
+# 1.6a R4-2c-3 (the owner's fixes A and B, 26 Dec 2026): no check added
+# or changed; part static's stage 15f section (26 [1.5] checks) moved
+# unchanged to part 10, and test_ui_desktop's clock case draws fewer times
+# for the same comparisons. Counts per tag unchanged.
 1.6 107
 unit-suites 139

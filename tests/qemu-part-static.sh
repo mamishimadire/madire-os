@@ -1817,69 +1817,8 @@ else
 fi
 echo "      [1.5] the S15e static section: $(( $(date +%s) - W15E_T0 )) s (report only)"
 
-section "[1.5] Taskbar pins, the tooltip, the taskbar's keyboard focus and the taskbar button menus against tests/desktop_ref.py, and their contrast check (stage 15f)"
-# docs/plans/1.5.md, note (17)(e), with the owner's decisions of
-# 2026-12-07 (every button icon-only, 40 dp wide, 4 dp apart from (44,
-# 729) at 1024x768, the pins first; a pinned item's open window a 2 dp
-# accent line under its icon, 16 dp, 24 dp focused; the title in a tooltip
-# 28 dp tall, 8 dp above the taskbar, cut with "..." to 320 dp).
-# build/desktopdump draws, with desktop_ref.py drawing the same from the
-# rules, over the taskbar (09:41): taskpins (four pins: Files, Documents,
-# notes.txt, Console; Files' window on its pin, focused; Console's on its
-# pin, minimised; About and a long title after them; Documents on hover,
-# notes.txt pressed), tasktip (the pointer resting on the long title's
-# button: its tooltip, the title cut with "..."), taskfocus (Super+T and
-# Right twice: the ring and the tooltip on notes.txt's pin), rmenu_taskbtn
-# (a shown window's button menu: Minimise, Maximise, Close, Pin to taskbar
-# with its pin icon; Pin to taskbar selected) and rmenu_taskpin (a pin's
-# menu: Open, Unpin from taskbar with the crossed pin; Unpin selected).
-# Five modes, both pixel formats; their colour pairs checked against the
-# Design Guide's section 12 table (their own pairs file).
-W15F_T0=$(date +%s)
-PAIRS15F=$OUT/desktop-pairs-taskbar15f.txt
-rm -f "$PAIRS15F"
-desktop15f_static() {   # desktop15f_static <W> <H> <bytes per pixel> <scene>
-    local a=$OUT/desktop-c-$1x$2-$4.ppm b=$OUT/desktop-py-$1x$2-$4.ppm t0 n what
-    rm -f "$a" "$b"
-    DESKTOP_PAIRS=$PAIRS15F "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
-    t0=$(date +%s)
-    python3 "$DREF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
-    n=$(python3 - "$a" "$b" <<'PYEOF' 2>&1
-import sys
-a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
-print("same" if a == b and len(a) > 100 else
-      "%d bytes differ" % sum(x != y for x, y in zip(a, b)) if len(a) == len(b) else "sizes differ")
-PYEOF
-)
-    echo "      $1x$2x$(($3 * 8)), scene $4: $n (the reference in $(( $(date +%s) - t0 )) s)"
-    case $4 in
-        taskpins) what="the taskbar with four pins and two windows after them (icon-only buttons; a pinned window's accent line, the focused one's plate and longer line, a minimised one's short line; a pin on hover, a pin pressed)" ;;
-        tasktip) what="the taskbar with the pointer resting on a window's button: its tooltip over the button, the long title cut with \"...\"" ;;
-        taskfocus) what="the taskbar with the keyboard focus (Super+T, Right twice): the ring and the tooltip on the third pin" ;;
-        rmenu_taskbtn) what="a shown window's taskbar button menu (Minimise, Maximise, Close, Pin to taskbar with the pin icon; Pin to taskbar selected)" ;;
-        *) what="a taskbar pin's menu (Open, Unpin from taskbar with the crossed pin icon; Unpin selected)" ;;
-    esac
-    if [ "$n" = same ]; then
-        pass "[1.5] the scene $4 at $1x$2x$(($3 * 8)): $what equals tests/desktop_ref.py's rendering pixel for pixel"
-    else
-        fail "[1.5] the $4 scene at $1x$2x$(($3 * 8)): $n"
-    fi
-}
-for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
-    for scene in taskpins tasktip taskfocus rmenu_taskbtn rmenu_taskpin; do
-        # shellcheck disable=SC2086
-        desktop15f_static $mode $scene
-    done
-done
-CONTRAST15F=$(python3 "$DREF" --contrast "$PAIRS15F" 2>&1)
-printf '%s\n' "$CONTRAST15F" | sed 's/^/      /'
-if [ "$(printf '%s\n' "$CONTRAST15F" | tail -n 1)" = "CONTRAST result: PASS" ] &&
-   printf '%s\n' "$CONTRAST15F" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 5 scenes \(rmenu_taskbtn rmenu_taskpin taskfocus taskpins tasktip\)$'; then
-    pass "[1.5] contrast: every colour pair the taskbar's pins, its tooltip, its keyboard focus and the taskbar button menus draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h"
-else
-    fail "[1.5] contrast: a colour pair of the S15f taskbar scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
-fi
-echo "      [1.5] the S15f static section: $(( $(date +%s) - W15F_T0 )) s (report only)"
+# ---- 1.5 stage 15f: taskbar pins, the tooltip, the keyboard focus and the
+# button menus: moved unchanged to the end of part 10 (1.6a R4-2c-3) ----
 
 # ---- 1.6a R1b: the references' cache of the shadow and the translucent fill ----
 

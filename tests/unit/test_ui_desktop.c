@@ -260,35 +260,46 @@ static void test_clock_aa(void)
         int32_t c0 = l.clock_box.x - l.clock_box.w;
         struct rect cmp = { c0, l.dock.bar.y, l.dock.bar.x + l.dock.bar.w - c0, l.dock.bar.h };
         uint8_t *pa = calloc((size_t)w * h, 4), *pb = calloc((size_t)w * h, 4), *pn = calloc((size_t)w * h, 4);
-        uint8_t *pg = calloc((size_t)w * h, 4);
-        struct surface sa, sb, sn, sg;
-        surface_init(&sa, pa, w, h, w * 4, 4);
+        uint8_t *pg = calloc((size_t)w * h, 4), *pp = calloc((size_t)w * h, 4);
+        struct surface s1, s2, sb, sn, sg;
+        surface_init(&s1, pa, w, h, w * 4, 4);
+        surface_init(&s2, pp, w, h, w * 4, 4);
         surface_init(&sb, pb, w, h, w * 4, 4);
         surface_init(&sn, pn, w, h, w * 4, 4);
         surface_init(&sg, pg, w, h, w * 4, 4);
         desktop_draw_background(&sg, &l, &wp, cmp);     /* the background, once */
         tdk_copy(&sn, &sg, cmp);
         desktop_draw_taskbar(&sn, &l, cmp, "");         /* the taskbar with no time */
+        /* 1.6a R4-2c-3 (the owner's fix A, 26 Dec 2026; CHANGED: the same
+         * comparisons, fewer draws): each minute's taskbar drawn whole is
+         * kept as the next minute's start (it is the same picture drawn
+         * again), so each minute draws one whole taskbar, not two; the
+         * first start, 00:00, drawn whole before the loop. */
+        struct surface *sa = &s1, *sp = &s2;
+        tdk_copy(sp, &sg, cmp);
+        desktop_draw_taskbar(sp, &l, cmp, "00:00");
         uint32_t bad_turn = 0, bad_ink = 0, out;
         char was[6], now[6];
         for (int t = 0; t < 1440; t++) {
             int u = (t + 1) % 1440;
             snprintf(was, sizeof(was), "%02d:%02d", t / 60, t % 60);
             snprintf(now, sizeof(now), "%02d:%02d", u / 60, u % 60);
-            tdk_copy(&sa, &sg, cmp);
-            desktop_draw_taskbar(&sa, &l, cmp, now);
-            tdk_copy(&sb, &sg, cmp);
-            desktop_draw_taskbar(&sb, &l, cmp, was);
+            tdk_copy(sa, &sg, cmp);
+            desktop_draw_taskbar(sa, &l, cmp, now);
+            tdk_copy(&sb, sp, cmp);                     /* was, drawn whole (the last minute's sa) */
             tdk_copy(&sb, &sg, dmg);
             desktop_draw_taskbar(&sb, &l, dmg, now);
-            if (tdk_differ(&sa, &sb, cmp, (struct rect){ 0, 0, 0, 0 }, &out) != 0) {
+            if (tdk_differ(sa, &sb, cmp, (struct rect){ 0, 0, 0, 0 }, &out) != 0) {
                 if (bad_turn++ == 0 || u == 0)
                     printf("  scale %u: %s -> %s drawn in the clock's area differs from %s drawn whole\n", s * 25,
                            was, now, now);
             }
-            tdk_differ(&sa, &sn, cmp, dmg, &out);
+            tdk_differ(sa, &sn, cmp, dmg, &out);
             if (out != 0 && bad_ink++ == 0)
                 printf("  scale %u: %s draws %u pixels outside the clock's area\n", s * 25, now, out);
+            struct surface *k = sp;             /* now drawn whole: the next minute's start */
+            sp = sa;
+            sa = k;
         }
         CHECK_EQ(bad_turn, 0);
         CHECK_EQ(bad_ink, 0);
@@ -296,6 +307,7 @@ static void test_clock_aa(void)
         free(pb);
         free(pn);
         free(pg);
+        free(pp);
     }
 }
 
