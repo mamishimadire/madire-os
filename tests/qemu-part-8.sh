@@ -1358,8 +1358,11 @@ section "[1.6] The perf probe: test=perf at 1024x768 (R0; figures logged, not ju
 R0_T0=$(date +%s)
 # 1.6a R2 (CHANGED, C3): two more operations after present, a 60-character
 # line in the interface font and the same in the bitmap font (21, was 19).
-R0_DONE="perf: done: 21 operations, 5 frame loops"
-R0_OPS="redraw-desktop 1024x768|redraw-files 1024x768|present 1024x768|text-aa-line 60-chars|text-bitmap-line 60-chars|alpha-fill-strip 1024x58|alpha-fill-panel 560x420|alpha-blit-panel 560x420|round-mask-r9 9x9|round-mask-r14 14x14|round-mask-r16 16x16|round-mask-r20 20x20|round-aa-r9 34x34x8|round-aa-r14 720x520|round-aa-r16 600x58|round-aa-r20 96x96x24|shadow-profile 80x80|shadow-9slice 720x520|recompose-strong 720x520|blur-snapshot 1024x768|blur-backdrop 1024x768"
+# 1.6a R4-2 (CHANGED, R-11): two more after recompose-strong, frost-build
+# (the wallpaper's frosted copy built again) and frost-rows (a window's
+# rows read through it): 23 operations and 31 lines (were 21 and 29).
+R0_DONE="perf: done: 23 operations, 5 frame loops"
+R0_OPS="redraw-desktop 1024x768|redraw-files 1024x768|present 1024x768|text-aa-line 60-chars|text-bitmap-line 60-chars|alpha-fill-strip 1024x58|alpha-fill-panel 560x420|alpha-blit-panel 560x420|round-mask-r9 9x9|round-mask-r14 14x14|round-mask-r16 16x16|round-mask-r20 20x20|round-aa-r9 34x34x8|round-aa-r14 720x520|round-aa-r16 600x58|round-aa-r20 96x96x24|shadow-profile 80x80|shadow-9slice 720x520|recompose-strong 720x520|frost-build 1024x768|frost-rows 720x520|blur-snapshot 1024x768|blur-backdrop 1024x768"
 R0_LOOPS="drag-opaque 720x520 16 steps|drag-strong 720x520 16 steps|jelly-maximise 720x520 540 ms|flow-minimise 720x520 360 ms|wobbly-drag 720x520 16 steps"
 R0_OTHERS=${R0_OTHERS:-"$OUT/serial-deskkeys-k1.log $OUT/serial-deskkeys-k2.log $OUT/serial-undo-u1.log $OUT/serial-undo-u2.log $OUT/serial-undo-u3a.log $OUT/serial-undo-u3b.log $OUT/serial-undo-u3c.log $OUT/serial-undo-u4.log $OUT/serial-move-u5.log"}
 if [ -z "${R0_LOG:-}" ]; then
@@ -1394,8 +1397,8 @@ r0_format() {
 }
 R0_F=$(r0_format "$R0_LOG")
 echo "      $R0_F"
-if [ "$R0_F" = "R0 FORMAT lines=29 missing= none extra=0" ]; then
-    pass "[1.6] R0: test=perf: the probe logged its calibration, all 21 operations' lines, all 5 frame loops' lines and its end line in the agreed format ($R0_DONE)"
+if [ "$R0_F" = "R0 FORMAT lines=31 missing= none extra=0" ]; then
+    pass "[1.6] R0: test=perf: the probe logged its calibration, all 23 operations' lines, all 5 frame loops' lines and its end line in the agreed format ($R0_DONE)"
 else
     fail "[1.6] R0: test=perf: the probe's lines ($R0_F; $(grep -E '^perf: .*(skipped|failed|nothing measured)' "$R0_LOG" | head -n 3 | tr '\n' ' '))"
 fi
@@ -1425,7 +1428,7 @@ R0_G=$(r0_figures "$R0_LOG")
 grep '^R0 BAD ' <<< "$R0_G" | head -n 5 | sed 's/^/      /'
 R0_GL=$(grep '^R0 FIGURES ' <<< "$R0_G")
 echo "      $R0_GL"
-if grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=21 loops=5 bad=0$' <<< "$R0_GL"; then
+if grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=23 loops=5 bad=0$' <<< "$R0_GL"; then
     pass "[1.6] R0: test=perf: every figure is consistent (tsc_per_tick above 0; min <= median <= max for every operation; every frame loop at least 1 frame, its fps equal to frames x 10000 / ms in tenths)"
 else
     fail "[1.6] R0: test=perf: the figures are not consistent ($R0_GL)"
@@ -1498,8 +1501,9 @@ for f in $R1_LOGS; do
     grep -E '^perf: ' "$f" | sed 's/^/      /'
     fm=$(r0_format "$f"); fg=$(r0_figures "$f" | grep '^R0 FIGURES ')
     echo "      ${f##*/}: $fm; $fg"
-    if [ "$fm" = "R0 FORMAT lines=29 missing= none extra=0" ] &&
-       grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=21 loops=5 bad=0$' <<< "$fg"; then
+    # 1.6a R4-2 (CHANGED): 31 lines and 23 operations (frost-build, frost-rows).
+    if [ "$fm" = "R0 FORMAT lines=31 missing= none extra=0" ] &&
+       grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=23 loops=5 bad=0$' <<< "$fg"; then
         R1_OK=$((R1_OK + 1))
     fi
 done
@@ -1518,7 +1522,7 @@ R1_E=$(awk -v ds="$R1_DS" -v mx="$R1_MX" -v rc="$R1_RC" 'function med(s,   a, n)
         printf "%s ms, median of medians %s ms (band: %s", out, (m < 0 ? "?" : sprintf("%.1f", m / 1000)), band }')
 echo "      R1 E drag-strong medians $R1_E; maxima (us):$R1_MX; recompose-strong medians (us):$R1_RC)"
 if [ "$R1_OK" -eq 2 ]; then
-    pass "[1.6] R1: test=perf runs 2 and 3 each logged the calibration, all 21 operations', all 5 loops' lines and the end line, every figure consistent; e) re-timed: drag-strong medians $R1_E, logged, not judged)"
+    pass "[1.6] R1: test=perf runs 2 and 3 each logged the calibration, all 23 operations', all 5 loops' lines and the end line, every figure consistent; e) re-timed: drag-strong medians $R1_E, logged, not judged)"
 else
     fail "[1.6] R1: test=perf runs 2 and 3: $R1_OK of 2 logged every line in its format with consistent figures ($(grep -hE '^perf: .*(skipped|failed|nothing measured)' $R1_LOGS 2>/dev/null | head -n 3 | tr '\n' ' '))"
 fi

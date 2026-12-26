@@ -35,6 +35,7 @@
 
 /* What the desktop lends the probe: its back and front buffers and its
  * own layers, so that the probe times the real compositor's work. */
+struct ui_backdrop;
 struct perf_env {
     struct surface *back;
     uint32_t scale;                     /* the scale step (4 = 100 %) */
@@ -48,6 +49,13 @@ struct perf_env {
     void (*present)(struct rect r);     /* r copied to the framebuffer */
     void (*compose_full)(void);         /* the whole screen damaged, composed and presented */
     void (*files_open)(void);           /* opens the Files window */
+    /* 1.6a R4-2: frost-build builds the wallpaper's frosted copy again in
+     * place (false: the copy is off); frost-rows reads a window's rows
+     * through backdrop's (what windows are mixed over; null: none); both
+     * logged "skipped (frosted copy off)" without frost */
+    bool frost;
+    bool (*frost_build)(void);
+    const struct ui_backdrop *(*backdrop)(struct ui_backdrop *bd);
 };
 
 /* Runs every measurement once and logs its lines; the caller damages and

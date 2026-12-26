@@ -2919,38 +2919,145 @@ def scene_windows(scr, tok, s, close="normal"):
 WINDOW_SEE_A = 184
 RADIUS_WINDOW = 14                     # ui_metrics.h UI_RADIUS_WINDOW
 _see_mix = {}
+# 1.6a R4-2 (R-11): the strengths (ui_window.h UI_GLASS_*), one for every
+# translucent surface; the kernel logs it ("Desktop: glass Medium (184/256)").
+GLASS = {"Subtle": 220, "Medium": WINDOW_SEE_A, "Strong": 160}
 
 
-def see_through(scr, tok, s, r, wall):
+class Frost:
+    """1.6a R4-2 (R-11; kernel/display/ui_frost.h, the same rules): the
+    wallpaper's frosted copy, from wall (bytes, w x h, 3 per pixel, red
+    first) at cell size s pixels (a cell is 4 dp): the cells' rounded means
+    (the screen's last cells of their real pixels only), three passes of an
+    11-wide box (rows, then columns; the ends repeated; rounded means),
+    saturation 140 %, then bilinear back to pixels, row by row on demand
+    (row(y): the row's bytes, 3 per pixel)."""
+
+    def __init__(self, wall, w, h, s):
+        cw, ch = (w + s - 1) // s, (h + s - 1) // s
+        self.w, self.h, self.s, self.cw, self.ch = w, h, s, cw, ch
+        sums = [[0] * (cw * ch) for _ in range(3)]
+        for y in range(h):
+            base = (y // s) * cw
+            row = wall[y * w * 3:(y + 1) * w * 3]
+            for k in range(3):
+                ch_ = row[k::3]
+                acc = sums[k]
+                for cx in range(cw):
+                    acc[base + cx] += sum(ch_[cx * s:cx * s + s])
+        cells = []
+        for k in range(3):
+            out = []
+            for cy in range(ch):
+                ny = min(h, cy * s + s) - cy * s
+                for cx in range(cw):
+                    n = (min(w, cx * s + s) - cx * s) * ny
+                    out.append((sums[k][cy * cw + cx] + n // 2) // n)
+            cells.append(out)
+        for _ in range(3):
+            for k in range(3):
+                c = cells[k]
+                for cy in range(ch):
+                    c[cy * cw:(cy + 1) * cw] = Frost._box(c[cy * cw:(cy + 1) * cw])
+                for cx in range(cw):
+                    c[cx::cw] = Frost._box(c[cx::cw])
+        r, g, b = cells
+        for i in range(cw * ch):
+            lum = 213 * r[i] + 715 * g[i] + 72 * b[i]
+            r[i], g[i], b[i] = (min(255, max(0, (1000 * v * 1400 - 400 * lum + 500000) // 1000000))
+                                for v in (r[i], g[i], b[i]))
+        self.cells = cells
+        self.cols = [Frost._axis(x, s, cw) for x in range(w)]
+        self.rows = {}
+
+    @staticmethod
+    def _box(line):
+        n, out = len(line), []
+        if n < 6:                       # short lines: each window summed one by one
+            return [(sum(line[min(n - 1, max(0, j))] for j in range(i - 5, i + 6)) + 5) // 11 for i in range(n)]
+        t = line[0] * 5 + sum(line[0:6])        # cells -5..5 of cell 0, the end repeated
+        for i in range(n):
+            out.append((t + 5) // 11)
+            t += line[min(n - 1, i + 6)] - line[max(0, i - 5)]
+        return out
+
+    @staticmethod
+    def _axis(x, s, n):
+        num = 2 * x + 1 - s
+        if num <= 0:
+            return 0, 0
+        i = num // (2 * s)
+        if i >= n - 1:
+            return n - 1, 0
+        return i, (num - 2 * s * i) * 256 // (2 * s)
+
+    def row(self, y):
+        got = self.rows.get(y)
+        if got is not None:
+            return got
+        i, fy = Frost._axis(y, self.s, self.ch)
+        i2, cw = min(self.ch - 1, i + 1), self.cw
+        v = [[c[i * cw + j] * (256 - fy) + c[i2 * cw + j] * fy for j in range(cw)] for c in self.cells]
+        out = bytearray(self.w * 3)
+        for x, (j, fx) in enumerate(self.cols):
+            j2 = min(cw - 1, j + 1)
+            for k in range(3):
+                out[x * 3 + k] = (v[k][j] * (256 - fx) + v[k][j2] * fx + 32768) >> 16
+        got = bytes(out)
+        if len(self.rows) > 4096:
+            self.rows.clear()
+        self.rows[y] = got
+        return got
+
+
+_frosts = {}
+
+
+def frost_of(w, h):
+    """The frosted copy of the w x h desktop's wallpaper (desktop_base's
+    background), built once per size (the cell size: scale_of's step)."""
+    if (w, h) not in _frosts:
+        desktop_base(w, h)
+        _frosts[(w, h)] = Frost(_backgrounds[(w, h)], w, h, px(4, scale_of(w, h)))
+    return _frosts[(w, h)]
+
+
+def see_through(scr, tok, s, r, wall, alpha=WINDOW_SEE_A):
     """ui_window_see_through: r's window over wall (bytes, the screen's
-    size, 3 per pixel), as the kernel does after drawing it."""
+    size, 3 per pixel), as the kernel does after drawing it. 1.6a R4-2:
+    wall may be a Frost (its rows), and alpha the glass strength
+    (ui_window_see_through_bd)."""
     k = meet(scr.clip, r)
     if k is None or wall is None:
         return
     win, side = rgb3(tok["surface.window"]), rgb3(tok["surface.side"])
     R = radius_of(r, px(RADIUS_WINDOW, s))
-    pix, W, memo = scr.pix, scr.w, _see_mix
+    rows = wall.row if isinstance(wall, Frost) else None
+    pix, W, memo = scr.pix, scr.w, _see_mix.setdefault(alpha, {})
     if len(memo) > 1 << 16:
         memo.clear()
     for y in range(k[1], k[1] + k[3]):
         j = y - r[1] if y < r[1] + R else r[1] + r[3] - 1 - y if y >= r[1] + r[3] - R else -1
         o = (y * W + k[0]) * 3
+        wrow, wo = (rows(y), k[0] * 3) if rows else (wall, o)
         for x in range(k[0], k[0] + k[2]):
             p = pix[o:o + 3]
             if p == win or p == side:
                 i = x - r[0] if x < r[0] + R else r[0] + r[2] - 1 - x if x >= r[0] + r[2] - R else -1
                 if j < 0 or i < 0 or corner_cov(R, i, j) >= 256:
-                    key = bytes(wall[o:o + 3]) + bytes(p)
+                    key = bytes(wrow[wo:wo + 3]) + bytes(p)
                     v = memo.get(key)
                     if v is None:
                         v = rgb3(mix(key[0] << 16 | key[1] << 8 | key[2], key[3] << 16 | key[4] << 8 | key[5],
-                                     WINDOW_SEE_A))
+                                     alpha))
                         memo[key] = v
                     pix[o:o + 3] = v
             o += 3
+            wo += 3
 
 
-def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=None, see=True):
+def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=None, see=True, alpha=WINDOW_SEE_A,
+                    frost=True):
     """The desktop (desktop()) with windows on it, bottom to top: each a
     dict r, active, close, values (the About window, the only one in 4a);
     1.3 stage 4b: a dict with a "grid" (shadow_grid's) is a Console window.
@@ -2960,9 +3067,13 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
     desktop's dialog (desk_dialog_new's), above everything else.
     1.6a R3: see, the background cache present (the kernel's "background
     not cached" line absent): each window is translucent (see_through);
-    1.6a R4 (the owner's decision Q7): dragged ones too."""
+    1.6a R4 (the owner's decision Q7): dragged ones too. 1.6a R4-2 (R-11):
+    over the wallpaper's frosted copy (frost_of; frost False: the kernel's
+    "frosted copy off" line, the plain wallpaper) at alpha (the kernel's
+    "Desktop: glass" strength; see False with glass=off)."""
     tok = colours()
     s = scale_of(w, h)
+    backdrop = (frost_of(w, h) if frost else _backgrounds.get((w, h))) if see else None
     scr = Screen(w, h, tok["bg.deep"])
     scr.pix = bytearray(desktop_base(w, h, desk))
     for win in windows:
@@ -2976,7 +3087,8 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
         else:
             about_window(scr, tok, s, win["r"], win["active"], win["close"], win["values"], win.get("extra"))
         if see:                                                     # 1.6a R3 (decision Q1); R4 (Q7)
-            see_through(scr, tok, s, win["r"], _backgrounds[(w, h)])
+            see_through(scr, tok, s, win["r"], backdrop if backdrop is not None else _backgrounds[(w, h)],
+                        alpha)                                      # 1.6a R4-2: the frosted copy
     # 1.6a R1: the taskbar once, above the windows (translucent).
     taskbar(scr, tok, clock, shell["m"] if shell is not None else "normal")
     if shell is not None:

@@ -38,8 +38,17 @@ rm -f "$mon"
 # change with the time of day the run happens at.
 rtc=()
 [ -n "${QEMU_TEST_RTC:-}" ] && rtc=(-rtc "base=$QEMU_TEST_RTC")
+# 1.6a R4-2b: a stop that comes before stop() is in place (below) is held
+# and handed on once it is (a "HELD STOP" line in stalls.txt); before, it
+# ended this script at once and left QEMU running outside timeout's group
+# (part 5's self-test under load).
+# QEMU_WATCH_TEST_GAP (part 5's self-test only): seconds this script waits
+# right after starting QEMU, to make that window wide.
+held=0
+trap 'held=1' TERM INT
 setsid "$real" "$@" ${rtc[@]+"${rtc[@]}"} -monitor unix:"$mon",server=on,wait=off &
 qpid=$!
+[ -n "${QEMU_WATCH_TEST_GAP:-}" ] && sleep "$QEMU_WATCH_TEST_GAP"
 captured=0
 
 capture() {
@@ -78,6 +87,10 @@ stop() {
     exit 143
 }
 trap stop TERM INT
+if [ "$held" -ne 0 ]; then
+    echo "HELD STOP ${log##*/}: a stop came while QEMU started; handed on once stop() was in place" >> "$dir/stalls.txt"
+    stop
+fi
 
 while kill -0 "$qpid" 2>/dev/null; do
     if [ -n "$log" ] && [ -s "$log" ] && [ "$captured" -eq 0 ] && [ "$(quiet_for)" -ge "$silence" ]; then

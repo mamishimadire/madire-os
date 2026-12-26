@@ -9,6 +9,10 @@
 #   ignore  the same, but ignores SIGTERM (only SIGKILL ends it)
 #   limit   never writes "System ready."; a line every 0.2 s until stopped
 #   exited  never writes "System ready."; ends by itself after about 0.5 s
+#   orphan  (1.6a R4-2b) as term, but first starts a process of its own
+#           session that ignores SIGTERM and writes "fake orphan tick"
+#           lines: it runs on after the fake has ended, as a QEMU left
+#           outside timeout's group does
 set -u
 log=""
 prev=""
@@ -24,6 +28,10 @@ mode=${BOOT_UNTIL_FAKE:-}
 echo "fake boot ($mode)" >> "$log"
 case "$mode" in
 term|ignore) echo "System ready." >> "$log" ;;
+orphan)
+    setsid bash -c 'trap "" TERM; while :; do echo "fake orphan tick" >> "$1"; sleep 0.2; done' \
+        fake-orphan "$log" &
+    echo "System ready." >> "$log" ;;
 exited) sleep 0.5; echo "fake end" >> "$log"; exit 0 ;;
 limit) ;;
 *) exit 2 ;;

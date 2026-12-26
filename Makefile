@@ -404,6 +404,14 @@ $(BUILD)/unit/test_ui_see_copy: tests/unit/see_through_r3.h tests/unit/see_compo
 # 1.6a R4-2: test_ui_screen_paint draws the Files picture (files_core.c
 # included, as test_ui_files does).
 $(BUILD)/unit/test_ui_screen_paint: kernel/files/files_core.c kernel/files/files_core.h
+# 1.6a R4-2: test_frost (the frosted copy, ui_frost.c) is built as the
+# toolkit's suites are (it includes the toolkit and links its cores).
+$(BUILD)/unit/test_frost: tests/unit/test_frost.c tests/unit/unit.h $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) \
+                          kernel/display/wallpaper_core.c kernel/display/surface_core.c kernel/display/coverage_core.c \
+                          $(GEN)/splash_data.h $(GEN)/shadow_profile.h
+	@mkdir -p $(dir $@)
+	$(UNIT_CC) $(UNIT_CFLAGS) -I$(GEN) $< kernel/display/wallpaper_core.c kernel/display/surface_core.c \
+	    kernel/display/coverage_core.c -o $@
 
 # 1.5 stage 16a: every suite is built (-k: one that does not compile does
 # not stop the others) and run; each failed or unbuilt suite is named, and

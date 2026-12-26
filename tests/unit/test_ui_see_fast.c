@@ -125,7 +125,9 @@ static void tsf_case(uint32_t sbpp, uint32_t wbpp, int64_t alpha, uint32_t s)
     clip = ui_rect_intersect(clip, (struct rect){ 0, 0, (int32_t)w, (int32_t)h });    /* inside the screen */
     struct ui_canvas cn = { &sn, clip }, co = { &so, clip };
     see_r3(&co, r, s, &wl, alpha);
-    win_see_through(&cn, r, s, &wl, alpha);
+    struct ui_backdrop bd;              /* 1.6a R4-2 (CHANGED): the wallpaper as the plain backdrop */
+    ui_backdrop_plain(&bd, &wl);
+    win_see_through(&cn, r, s, &bd, alpha);
     CHECK(memcmp(tsf_new, tsf_old, sizeof(tsf_new)) == 0);
     /* the counters (the review): a case counts only if what it covers was
      * drawn, a clamped radius above 0, or a whole corner row in the clip */
@@ -189,7 +191,9 @@ static void test_see_every_strength(void)
                 struct ui_canvas cn = { &sn, { 0, 0, 90, 70 } }, co = { &so, { 0, 0, 90, 70 } };
                 struct rect r = { 3, 2, 80, 64 };
                 see_r3(&co, r, s, &wl, a);
-                win_see_through(&cn, r, s, &wl, a);
+                struct ui_backdrop bd;  /* 1.6a R4-2 (CHANGED): the plain backdrop */
+                ui_backdrop_plain(&bd, &wl);
+                win_see_through(&cn, r, s, &bd, a);
                 CHECK(memcmp(tsf_new, tsf_old, sizeof(tsf_new)) == 0);
             }
 }

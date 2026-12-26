@@ -1366,8 +1366,19 @@ def wtake(qmp, serial, dump, win, pointer_at):
     desk, ddlg = desk_from_lines(win.cut_lines(), w, h)  # 1.5 stage 15b
     # 1.6a R3 (decision Q1): translucent windows need the background cache.
     see = not any(ln.startswith("Desktop: background not cached") for ln in win.cut_lines())
+    # 1.6a R4-2 (R-11): over the frosted copy unless the kernel logged
+    # "frosted copy off", at the strength of its "Desktop: glass" line
+    # (glass off: opaque).
+    frost = not any(ln.startswith("Desktop: frosted copy off") for ln in win.cut_lines())
+    alpha = desktop_ref.WINDOW_SEE_A
+    for ln in win.cut_lines():
+        mg = re.match(r"Desktop: glass (Subtle|Medium|Strong) \((\d+)/256\)$", ln.rstrip())
+        if mg:
+            alpha = int(mg.group(2))
+        elif ln.startswith("Desktop: glass off"):
+            see = False
     win.lines_cut = None
-    want = desktop_ref.desktop_windows(w, h, clock.encode("ascii"), shown, shell, desk, ddlg, see)
+    want = desktop_ref.desktop_windows(w, h, clock.encode("ascii"), shown, shell, desk, ddlg, see, alpha, frost)
     if badge is not None and pointer_at is not None:    # 1.5 stage 14b: the drag's badge, above the windows
         files = next((one.get("files") for one in shown if one["name"] == "Files"), None)
         rows = files["list"].items if files and files.get("list") is not None else []

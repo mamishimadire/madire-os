@@ -139,6 +139,15 @@ void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold);
  * "perf: ..." lines. Never on a boot without test=perf. */
 void desktop_perf_option(bool on);
 
+/* 1.6a R4-2 (frosted glass, R-11 and R-13): the test options glass=subtle,
+ * glass=strong and glass=off (test=desktop boots only; kernel.c passes
+ * false otherwise): the strength every translucent surface is mixed at
+ * over the wallpaper's frosted copy (Subtle 0.86, Strong 0.625; Medium
+ * 0.72 without one), or opaque (off). glass=nomem: the copy refused as
+ * when it does not fit ("frosted copy off", the plain wallpaper seen
+ * through instead). */
+void desktop_glass_option(bool subtle, bool strong, bool off, bool nomem);
+
 /* 1.6a R3-1c: the taskbar clock held at its first read for the whole boot
  * when desktop_clock_held (desktop_core.h) says so for a desktop test boot
  * (test=desktop or test=perf) and the option clockrun; returned, for the

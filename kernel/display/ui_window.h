@@ -439,6 +439,22 @@ void ui_window_draw_fx_see(const struct ui_canvas *c, const struct ui_window *w,
                            const struct surface *src, bool active, enum ui_button_state close, uint32_t s,
                            const struct ui_fonts *f, const struct surface *wall);
 
+/* 1.6a R4-2 (frosted glass, R-11): the same two calls over any backdrop
+ * (ui_fx.h: the wallpaper in place, ui_backdrop_plain, or its frosted
+ * copy, ui_frost_backdrop) at strength alpha (the owner's Subtle 220,
+ * Medium 184 = UI_WINDOW_SEE_A, Strong 160). The two calls above are
+ * these with ui_backdrop_plain(wall) at UI_WINDOW_SEE_A. Null or empty
+ * bd: nothing seen through (ui_window_draw_fx alone). */
+#define UI_GLASS_SUBTLE 220             /* 0.86 */
+#define UI_GLASS_MEDIUM UI_WINDOW_SEE_A /* 0.72, the default */
+#define UI_GLASS_STRONG 160             /* 0.625 (the owner: not the concept's 0.56) */
+struct ui_backdrop;
+void ui_window_see_through_bd(const struct ui_canvas *c, struct rect r, uint32_t s, const struct ui_backdrop *bd,
+                              int64_t alpha);
+void ui_window_draw_fx_see_bd(const struct ui_canvas *c, const struct ui_window *w, struct rect r,
+                              const struct surface *src, bool active, enum ui_button_state close, uint32_t s,
+                              const struct ui_fonts *f, const struct ui_backdrop *bd, int64_t alpha);
+
 /* 1.6a R3 (the speed-up; compositor.h, comp_occlude): the part of a
  * window at r whose every pixel its drawing sets whatever lay under it
  * (ui_window_draw, ui_window_draw_fx with or without its surface, or its

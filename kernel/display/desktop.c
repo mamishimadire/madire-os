@@ -23,6 +23,7 @@
 #include "kernel/display/ui_about.h"
 #include "kernel/display/ui_console.h"
 #include "kernel/display/ui_fx.h"         /* 1.6a R1 */
+#include "kernel/display/ui_frost.h"      /* 1.6a R4-2 */
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_menus.h"
 #include "kernel/display/ui_textclip.h"   /* 1.5 stage 15d: the text clipboard (Files' memory) */
@@ -55,6 +56,14 @@ static struct compositor comp;
 static struct surface *back;
 static struct surface cache;
 static bool cached;
+/* 1.6a R4-2 (frosted glass, R-11): the wallpaper's frosted copy in VM_FX
+ * (desk_frost_start; empty when off), the strength every translucent
+ * surface is mixed at (the owner's Medium 184 by default; the test option
+ * glass= on test=desktop boots: Subtle 220, Strong 160, off: opaque), and
+ * glass=nomem (the copy refused, as when it does not fit). */
+static struct ui_frost desk_frost;
+static int64_t desk_glass_a = UI_WINDOW_SEE_A;
+static bool desk_glass_off, desk_glass_nomem;
 static char clock[DESKTOP_CLOCK_SIZE];
 static uint32_t clock_second = 0xFFFFFFFFu;
 
@@ -190,6 +199,27 @@ void desktop_perf_option(bool on)
     desk_perf = on;
 }
 
+void desktop_glass_option(bool subtle, bool strong, bool off, bool nomem)
+{
+    desk_glass_a = subtle ? UI_GLASS_SUBTLE : strong ? UI_GLASS_STRONG : UI_GLASS_MEDIUM;
+    desk_glass_off = off;
+    desk_glass_nomem = nomem;
+}
+
+/* 1.6a R4-2: what a translucent window is mixed over: the frosted copy
+ * where it was built, else the wallpaper (the cache), else nothing (and
+ * nothing with glass=off); *bd is the caller's. */
+static const struct ui_backdrop *desk_backdrop(struct ui_backdrop *bd)
+{
+    if (desk_glass_off || !cached)
+        return 0;
+    if (desk_frost.w > 0)
+        ui_frost_backdrop(bd, &desk_frost);
+    else
+        ui_backdrop_plain(bd, &cache);
+    return bd;
+}
+
 void desktop_about_info(const char *loader, uint32_t mb)
 {
     if (loader && loader[0])
@@ -295,14 +325,17 @@ static void desk_draw_window(struct desk_window *d, struct surface *b, struct re
     /* 1.6a R3 (decision Q1): translucent, the wallpaper only (the cache;
      * without it, opaque); 1.6a R4 (the owner's decision Q7): dragged
      * windows too. 1.6a R4 (blend while copying): an fx window seen
-     * through as it is composed (ui_window_draw_fx_see). */
+     * through as it is composed (ui_window_draw_fx_see_bd since R4-2,
+     * over desk_backdrop's backdrop). */
     if (d->w.fx) {
         /* 1.6a R3-2: the Console with a selection painted here, inside
          * the frame (desk_csel_in_paint), not from its surface. */
+        /* 1.6a R4-2 (R-11): over the frosted copy at the glass strength. */
         bool sel = d == &console_win && desk_console_sel_shown();
+        struct ui_backdrop bd;
         desk_csel_in_paint = sel;
-        ui_window_draw_fx_see(&c, &d->w, d->w.r, desk_from_surface(d) && !sel ? &d->surf : 0, wm.focus == &d->w,
-                              d->w.close, scale, &fonts, cached ? &cache : 0);
+        ui_window_draw_fx_see_bd(&c, &d->w, d->w.r, desk_from_surface(d) && !sel ? &d->surf : 0,
+                                 wm.focus == &d->w, d->w.close, scale, &fonts, desk_backdrop(&bd), desk_glass_a);
         desk_csel_in_paint = false;
         return;
     }
@@ -312,8 +345,8 @@ static void desk_draw_window(struct desk_window *d, struct surface *b, struct re
         ui_window_draw(&c, &d->w, d->w.r, wm.focus == &d->w, d->w.close, scale, &fonts);
     if (d == &console_win)
         desk_console_sel_paint(&c, d->w.r);     /* 1.5 stage 15d: its selection, reversed */
-    if (cached)
-        ui_window_see_through(&c, d->w.r, scale, &cache);
+    struct ui_backdrop bd;
+    ui_window_see_through_bd(&c, d->w.r, scale, desk_backdrop(&bd), desk_glass_a);
 }
 
 /* 1.6a R3 (the speed-up; compositor.h, comp_occlude): during one
@@ -1711,9 +1744,14 @@ static void desk_perf_compose_full(void)
 /* Runs the probe once the desktop's first frame is composed, then damages
  * the whole screen (the idle loop's next pass composes it); only on
  * test=perf boots (desk_perf). */
+static bool desk_perf_frost_build(void);
+
 static void desk_perf_run(void)
 {
     struct perf_env pe;                 /* field by field (no struct copy the compiler could turn into a call) */
+    pe.frost = desk_frost.w > 0 && !desk_glass_off;     /* 1.6a R4-2 */
+    pe.frost_build = desk_perf_frost_build;
+    pe.backdrop = desk_backdrop;
     pe.back = back;
     pe.scale = scale;
     pe.work = (struct rect){ 0, 0, (int32_t)back->width, lay.bar.y };
@@ -1773,6 +1811,92 @@ static void desk_fx_start(void)
     klogf("Desktop: fx: effects memory at 0x%016llx (%u pages: masks %u, corner scratch %u), %u page tables\n",
           (ull)VM_FX_BASE, DESK_FX_PAGES, DESK_FX_MASK_PAGES, DESK_FX_SCRATCH_PAGES,
           paging_stats()->page_tables - before);
+}
+
+/* 1.6a R4-2 (frosted glass, R-11 and R-15): the wallpaper's frosted copy
+ * (ui_frost.h), built once from the background cache into VM_FX after
+ * R1's pages, leaving DESK_FX_STATE_PAGES for R4's taskbar, M panel and
+ * App grid state. At most the pages left are mapped; ui_frost_build's
+ * size guard refuses a copy that needs more (and glass=nomem maps only
+ * DESK_FROST_NOMEM_PAGES, so that the same guard refuses it): then the
+ * copy is off, its pages returned, one log line, and translucent surfaces
+ * see the plain wallpaper as in R3. Built again on a wallpaper or scale
+ * change (none can happen yet: R5's Settings). */
+#define DESK_FX_STATE_PAGES   3u
+#define DESK_FROST_PAGES      (VM_FX_PAGES - DESK_FX_PAGES - DESK_FX_STATE_PAGES)
+#define DESK_FROST_NOMEM_PAGES 8u
+#define DESK_FROST_BASE       (VM_FX_BASE + (uint64_t)DESK_FX_PAGES * VM_PAGE_SIZE)
+_Static_assert(DESK_FX_PAGES + DESK_FX_STATE_PAGES + DESK_FROST_NOMEM_PAGES <= VM_FX_PAGES,
+               "R4's frosted copy has room in VM_FX's area");
+
+static void desk_frost_unmap(uint32_t pages)
+{
+    for (uint32_t k = 0; k < pages; k++) {
+        uint64_t phys = 0;
+        if (paging_unmap(DESK_FROST_BASE + (uint64_t)k * VM_PAGE_SIZE, &phys) == VMM_OK)
+            memory_free_page((uint32_t)phys);
+    }
+}
+
+static void desk_frost_build(void);
+
+/* The strength line (tests/qmp_desktop.py reads it), then the copy. */
+static void desk_frost_start(void)
+{
+    if (desk_glass_off) {               /* opaque windows: no copy (its pages kept free) */
+        klogf("Desktop: glass off (test option glass=off): windows opaque\n");
+        return;
+    }
+    klogf("Desktop: glass %s (%u/256)\n", desk_glass_a == UI_GLASS_SUBTLE ? "Subtle" :
+          desk_glass_a == UI_GLASS_STRONG ? "Strong" : "Medium", (uint32_t)desk_glass_a);
+    desk_frost_build();
+}
+
+static void desk_frost_build(void)
+{
+    if (!cached) {
+        klogf("Desktop: frosted copy off (no background cache): windows opaque\n");
+        return;
+    }
+    uint64_t bytes = ui_frost_bytes(cache.width, cache.height, scale);
+    uint32_t need = (uint32_t)((bytes + VM_PAGE_SIZE - 1) / VM_PAGE_SIZE);
+    uint32_t room = desk_glass_nomem ? DESK_FROST_NOMEM_PAGES : DESK_FROST_PAGES;
+    uint32_t pages = need < room ? need : room, before = paging_stats()->page_tables, i = 0;
+    for (; i < pages; i++) {
+        uint32_t frame = memory_alloc_page();
+        if (!frame)
+            break;
+        if (paging_map(DESK_FROST_BASE + (uint64_t)i * VM_PAGE_SIZE, frame, PTE_WRITE | paging_nx_flag()) !=
+            VMM_OK) {
+            memory_free_page(frame);
+            break;
+        }
+    }
+    uint64_t tick0 = timer_ticks(), tsc0 = fd_tsc();
+    if (bytes == 0 || i < pages ||
+        !ui_frost_build(&desk_frost, (void *)(uintptr_t)DESK_FROST_BASE, (uint64_t)pages * VM_PAGE_SIZE, &cache,
+                        scale)) {
+        desk_frost_unmap(i);
+        desk_frost.w = desk_frost.h = 0;
+        klogf("Desktop: frosted copy off (it needs %u pages; %u of %u mapped in the effects' area): windows see "
+              "the plain wallpaper\n", need, i, room);
+        return;
+    }
+    uint64_t cycles = fd_tsc() - tsc0, ticks = timer_ticks() - tick0;
+    klogf("Desktop: frosted copy at 0x%016llx (%u pages, %ux%u cells of %u px), %u page tables; built in %llu "
+          "ticks (%llu TSC cycles)\n", (ull)DESK_FROST_BASE, pages, (uint32_t)desk_frost.cw,
+          (uint32_t)desk_frost.ch, (uint32_t)desk_frost.s, paging_stats()->page_tables - before, (ull)ticks,
+          (ull)cycles);
+}
+
+/* 1.6a R4-2: the perf probe's frost-build: the copy built again in place
+ * (the same pixels: the cache has not changed); false if it is off. */
+static bool desk_perf_frost_build(void)
+{
+    if (desk_frost.w <= 0)
+        return false;
+    uint64_t bytes = ui_frost_bytes(cache.width, cache.height, scale);
+    return ui_frost_build(&desk_frost, (void *)(uintptr_t)DESK_FROST_BASE, bytes, &cache, scale);
 }
 
 /* 1.6a R2: the interface font (ui_font_aa.h): the module kernel.c claimed,
@@ -1897,6 +2021,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     if (!ext2_disk_mounted() && (desk_default || desk_livehome))
         files_app_live_home();
     desk_fx_start();                    /* 1.6a R1: after Files' areas (their figures stay) */
+    desk_frost_start();                 /* 1.6a R4-2: after R1's pages, from the cache */
     pointer_desktop();                 /* 1.3 stage 8: the default path's pointer (on already otherwise) */
     showing = true;
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)fi->width, (int32_t)fi->height });

@@ -99,9 +99,14 @@
  * (kernel/display/ui_fx.h: the smooth corners' masks and a window's corner
  * scratch), in the same page table after the undo history, with unmapped
  * pages between. VM_FX_PAGES is the most the plan counts (with R4's blur);
- * each stage maps only what it uses (R1: desktop.c's DESK_FX_PAGES). */
+ * each stage maps only what it uses (R1: desktop.c's DESK_FX_PAGES).
+ * 1.6a R4-2 (R-15, the owner's approved deviation): 96 pages, for the
+ * wallpaper's frosted copy (up to 73 pages at the plan's modes: 1680x1050
+ * at 125 %; desktop.c keeps the copy off above 85), the
+ * most that still ends inside the Files areas' page table (checked
+ * below). */
 #define VM_FX_BASE            0xFFFFFD00C01A0000ull /* VM_FILES_BASE + 1.625 MiB */
-#define VM_FX_PAGES           71u
+#define VM_FX_PAGES           96u
 /* The owner's build-time check (Q1): the display areas in slot 506's 4th
  * GiB do not overlap, and the four Files areas share the first 2 MiB (one
  * page table). */

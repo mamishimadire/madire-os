@@ -78,6 +78,7 @@ struct pp {
     uint32_t ops, loops, k;             /* k: the radius or the pass an operation uses */
     const struct font *text_aa;         /* 1.6a R2: the interface font's regular, or 0 */
     const struct font *text_bitmap;     /* 1.6a R2: the bitmap font of the same step */
+    bool frost_on;                      /* 1.6a R4-2: the frosted copy built (frost-build, frost-rows) */
 };
 
 struct pp_loop {
@@ -237,6 +238,26 @@ static void pp_do_redraw(struct pp *p)
 static void pp_do_present(struct pp *p)
 {
     p->e->present(p->screen);
+}
+
+/* 1.6a R4-2: the frosted copy built again (once at the desktop's start;
+ * R5 again on a wallpaper or scale change), and a 720 x 520 window's rows
+ * read through what windows are mixed over (a translucent window's extra
+ * work a frame over the plain wallpaper's rows). */
+static void pp_do_frost_build(struct pp *p)
+{
+    p->sink += p->e->frost_build ? p->e->frost_build() : 0;
+}
+
+static PP_HOT void pp_do_frost_rows(struct pp *p)
+{
+    struct ui_backdrop bdm;
+    const struct ui_backdrop *bd = p->e->backdrop ? p->e->backdrop(&bdm) : 0;
+    if (!bd)
+        return;
+    struct rect r = ui_rect_intersect(p->win, (struct rect){ 0, 0, bd->w, bd->h });
+    for (int32_t y = r.y; y < r.y + r.h; y++)
+        p->sink += bd->row(bd, y, r.x, r.x + r.w)[0];
 }
 
 /* 1.6a R2: the text ops' fonts, from the desktop (0: that op skipped). */
@@ -620,6 +641,8 @@ static const struct pp_opdef pp_ops[] = {
     { "shadow-profile", "80x80", pp_do_shadow_profile, true, 0 },
     { "shadow-9slice", "720x520", pp_do_shadow, true, 0 },
     { "recompose-strong", "720x520", pp_do_recompose_strong, true, 0 },
+    { "frost-build", "1024x768", pp_do_frost_build, false, 0 },       /* 1.6a R4-2 */
+    { "frost-rows", "720x520", pp_do_frost_rows, false, 0 },          /* 1.6a R4-2 */
     { "blur-snapshot", "1024x768", pp_do_blur_snapshot, true, 0 },
     { "blur-backdrop", "1024x768", pp_do_blur_backdrop, true, 0 },
 };
@@ -677,6 +700,7 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
     p->desk_fx = ui_fx_current();
     p->text_aa = pp_font_aa;            /* 1.6a R2: the text ops' fonts (perf_probe_fonts) */
     p->text_bitmap = pp_font_bitmap;
+    p->frost_on = e->frost && e->frost_build && e->backdrop;
     /* One scratch block, carved: the pictures, the blur buffers, the
      * frames and the probe's corner masks. */
     uint64_t blur_px = (uint64_t)p->bw * (uint64_t)p->bh;
@@ -717,6 +741,11 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
             pp_loops(p, ok);
         if (o->fn == pp_do_round_tiles9 && ok)
             pp_masks_ready(p);
+        if ((o->fn == pp_do_frost_build || o->fn == pp_do_frost_rows) && !p->frost_on) {
+            p->ops++;                   /* 1.6a R4-2: the frosted copy off at this boot */
+            klogf("perf: %s %s skipped (frosted copy off)\n", o->name, o->dims);
+            continue;
+        }
         if ((o->fn == pp_do_text_aa && !p->text_aa) || (o->fn == pp_do_text_bitmap && !p->text_bitmap)) {
             p->ops++;                   /* 1.6a R2: no such font at this boot */
             klogf("perf: %s %s skipped (no %s font)\n", o->name, o->dims,

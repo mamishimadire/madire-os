@@ -188,11 +188,11 @@ static void win_see_span(uint8_t *d, uint32_t dbpp, const uint8_t *w, uint32_t w
 
 /* The blend at strength alpha (ui_mix's: <= 0 the wallpaper, >= 256 the
  * window's own colour); ui_window_see_through passes UI_WINDOW_SEE_A. */
-static void win_see_through(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *wall,
+static void win_see_through(const struct ui_canvas *c, struct rect r, uint32_t s, const struct ui_backdrop *bd,
                             int64_t alpha)
 {
     struct rect a = ui_rect_intersect(c->clip, r);
-    if (!wall || !rect_clip(&a, wall->width, wall->height))
+    if (!bd || !rect_clip(&a, (uint32_t)bd->w, (uint32_t)bd->h))     /* an empty backdrop: nothing */
         return;
     struct ui_see_k k;
     ui_see_keys(&k, ui_col(UI_C_SURFACE_WINDOW), ui_col(UI_C_SURFACE_SIDE), alpha);
@@ -201,11 +201,12 @@ static void win_see_through(const struct ui_canvas *c, struct rect r, uint32_t s
         R = r.w / 2;
     if (R > r.h / 2)
         R = r.h / 2;
-    uint32_t db = c->s->bytes_per_pixel, wb = wall->bytes_per_pixel;
+    /* 1.6a R4-2: the backdrop's row, from column a.x (wrow + (x - a.x) wb) */
+    uint32_t db = c->s->bytes_per_pixel, wb = bd->bpp;
     int32_t ax1 = a.x + a.w, cl = r.x + R, cr = r.x + r.w - R;     /* the corners: [r.x, cl) and [cr, r.x + r.w) */
     for (int32_t y = a.y; y < a.y + a.h; y++) {
         uint8_t *drow = c->s->pixels + (uint64_t)(uint32_t)y * c->s->pitch;
-        const uint8_t *wrow = wall->pixels + (uint64_t)(uint32_t)y * wall->pitch;
+        const uint8_t *wrow = bd->row(bd, y, a.x, ax1);
         int32_t j = y < r.y + R ? y - r.y : y >= r.y + r.h - R ? r.y + r.h - 1 - y : -1;
         int32_t x0 = a.x, x1 = ax1;
         if (j >= 0) {
@@ -213,23 +214,31 @@ static void win_see_through(const struct ui_canvas *c, struct rect r, uint32_t s
              * (coverage 256, not its edge); the span between untested */
             for (int32_t x = a.x; x < ax1 && x < cl; x++)
                 if (ui_fx_corner(R, x - r.x, j) >= 256)
-                    win_see_span(drow + (uint32_t)x * db, db, wrow + (uint32_t)x * wb, wb, 1, &k);
+                    win_see_span(drow + (uint32_t)x * db, db, wrow + (uint32_t)(x - a.x) * wb, wb, 1, &k);
             for (int32_t x = a.x > cr ? a.x : cr; x < ax1; x++)
                 if (ui_fx_corner(R, r.x + r.w - 1 - x, j) >= 256)
-                    win_see_span(drow + (uint32_t)x * db, db, wrow + (uint32_t)x * wb, wb, 1, &k);
+                    win_see_span(drow + (uint32_t)x * db, db, wrow + (uint32_t)(x - a.x) * wb, wb, 1, &k);
             if (x0 < cl)
                 x0 = cl;
             if (x1 > cr)
                 x1 = cr;
         }
         if (x1 > x0)
-            win_see_span(drow + (uint32_t)x0 * db, db, wrow + (uint32_t)x0 * wb, wb, x1 - x0, &k);
+            win_see_span(drow + (uint32_t)x0 * db, db, wrow + (uint32_t)(x0 - a.x) * wb, wb, x1 - x0, &k);
     }
+}
+
+void ui_window_see_through_bd(const struct ui_canvas *c, struct rect r, uint32_t s, const struct ui_backdrop *bd,
+                              int64_t alpha)
+{
+    win_see_through(c, r, s, bd, alpha);
 }
 
 void ui_window_see_through(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *wall)
 {
-    win_see_through(c, r, s, wall, UI_WINDOW_SEE_A);
+    struct ui_backdrop bd;
+    ui_backdrop_plain(&bd, wall);
+    win_see_through(c, r, s, &bd, UI_WINDOW_SEE_A);
 }
 
 /* 1.6a R4 (blend while copying; docs/plans/1.6.md, R-13): a window's
@@ -240,13 +249,11 @@ void ui_window_see_through(const struct ui_canvas *c, struct rect r, uint32_t s,
  * outside src (a surface smaller than r), which the compose leaves, still
  * get win_see_through, as before. */
 static void win_compose_see(const struct ui_canvas *c, struct rect r, uint32_t s, const struct surface *src,
-                            uint32_t border, const struct surface *wall, int64_t alpha)
+                            uint32_t border, const struct ui_backdrop *bd, int64_t alpha)
 {
     struct ui_see_k k;
-    struct ui_backdrop bd;
     ui_see_keys(&k, ui_col(UI_C_SURFACE_WINDOW), ui_col(UI_C_SURFACE_SIDE), alpha);
-    ui_backdrop_plain(&bd, wall);
-    ui_fx_round_compose_see(c, r, ui_window_fx_radius(s), ui_window_edge(s), border, src, &k, &bd);
+    ui_fx_round_compose_see(c, r, ui_window_fx_radius(s), ui_window_edge(s), border, src, &k, bd);
     int32_t sw = (int32_t)src->width, sh = (int32_t)src->height;
     struct rect strip[2] = {
         { r.x + sw, r.y, r.w - sw, r.h },                       /* right of src (empty if src is as wide) */
@@ -255,25 +262,36 @@ static void win_compose_see(const struct ui_canvas *c, struct rect r, uint32_t s
     for (int i = 0; i < 2; i++) {
         struct ui_canvas cs = { c->s, ui_rect_intersect(c->clip, strip[i]) };
         if (!ui_rect_empty(cs.clip))
-            win_see_through(&cs, r, s, wall, alpha);
+            win_see_through(&cs, r, s, bd, alpha);
     }
 }
 
-void ui_window_draw_fx_see(const struct ui_canvas *c, const struct ui_window *w, struct rect r,
-                           const struct surface *src, bool active, enum ui_button_state close, uint32_t s,
-                           const struct ui_fonts *f, const struct surface *wall)
+void ui_window_draw_fx_see_bd(const struct ui_canvas *c, const struct ui_window *w, struct rect r,
+                              const struct surface *src, bool active, enum ui_button_state close, uint32_t s,
+                              const struct ui_fonts *f, const struct ui_backdrop *bd, int64_t alpha)
 {
-    if (!wall || !src) {
+    /* No backdrop (null or empty) needs no test here: nothing is seen
+     * through on either path (ui_fx_round_compose_see and win_see_through
+     * leave each pixel as ui_window_draw_fx draws it; test_frost). */
+    if (!src) {
         ui_window_draw_fx(c, w, r, src, active, close, s, f);
-        if (wall)
-            ui_window_see_through(c, r, s, wall);
+        win_see_through(c, r, s, bd, alpha);
         return;
     }
     uint32_t border = active ? ui_col(UI_C_BORDER_WINDOW) : ui_col(UI_C_BORDER_INACTIVE);
     if (ui_rect_empty(ui_rect_intersect(c->clip, ui_window_extent(w, r, s))))
         return;
     ui_shadow(c, r, ui_window_fx_radius(s), &ui_shadow_window, s);
-    win_compose_see(c, r, s, src, border, wall, UI_WINDOW_SEE_A);
+    win_compose_see(c, r, s, src, border, bd, alpha);
+}
+
+void ui_window_draw_fx_see(const struct ui_canvas *c, const struct ui_window *w, struct rect r,
+                           const struct surface *src, bool active, enum ui_button_state close, uint32_t s,
+                           const struct ui_fonts *f, const struct surface *wall)
+{
+    struct ui_backdrop bd;
+    ui_backdrop_plain(&bd, wall);
+    ui_window_draw_fx_see_bd(c, w, r, src, active, close, s, f, &bd, UI_WINDOW_SEE_A);
 }
 
 struct rect ui_window_extent(const struct ui_window *w, struct rect r, uint32_t s)

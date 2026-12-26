@@ -113,7 +113,9 @@ static void tsc_run(const struct ui_canvas *cn, const struct ui_canvas *co, stru
 {
     r32_compose(co, r, ui_window_fx_radius(s), ui_window_edge(s), border, src);
     see_r3(co, r, s, wall, alpha);
-    win_compose_see(cn, r, s, src, border, wall, alpha);
+    struct ui_backdrop bd;              /* 1.6a R4-2 (CHANGED): the wallpaper as the plain backdrop */
+    ui_backdrop_plain(&bd, wall);
+    win_compose_see(cn, r, s, src, border, &bd, alpha);
     CHECK(memcmp(tsc_new, tsc_old, sizeof(tsc_new)) == 0);
 }
 

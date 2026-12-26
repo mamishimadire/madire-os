@@ -921,3 +921,81 @@ else
     fail "[1.6] R4-2: F3: Files at 2560x1440: $(grep -E '^Desktop: (slot 506: window surface Files|window Files)|^desktop: (un)?maximise Files' "$R4F_L3" | tr '\n' ' ') $(grep -E '^PAGETABLES_SURFACES' <<< "$R4F_PT3") $(grep -E '^(WSCREEN [123] |EVENTS|qmp_desktop)' <<< "$R4F_O3" | tr '\n' ' ')"
 fi
 echo "      [1.6] R4-2: sessions F1-F3: $(( $(date +%s) - R4F_T0 )) s (report only)"
+
+section "[1.6] R4-2: frosted glass: the wallpaper's frosted copy (its log lines at three modes), a window over it at Subtle and Strong, glass off, and the copy refused (sessions G1-G4)"
+# 1.6a R4-2 (docs/plans/1.6.md, R-11, R-13 and R-15): translucent windows
+# are mixed over the wallpaper's frosted copy (kernel/display/ui_frost.c,
+# built once into VM_FX after R1's pages; tests/desktop_ref.py's Frost
+# gives the same pixels) at the glass strength the kernel logs ("Desktop:
+# glass Medium (184/256)"). Every R3/R4 window screen of the other parts
+# now reads the copy at Medium (the changed helper, desktop_ref.see_through).
+# Here: the copy's lines on F1-F3's boots (1024x768: 51 pages, 256x192
+# cells of 4 px; 1920x1080: 61 pages, 320x180 cells of 6 px; 2560x1440, no
+# background cache: off, windows opaque), then one boot each with the test
+# options glass=subtle (G1), glass=strong (G2), glass=off (G3: opaque, no
+# copy built) and
+# glass=nomem (G4: only 8 pages mapped, so ui_frost_build's size guard
+# refuses the copy: "frosted copy off", the plain wallpaper seen through,
+# as in R3), each with Files opened (Super+E) and its screen compared.
+R4G_T0=$(date +%s)
+R4G_COPY='\(51 pages, 256x192 cells of 4 px\), [0-9]+ page tables; built in [0-9]+ ticks \([0-9]+ TSC cycles\)$'
+R4G_OFF="Desktop: frosted copy off (it needs 51 pages; 8 of 8 mapped in the effects' area): windows see the plain wallpaper"
+# r4g_copy <log> <glass line>: the strength line once, then the copy's line
+# at 1024x768 at VM_FX_BASE + 8 pages, once, no "frosted copy off" line.
+r4g_copy() {
+    [ "$(grep -cxF "$2" "$1")" -eq 1 ] &&
+    [ "$(grep -cE "^Desktop: frosted copy at 0xfffffd00c01a8000 $R4G_COPY" "$1")" -eq 1 ] &&
+    ! grep -q "^Desktop: frosted copy off" "$1"
+}
+grep -E "^Desktop: (glass|frosted copy)" "$R4F_L1" "$R4F_L2" "$R4F_L3" | sed 's/^/      /'
+if r4g_copy "$R4F_L1" "Desktop: glass Medium (184/256)" &&
+   grep -qxF "Desktop: glass Medium (184/256)" "$R4F_L2" &&
+   grep -qE '^Desktop: frosted copy at 0xfffffd00c01a8000 \(61 pages, 320x180 cells of 6 px\), [0-9]+ page tables; built in [0-9]+ ticks \([0-9]+ TSC cycles\)$' "$R4F_L2" &&
+   grep -qxF "Desktop: frosted copy off (no background cache): windows opaque" "$R4F_L3" &&
+   ! grep -q "^Desktop: frosted copy at " "$R4F_L3"; then
+    pass "[1.6] R4-2: G: the frosted copy is built at the desktop's start at the default Medium (184/256): at 1024x768 at VM_FX_BASE + 8 pages (51 pages, 256x192 cells of 4 px), at 1920x1080 (61 pages, 320x180 cells of 6 px); at 2560x1440 (no background cache) it is off and windows are opaque; F1-F3's window screens (above) read it pixel for pixel"
+else
+    fail "[1.6] R4-2: G: the frosted copy's lines: $(grep -hE '^Desktop: (glass|frosted copy)' "$R4F_L1" "$R4F_L2" "$R4F_L3" | tr '\n' ' ')"
+fi
+R4G_N=0
+for R4G_K in subtle strong off nomem; do
+    R4G_N=$((R4G_N + 1))
+    R4G_L=$OUT/serial-r4g-$R4G_N.log
+    desktop_iso "r4g$R4G_N" "test=desktop livehome desktoplog mouselog glass=$R4G_K" ""
+    DT_OUT=""
+    if [ -n "$DT_ISO" ]; then
+        DT_UNTIL="" desktop_boot "$R4G_L" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+            "kseq:meta_l:down,e,meta_l:up" "wait:$R4F_HOME" fsync wshot
+    else : > "$R4G_L"; fi
+    grep -E "^Desktop: (glass|frosted copy)" "$R4G_L" | sed 's/^/      /'
+    grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$DT_OUT" | sed "s/^/      G$R4G_N: /"
+    eval "R4G_O$R4G_N=\$DT_OUT"
+done
+if r4g_copy "$OUT/serial-r4g-1.log" "Desktop: glass Subtle (220/256)" && r3l_ws 1 1024x768 "$R4G_O1" &&
+   r3l_health "$OUT/serial-r4g-1.log" "$R4G_O1"; then
+    pass "[1.6] R4-2: G1: glass=subtle: Files over the frosted copy at Subtle (220/256), the screen pixel for pixel; no panic"
+else
+    fail "[1.6] R4-2: G1: glass=subtle: $(grep -E '^Desktop: (glass|frosted copy)' "$OUT/serial-r4g-1.log" | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$R4G_O1" | tr '\n' ' ')"
+fi
+if r4g_copy "$OUT/serial-r4g-2.log" "Desktop: glass Strong (160/256)" && r3l_ws 1 1024x768 "$R4G_O2" &&
+   r3l_health "$OUT/serial-r4g-2.log" "$R4G_O2"; then
+    pass "[1.6] R4-2: G2: glass=strong: Files over the frosted copy at Strong (160/256, the owner's 0.625), the screen pixel for pixel; no panic"
+else
+    fail "[1.6] R4-2: G2: glass=strong: $(grep -E '^Desktop: (glass|frosted copy)' "$OUT/serial-r4g-2.log" | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$R4G_O2" | tr '\n' ' ')"
+fi
+if grep -qxF "Desktop: glass off (test option glass=off): windows opaque" "$OUT/serial-r4g-3.log" &&
+   ! grep -q "^Desktop: glass [SM]" "$OUT/serial-r4g-3.log" && ! grep -q "^Desktop: frosted copy" "$OUT/serial-r4g-3.log" &&
+   r3l_ws 1 1024x768 "$R4G_O3" && r3l_health "$OUT/serial-r4g-3.log" "$R4G_O3"; then
+    pass "[1.6] R4-2: G3: glass=off: no frosted copy built (its pages kept free) and Files opaque (nothing seen through), the screen pixel for pixel; no panic"
+else
+    fail "[1.6] R4-2: G3: glass=off: $(grep -E '^Desktop: (glass|frosted copy)' "$OUT/serial-r4g-3.log" | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$R4G_O3" | tr '\n' ' ')"
+fi
+if grep -qxF "Desktop: glass Medium (184/256)" "$OUT/serial-r4g-4.log" &&
+   [ "$(grep -cxF "$R4G_OFF" "$OUT/serial-r4g-4.log")" -eq 1 ] &&
+   ! grep -q "^Desktop: frosted copy at " "$OUT/serial-r4g-4.log" && r3l_ws 1 1024x768 "$R4G_O4" &&
+   r3l_health "$OUT/serial-r4g-4.log" "$R4G_O4"; then
+    pass "[1.6] R4-2: G4: glass=nomem: the copy refused by ui_frost_build's size guard ('$R4G_OFF'), Files over the plain wallpaper at Medium as in R3, the screen pixel for pixel; no panic"
+else
+    fail "[1.6] R4-2: G4: glass=nomem: $(grep -E '^Desktop: (glass|frosted copy)' "$OUT/serial-r4g-4.log" | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$R4G_O4" | tr '\n' ' ')"
+fi
+echo "      [1.6] R4-2: sessions G1-G4: $(( $(date +%s) - R4G_T0 )) s (report only)"

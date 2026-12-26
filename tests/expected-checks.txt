@@ -714,5 +714,19 @@
 # One unit suite added (test_ui_screen_paint: Files painted into its
 # surface in the screen's coordinates and drawn from it, against drawing it
 # in place).
-1.6 90
-unit-suites 136
+# 1.6a R4-2b (frosted glass: the wallpaper's frosted copy, R-11 and R-15):
+# 5 checks added in part 10 (session G: the copy's lines at 1024x768,
+# 1920x1080 and 2560x1440 on F1-F3's boots; G1-G4: a window at Subtle and
+# Strong, glass=off opaque, and the copy refused by its size guard, each
+# screen pixel for pixel). 3 changed (part 8's perf format and figures and
+# R1's re-runs: 23 operations, frost-build and frost-rows). Every window
+# screen of the other parts now reads the copy at Medium (the changed
+# helper desktop_ref.see_through; T1 list in R4-2b's report). One unit suite
+# added (test_frost: the copy against a direct reference, any span, the
+# size guard, windows over it at three strengths).
+# 1.6a R4-2b (the owner's note on WSL part 5's boot_until failure): 2 checks
+# added in part 5's boot_until self-test (gap: a stop while qemu-watch.sh
+# starts is held and handed on; orphan: a process left after timeout has
+# ended gets SIGKILL); its four [1.3] cases unchanged, all six under load.
+1.6 97
+unit-suites 137

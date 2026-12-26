@@ -42,25 +42,58 @@ printf '#!/bin/sh\nexec bash "%s" "$@"\n' "$(cd "$(dirname "$0")" && pwd)/boot-u
     > "$BU_DIR/fake-qemu"
 chmod +x "$BU_DIR/fake-qemu"
 BU_REAL=$QEMU_REAL
+# 1.6a R4-2b: every case runs under load (one busy loop per CPU alongside,
+# ended after the last case; run 0 of WSL part 5 left the ignore case's
+# fake running under load), and two cases are added: gap (the term fake,
+# with qemu-watch.sh waiting 5 s after starting it, so the stop comes
+# before its stop() is in place: it must hold the stop and hand it on,
+# and its "HELD STOP gap.log:" line in stalls.txt proves the stop came in
+# that window, so the case cannot pass without testing it) and
+# orphan (the fake ends on SIGTERM but leaves a process of its own session
+# that ignores it: boot_until must SIGKILL it although timeout has ended).
+# Each loop ends by itself after 120 s (the six cases take about 40 s), so
+# none is left spinning if the run is cut short.
+BU_BUSY=""
+for ((bu_i = 0; bu_i < $(nproc); bu_i++)); do
+    ( bu_end=$((SECONDS + 120)); while [ "$SECONDS" -lt "$bu_end" ]; do :; done ) &
+    BU_BUSY="$BU_BUSY $!"
+done
 for bu in "term 20 line_seen=[0-9]+\.[0-9] stop=term:SIGTERM ends it" \
           "ignore 20 line_seen=[0-9]+\.[0-9] stop=forced:it ignores SIGTERM, so SIGKILL ends it after 5 s" \
           "limit 3 line_seen=none stop=limit:it never writes the line, so timeout ends it at its 3 s limit" \
-          "exited 20 line_seen=none stop=exited:it ends by itself without the line"; do
+          "exited 20 line_seen=none stop=exited:it ends by itself without the line" \
+          "gap 20 line_seen=[0-9]+\.[0-9] stop=term:the stop comes while qemu-watch.sh starts, which holds it and hands it on" \
+          "orphan 20 line_seen=[0-9]+\.[0-9] stop=forced:it ends on SIGTERM but leaves a process ignoring it, which SIGKILL ends after 5 s"; do
     read -r bu_mode bu_secs bu_want <<< "${bu%%:*}"
-    export QEMU_REAL=$BU_DIR/fake-qemu BOOT_UNTIL_FAKE=$bu_mode
+    bu_tag=1.3; bu_fake=$bu_mode
+    case $bu_mode in
+    gap) bu_tag=1.6; bu_fake=term; export QEMU_WATCH_TEST_GAP=5 ;;
+    orphan) bu_tag=1.6 ;;
+    esac
+    export QEMU_REAL=$BU_DIR/fake-qemu BOOT_UNTIL_FAKE=$bu_fake
     boot_until "$BU_DIR/$bu_mode.log" "$bu_secs" "System ready." -m 32M > "$BU_DIR/$bu_mode.out" 2>&1
     export QEMU_REAL=$BU_REAL
-    unset BOOT_UNTIL_FAKE
+    unset BOOT_UNTIL_FAKE QEMU_WATCH_TEST_GAP
     sed 's/^/      /' "$BU_DIR/$bu_mode.out"
     sleep 1                             # anything killed is reaped by now
     bu_left=$(ps -eo pid=,args= | BU_DIR=$BU_DIR awk 'index($0, ENVIRON["BU_DIR"])')
     [ -z "$bu_left" ] || printf '%s\n' "$bu_left" | sed 's/^/      left: /'
-    if grep -qxE "BOOT_UNTIL $bu_mode\.log $bu_want" "$BU_DIR/$bu_mode.out" && [ -z "$bu_left" ]; then
-        pass "[1.3] boot_until self-test, the fake QEMU's $bu_mode case (${bu#*:}): its BOOT_UNTIL line says ${bu_want##* }, and none of its processes is left"
+    bu_held=yes
+    if [ "$bu_mode" = gap ]; then
+        grep -F "HELD STOP gap.log:" "$QEMU_WATCH_DIR/stalls.txt" | sed 's/^/      /'
+        grep -qF "HELD STOP gap.log:" "$QEMU_WATCH_DIR/stalls.txt" || bu_held=no
+    fi
+    if grep -qxE "BOOT_UNTIL $bu_mode\.log $bu_want" "$BU_DIR/$bu_mode.out" && [ -z "$bu_left" ] && [ "$bu_held" = yes ]; then
+        pass "[$bu_tag] boot_until self-test, the fake QEMU's $bu_mode case (${bu#*:}): its BOOT_UNTIL line says ${bu_want##* }, and none of its processes is left"
     else
-        fail "[1.3] boot_until self-test, the fake QEMU's $bu_mode case: its BOOT_UNTIL line does not say ${bu_want##* }, or one of its processes is left"
+        fail "[$bu_tag] boot_until self-test, the fake QEMU's $bu_mode case: its BOOT_UNTIL line does not say ${bu_want##* }, or one of its processes is left$([ "$bu_held" = yes ] || echo ", or no HELD STOP line")"
     fi
 done
+# shellcheck disable=SC2086
+kill $BU_BUSY 2>/dev/null
+# shellcheck disable=SC2086
+wait $BU_BUSY 2>/dev/null
+echo "      under load: $(wc -w <<< "$BU_BUSY") busy loops alongside, ended"
 
 section "[1.1] The boot menu: hidden behind a key (the real ISO, driven over QMP)"
 # 1.1 stage 2 (docs/plans/1.1.md, D1 Q1-Q6): the real ISO's boot menu

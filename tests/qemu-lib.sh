@@ -135,6 +135,12 @@ owner_check() {
 # stop=limit if timeout ended the boot at its time limit (status 124),
 # stop=exited if QEMU ended by itself. Part static's self-test proves the
 # four paths with a fake QEMU (tests/boot-until-fake-qemu.sh).
+# 1.6a R4-2b: the processes are listed (with their start times) before the
+# SIGTERM, and the wait is for all of them, not only timeout; whatever still
+# runs after 5 s gets SIGKILL (with timeout's group) whether timeout has
+# ended or not, then must be gone within 1 s, else a FAIL names it. Part 5's
+# self-test adds two cases: the stop coming while qemu-watch.sh starts, and
+# a process left by the one that ends on SIGTERM; all run under load.
 boot_until() {
     local log=$1 secs=$2 line=$3 t0 seen=none stop="" ms i rc
     shift 3
@@ -153,18 +159,35 @@ boot_until() {
             ms=$(( ($(date +%s%N) - t0) / 1000000 ))
             seen=$((ms / 1000)).$((ms % 1000 / 100))
             sleep 0.5                   # anything still in flight reaches the log
+            # 1.6a R4-2b: timeout and every process below it, listed with
+            # its start time before the stop, and all waited for, not only
+            # timeout: QEMU (setsid'd, outside timeout's group) could run
+            # on after the processes above it had ended.
+            local procs left
+            procs=$({ echo "$qpid"; boot_until_below "$qpid"; } | boot_until_stamp)
             kill "$qpid" 2>/dev/null
             stop=term
-            for ((i = 0; i < 50; i++)); do
-                kill -0 "$qpid" 2>/dev/null || break
+            i=$(( $(date +%s%N) + 5000000000 ))     # the grace: 5 s by the clock
+            while :; do
+                left=$(boot_until_alive <<< "$procs")
+                [ -n "$left" ] && [ "$(date +%s%N)" -lt "$i" ] || break
                 sleep 0.1
             done
-            if kill -0 "$qpid" 2>/dev/null; then
-                local below
-                below=$(boot_until_below "$qpid")
-                kill -KILL -- -"$qpid" 2>/dev/null
-                kill -KILL "$qpid" $below 2>/dev/null
+            if [ -n "$left" ]; then
+                # timeout's group only while timeout itself still runs (its
+                # pid, the group's id, is free once it has ended)
+                if grep -qx "$qpid" <<< "$left"; then kill -KILL -- -"$qpid" 2>/dev/null; fi
+                # shellcheck disable=SC2086
+                kill -KILL $left 2>/dev/null
                 stop=forced
+                i=$(( $(date +%s%N) + 1000000000 ))
+                while :; do
+                    left=$(boot_until_alive <<< "$procs")
+                    [ -n "$left" ] && [ "$(date +%s%N)" -lt "$i" ] || break
+                    sleep 0.1
+                done
+                [ -z "$left" ] ||
+                    fail "[1.6] boot_until: ${log##*/}: still running 1 s after SIGKILL: $(ps -o pid=,args= -p "$(tr '\n' ',' <<< "$left" | sed 's/,$//')" | tr '\n' ';')"
             fi
             break
         fi
@@ -187,6 +210,36 @@ boot_until_below() {
     for c in $(pgrep -P "$1"); do
         echo "$c"
         boot_until_below "$c"
+    done
+}
+
+# boot_until_start <pid> (1.6a R4-2b): the process's start time (field 22
+# of /proc/<pid>/stat); fails if it is gone or a zombie (ended, not reaped).
+boot_until_start() {
+    local st
+    read -r st 2>/dev/null < "/proc/$1/stat" || return 1
+    st=${st##*) }
+    # shellcheck disable=SC2086
+    set -- $st
+    [ "${1:-Z}" != Z ] && [ -n "${20:-}" ] || return 1
+    echo "${20}"
+}
+
+# boot_until_stamp (1.6a R4-2b): each pid read (one per line) as "<pid>
+# <start time>"; a pid already gone is left out.
+boot_until_stamp() {
+    local p s
+    while read -r p; do
+        s=$(boot_until_start "$p") && echo "$p $s"
+    done
+}
+
+# boot_until_alive (1.6a R4-2b): of the "<pid> <start time>" lines read,
+# the pids still running with the same start time (never a reused pid).
+boot_until_alive() {
+    local p s
+    while read -r p s; do
+        [ -n "$p" ] && [ "$(boot_until_start "$p")" = "$s" ] && echo "$p"
     done
 }
 
