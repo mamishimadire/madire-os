@@ -63,4 +63,12 @@ void rtc_format(const struct rtc_time *t, char out[RTC_TEXT_SIZE]);
  * (rtc_decode). */
 void rtc_clock_text(const struct rtc_raw *raw, bool read_ok, char out[RTC_CLOCK_SIZE]);
 
+#define RTC_DATE_SIZE 7     /* "31 Dec" + NUL */
+
+/* 1.6a R4-2c, the taskbar clock's second line (docs/plans/1.6.md, C7):
+ * the day without a leading zero, a space and the month's English
+ * three-letter name ("6 Dec", "26 Dec"), or "" (no second line) if the
+ * read failed or any field is invalid, as rtc_clock_text decides. */
+void rtc_date_text(const struct rtc_raw *raw, bool read_ok, char out[RTC_DATE_SIZE]);
+
 #endif

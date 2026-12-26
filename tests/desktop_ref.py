@@ -1360,31 +1360,217 @@ def scene_widgets(scr, tok, s):
 # ---- The desktop (1.3 stage 3b; kernel/display/desktop_core.h's rules) ----
 
 FIXED_CLOCK = b"09:41"                      # the taskbar scene's time (tests/desktopdump.c)
+# 1.6a R4-2c: the taskbar's date on every test boot (qemu-tests.sh's
+# QEMU_TEST_RTC starts the clock at 2026-12-01) and in tests/desktopdump.c.
+TEST_DATE = b"1 Dec"
+
+# ---- 1.6a R4-2c: the floating taskbar (kernel/display/dock_core.h's rules,
+# written here again; desktop_core.h's DESKTOP_DOCK_LEAD, desktop_layout_slots) ----
+
+DOCK_BAR_H, DOCK_BAR_BOTTOM, DOCK_RADIUS = 58, 14, 16
+DOCK_PAD_L, DOCK_PAD_R, DOCK_GAP, DOCK_CLOCK_GAP = 8, 12, 8, 12
+DOCK_M_DP, DOCK_TILE_DP, DOCK_SEP_W_DP, DOCK_SEP_H_DP = 44, 34, 1, 26
+DOCK_ITEMS_MAX, DOCK_LEAD = 24, 2
+DOCK_STEPS = {"Small": 320, "Medium": 384, "Large": 461}
+DESKTOP_M_RADIUS = 12
+SHADOW_TASKBAR = (10, 28, 102)          # ui_fx.h's taskbar style: dy, blur (dp), alpha
 
 
-def layout(w, h):
-    """The taskbar's places; the M is the splash's (make-wallpaper.py's
-    splash_layout)."""
+def work_h(h, s):
+    """dock_work_h: the work area's height (the windows' bottom, the
+    kernel's bar_y): the screen's less the bar and its gap (696 at 768)."""
+    return h - px(DOCK_BAR_BOTTOM, s) - px(DOCK_BAR_H, s)
+
+
+def _tdiv(a, b):
+    """C's integer division (toward zero)."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b > 0) else -q
+
+
+class Dock:
+    """dock_core.c with `instant` (every test boot): kinds is a list of
+    "M", "tile" and "sep"; set_hot(i) makes item i the hot tile (anything
+    not a tile: none), its sizes at their targets at once; lay() fills
+    item (the drawn rectangles), bar, clock and bounds."""
+
+    def __init__(self, w, h, s, kinds, clock_w, step=DOCK_STEPS["Medium"]):
+        self.w, self.s, self.step = w, s, step
+        self.kinds = list(kinds[:DOCK_ITEMS_MAX])
+        self.n = len(self.kinds)
+        self.clock_w = max(clock_w, 0)
+        self.bar_h = px(DOCK_BAR_H, s)
+        self.bar_y = h - px(DOCK_BAR_BOTTOM, s) - self.bar_h
+        gap = px(DOCK_GAP, s)
+        self.rest = [px(DOCK_M_DP if k == "M" else DOCK_TILE_DP if k == "tile" else DOCK_SEP_W_DP, s)
+                     for k in self.kinds]
+        total = px(DOCK_PAD_L, s) + px(DOCK_CLOCK_GAP, s) + self.clock_w + px(DOCK_PAD_R, s)
+        total += sum(self.rest) + gap * max(self.n - 1, 0)
+        self.rest_x0 = _tdiv(w - total, 2)
+        x, self.cx2 = self.rest_x0 + px(DOCK_PAD_L, s), []
+        for r in self.rest:
+            self.cx2.append(2 * x + r)
+            x += r + gap
+        self.peak = [self.target(i, i) for i in range(self.n)]
+        self.hot = self.anchor = -1
+        self.cur = list(self.rest)
+        self.lay()
+
+    def is_tile(self, i):
+        return 0 <= i < self.n and self.kinds[i] == "tile"
+
+    def rest_h(self, i):
+        return px(DOCK_SEP_H_DP, self.s) if self.kinds[i] == "sep" else self.rest[i]
+
+    def target(self, i, hot):
+        """dock_target: item i's size with tile hot hot."""
+        if not self.is_tile(i) or not self.is_tile(hot):
+            return self.rest[i]
+        ti = sum(1 for j in range(i) if self.kinds[j] == "tile")
+        th = sum(1 for j in range(hot) if self.kinds[j] == "tile")
+        extra = max(0, (self.step - 256) * self.rest[i])
+        add = {0: (extra + 128) // 256, 1: (extra * 128 + 32768) // 65536,
+               2: (extra * 51 + 32768) // 65536}.get(abs(ti - th), 0)
+        return self.rest[i] + add
+
+    def set_hot(self, hot):
+        """dock_set_hot (instant): True if a size changed."""
+        hot = hot if self.is_tile(hot) else -1
+        if hot == self.hot:
+            return False
+        self.hot = hot
+        was, self.cur = self.cur, [self.target(i, hot) for i in range(self.n)]
+        self.anchor = hot               # instant: at rest with none hot, the rest layout
+        self.lay()
+        return was != self.cur
+
+    def lay(self):
+        s, gap, n = self.s, px(DOCK_GAP, self.s), self.n
+        a, xs = self.anchor if self.is_tile(self.anchor) else -1, [0] * n
+        if a < 0:
+            x = self.rest_x0 + px(DOCK_PAD_L, s)
+            for i in range(n):
+                xs[i] = x
+                x += self.cur[i] + gap
+        else:
+            xs[a] = _tdiv(self.cx2[a] - self.cur[a], 2)
+            for j in range(a - 1, -1, -1):
+                xs[j] = xs[j + 1] - gap - self.cur[j]
+            for j in range(a + 1, n):
+                xs[j] = xs[j - 1] + self.cur[j - 1] + gap
+        self.item = []
+        for i in range(n):
+            rh = self.rest_h(i)
+            bottom = self.bar_y + _tdiv(self.bar_h - rh, 2) + rh
+            hh = rh if self.kinds[i] == "sep" else self.cur[i]
+            self.item.append((xs[i], bottom - hh, self.cur[i], hh))
+        x0 = xs[0] - px(DOCK_PAD_L, s) if n else self.rest_x0
+        last = xs[-1] + self.cur[-1] if n else x0 + px(DOCK_PAD_L, s)
+        cx = last + px(DOCK_CLOCK_GAP, s)
+        self.clock = (cx, self.bar_y, self.clock_w, self.bar_h)
+        self.bar = (x0, self.bar_y, cx + self.clock_w + px(DOCK_PAD_R, s) - x0, self.bar_h)
+        b = self.bar
+        for r in self.item:
+            if r[2] > 0 and r[3] > 0:
+                b = union(b, r)
+        self.bounds = b
+
+    def hit(self, x, y):
+        """dock_hit: the item whose drawn rectangle holds (x, y), or -1."""
+        return next((i for i, r in enumerate(self.item) if WM.inside(r, x, y) and r[2] > 0 and r[3] > 0), -1)
+
+    def hot_at(self, x, y):
+        """dock_hot_at: the tile under (x, y) by the drawn rectangles; in a
+        gap between tiles over the bar, the nearest drawn centre (the left
+        one on a tie); -1 elsewhere."""
+        tiles = [i for i in range(self.n) if self.kinds[i] == "tile"]
+        for i in tiles:
+            if WM.inside(self.item[i], x, y):
+                return i
+        if not WM.inside(self.bar, x, y) or not tiles:
+            return -1
+        first, last = self.item[tiles[0]], self.item[tiles[-1]]
+        if x < first[0] or x >= last[0] + last[2]:
+            return -1
+        return min(tiles, key=lambda i: (abs(2 * x + 1 - (2 * self.item[i][0] + self.item[i][2])), i))
+
+
+def dock_fit(w, s, clock_w, n):
+    """desktop_layout_slots: how many of n tiles the bar holds (the bar at
+    rest without tiles, the most Large magnify adds and a rounding pixel
+    each side, left inside the screen less 14 dp each side)."""
+    n = max(0, min(n, DOCK_ITEMS_MAX - DOCK_LEAD))
+    tile, gap = px(DOCK_TILE_DP, s), px(DOCK_GAP, s)
+    base = (px(DOCK_PAD_L, s) + px(DOCK_M_DP, s) + gap + px(DOCK_SEP_W_DP, s) + px(DOCK_CLOCK_GAP, s) + clock_w +
+            px(DOCK_PAD_R, s))
+    extra = (DOCK_STEPS["Large"] - 256) * tile
+    grow = (extra + 128) // 256 + 2 * ((extra * 128 + 32768) // 65536) + 2 * ((extra * 51 + 32768) // 65536) + 2
+    room = w - 2 * px(DOCK_BAR_BOTTOM, s) - base - grow
+    return min(n, room // (gap + tile) if room > 0 else 0)
+
+
+def clock_width(time_f, date_f):
+    """desktop_layout_clock2: the clock box's width: the wider of four of
+    the widest digit and a colon (the time) and two of the widest digit, a
+    space and the widest month (the date)."""
+    dig = lambda f: max(text_w(f, bytes([d])) for d in b"0123456789")     # noqa: E731
+    tw = 4 * dig(time_f) + text_w(time_f, b":")
+    months = (b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun", b"Jul", b"Aug", b"Sep", b"Oct", b"Nov", b"Dec")
+    dw = 2 * dig(date_f) + text_w(date_f, b" ") + max(text_w(date_f, m) for m in months)
+    return max(tw, dw)
+
+
+_small = {}
+
+
+def small_face(s):
+    """font_small, built once per step and module (it parses the module)."""
+    key = (s, id(UIFONT.get("module")))
+    if key not in _small:
+        _small.clear()
+        _small[key] = font_small(s)
+    return _small[key]
+
+
+def layout(w, h, slots=2, hot=-1):
+    """The taskbar's places (desktop_layout, then desk_begin's
+    desktop_layout_clock2 with the bold and small faces; 1.6a R4-2c,
+    CHANGED from the 40 dp bar along the bottom): the band the floating bar
+    lies in ("bar": the work area ends at its top), the dock with the M,
+    the separator and `slots` tiles (as many as fit), tile `hot` (a slot,
+    -1: none) magnified; the M's cell and edge, the clock's box (two lines,
+    the time over the date). Kept per font module (nothing changes it)."""
+    key = (w, h, slots, hot, UIFONT["step"], id(UIFONT.get("module")))
+    if key not in _layouts:
+        if len(_layouts) > 256:
+            _layouts.clear()
+        _layouts[key] = _layout(w, h, slots, hot)
+    return _layouts[key]
+
+
+_layouts = {}
+
+
+def _layout(w, h, slots, hot):
     s = scale_of(w, h)
-    f = font(s, False)
-    bar = px(40, s)
-    top, inn = h - bar + px(1, s), px(4, s)
+    f, df = font(s, True), small_face(s)
+    cw = clock_width(f, df)
+    n = dock_fit(w, s, cw, slots)
+    d = Dock(w, h, s, ["M", "sep"] + ["tile"] * n, cw)
+    d.set_hot(DOCK_LEAD + hot if 0 <= hot < n else -1)
+    return dock_places(w, h, s, f, df, d)
+
+
+def dock_places(w, h, s, f, df, d):
+    """The layout's places from the dock d as laid out (desktop_layout_sync)."""
+    cell, mp = d.item[0], px(24, s)
+    ch = fheight(f) + fheight(df)
     return {
-        "s": s, "font": f, "splash": MW.splash_layout(w, h),
-        "bar": (0, h - bar, w, bar), "edge": (0, h - bar, w, px(1, s)),
-        "m_edge": (inn, top + inn, bar - 2 * inn, h - top - 2 * inn),         # 1.6a R1
-        "m": ((bar - px(24, s)) // 2, h - bar + (bar - px(24, s)) // 2, px(24, s)),
-        "clock": clock_box(w, h, s, f),
+        "s": s, "font": f, "date_font": df, "splash": MW.splash_layout(w, h), "dock": d,
+        "bar": (0, d.bar_y, w, h - d.bar_y), "m_edge": cell, "m_cell": cell,
+        "m": (cell[0] + _tdiv(cell[2] - mp, 2), cell[1] + _tdiv(cell[3] - mp, 2), mp),
+        "clock": (d.clock[0], d.bar_y + _tdiv(d.bar_h - ch, 2), d.clock_w, ch),
     }
-
-
-def clock_box(w, h, s, f):
-    """desktop_layout_clock (1.6a R2): four of the widest digit and a colon
-    wide (5 x width for a bitmap font), 16 dp from the right, centred in the
-    taskbar; the clock is drawn right-aligned in it."""
-    bar = px(40, s)
-    cw = 4 * max(text_w(f, bytes([d])) for d in b"0123456789") + text_w(f, b":")
-    return (w - px(16, s) - cw, h - bar + (bar - fheight(f)) // 2, cw, fheight(f))
 
 
 def paint_k(scr, cov, colour_at):
@@ -1663,29 +1849,66 @@ shadow = _ref_memoised("shadow", _shadow_region, shadow)
 fill_alpha = _ref_memoised("fill", lambda scr, r, c, a: meet(scr.clip, r) if a > 0 else None, fill_alpha)
 
 
-def taskbar(scr, tok, clock, m="normal"):
-    """The taskbar; 1.3 stage 5: the M button in state m (desktop_core.h:
-    hover fills the cell below the edge line in surface.active; pressed and
-    open also draw a 2 dp accent bar along its bottom). 1.6a R1: the bar
-    translucent (BAR_ALPHA) over what is under it, the M button's smooth
-    white edge at M_EDGE_ALPHA, the M in the logo's colours."""
-    L = layout(scr.w, scr.h)
-    edge = L["edge"]
-    fill_alpha(scr, (L["bar"][0], edge[1] + edge[3], L["bar"][2], L["bar"][3] - edge[3]), tok["surface.bar"],
-               BAR_ALPHA)
-    fill_alpha(scr, edge, tok["surface.bar.edge"], BAR_ALPHA)
+def glass_round(scr, r, R, rgb, backdrop, glass):
+    """desktop_core.c's dcore_glass_round (1.6a R4-2c): the rounded shape r
+    (radius R): where a backdrop is given (a Frost's rows, or the
+    wallpaper's bytes) and the row lies on it, rgb over the backdrop's
+    pixel at glass, else rgb over the pixel below at BAR_ALPHA; then that
+    over the pixel below by the shape's coverage."""
+    k = meet(scr.clip, r)
+    if k is None:
+        return
+    R = min(R, r[2] // 2, r[3] // 2)
+    for y in range(k[1], k[1] + k[3]):
+        row = None
+        if backdrop is not None and 0 <= y < scr.h and k[0] >= 0 and k[0] + k[2] <= scr.w:
+            row = backdrop.row(y) if isinstance(backdrop, Frost) else backdrop[y * scr.w * 3:(y + 1) * scr.w * 3]
+        for x in range(k[0], k[0] + k[2]):
+            cov = shape_cov(r, R, x, y)
+            if cov <= 0:
+                continue
+            below = get(scr, x, y)
+            if row is not None:
+                top = mix(row[x * 3] << 16 | row[x * 3 + 1] << 8 | row[x * 3 + 2], rgb, glass)
+            else:
+                top = mix(below, rgb, BAR_ALPHA)
+            scr.put(x, y, mix(below, top, cov))
+
+
+def taskbar(scr, tok, clock, m="normal", L=None, backdrop=None, glass=None, date=TEST_DATE):
+    """The taskbar (desktop_draw_taskbar_m); 1.3 stage 5: the M button in
+    state m. 1.6a R4-2c (CHANGED from the bar along the bottom): the
+    floating bar of layout L (layout()'s; None: the desktop's two fixed
+    tiles, none hot): its shadow (the taskbar style), its rounded shape
+    (radius 16) over backdrop at glass (glass_round; None: translucent
+    over what is under it), its 1 dp edge; the M button a 44 dp tile:
+    hover and open fill it (radius 12) in surface.active, pressed and open
+    add a 16 dp, 2 dp accent line 4 dp above its bottom; its smooth white
+    edge at M_EDGE_ALPHA, the M in the logo's colours; the separator in
+    border; the time (bold) right-aligned in the clock's box, the date
+    (small, muted) under it. glass None: Medium (WINDOW_SEE_A)."""
+    L = L or layout(scr.w, scr.h)
+    s, d = L["s"], L["dock"]
+    glass = WINDOW_SEE_A if glass is None else glass
+    R = px(DOCK_RADIUS, s)
+    shadow(scr, d.bar, R, SHADOW_TASKBAR, s)
+    glass_round(scr, d.bar, R, tok["surface.bar"], backdrop, glass)
+    frame_round_aa(scr, d.bar, R, px(1, s), tok["surface.bar.edge"], BAR_ALPHA)
+    cell, mr = L["m_cell"], px(DESKTOP_M_RADIUS, s)
     if m != "normal":
-        top = L["edge"][1] + L["edge"][3]
-        cell = (0, top, L["bar"][3], L["bar"][1] + L["bar"][3] - top)
-        fill(scr, cell, tok["surface.active"])
+        fill_round_aa(scr, cell, mr, tok["surface.active"], 256)
         if m != "hover":
-            b = px(2, L["s"])
-            fill(scr, (cell[0], cell[1] + cell[3] - b, cell[2], b), tok["accent"])
-    frame_round_aa(scr, L["m_edge"], px(12, L["s"]), px(1, L["s"]), M_EDGE_RGB, M_EDGE_ALPHA)
+            b, lw = px(2, s), px(16, s)
+            fill(scr, (cell[0] + _tdiv(cell[2] - lw, 2), cell[1] + cell[3] - px(4, s) - b, lw, b), tok["accent"])
+    frame_round_aa(scr, L["m_edge"], mr, px(1, s), M_EDGE_RGB, M_EDGE_ALPHA)
     mx, my, mp = L["m"]
     icon(scr, "M", mx, my, mp, tok["accent"])
-    ck = L["clock"]
-    text(scr, L["font"], ck[0] + ck[2] - text_w(L["font"], clock), ck[1], clock, tok["text"])
+    if d.n > 1 and d.kinds[1] == "sep":
+        fill(scr, d.item[1], tok["border"])
+    ck, f, df = L["clock"], L["font"], L["date_font"]
+    text(scr, f, ck[0] + ck[2] - text_w(f, clock), ck[1], clock, tok["text"])
+    if date:
+        text(scr, df, ck[0] + ck[2] - text_w(df, date), ck[1] + fheight(f), date, tok["text.muted"])
     return L
 
 
@@ -1697,7 +1920,7 @@ def scene_taskbar(scr, tok, s):
 _backgrounds = {}
 
 
-def desktop(w, h, clock, desk=None):
+def desktop(w, h, clock, desk=None, see=True, alpha=None, frost=True, pointer=None):
     """The whole desktop as tests/qmp_desktop.py expects it on the screen:
     the background, the taskbar with the clock `clock` (bytes, "HH:MM").
     1.5 stage 15b: and the desktop's icons between them (desk_view's; by
@@ -1706,7 +1929,15 @@ def desktop(w, h, clock, desk=None):
     tok = colours()
     scr = Screen(w, h, tok["bg.deep"])
     scr.pix = bytearray(desktop_base(w, h, desk))
-    taskbar(scr, tok, clock)
+    # 1.6a R4-2c: the bar over the backdrop as desktop_windows (see, alpha,
+    # frost: its rules), Files' and Console's tiles, the one under pointer
+    # ((x, y); None: the screen's centre, where it starts) magnified.
+    wm = WM(w, h, scale_of(w, h))
+    if pointer is not None:
+        wm.x, wm.y = pointer[0], pointer[1]
+    backdrop = (frost_of(w, h) if frost else _backgrounds.get((w, h))) if see else None
+    taskbar(scr, tok, clock, L=wm.dock_layout(), backdrop=backdrop, glass=alpha)
+    task_buttons(scr, tok, wm.s, wm.task_view())
     return bytes(scr.pix)
 
 
@@ -1770,8 +2001,17 @@ def handover_boxes(w, h):
     fys = [fy + K.mul(K.fx(y * MW.RX, MW.RY), fs) for s_ in MW.STROKES for y in (s_[1], s_[3])]
     faint = ((fx + MW.LX0 * fs >> 8) - 2, (min(fys) - fr >> 8) - 2)
     faint += (((fx + MW.LX1 * fs + 255) >> 8) + 2 - faint[0], ((max(fys) + fr + 255) >> 8) + 2 - faint[1])
+    # 1.6a R4-2c (CHANGED): the floating taskbar's soft shadow (ui_fx.h's
+    # taskbar style, as dock_draw casts it) reaches above the bar's strip,
+    # so the taskbar's box is the strip joined with the shadow's extent.
+    s, bar = L["s"], L["dock"].bar
+    sh = inflate((bar[0], bar[1] + px(SHADOW_TASKBAR[0], s), bar[2], bar[3]), px(SHADOW_TASKBAR[1], s))
+    x0, y0 = min(L["bar"][0], sh[0]), min(L["bar"][1], sh[1])
+    x1 = max(L["bar"][0] + L["bar"][2], sh[0] + sh[2])
+    y1 = max(L["bar"][1] + L["bar"][3], sh[1] + sh[3])
     return {"m": m_box, "allowed": {"splash M": m_box, "wordmark": word, "ready line": ready,
-                                    "faint logo": faint, "taskbar": L["bar"], "Trash icon": trash}}
+                                    "faint logo": faint, "taskbar": (x0, y0, x1 - x0, y1 - y0),
+                                    "Trash icon": trash}}
 
 
 def handover_check(w, h, before, after):
@@ -1981,16 +2221,13 @@ def task_slots(wm):
 
 
 def task_rect(wm, k):
-    """1.5 stage 15f (CHANGED from 1.5 stage 8's shared width): every
-    button 40 dp wide, 4 dp apart; one past task_x1, or no such button:
-    (0, 0, 0, 0), neither drawn nor hit."""
-    if k >= len(task_slots(wm)):
+    """ui_wm_task_rect; 1.6a R4-2c (CHANGED from 1.5 stage 15f's 40 dp
+    buttons 4 dp apart): slot k's tile as the dock draws it; no such
+    slot, or no room for its tile: (0, 0, 0, 0), neither drawn nor hit."""
+    d = wm.dock()
+    if k < 0 or k >= len(task_slots(wm)) or DOCK_LEAD + k >= d.n:
         return (0, 0, 0, 0)
-    top, bw, gap = wm.bar + px(1, wm.s), px(40, wm.s), px(4, wm.s)
-    x = wm.task_x0 + k * (bw + gap)
-    if x + bw > wm.task_x1:
-        return (0, 0, 0, 0)
-    return (x, top, bw, wm.h - top)
+    return d.item[DOCK_LEAD + k]
 
 
 def tip_fit(title, s):
@@ -2014,41 +2251,66 @@ def tip_fit(title, s):
 
 def task_tip(scr, tok, s, r, shown):
     """1.5 stage 15f (ui_wm_draw_tip): the taskbar's tooltip: a surface
-    box, radius 4, a 1 dp border.panel edge, its text (already cut) 8 dp in,
-    centred down."""
+    box, a 1 dp border.panel edge, its text (already cut) 8 dp in, centred
+    down; 1.6a R4-2c: the name plate over a tile, radius 6 (4 before)."""
     f = font(s, False)
-    fill_round(scr, r, px(4, s), 15, tok["surface"])
-    frame_round(scr, r, px(4, s), px(1, s), 15, tok["border.panel"])
+    fill_round(scr, r, px(6, s), 15, tok["surface"])
+    frame_round(scr, r, px(6, s), px(1, s), 15, tok["border.panel"])
     text(scr, f, r[0] + px(8, s), r[1] + (r[3] - fheight(f)) // 2, shown, tok["text"])
 
 
+# 1.6a R4-2c: the tiles' colours and rules (ui_window.h's UI_TASK_* and UI_TILE_*).
+TASK_TILE_RADIUS, TASK_EDGE_ALPHA, TASK_PRESS_MIX = 9, 102, 31     # the open dot: accent.2 (the table)
+TASK_PRESS_RGB = 0x000000           # ui_window.h: pressed, 0.12 toward black
+TILE_RGB = {"folder": 0x1E6FD9, "console": 0x334155, "about": 0x0F2A4A}
+TILE_PIN = 0x334155                     # a tile with no app colour (a pinned item, a window): slate
+# An app's pin and window take its colour (files_app.c's fa_tpin_app_tiles, the windows' tile).
+APP_TILE = {"Files": TILE_RGB["folder"], "Console": TILE_RGB["console"], "About": TILE_RGB["about"]}
+# desktop.c's ui_wm_set_fixed: Files' and Console's tiles, always first.
+FIXED_PINS = [{"key": "Files", "title": b"Files", "icon": "folder", "tile": APP_TILE["Files"]},
+              {"key": "Console", "title": b"Console", "icon": "console", "tile": APP_TILE["Console"]}]
+
+
 def task_buttons(scr, tok, s, task):
-    """The taskbar's buttons (ui_wm_draw_taskbar; 1.5 stage 15f, CHANGED:
-    icon-only, the title in the tooltip): task is a list of dicts r, icon,
-    title, state, window (a window uses the button), focused, target,
-    kfocus. The surface.active plate when focused, pressed or hovered; a
-    window's 2 dp accent line under the icon, 16 dp wide (24 dp focused
-    or pressed); the icon 24 dp, centred (a stroke icon in accent); the
-    Alt+Tab ring or the keyboard focus ring 2 dp inside, radius 4."""
+    """The taskbar's tiles (ui_wm_draw_taskbar's win_draw_tiles; 1.6a
+    R4-2c, CHANGED from 1.5 stage 15f's 40 dp icon buttons): task is a
+    list of dicts r (the dock's rectangle), icon, tile (the app's colour;
+    None: TILE_PIN, slate), state, window (a window uses the tile),
+    minimised, target, kfocus; each drawn clipped to its rectangle 4 dp
+    larger, and 4 dp + the dot taller. The tile (radius 9) in its colour,
+    pressed mixed 31/256 toward black; its 1 dp white edge at 102/256;
+    the icon 60 % of the tile, centred, white (on an app's tile a colour
+    icon as its white silhouette; on a pin with no app colour its own); a
+    window's open dot (5 dp, 4 dp under the tile, half strength while
+    minimised); the Alt+Tab or keyboard focus ring 2 dp outside it,
+    2 dp wide."""
+    g, dot = px(2, s), px(5, s)
     for b in task:
         r = b["r"]
         if r[2] <= 0 or r[3] <= 0:
             continue
+        al = inflate(r, 2 * g)
+        al = (al[0], al[1], al[2], al[3] + px(4, s) + dot)
         keep = scr.clip
-        scr.clip = meet(keep, r)
+        scr.clip = meet(keep, al)
         if scr.clip is not None:
-            pressed = b["state"] == "pressed"
-            long_line = b.get("window", True) and (b["focused"] or pressed)
-            if b["focused"] or pressed or b["state"] == "hover":
-                fill(scr, r, tok["surface.active"])
+            c = b.get("tile") or TILE_PIN
+            if b["state"] == "pressed":
+                c = mix(c, TASK_PRESS_RGB, TASK_PRESS_MIX)     # toward black (the owner, 26 Dec)
+            R = px(TASK_TILE_RADIUS, s)
+            fill_round_aa(scr, r, R, c, 256)
+            frame_round_aa(scr, r, R, px(1, s), 0xFFFFFF, TASK_EDGE_ALPHA)
+            ip = r[2] * 60 // 100
+            ix, iy = r[0] + _tdiv(r[2] - ip, 2), r[1] + _tdiv(r[3] - ip, 2)
+            if b.get("tile") and b["icon"] in CICONS:
+                cicon(scr, b["icon"], ix, iy, ip, mono=0xFFFFFF)    # an app's tile: the white silhouette
+            else:
+                icon(scr, b["icon"], ix, iy, ip, 0xFFFFFF)
             if b.get("window", True):
-                h, lw = px(2, s), px(24 if long_line else 16, s)
-                fill(scr, (r[0] + (r[2] - lw) // 2, r[1] + r[3] - h, lw, h), tok["accent"])
-            ip = px(24, s)
-            icon(scr, b["icon"], r[0] + (r[2] - ip) // 2, r[1] + (r[3] - ip) // 2, ip, tok["accent"])
+                d = (r[0] + _tdiv(r[2] - dot, 2), r[1] + r[3] + px(4, s), dot, dot)
+                fill_round_aa(scr, d, dot // 2, tok["accent.2"], 128 if b.get("minimised") else 256)
             if b["target"] or b.get("kfocus"):
-                g = px(2, s)
-                frame_round(scr, inflate(r, -g), px(4, s), g, 15, tok["accent"])
+                frame_round_aa(scr, inflate(r, 2 * g), R + 2 * g, g, tok["accent"], 256)
         scr.clip = keep
 
 
@@ -2170,9 +2432,9 @@ class WM:
     Each change is kept as the kernel's desktoplog line would say it
     (desktop: ...), in the kernel's order."""
 
-    def __init__(self, w, h, s):
+    def __init__(self, w, h, s, fixed=True):
         self.w, self.h, self.s = w, h, s
-        self.bar = h - px(40, s)
+        self.bar = work_h(h, s)                 # 1.6a R4-2c (CHANGED from h - 40 dp): the work area's end
         self.z, self.focus = [], None           # windows: dicts name, w, h, r, esc, close, ...
         self.order, self.mru = [], []           # 1.5 stage 8: the taskbar's order; most recently focused first
         self.x, self.y = w // 2, h // 2
@@ -2183,15 +2445,58 @@ class WM:
         self.left, self.drag, self.pressed = False, None, None
         self.pressed_part, self.task_pressed, self.click_w = "close", None, None
         self.switching, self.switch_i, self.target = False, 0, None
-        L = layout(w, h)
-        self.task_x0, self.task_x1 = px(40, s) + px(4, s), L["clock"][0] - px(16, s)
         self.pins, self.kfocus = [], -1     # 1.5 stage 15f: the taskbar's pins (key, title, icon, state)
+        # 1.6a R4-2c: the dock (desktop.c's lay.dock: its tiles the slots, the
+        # hot one with the pointer or the keyboard's focus; dock_block: a menu
+        # or dialog open, the pointer then never over it), Files' and Console's
+        # fixed pins first (desktop.c's ui_wm_set_fixed; fixed False: none).
+        self.dock_block, self.dock_hot, self._dock, self._dock_key = False, -1, None, None
+        self.files_dialog = False
+        self.fixed = [dict(p) for p in FIXED_PINS] if fixed else []
         self.pin_pressed, self.pin_open = -1, -1    # 1.5 stage 15f: a pin's button pressed, clicked
         self.tip = None                     # 1.5 stage 15f: the tooltip shown ((x, y, w, h), text) or None
         # 1.5 stage 15f: a window opened or closed: the pins set again (desktop.c's files_app_taskbar_layout
         # after the window lines: each pin's button normal, then its state again).
         self.relayout_due = False
         self.events = []
+        self.pins = [dict(p, state="normal", src=-1) for p in self.fixed]     # 1.6a R4-2c
+        self.user_pins = []
+
+    def dock(self):
+        """1.6a R4-2c: the dock as the last compose left it (desktop.c's
+        desk_dock_step at each compose: the tiles the slots, as many as fit;
+        the hot tile the keyboard's focus, else dock_hot_at over the dock as
+        last drawn, while the pointer may reach it; again until it settles,
+        as the damage it makes composes again)."""
+        n = len(task_slots(self))
+        inside = not self.dock_block and not self.drag and not self.resize and not self.switching
+        key = (n, self.kfocus, self.x, self.y, inside)
+        if key == self._dock_key and self._dock is not None:
+            return self._dock
+        L = layout(self.w, self.h, n, self.dock_hot)
+        if L["dock"].n - DOCK_LEAD != (self._dock.n - DOCK_LEAD if self._dock else -1):
+            self.dock_hot = -1                  # desktop_layout_slots: the sizes back at rest
+            L = layout(self.w, self.h, n, -1)
+        for _ in range(8):
+            d = L["dock"]
+            if self.kfocus >= 0:
+                hot = self.kfocus if self.kfocus < d.n - DOCK_LEAD else -1
+            else:
+                i = d.hot_at(self.x, self.y) if inside else -1
+                hot = i - DOCK_LEAD if i >= 0 else -1
+            if hot == self.dock_hot:
+                break
+            self.dock_hot = hot
+            L = layout(self.w, self.h, n, hot)
+        else:
+            raise RuntimeError("the dock's hot tile never settles at (%d, %d)" % (self.x, self.y))
+        self._dock, self._dock_key, self._dock_layout = L["dock"], key, L
+        return self._dock
+
+    def dock_layout(self):
+        """layout()'s places for the dock as dock() left it."""
+        self.dock()
+        return self._dock_layout
 
     def clamp(self, r):
         keep = px(48, self.s)
@@ -2216,6 +2521,11 @@ class WM:
         return r is not None and r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
 
     def hit(self, x, y):
+        if y < self.bar:                # 1.6a R4-2c: a magnified tile, drawn over the windows
+            k = self.task_at(x, y)
+            if k >= 0:
+                pin, win = task_slots(self)[k]
+                return ("taskbutton", win) if win is not None else ("taskpin", pin)
         for win in reversed(self.z):
             if win["minimised"] or not self.inside(win["r"], x, y):
                 continue
@@ -2322,9 +2632,8 @@ class WM:
         return "hover" if over and not self.left and not self.pressed and self.pin_pressed < 0 else "normal"
 
     def task_at(self, x, y):
-        """1.5 stage 15f (ui_wm_task_at): the taskbar button at (x, y), or -1."""
-        if y < self.bar:
-            return -1
+        """1.5 stage 15f (ui_wm_task_at): the taskbar button at (x, y), or
+        -1; 1.6a R4-2c: above the work area's end too (a magnified tile)."""
         for k in range(len(task_slots(self))):
             if self.inside(task_rect(self, k), x, y):
                 return k
@@ -2354,9 +2663,16 @@ class WM:
     def set_pins(self, pins):
         """1.5 stage 15f (ui_wm_set_pins): the taskbar's pins (dicts key,
         title, icon), each button normal again; the keyboard's focus kept
-        on a button that is still there."""
+        on a button that is still there. 1.6a R4-2c: the fixed pins first
+        (src -1), then the owner's pins (at most 9; src: the index given)
+        but those with a fixed pin's key; each with its app's colour."""
         self.tip = None
-        self.pins = [{"key": p["key"], "title": p["title"], "icon": p["icon"], "state": "normal"} for p in pins[:9]]
+        self.user_pins = list(pins[:9])
+        fixed = {p["key"] for p in self.fixed}
+        self.pins = [dict(p, state="normal", src=-1) for p in self.fixed]
+        self.pins += [{"key": p["key"], "title": p["title"], "icon": p["icon"], "state": "normal", "src": i,
+                       "tile": p.get("tile", APP_TILE.get(p["key"]))}
+                      for i, p in enumerate(pins[:9]) if p["key"] not in fixed]
         self.pin_pressed = self.pin_open = -1
         n = len(task_slots(self))
         if self.kfocus >= n:
@@ -2381,9 +2697,19 @@ class WM:
         shown = tip_fit(title, self.s)
         pad, h = px(8, self.s), px(28, self.s)
         w = text_w(font(self.s, False), shown) + 2 * pad
-        x = b[0] + b[2] // 2 - w // 2
+        self.tip = (self.plate_rect(k, w, h), shown)
+
+    def plate_rect(self, k, w, h):
+        """ui_wm_plate_rect (1.6a R4-2c, CHANGED from centred over the
+        button and above the taskbar): centred over slot k's tile's rest
+        centre, its bottom 8 dp above the tile's largest size; 8 dp from
+        the screen's edges."""
+        d, i = self.dock(), DOCK_LEAD + k
+        rh = d.rest[i]
+        top = d.bar_y + _tdiv(d.bar_h - rh, 2) + rh - d.peak[i]
+        x = _tdiv(d.cx2[i], 2) - _tdiv(w, 2)
         x = max(min(x, self.w - px(8, self.s) - w), px(8, self.s))
-        self.tip = ((x, self.bar - px(8, self.s) - h, w, h), shown)
+        return (x, top - px(8, self.s) - h, w, h)
 
     def task_focus(self):
         """ui_wm_task_focus (Super+T): the first button, its tooltip."""
@@ -2444,7 +2770,7 @@ class WM:
         self.pin_states()                               # 1.5 stage 15f
         if self.relayout_due:
             self.relayout_due = False
-            self.set_pins(self.pins)
+            self.set_pins(self.user_pins)       # 1.6a R4-2c: the owner's pins, as files_app gives them
 
     def open(self, name, w, h, esc, buttons=None, look=None):
         win = {"name": name, "w": w, "h": h, "esc": esc, "close": "normal", "min": "normal", "max": "normal",
@@ -2455,6 +2781,7 @@ class WM:
                # 1.5 stage 15f: the key of the pin its button sits on (an app's name; the Text Viewer's
                # file, set by the caller; files_app.c, desktop.c)
                "pin_key": name if name in ("Files", "Console", "About") else None,
+               "tile": APP_TILE.get(name),      # 1.6a R4-2c: its tile's colour (desktop.c, files_app.c)
                "header": name == "Files"}       # 1.6a R3: files_app.c's 48 dp header
         win["r"] = self.place(w, h)
         self.changes += 1
@@ -2805,18 +3132,23 @@ class WM:
         self.ev("switch: cancelled (Esc)")
 
     def task_view(self):
-        """The taskbar buttons as task_buttons() draws them."""
+        """The taskbar buttons as task_buttons() draws them (1.6a R4-2c:
+        the tile's colour the window's, else its pin's)."""
         out = []
         for k, (pin, win) in enumerate(task_slots(self)):        # 1.5 stage 15f: the pins first
+            tile = None
             if win is not None:
                 ic, title = win["look"]
                 state = win["task"]
+                tile = win.get("tile")
             if pin >= 0:
                 ic, title = self.pins[pin]["icon"], self.pins[pin]["title"]
+                tile = tile or self.pins[pin].get("tile")
                 if win is None:
                     state = self.pins[pin].get("state", "normal")
-            out.append({"r": task_rect(self, k), "icon": ic, "title": title, "state": state,
+            out.append({"r": task_rect(self, k), "icon": ic, "title": title, "state": state, "tile": tile,
                         "window": win is not None, "focused": win is not None and self.focus is win,
+                        "minimised": win is not None and win["minimised"],
                         "target": self.switching and win is not None and self.target is win,
                         "kfocus": self.kfocus == k})
         return out
@@ -3089,10 +3421,18 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
         if see:                                                     # 1.6a R3 (decision Q1); R4 (Q7)
             see_through(scr, tok, s, win["r"], backdrop if backdrop is not None else _backgrounds[(w, h)],
                         alpha)                                      # 1.6a R4-2: the frosted copy
-    # 1.6a R1: the taskbar once, above the windows (translucent).
-    taskbar(scr, tok, clock, shell["m"] if shell is not None else "normal")
+    # 1.6a R1: the taskbar once, above the windows (translucent). 1.6a
+    # R4-2c: over the windows' backdrop at their strength (none: translucent
+    # over what is under it); the tiles (with no shell: the fixed ones).
+    L = shell.get("dock") if shell is not None else None
+    if L is None:
+        wm = WM(w, h, s)
+        L, task = wm.dock_layout(), wm.task_view()
+    else:
+        task = shell.get("task", [])
+    taskbar(scr, tok, clock, shell["m"] if shell is not None else "normal", L=L, backdrop=backdrop, glass=alpha)
+    task_buttons(scr, tok, s, task)                                 # 1.5 stage 8
     if shell is not None:
-        task_buttons(scr, tok, s, shell.get("task", []))          # 1.5 stage 8
         if shell.get("tip") is not None:                # 1.5 stage 15f: under the menus
             task_tip(scr, tok, s, *shell["tip"])
         if shell.get("panel") is not None:              # 1.5 stage 15e: the panel under a tile's menu
@@ -3164,18 +3504,52 @@ TASK_SCENE = [(ABOUT_TITLE, "about"), (b"Console", "console"), (b"A title much l
 
 def scene_taskbuttons(scr, tok, s):
     """tests/desktopdump.c's taskbuttons scene: the taskbar with six window
-    buttons: focused, hover, pressed (a long title clipped), minimised,
-    the Alt+Tab ring, normal."""
-    taskbar(scr, tok, FIXED_CLOCK)
-    wm = WM(scr.w, scr.h, s)
+    buttons: focused, hover, pressed, minimised, the Alt+Tab ring, normal;
+    1.6a R4-2c (CHANGED): the dock's tiles, none magnified (switching)."""
+    wm = WM(scr.w, scr.h, s, fixed=False)
     wins = [wm.open(t.decode(), 100, 100, False, None, (ic, t)) for t, ic in TASK_SCENE]
+    for win in wins:
+        win["tile"] = None              # desktopdump.c's windows give no colour
     wm.activate(wins[0])
     wins[1]["task"], wins[2]["task"] = "hover", "pressed"
     wm.minimise(wins[3])
     wm.switching, wm.target = True, wins[4]
+    taskbar(scr, tok, FIXED_CLOCK, L=wm.dock_layout())
     task_buttons(scr, tok, s, wm.task_view())
     r = task_rect(wm, 0)
-    return "six buttons %dx%d from (%d, %d)" % (r[2], r[3], r[0], r[1])
+    return "six tiles %dx%d from (%d, %d)" % (r[2], r[3], r[0], r[1])
+
+
+TASK_GLASS_SCENES = {"taskglass_subtle": "Subtle", "taskglass_medium": "Medium", "taskglass_strong": "Strong"}
+
+
+def scene_taskglass(scr, tok, s, name):
+    """tests/desktopdump.c's scene_taskglass (1.6a R4-2c): the Glow, its
+    frosted copy (Frost, cells 4 dp), the bar over it at the scene's
+    strength, Files' and Console's fixed tiles, About open, the pointer
+    resting on Console's tile (magnified) and its name plate."""
+    scene_background(scr, tok, s)
+    frost = Frost(bytes(scr.pix), scr.w, scr.h, px(4, s))
+    wm = WM(scr.w, scr.h, s)
+    wm.open("About", 100, 100, False, None, ("about", ABOUT_TITLE))
+    wm.x, wm.y = dock_rest_point(wm, 1)
+    b = task_rect(wm, 1)
+    wm.pointer(b[0] + _tdiv(b[2], 2), b[1] + _tdiv(b[3], 2))
+    wm.tip_show(1)
+    glass = GLASS[TASK_GLASS_SCENES[name]]
+    L = taskbar(scr, tok, FIXED_CLOCK, L=wm.dock_layout(), backdrop=frost, glass=glass)
+    task_buttons(scr, tok, s, wm.task_view())
+    task_tip(scr, tok, s, *wm.tip)
+    d = L["dock"]
+    return "the bar (%d, %d) %dx%d over the frosted copy at %d/256, the hot tile %dx%d at (%d, %d), the plate at " \
+        "(%d, %d) %dx%d" % (d.bar + (glass,) + (b[2], b[3], b[0], b[1]) + wm.tip[0])
+
+
+def dock_rest_point(wm, k):
+    """The centre of slot k's tile at rest (desktopdump.c's dump_dock's
+    pointer)."""
+    r = layout(wm.w, wm.h, len(task_slots(wm)), -1)["dock"].item[DOCK_LEAD + k]
+    return r[0] + _tdiv(r[2], 2), r[1] + _tdiv(r[3], 2)
 
 
 # 1.5 stage 15f (note (17)(e)): tests/desktopdump.c's scene_taskpins: the
@@ -3193,16 +3567,18 @@ def scene_taskpins(scr, tok, s, name):
     after them; taskpins: the Documents pin on hover, notes.txt's pressed;
     tasktip: the pointer resting on the long title's button, its tooltip;
     taskfocus: Super+T and Right twice (the ring and the tooltip on
-    notes.txt's pin)."""
-    taskbar(scr, tok, FIXED_CLOCK)
-    wm = WM(scr.w, scr.h, s)
+    notes.txt's pin). 1.6a R4-2c (CHANGED): the dock's tiles in the apps'
+    colours, the hovered or focused one magnified, the plate at once."""
+    wm = WM(scr.w, scr.h, s, fixed=False)
     wm.set_pins([{"key": k, "title": t, "icon": ic} for k, t, ic in TASK_PINS])
     wins = [wm.open(n, 100, 100, False, None, (ic, t)) for n, t, ic in TASK_PIN_WINDOWS]
     wm.minimise(wins[1])
     wm.activate(wins[0])
     if name == "taskpins":
         wm.pins[1]["state"], wm.pins[2]["state"] = "hover", "pressed"
+        wm.x, wm.y = dock_rest_point(wm, 1)
     elif name == "tasktip":
+        wm.x, wm.y = dock_rest_point(wm, 5)
         b = task_rect(wm, 5)
         wm.pointer(b[0] + b[2] // 2, b[1] + b[3] // 2)
         wm.tip_show(5)
@@ -3210,11 +3586,12 @@ def scene_taskpins(scr, tok, s, name):
         wm.task_focus()
         wm.task_move(1)
         wm.task_move(1)
+    taskbar(scr, tok, FIXED_CLOCK, L=wm.dock_layout())
     task_buttons(scr, tok, s, wm.task_view())
     if wm.tip is not None:
         task_tip(scr, tok, s, *wm.tip)
     r = task_rect(wm, 0)
-    out = "six buttons %dx%d from (%d, %d)" % (r[2], r[3], r[0], r[1])
+    out = "six tiles, the first %dx%d at (%d, %d)" % (r[2], r[3], r[0], r[1])
     if wm.tip is not None:
         out += ", the tooltip %r at (%d, %d) %dx%d" % ((wm.tip[1],) + wm.tip[0])
     return out
@@ -4565,7 +4942,7 @@ def scene_rmenus(scr, tok, s, name):
     """tests/desktopdump.c's stage 15c menu scenes: the taskbar (09:41), a
     menu of RMENU_SCENES at its point (placed as the Files menus)."""
     W, H = scr.w, scr.h
-    bar = H - px(40, s)
+    bar = work_h(H, s)                  # 1.6a R4-2c: the work area's end (desktopdump's l.bar.y)
     kind, (dx, dy), sel, ring, greyed = RMENU_SCENES[name]
     menu = menu_new(kind, s, menu_place_at(s, W, bar, W - px(dx, s), bar - px(dy, s), kind), greyed)
     menu["sel"], menu["ring"] = sel, ring
@@ -4701,7 +5078,7 @@ def scene_files_s13(scr, tok, s, name):
     files_window(scr, tok, s, r, True, "normal", v)
     if name in ("files_menu_item", "files_menu_space"):
         kind = "Files item" if name == "files_menu_item" else "Files space"
-        m = menu_new(kind, s, menu_place_at(s, scr.w, scr.h - px(40, s), px(300, s), px(200, s), kind),
+        m = menu_new(kind, s, menu_place_at(s, scr.w, work_h(scr.h, s), px(300, s), px(200, s), kind),
                      greyed=1 << 4 if kind == "Files item" else 0,       # 1.5 stage 15d: Paste is row 4
                      ticked=1 << 3 if kind == "Files space" else 0)
         if kind == "Files item":
@@ -4737,7 +5114,7 @@ def scene_files_r3(scr, tok, s, name):
         rows, greyed, ticked = files_more_rows(v, L)
         menu_more_set(rows)
         x, y = files_more_point(L, s, r)
-        m = menu_new("Files more", s, menu_place_at(s, scr.w, scr.h - px(40, s), x, y, "Files more"),
+        m = menu_new("Files more", s, menu_place_at(s, scr.w, work_h(scr.h, s), x, y, "Files more"),
                      greyed=greyed, ticked=ticked)
         menu_draw(scr, tok, m)
         return "the \"...\" menu: %d rows (%d folded buttons) at (%d, %d); the window %dx%d" % (
@@ -5395,7 +5772,7 @@ DIALOG_HITS = ("cancel", "restart", "shutdown")
 def dialog_new(w, h, s, ring):
     """The power dialog (ui_dialog.h) on a w x h screen: centred above
     the taskbar, Cancel focused, the ring as given, every button normal."""
-    dw, dh, bar = px(360, s), px(172, s), h - px(40, s)
+    dw, dh, bar = px(360, s), px(172, s), work_h(h, s)     # 1.6a R4-2c: the work area's end
     return {"r": ((w - dw) // 2, max((bar - dh) // 2, 0), dw, dh), "s": s, "focus": 0, "ring": ring,
             "btn": ["normal", "normal", "normal"], "close": "normal"}
 
@@ -5574,8 +5951,6 @@ class Menus:
     def __init__(self, wm):
         self.wm = wm
         self.dk = DeskKeys()
-        bar = px(40, wm.s)
-        self.m_cell = (0, wm.h - bar, bar, bar)
         self.menu, self.dlg = None, None
         self.x, self.y = wm.x, wm.y
         self.left, self.press = False, None
@@ -5603,14 +5978,27 @@ class Menus:
         self.tile_key = lambda tile: "pin %d" % tile
         self.panel, self.menu_tile, self.done_tile = None, -1, -1
         self.menu_pin, self.done_pin, self.done_win = -1, -1, None     # 1.5 stage 15f
-        L = layout(wm.w, wm.h)
-        self.clock = L["clock"]         # 1.6a R2: desktop_layout_clock's box
+
+    # 1.6a R4-2c: the M button's cell and the clock's box where the dock
+    # last put them (desktop.c's desk_dock_moved tells the menus).
+    @property
+    def m_cell(self):
+        return self.wm.dock_layout()["m_cell"]
+
+    @property
+    def clock(self):
+        return self.wm.dock_layout()["clock"]
 
     def ev(self, line):
         self.events.append("desktop: " + line)
 
     def view(self):
+        # 1.6a R4-2c: no tile magnified while a menu or a dialog is open
+        # (desktop.c's desk_dock_step; files_dialog: the desktop's or Files'
+        # dialog, set by the caller).
+        self.wm.dock_block = self.menu is not None or self.dlg is not None or self.wm.files_dialog
         return {"m": self.m_state, "menu": dict(self.menu) if self.menu else None,
+                "dock": self.wm.dock_layout(),                  # 1.6a R4-2c: the taskbar's layout
                 "panel": dict(self.panel) if self.panel else None,     # 1.5 stage 15e
                 "dialog": {**self.dlg, "btn": list(self.dlg["btn"])} if self.dlg else None,
                 "task": self.wm.task_view(),                    # 1.5 stage 8
@@ -5709,17 +6097,21 @@ class Menus:
         if win is not None:
             self.window_menu(win, x, y, by_key, True)
             return
-        self.open_files("Taskbar pin", x, y, by_key, 0, 0)
+        # 1.6a R4-2c: a fixed tile's Unpin row (row 1) greyed
+        self.open_files("Taskbar pin", x, y, by_key, 2 if self.wm.pins[p].get("src") == -1 else 0, 0)
         if self.menu and self.menu["kind"] == "Taskbar pin":
             self.menu_pin = p
 
     def tpin_bits(self, key, row):
         """1.5 stage 15f (menus_tpin_bits): (greyed, alt) for the Pin to
         taskbar row: shown as Unpin when key is pinned, greyed when there is
-        no key or the taskbar holds 9 pins."""
+        no key or the taskbar holds 9 pins. 1.6a R4-2c: a fixed tile's key
+        (Files, Console) shows Unpin greyed: a fixed tile is never unpinned."""
+        if key is not None and any(p["key"] == key for p in self.wm.fixed):
+            return 1 << row, 1 << row
         if key is not None and any(p["key"] == key for p in self.wm.pins):
             return 0, 1 << row
-        if key is None or len(self.wm.pins) >= 9:
+        if key is None or len(self.wm.pins) - len(self.wm.fixed) >= 9:     # the user's pins (R4-2c)
             return 1 << row, 0
         return 0, 0
 
@@ -6136,7 +6528,7 @@ def scene_menus(scr, tok, s, name):
     """tests/desktopdump.c's stage 5 scenes on bg.deep: the taskbar with the
     clock 09:41 and the M button in its state, a menu or the dialog."""
     W, H = scr.w, scr.h
-    bar = H - px(40, s)
+    bar = work_h(H, s)                  # 1.6a R4-2c: the work area's end (desktopdump's l.bar.y)
     m, menu, dlg = "normal", None, None
     if name == "mbutton_hover":
         m = "hover"
@@ -6200,7 +6592,7 @@ def scene_panel(scr, tok, s, name):
     """tests/desktopdump.c's stage 15e scenes on bg.deep: the taskbar (09:41,
     the M button open), the M panel with PANEL_PINS."""
     W, H = scr.w, scr.h
-    bar = H - px(40, s)
+    bar = work_h(H, s)                  # 1.6a R4-2c: the work area's end (desktopdump's l.bar.y)
     pins = [pin_tile(k, pth) for k, pth in PANEL_PINS]
     if name == "panel_ring":
         pins += [pin_tile("D", b"/home/user/Pins/Pin %02d" % k) for k in range(6, 32)]
@@ -6258,7 +6650,7 @@ def desk_layout(w, h, s, items):
     10 dp apart in columns from the top left of the area above the taskbar,
     20 dp in across and 22 dp down; the Trash and `items` items, as many as
     fit, at most DESK_ICONS_MAX."""
-    bar = h - px(40, s)
+    bar = work_h(h, s)                  # 1.6a R4-2c: the work area's end
     mx, my, cw, ch, g = desk_metrics(s)
     cols = max(_c_div(w - 2 * mx + g, cw + g), 1)
     rows = max(_c_div(bar - 2 * my + g, ch + g), 1)
@@ -6370,7 +6762,7 @@ def desk_draw(scr, tok, v):
 def desk_dialog_new(w, h, s, line1, line2, labels, focus=0, ring=False, st=("normal", "normal"), close="normal"):
     """ui_deskdraw.h's dialog on a w x h screen: centred above the taskbar;
     labels: [b"OK"] (a message) or [b"Cancel", action] (a question)."""
-    dw, dh, bar = px(360, s), px(172, s), h - px(40, s)
+    dw, dh, bar = px(360, s), px(172, s), work_h(h, s)     # 1.6a R4-2c: the work area's end
     return {"r": ((w - dw) // 2, max((bar - dh) // 2, 0), dw, dh), "s": s, "lines": (line1, line2),
             "labels": list(labels), "focus": focus, "ring": ring, "st": list(st), "close": close}
 
@@ -6524,6 +6916,16 @@ def contrast_check(path):
         v = defs.get("UI_" + t.upper().replace(".", "_"))
         if v is not None and t not in names.get(v, []):    # 1.6a R3: v0.3 lists 9 tokens again
             names.setdefault(v, []).append(t)
+    # 1.6a R4-2c: the taskbar's tiles (ui_window.h's UI_TILE_*, not tokens)
+    # are named for section 12's rows: tile.files, tile.console, tile.about,
+    # tile.pin and tile.icon (white), each fill also pressed (tile.*.pressed).
+    wdefs = c_defines("kernel/display/ui_window.h")
+    for k, v in sorted(wdefs.items()):
+        if k.startswith("UI_TILE_"):
+            n = "tile." + k[len("UI_TILE_"):].lower()
+            names.setdefault(v, []).append(n)
+            if n != "tile.icon":
+                names.setdefault(mix(v, TASK_PRESS_RGB, TASK_PRESS_MIX), []).append(n + ".pressed")
     tables = contrast_tables()
     pairs, scenes, lost = {}, set(), 0
     in_scene = {}                       # (kind, fg, bg) -> the scenes that recorded it
@@ -6577,11 +6979,49 @@ def contrast_check(path):
                   "pass" if ok else "FAIL", DESK_EDGE_A, sum(pedge.values()), len(pedge), worst[0], worst[1],
                   ", the plate over " + rims[worst[1]][0] if worst[1] in rims else ", no plate"))
         bad += not ok
-    edge = {k: n for k, n in pairs.items() if k[0] == "edge" and k not in pedge}
+    # 1.6a R4-2c: the floating bar's own outline (a frame in
+    # surface.bar.edge, R1's decorative line) is counted, not judged.
+    bar_edge = defs.get("UI_SURFACE_BAR_EDGE")
+    outline = {k: n for k, n in pairs.items() if k[0] == "edge" and k[1] == bar_edge and k not in pedge}
+    if outline:
+        print("CONTRAST pass the bar's outline (surface.bar.edge, decorative): %d pixels counted" %
+              sum(outline.values()))
+    edge = {k: n for k, n in pairs.items() if k[0] == "edge" and k not in pedge and k not in outline}
+    # 1.6a R4-2c: the taskbar's focus and Alt+Tab ring (an `accent` frame 2 dp
+    # outside a tile) is a frame too: judged at >= 3:1 (N) as computed against
+    # each colour recorded under it (the bar, a tile's rim, and the wallpaper
+    # just above the bar where a magnified tile's ring rises over it).
+    acc = defs.get("UI_ACCENT")
+    ring = {k: n for k, n in edge.items() if k[1] == acc}
+    if ring:
+        worst = min((contrast(fg, bg), bg) for (_, fg, bg) in ring)
+        ok = worst[0] >= RULES["N"]
+        print("CONTRAST %s tile ring >= 3:1: accent (%d pixels, %d colours under it), at worst %.2f (on #%06X)" % (
+            "pass" if ok else "FAIL", sum(ring.values()), len(ring), worst[0], worst[1]))
+        bad += not ok
+        edge = {k: n for k, n in edge.items() if k not in ring}
+    bar, active = defs.get("UI_SURFACE_BAR"), defs.get("UI_SURFACE_ACTIVE")
+    under = [("surface.bar at %.2f over #%06X" % (a / 256, g), mix(g, bar, a))
+             for a in (246, 225, 205) for g in (c[0] << 16 | c[1] << 8 | c[2] for _, c in MW.GLOW_STOPS)]
+    # 1.6a R4-2c (R-12): a taskbar tile's edge (white at TASK_EDGE_ALPHA
+    # over the tile, ui_trace.h's tile marks) must reach 3:1 as its colour
+    # against the taskbar it borders, each tile fill recorded (at rest or
+    # pressed) against every bar above; its smooth rim (the fill's edge
+    # mixed with the bar) is counted. Over the frosted copy at each glass
+    # strength the unit suite test_ui_contrast checks the same edges.
+    tedge = {k: n for k, n in pairs.items() if k[0] == "tile-edge"}
+    if tedge:
+        fills = {wdefs[k] for k in ("UI_TILE_FILES", "UI_TILE_CONSOLE", "UI_TILE_ABOUT", "UI_TILE_PIN") if k in wdefs}
+        fills |= {mix(t, TASK_PRESS_RGB, TASK_PRESS_MIX) for t in fills}
+        seen = sorted({bg for (_, _, bg) in tedge if bg in fills})
+        worst = min([(contrast(mix(t, M_EDGE_RGB, TASK_EDGE_ALPHA), u), "#%06X against %s" % (t, name))
+                     for t in seen for name, u in under] or [(0.0, "no tile fill")])
+        ok = bool(seen) and worst[0] >= RULES["N"] and all(fg == M_EDGE_RGB for _, fg, _ in tedge)
+        print("CONTRAST %s tile edges >= 3:1: white at %d/256 over %d tile fills (%d pixels, %d over a rim), at worst "
+              "%.2f (%s)" % ("pass" if ok else "FAIL", TASK_EDGE_ALPHA, len(seen), sum(tedge.values()),
+                             sum(n for (_, _, bg), n in tedge.items() if bg not in fills), worst[0], worst[1]))
+        bad += not ok
     if logo_n or edge:
-        bar, active = defs.get("UI_SURFACE_BAR"), defs.get("UI_SURFACE_ACTIVE")
-        under = [("surface.bar at %.2f over #%06X" % (a / 256, g), mix(g, bar, a))
-                 for a in (246, 225, 205) for g in (c[0] << 16 | c[1] << 8 | c[2] for _, c in MW.GLOW_STOPS)]
         under.append(("surface.active (the pressed cell)", active))
         # The backgrounds the scenes recorded under the edge count too (R1's
         # fresh-eyes review: a lighter fill under it must fail here).
@@ -6609,7 +7049,7 @@ def contrast_check(path):
             "pass" if ok else "FAIL", len(cut), sum(cut.values()), worst[0], worst[1], worst[2]))
         bad += not ok
     for (kind, fg, bg), n in sorted(pairs.items()):
-        if kind in ("logo", "edge", "cut"):
+        if kind in ("logo", "edge", "cut", "tile-edge"):
             continue
         table = tables.get("Text" if kind == "text" else "Icons", [])
         found = None
@@ -6629,6 +7069,16 @@ def contrast_check(path):
                   "Design Guide's section 12), rule %s, ratio %.2f" % (
                       "pass" if ok else "FAIL", desc, "/".join(names.get(fg, ["no token"])), DESK_PLATE_A,
                       plates[bg][0], rule, got))
+            bad += not ok
+            continue
+        if not found and kind == "state" and fg == acc and bg not in names:
+            # 1.6a R4-2c: a magnified tile's ring rises above the bar, so its
+            # mark (the middle of its top side) can lie on the wallpaper, no
+            # token: computed against it, rule N.
+            got = contrast(fg, bg)
+            ok = got >= RULES["N"]
+            print("CONTRAST %s %s: accent on the wallpaper above the bar (no token: computed), rule N, ratio %.2f" % (
+                "pass" if ok else "FAIL", desc, got))
             bad += not ok
             continue
         if not found:
@@ -6695,6 +7145,7 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           "chrome_max": lambda scr, tok, s: scene_chrome(scr, tok, s, "max"),
           "taskbuttons": scene_taskbuttons,
           **{n: (lambda scr, tok, s, n=n: scene_taskpins(scr, tok, s, n)) for n in TASK_PIN_SCENES},   # 15f
+          **{n: (lambda scr, tok, s, n=n: scene_taskglass(scr, tok, s, n)) for n in TASK_GLASS_SCENES},  # R4-2c
           # 1.5 stage 10
           "textfield": scene_textfield, "list": scene_list, "grid": scene_grid, "scrollbar": scene_scrollbar}
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_menus(scr, tok, s, n)) for name in MENU_SCENES})

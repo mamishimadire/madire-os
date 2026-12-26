@@ -79,6 +79,7 @@ struct pp {
     const struct font *text_aa;         /* 1.6a R2: the interface font's regular, or 0 */
     const struct font *text_bitmap;     /* 1.6a R2: the bitmap font of the same step */
     bool frost_on;                      /* 1.6a R4-2: the frosted copy built (frost-build, frost-rows) */
+    uint32_t mag;                       /* 1.6a R4-2c: magnify-step's repetitions (the tile alternates) */
 };
 
 struct pp_loop {
@@ -258,6 +259,22 @@ static PP_HOT void pp_do_frost_rows(struct pp *p)
     struct rect r = ui_rect_intersect(p->win, (struct rect){ 0, 0, bd->w, bd->h });
     for (int32_t y = r.y; y < r.y + r.h; y++)
         p->sink += bd->row(bd, y, r.x, r.x + r.w)[0];
+}
+
+/* 1.6a R4-2c: one magnify step: the taskbar's magnify moved to the first
+ * tile, then (the next repetition) the second, and only its damage (the
+ * bar's extents before and after) composed and presented, as the desktop
+ * does for a step (on test boots the whole change at once: the step's
+ * largest damage). */
+static PP_HOT void pp_do_magnify_step(struct pp *p)
+{
+    struct rect d = { 0, 0, 0, 0 };
+    if (!p->e->dock_step((int32_t)(p->mag++ & 1u), &d))
+        return;
+    d = pp_on_screen(p, d);
+    p->e->below(d, (struct rect){ 0, 0, 0, 0 });
+    p->e->above(d);
+    p->e->present(d);
 }
 
 /* 1.6a R2: the text ops' fonts, from the desktop (0: that op skipped). */
@@ -643,6 +660,7 @@ static const struct pp_opdef pp_ops[] = {
     { "recompose-strong", "720x520", pp_do_recompose_strong, true, 0 },
     { "frost-build", "1024x768", pp_do_frost_build, false, 0 },       /* 1.6a R4-2 */
     { "frost-rows", "720x520", pp_do_frost_rows, false, 0 },          /* 1.6a R4-2 */
+    { "magnify-step", "two-tiles", pp_do_magnify_step, false, 0 },    /* 1.6a R4-2c */
     { "blur-snapshot", "1024x768", pp_do_blur_snapshot, true, 0 },
     { "blur-backdrop", "1024x768", pp_do_blur_backdrop, true, 0 },
 };
@@ -693,6 +711,7 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
     klogf("perf: start %ux%ux32 scale %u %%: tsc_per_tick %llu over %llu ticks; %u repetitions per operation\n",
           s->width, s->height, e->scale * 25, (ull)p->per, (ull)spent, PERF_REPS);
     p->ops = p->loops = p->k = 0;
+    p->mag = 0;                         /* 1.6a R4-2c: the first step to tile 0 */
     p->sink = 0;
     p->bw = (int32_t)s->width / 4;
     p->bh = (int32_t)s->height / 4;
@@ -744,6 +763,11 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
         if ((o->fn == pp_do_frost_build || o->fn == pp_do_frost_rows) && !p->frost_on) {
             p->ops++;                   /* 1.6a R4-2: the frosted copy off at this boot */
             klogf("perf: %s %s skipped (frosted copy off)\n", o->name, o->dims);
+            continue;
+        }
+        if (o->fn == pp_do_magnify_step && !e->dock_step) {
+            p->ops++;                   /* 1.6a R4-2c: no dock at this boot */
+            klogf("perf: %s %s skipped (no dock)\n", o->name, o->dims);
             continue;
         }
         if ((o->fn == pp_do_text_aa && !p->text_aa) || (o->fn == pp_do_text_bitmap && !p->text_bitmap)) {

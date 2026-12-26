@@ -672,9 +672,12 @@ else
 fi
 # 1.6a R4 (the owner's decision Q7): CHANGED from "drawn opaque" mid-drag
 # and "translucent again" after: Files stays translucent while dragged.
-if ! grep -q "^desktop: drag: " "$R3L_L1" && grep -qxF "desktop: drag Files to (192, 118) 720x552" "$R3L_L1" &&
+# 1.6a R4-2c (CHANGED): Files opens 16 px higher, centred in the work area
+# above the floating bar (696 px high, was 728): the drag ends at (192, 102)
+# (was 118); the same 100 px drag, the screens still equal the model's.
+if ! grep -q "^desktop: drag: " "$R3L_L1" && grep -qxF "desktop: drag Files to (192, 102) 720x552" "$R3L_L1" &&
    r3l_ws 2 1024x768 "$R3L_O1" && r3l_ws 3 1024x768 "$R3L_O1"; then
-    pass "[1.6] R3: L1: a title drag keeps Files translucent (R4, the owner's decision Q7: no 'drawn opaque' or 'translucent again' line; 'desktop: drag Files to (192, 118) 720x552'; the screen mid-drag and the screen after each equal the translucent model)"
+    pass "[1.6] R3: L1: a title drag keeps Files translucent (R4, the owner's decision Q7: no 'drawn opaque' or 'translucent again' line; 'desktop: drag Files to (192, 102) 720x552'; the screen mid-drag and the screen after each equal the translucent model)"
 else
     fail "[1.6] R3: L1: the drag: $(grep -E "^desktop: drag" "$R3L_L1" | tr '\n' ' ') $(grep -E '^WSCREEN [23] ' <<< "$R3L_O1" | tr '\n' ' ')"
 fi
@@ -731,9 +734,13 @@ else
     fail "[1.6] R3: L2: translucent at 24 bits: $(grep -E '^Display: framebuffer ' "$R3L_L2" | head -n 1) $(grep -E '^WSCREEN [13] ' <<< "$R3L_O2" | tr '\n' ' ')"
 fi
 # 1.6a R4 (the owner's decision Q7): CHANGED from opaque mid-drag.
-if ! grep -q "^desktop: drag: " "$R3L_L2" && grep -qxF "desktop: drag Files to (10, 0) 720x552" "$R3L_L2" &&
+# 1.6a R4-2c (CHANGED): at 800x600 the work area above the floating bar is
+# 528 px high (was 560), so Files opens 720x528 (was 720x552, which no
+# longer fits: its height is cut to the area); the same drag, the screen
+# still the model's.
+if ! grep -q "^desktop: drag: " "$R3L_L2" && grep -qxF "desktop: drag Files to (10, 0) 720x528" "$R3L_L2" &&
    r3l_ws 2 800x600 "$R3L_O2" && r3l_health "$R3L_L2" "$R3L_O2"; then
-    pass "[1.6] R3: L2: mid-drag at 800x600x24 Files stays translucent (R4, the owner's decision Q7: no 'drawn opaque' or 'translucent again' line; 'desktop: drag Files to (10, 0) 720x552'; the screen equals the translucent model); the model's lines equal the kernel's, no panic"
+    pass "[1.6] R3: L2: mid-drag at 800x600x24 Files stays translucent (R4, the owner's decision Q7: no 'drawn opaque' or 'translucent again' line; 'desktop: drag Files to (10, 0) 720x528'; the screen equals the translucent model); the model's lines equal the kernel's, no panic"
 else
     fail "[1.6] R3: L2: the drag or the lines: $(grep -E '^desktop: drag' "$R3L_L2" | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |EVENTS|MENUS|qmp_desktop)' <<< "$R3L_O2" | tr '\n' ' ')"
 fi
@@ -849,22 +856,29 @@ grep -E "^(Desktop: (slot 506: window surface Files|window Files)|desktop: drag 
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R4F_O1" | sed 's/^/      F1: /'
 R4F_PT1=$(python3 "$(dirname "$0")/pagetables.py" "$R4F_L1" --label r4f-1)
 grep -E "^PAGETABLES_SURFACES" <<< "$R4F_PT1" | sed 's/^/      /'
-if grep -qE "^Desktop: slot 506: window surface Files at 0xfffffd00[0-9a-f]{8} \(728 pages of free RAM, 1024x728, pitch 4096\), [0-9]+ page tables; " "$R4F_L1" &&
+# 1.6a R4-2c (CHANGED): the work area above the floating bar is 1024x696
+# (was 1024x728, above the 40 px bar), so Files' screen-wide surface is
+# 696 pages, 1024x696 (was 728 pages, 1024x728); tests/pagetables.py
+# still models it (MATCH).
+if grep -qE "^Desktop: slot 506: window surface Files at 0xfffffd00[0-9a-f]{8} \(696 pages of free RAM, 1024x696, pitch 4096\), [0-9]+ page tables; " "$R4F_L1" &&
    grep -qE "^PAGETABLES_SURFACES label=r4f-1 cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$R4F_PT1" &&
    r3l_ws 1 1024x768 "$R4F_O1"; then
-    pass "[1.6] R4-2: F1: at 1024x768 Files has its own surface (728 pages, 1024x728, pitch 4096, after the Console's in slot 506; tests/pagetables.py models it) and is drawn from it: the screen equals tests/desktop_ref.py's pixel for pixel"
+    pass "[1.6] R4-2: F1: at 1024x768 Files has its own surface (696 pages, 1024x696, pitch 4096, after the Console's in slot 506; tests/pagetables.py models it) and is drawn from it: the screen equals tests/desktop_ref.py's pixel for pixel"
 else
     fail "[1.6] R4-2: F1: Files' surface: $(grep -E '^Desktop: (slot 506: window surface Files|window Files)' "$R4F_L1" | tr '\n' ' ') $(grep -E '^PAGETABLES_SURFACES' <<< "$R4F_PT1") $(grep -E '^WSCREEN 1 ' <<< "$R4F_O1")"
 fi
-if grep -qxF "desktop: drag Files to (-248, 88) 720x552" "$R4F_L1" && grep -qxF "desktop: drag Files to (152, 88) 720x552" "$R4F_L1" &&
-   grep -qxF "desktop: drag Files to (52, 88) 720x552" "$R4F_L1" &&
+# 1.6a R4-2c (CHANGED): Files opens centred in the 696 px work area, at
+# y 72 (was 88 in 728 px); the same three drags, so each line's y is 72.
+if grep -qxF "desktop: drag Files to (-248, 72) 720x552" "$R4F_L1" && grep -qxF "desktop: drag Files to (152, 72) 720x552" "$R4F_L1" &&
+   grep -qxF "desktop: drag Files to (52, 72) 720x552" "$R4F_L1" &&
    r3l_ws 2 1024x768 "$R4F_O1" && r3l_ws 3 1024x768 "$R4F_O1" && r3l_ws 4 1024x768 "$R4F_O1" &&
    r3l_ws 5 1024x768 "$R4F_O1" && r3l_ws 6 1024x768 "$R4F_O1"; then
-    pass "[1.6] R4-2: F1: Files dragged partly off the screen's left edge ('desktop: drag Files to (-248, 88) 720x552': drawn on exposure there, every item selected there with Ctrl+A), back ('desktop: drag Files to (152, 88) 720x552': painted whole again into its surface) and 100 px left on the screen ('desktop: drag Files to (52, 88) 720x552'): mid-drag, released, selected, back and moved, each screen pixel for pixel"
+    pass "[1.6] R4-2: F1: Files dragged partly off the screen's left edge ('desktop: drag Files to (-248, 72) 720x552': drawn on exposure there, every item selected there with Ctrl+A), back ('desktop: drag Files to (152, 72) 720x552': painted whole again into its surface) and 100 px left on the screen ('desktop: drag Files to (52, 72) 720x552'): mid-drag, released, selected, back and moved, each screen pixel for pixel"
 else
     fail "[1.6] R4-2: F1: the drags: $(grep -E '^desktop: drag Files' "$R4F_L1" | tr '\n' ' ') $(grep -E '^WSCREEN [2-6] ' <<< "$R4F_O1" | tr '\n' ' ')"
 fi
-if r3l_order "$R4F_L1" "desktop: drag Files to (52, 88) 720x552" "$R4F_DOCS" && r3l_ws 7 1024x768 "$R4F_O1" &&
+# 1.6a R4-2c (CHANGED): the last drag's line at y 72 (was 88), as above.
+if r3l_order "$R4F_L1" "desktop: drag Files to (52, 72) 720x552" "$R4F_DOCS" && r3l_ws 7 1024x768 "$R4F_O1" &&
    r3l_health "$R4F_L1" "$R4F_O1"; then
     pass "[1.6] R4-2: F1: after the drags a click on the sidebar's Documents opens it ('$R4F_DOCS'; the rectangles Files' paint keeps followed the window), the screen pixel for pixel; the model's window and menu lines equal the kernel's, every packet exact, no panic"
 else
@@ -999,6 +1013,153 @@ else
     fail "[1.6] R4-2: G4: glass=nomem: $(grep -E '^Desktop: (glass|frosted copy)' "$OUT/serial-r4g-4.log" | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$R4G_O4" | tr '\n' ' ')"
 fi
 echo "      [1.6] R4-2: sessions G1-G4: $(( $(date +%s) - R4G_T0 )) s (report only)"
+
+section "[1.6] R4-2c: the floating taskbar over the frosted copy at Subtle, Medium and Strong against tests/desktop_ref.py, and its contrast check"
+# build/desktopdump draws, with the kernel's toolkit, the Glow wallpaper,
+# its frosted copy (ui_frost.c) and the floating taskbar over it at each
+# glass strength (taskglass_subtle 220, taskglass_medium 184,
+# taskglass_strong 160): Files and Console fixed, About open (its slate
+# tile and open dot), the pointer on the Console tile (magnified, its name
+# plate shown), the two-line clock (09:41, 1 Dec); desktop_ref.py's
+# scene_taskglass draws the same from the rules. Five modes, both pixel
+# formats. The colour pairs against the Design Guide's section 12 (the
+# bar's mixed colours stand for surface.bar: UI_TRACE_UNDER), the tiles'
+# white edges and the ring at 3:1 as computed; the same pairs over every
+# frosted pixel at each strength are the unit suite test_ui_contrast's.
+R4N_T0=$(date +%s)
+R4N_PAIRS=$OUT/desktop-pairs-r4n.txt
+rm -f "$R4N_PAIRS"
+declare -A R4N_OK=()
+# r4n_scene <W> <H> <bytes per pixel> <scene>: the C and Python renderings, compared.
+r4n_scene() {
+    local a=$OUT/r4n-c-$1x$2-$4.ppm b=$OUT/r4n-py-$1x$2-$4.ppm n
+    rm -f "$a" "$b"
+    DESKTOP_PAIRS=$R4N_PAIRS "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
+    python3 "$DREF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
+    n=$(python3 - "$a" "$b" <<'PYEOF' 2>&1
+import sys
+a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+print("same" if a == b and len(a) > 100 else
+      "%d bytes differ" % sum(x != y for x, y in zip(a, b)) if len(a) == len(b) else "sizes differ")
+PYEOF
+)
+    echo "      $1x$2x$(($3 * 8)), scene $4: $n"
+    [ "$n" = same ] && R4N_OK[$4]=$(( ${R4N_OK[$4]:-0} + 1 ))
+}
+for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
+    for scene in taskglass_subtle taskglass_medium taskglass_strong; do
+        # shellcheck disable=SC2086
+        r4n_scene $mode $scene
+    done
+done
+for scene in taskglass_subtle taskglass_medium taskglass_strong; do
+    case $scene in
+        taskglass_subtle) what="Subtle (220/256)" ;;
+        taskglass_medium) what="Medium (184/256, the default)" ;;
+        *) what="Strong (160/256)" ;;
+    esac
+    if [ "${R4N_OK[$scene]:-0}" -eq 5 ]; then
+        pass "[1.6] R4-2c: the scene $scene in five modes (both pixel formats): the floating taskbar over the frosted copy at $what (the M, the separator, Files and Console fixed, About's slate tile with its open dot, the Console tile magnified with its name plate, the two-line clock) equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.6] R4-2c: the scene $scene: ${R4N_OK[$scene]:-0} of 5 modes equal (see the lines above)"
+    fi
+done
+R4N_CONTRAST=$(python3 "$DREF" --contrast "$R4N_PAIRS" 2>&1)
+printf '%s\n' "$R4N_CONTRAST" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$R4N_CONTRAST" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   printf '%s\n' "$R4N_CONTRAST" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 3 scenes \(taskglass_medium taskglass_strong taskglass_subtle\)$' &&
+   printf '%s\n' "$R4N_CONTRAST" | grep -qE '^CONTRAST pass tile edges >= 3:1: ' &&
+   printf '%s\n' "$R4N_CONTRAST" | grep -qE '^CONTRAST pass the bar.s outline '; then
+    pass "[1.6] R4-2c: contrast: every colour pair the floating taskbar draws over the frosted copy at the three strengths (five modes) is a row of the Design Guide's section 12 table with a passing ratio (the clock's time and date on surface.bar, the tiles' white icons), the tiles' white edges at 3:1 or more, the bar's outline counted"
+else
+    fail "[1.6] R4-2c: contrast: a colour pair of the taskglass scenes is not in section 12, does not pass, or the tile edges or the outline are missing (see the CONTRAST lines)"
+fi
+echo "      [1.6] R4-2c: the static section: $(( $(date +%s) - R4N_T0 )) s (report only)"
+
+section "[1.6] R4-2c: the floating taskbar in the real kernel: magnify under the pointer and the keyboard focus, the name plate, a fixed tile opens Files, the open dot (sessions N1 at 1024x768x32 and N3 at 800x600x24)"
+# Each boot as R3's L1 (desktoplog, mouselog, livehome; tests/qmp_desktop.py
+# follows every packet and key with desktop_ref.py's model, whose WM.dock()
+# magnifies the tile under the pointer or the keyboard focus, instantly on
+# test boots). N1: the pointer on the Files tile (magnified, its name
+# plate), on the Console tile, then away (the dock at rest); Super+T and
+# Right (the focus magnifies as the pointer does), Esc; a click on the
+# Files tile opens Files (the open dot under its tile); Files minimised
+# (the dot at half strength). N3: the bar and the two-line clock at
+# 800x600x24 (the 3-byte present), at rest and with the Console tile
+# magnified.
+R4N2_T0=$(date +%s)
+R4N_L1=$OUT/serial-r4n-1.log
+R4N_L3=$OUT/serial-r4n-3.log
+# The name plates' exact lines (read from a WSL trial boot of these
+# sessions, whose screens all equalled the model's, differ=0).
+R4N_TIP_FILES="desktop: tooltip 'Files' shown at (470, 655) 44x28"
+R4N_TIP_CONSOLE="desktop: tooltip 'Console' shown at (501, 655) 66x28"
+R4N_TIP_CONSOLE3="desktop: tooltip 'Console' shown at (389, 487) 66x28"
+desktop_iso "r4n1" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$R4N_L1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        to:tbtn@0 "wait:desktop: taskbar pin Files: hover" fsync wshot \
+        to:tbtn@1 "wait:desktop: taskbar pin Console: hover" fsync wshot \
+        to:desktop "wait:desktop: tooltip hidden" fsync wshot \
+        "kseq:meta_l:down,t,meta_l:up" "wait:desktop: taskbar focus 0 'Files'" fsync wshot \
+        "kseq:right" "wait:desktop: taskbar focus 1 'Console'" fsync wshot \
+        "kseq:esc" "wait:desktop: taskbar focus left" fsync \
+        to:tbtn@0 click "wait:Taskbar: 'Files' opened (a fixed tile)" \
+        "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync wshot \
+        to:min@Files click fsync wshot
+else : > "$R4N_L1"; fi
+R4N_O1=$DT_OUT
+grep -E "^(Taskbar: |desktop: (taskbar (pin|focus)|tooltip|shortcut Super\+T|minimise))" "$R4N_L1" | head -n 40 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R4N_O1" | sed 's/^/      N1: /'
+# The magnify is instant on a test boot (its own line: the 14-tick ease
+# would be over before any screenshot, so the screens cannot show it).
+if grep -qxF "desktop: dock magnify instant (a test boot)" "$R4N_L1" &&
+   r3l_order "$R4N_L1" "desktop: taskbar pin Files: hover" "$R4N_TIP_FILES" && r3l_ws 1 1024x768 "$R4N_O1"; then
+    pass "[1.6] R4-2c: N1: the magnify instant on this test boot (logged); the pointer on the Files tile magnifies it (Medium, 1.5) about its rest centre, its neighbours less, the bar widening both ways, and shows its name plate at once ('$R4N_TIP_FILES'); the screen equals tests/desktop_ref.py's pixel for pixel"
+else
+    fail "[1.6] R4-2c: N1: the magnify's mode or the Files tile on hover: $(grep -E "^desktop: (dock magnify|taskbar pin Files|tooltip 'Files')" "$R4N_L1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$R4N_O1" | tr '\n' ' ')"
+fi
+if r3l_order "$R4N_L1" "desktop: taskbar pin Console: hover" "$R4N_TIP_CONSOLE" "desktop: tooltip hidden" &&
+   r3l_ws 2 1024x768 "$R4N_O1" && r3l_ws 3 1024x768 "$R4N_O1"; then
+    pass "[1.6] R4-2c: N1: moved to the Console tile, the magnify and the plate follow ('$R4N_TIP_CONSOLE'); away from the bar the dock is back at rest and the plate hidden; both screens pixel for pixel"
+else
+    fail "[1.6] R4-2c: N1: the Console tile, then away: $(grep -E "^desktop: (taskbar pin Console|tooltip)" "$R4N_L1" | head -n 4 | tr '\n' ' ') $(grep -E '^WSCREEN [23] ' <<< "$R4N_O1" | tr '\n' ' ')"
+fi
+if r3l_order "$R4N_L1" "desktop: shortcut Super+T" "desktop: taskbar focus 0 'Files'" "$R4N_TIP_FILES" \
+       "desktop: taskbar focus 1 'Console'" "$R4N_TIP_CONSOLE" "desktop: taskbar focus left" &&
+   r3l_ws 4 1024x768 "$R4N_O1" && r3l_ws 5 1024x768 "$R4N_O1"; then
+    pass "[1.6] R4-2c: N1: Super+T focuses the Files tile and Right the Console tile: the focused tile magnified as under the pointer, with its ring and plate (both screens pixel for pixel); Esc leaves the taskbar"
+else
+    fail "[1.6] R4-2c: N1: the keyboard focus: $(grep -E '^desktop: (shortcut Super\+T|taskbar focus|tooltip)' "$R4N_L1" | head -n 8 | tr '\n' ' ') $(grep -E '^WSCREEN [45] ' <<< "$R4N_O1" | tr '\n' ' ')"
+fi
+if r3l_order "$R4N_L1" "desktop: taskbar focus left" "Taskbar: 'Files' opened (a fixed tile)" \
+       "Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" && r3l_ws 6 1024x768 "$R4N_O1"; then
+    pass "[1.6] R4-2c: N1: a click on the fixed Files tile opens Files ('Taskbar: 'Files' opened (a fixed tile)'); its open dot under the tile, the tile still magnified under the pointer; the screen pixel for pixel"
+else
+    fail "[1.6] R4-2c: N1: the Files tile's click: $(grep -E "^(Taskbar: 'Files'|Files: read /home/user)" "$R4N_L1" | head -n 2 | tr '\n' ' ') $(grep -E '^WSCREEN 6 ' <<< "$R4N_O1")"
+fi
+if r3l_ws 7 1024x768 "$R4N_O1" && r3l_health "$R4N_L1" "$R4N_O1"; then
+    pass "[1.6] R4-2c: N1: Files minimised: its open dot at half strength under the Files tile, the dock at rest (the screen pixel for pixel); the model's window and menu lines equal the kernel's, every packet exact, no panic"
+else
+    fail "[1.6] R4-2c: N1: minimised, or the lines: $(grep -E '^(WSCREEN 7 |EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$R4N_O1" | tr '\n' ' ')"
+fi
+desktop_iso "r4n3" "test=desktop livehome desktoplog mouselog" "resolution: 800x600x24"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$R4N_L3" "$DT_ISO" 800x600 ready rel:-1000,-1000 fsync wshot \
+        to:tbtn@1 "wait:desktop: taskbar pin Console: hover" fsync wshot
+else : > "$R4N_L3"; fi
+R4N_O3=$DT_OUT
+grep -E "^(Display: framebuffer |desktop: (taskbar pin|tooltip))" "$R4N_L3" | head -n 6 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R4N_O3" | sed 's/^/      N3: /'
+if grep -qE "^Display: framebuffer 800x600x24 " "$R4N_L3" && r3l_ws 1 800x600 "$R4N_O3" && r3l_ws 2 800x600 "$R4N_O3" &&
+   grep -qxF "$R4N_TIP_CONSOLE3" "$R4N_L3" && r3l_health "$R4N_L3" "$R4N_O3"; then
+    pass "[1.6] R4-2c: N3: at 800x600x24 (the 3-byte present) the floating bar and the two-line clock at rest, and the Console tile magnified with its plate ('$R4N_TIP_CONSOLE3'), each screen equal to the model pixel for pixel; no panic"
+else
+    fail "[1.6] R4-2c: N3: at 800x600x24: $(grep -E '^(Display: framebuffer |desktop: tooltip)' "$R4N_L3" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN|qmp_desktop)' <<< "$R4N_O3" | tr '\n' ' ')"
+fi
+echo "      [1.6] R4-2c: sessions N1 and N3: $(( $(date +%s) - R4N2_T0 )) s (report only)"
 
 # 1.6a R4-2c (docs/plans/1.6.md, R-14): moved unchanged from part static,
 # where it came after the Console window's scenes (27.7 s in run

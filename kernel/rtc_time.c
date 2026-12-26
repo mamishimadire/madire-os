@@ -102,3 +102,23 @@ void rtc_clock_text(const struct rtc_raw *raw, bool read_ok, char out[RTC_CLOCK_
     p = two(p, t.minute);
     *p = '\0';
 }
+
+static const char rtc_months[12][4] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+
+void rtc_date_text(const struct rtc_raw *raw, bool read_ok, char out[RTC_DATE_SIZE])
+{
+    struct rtc_time t;
+    if (!read_ok || !rtc_decode(raw, &t)) {
+        out[0] = '\0';
+        return;
+    }
+    char *p = out;
+    if (t.day >= 10)
+        *p++ = (char)('0' + t.day / 10);
+    *p++ = (char)('0' + t.day % 10);
+    *p++ = ' ';
+    for (int i = 0; i < 3; i++)
+        *p++ = rtc_months[t.month - 1][i];
+    *p = '\0';
+}

@@ -45,6 +45,7 @@
 #include "kernel/display/ui_cicon.c"
 #include "kernel/display/ui_widget.c"
 #include "kernel/display/ui_window.c"
+#include "kernel/display/dock_core.c"       /* 1.6a R4-2c: the floating taskbar's dock */
 #include "kernel/display/ui_font.c"          /* 1.6a R3 (the review, R3-2): the faces' fallbacks */
 
 /* ui_font.c's bitmap fonts, stand-ins here (only their addresses are compared). */
@@ -750,9 +751,9 @@ static void test_taskbar_pins(void)
 {
     struct ui_wm m = wm_1024();
     ui_wm_set_taskbar(&m, 44, 952);
-    struct ui_task_pin pins[3] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL },
-                                   { "/home/user/Documents", "Documents", UI_ICON_DOCUMENTS, UI_BUTTON_NORMAL },
-                                   { "About", "About", UI_ICON_ABOUT, UI_BUTTON_NORMAL } };
+    struct ui_task_pin pins[3] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL, 0 },
+                                   { "/home/user/Documents", "Documents", UI_ICON_DOCUMENTS, UI_BUTTON_NORMAL, 0 },
+                                   { "About", "About", UI_ICON_ABOUT, UI_BUTTON_NORMAL, 0 } };
     ui_wm_set_pins(&m, 3, pins);
     CHECK(m.npins == 3 && ui_wm_pin_of(&m, "About") == 2 && ui_wm_pin_of(&m, "Console") == -1 &&
           ui_wm_pin_of(&m, 0) == -1);
@@ -800,7 +801,7 @@ static void test_taskbar_pins(void)
     /* No more than UI_TASK_PINS_MAX kept. */
     struct ui_task_pin many[UI_TASK_PINS_MAX + 2];
     for (int i = 0; i < UI_TASK_PINS_MAX + 2; i++)
-        many[i] = (struct ui_task_pin){ "k", "t", UI_ICON_FILE, UI_BUTTON_NORMAL };
+        many[i] = (struct ui_task_pin){ "k", "t", UI_ICON_FILE, UI_BUTTON_NORMAL, 0 };
     ui_wm_set_pins(&m, UI_TASK_PINS_MAX + 2, many);
     CHECK(m.npins == UI_TASK_PINS_MAX && ui_wm_task_slots(&m, sl) == UI_TASK_PINS_MAX + 1);
 }
@@ -883,7 +884,7 @@ static void test_task_focus(void)
     ui_wm_set_taskbar(&m, 44, 952);
     ui_wm_set_font(&m, f.regular);
     CHECK(!ui_wm_task_focus(&m) && m.kfocus == -1);      /* no button */
-    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL } };
+    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL, 0 } };
     ui_wm_set_pins(&m, 1, pins);
     struct ui_window b = win("B", 300, 200, false);
     b.buttons = UI_WIN_MINIMISE;
@@ -917,12 +918,197 @@ static void test_task_focus(void)
  * plate, no line), the focused window's (the plate, a 24 dp line), another
  * window's (a 16 dp line, no plate; its stroke icon in `accent`), hover
  * (the plate alone) and the keyboard's ring. */
+/* 1.6a R4-2c: the floating taskbar (the rules in ui_window.h). A dock at
+ * 1024x768, 100 %, Medium, instant, its items the M, the separator and
+ * four tiles, a 60 px clock (tests/unit/test_dock_core.c's rest layout:
+ * the tiles at x 424, 466, 508, 550, y 708, 34 square; tile 3 hot: (457,
+ * 691, 51, 51)); the window manager's work area ends at the bar's top
+ * (696). Checked: the fixed pins first and an owner's pin with a fixed
+ * key left out (ui_wm_pin_src maps each back); button k at the dock's
+ * item 2 + k, none past the dock's items; a magnified tile hit above
+ * bar_y, even over a window; the name plate's place and its showing at
+ * once; the tiles' pixels (the app's colour, the white edge at 0.40, the
+ * pressed mix, the open dot and its half strength while minimised); the
+ * Unpin row greyed on a fixed tile (ui_menus.c, test_ui_menus). */
+static void test_dock_taskbar(void)
+{
+    struct ui_wm m;
+    struct dock d;
+    ui_damage_init(&dmg, 1024, 768);
+    dock_init(&d, 1024, 768, 4, DOCK_STEP_MEDIUM, true);
+    static const uint8_t kinds[6] = { DOCK_KIND_M, DOCK_KIND_SEP, DOCK_KIND_TILE, DOCK_KIND_TILE, DOCK_KIND_TILE,
+                                      DOCK_KIND_TILE };
+    dock_set_items(&d, kinds, 6, 60);
+    ui_wm_init(&m, 1024, 768, d.bar_y, 4, &dmg);
+    CHECK_EQ(m.bar_y, 696);
+    ui_wm_set_dock(&m, &d, 2);
+    static const struct ui_task_pin fixed[2] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL, UI_TILE_FILES },
+                                                 { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL,
+                                                   UI_TILE_CONSOLE } };
+    ui_wm_set_fixed(&m, 2, fixed);
+    CHECK(m.npins == 2 && m.nfixed == 2 && ui_wm_pin_src(&m, 0) == -1 && ui_wm_pin_src(&m, 1) == -1 &&
+          ui_wm_pin_src(&m, 2) == -2 && ui_wm_pin_src(&m, -1) == -2);
+    struct ui_task_pin own[3] = { { "/home/user/a.txt", "a.txt", UI_ICON_FILE, UI_BUTTON_NORMAL, 0 },
+                                  { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL, 0 },
+                                  { "About", "About", UI_ICON_ABOUT, UI_BUTTON_NORMAL, UI_TILE_ABOUT } };
+    ui_wm_set_pins(&m, 3, own);
+    CHECK(m.npins == 4 && ui_wm_pin_src(&m, 2) == 0 && ui_wm_pin_src(&m, 3) == 2);  /* Console's left out */
+    CHECK(ui_wm_pin_of(&m, "Console") == 1 && ui_wm_pin_of(&m, "About") == 3 && m.pins[1].tile == UI_TILE_CONSOLE);
+    for (uint32_t k = 0; k < 4; k++) {
+        struct rect r = ui_wm_task_rect(&m, k), it = d.item[2 + k];
+        CHECK(same_rect(r, it.x, it.y, it.w, it.h));
+    }
+    CHECK(same_rect(ui_wm_task_rect(&m, 0), 424, 708, 34, 34) && same_rect(ui_wm_task_rect(&m, 3), 550, 708, 34, 34));
+    /* Files' window uses the fixed tile; an unpinned window's button is
+     * past the dock's items (the desktop lays the dock out again for it). */
+    struct ui_window f = win("Files", 300, 200, false), b = win("B", 300, 200, false);
+    f.pin_key = "Files";
+    ui_wm_open(&m, &f);
+    ui_wm_open(&m, &b);
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    CHECK(ui_wm_task_slots(&m, sl) == 5 && ui_wm_task_slot_of(&m, &f) == 0 && ui_wm_task_slot_of(&m, &b) == 4);
+    CHECK(ui_rect_empty(ui_wm_task_rect(&m, 4)) && ui_wm_task_at(&m, 600, 720) == -1);
+    /* Tile 3 (slot 1) hot: drawn at (457, 691, 51, 51), hit above bar_y,
+     * over a window lying there too. */
+    CHECK(dock_set_hot(&d, 3, 0));
+    CHECK(same_rect(ui_wm_task_rect(&m, 1), 457, 691, 51, 51));
+    struct ui_window *hw = 0;
+    CHECK_EQ(ui_wm_task_at(&m, 480, 692), 1);
+    CHECK(ui_wm_hit(&m, 480, 692, &hw) == UI_HIT_TASKPIN && hw == 0);
+    b.r = (struct rect){ 300, 400, 400, 296 };      /* B's bottom at the work area's end, over the tile */
+    CHECK(ui_wm_hit(&m, 480, 692, &hw) == UI_HIT_TASKPIN && ui_wm_hit(&m, 480, 690, &hw) == UI_HIT_BODY && hw == &b);
+    /* The name plate: over the tile's rest centre (483), its bottom 8 dp
+     * above the tile's largest size (742 - 51 = 691). */
+    struct rect pr = ui_wm_plate_rect(&m, 1, 60, 28);
+    CHECK(same_rect(pr, 453, 655, 60, 28));
+    struct ui_fonts fo = fonts_for(4);
+    ui_wm_set_font(&m, fo.regular);
+    ui_wm_set_now(&m, 1000);
+    ui_wm_pointer(&m, 480, 720, false, false);
+    ui_wm_tip_poll(&m, 1000, true);                 /* at once: no rest */
+    CHECK(m.tip_on && m.tip_shown == 1 && m.tip_r.y + m.tip_r.h == 691 - 8);
+    {   /* in the gaps on either side of the hot tile 3 (slot 1): no tile
+         * hit, the dock's hot tile unchanged there (as the desktop settles
+         * it), and the plate stays slot 1's (the review); away from the dock
+         * (no hot tile) none */
+        int32_t gy = d.item[3].y + d.item[3].h / 2;
+        int32_t gl = d.item[3].x - 1, gr = d.item[3].x + d.item[3].w;
+        CHECK(gl >= d.item[2].x + d.item[2].w && gr < d.item[4].x);
+        CHECK(ui_wm_task_at(&m, gl, gy) == -1 && ui_wm_task_at(&m, gr, gy) == -1);
+        CHECK(dock_hot_at(&d, gl, gy) == 3 && dock_hot_at(&d, gr, gy) == 3 && d.hot == 3);
+        ui_wm_pointer(&m, gl, gy, false, false);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(m.tip_on && m.tip_shown == 1);
+        ui_wm_pointer(&m, gr, gy, false, false);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(m.tip_on && m.tip_shown == 1);
+        CHECK(dock_set_hot(&d, -1, 0));     /* the pointer above the dock: no hot tile */
+        ui_wm_pointer(&m, 480, 600, false, false);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(!m.tip_on);
+        CHECK(dock_set_hot(&d, 3, 0));
+        ui_wm_pointer(&m, 480, 720, false, false);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(m.tip_on && m.tip_shown == 1);
+        /* 1.6a R4-2c (the second review): the plate follows the pointer,
+         * never a hot tile left over (the keyboard's focus just left, the
+         * desktop not yet settled): tile 3 still hot, the pointer above the
+         * dock, then Super+T and Enter there: no plate */
+        ui_wm_pointer(&m, 480, 600, false, false);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(d.hot == 3 && !m.tip_on);
+        CHECK(ui_wm_task_focus(&m) && m.kfocus == 0);
+        for (int i = 0; i < 3; i++)
+            ui_wm_task_move(&m, 1);
+        CHECK(m.kfocus == 3 && m.tip_on && m.tip_shown == 3);  /* About's pin: no window, Enter only asks it opened */
+        ui_wm_task_enter(&m);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(m.kfocus == -1 && d.hot == 3 && !m.tip_on);
+        /* a press in a gap blocks that plate until the pointer moves to another tile */
+        ui_wm_pointer(&m, gl, gy, false, false);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(m.tip_on && m.tip_shown == 1);
+        ui_wm_tip_press(&m);
+        ui_wm_pointer(&m, gr, gy, false, false);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(!m.tip_on && m.tip_block == 1);
+        ui_wm_pointer(&m, 480, 600, false, false);
+        ui_wm_tip_poll(&m, 1000, true);
+        CHECK(m.tip_block == -1);
+        /* across the bar, row by row of x: the plate's slot is the slot of
+         * dock_hot_at's tile (the window manager's copy of its gap rule) */
+        int bad = 0, shown = 0;
+        for (int32_t x = d.bar.x - 2; x < d.bar.x + d.bar.w + 2; x++) {
+            int32_t h = dock_hot_at(&d, x, gy);
+            int want = h >= 2 && h < 6 ? (int)h - 2 : -1;   /* items 2..5: the four tiles' slots */
+            ui_wm_pointer(&m, x, gy, false, false);
+            ui_wm_tip_poll(&m, 1000, true);
+            int got = m.tip_on ? m.tip_shown : -1;
+            if (got != want)
+                bad++;
+            if (got >= 0)
+                shown++;
+        }
+        CHECK_EQ(bad, 0);
+        CHECK(shown > 4 * 34);
+        ui_wm_pointer(&m, 480, 600, false, false);
+    }
+    /* The tiles at rest: Files' colour, its edge, its open dot; Console
+     * pressed; then Files minimised (the dot at half strength). */
+    CHECK(dock_set_hot(&d, -1, 0));
+    static uint8_t px[1024 * 768 * 4];
+    struct surface sf;
+    surface_init(&sf, px, 1024, 768, 1024 * 4, 4);
+    struct ui_canvas cv;
+    ui_canvas_init(&cv, &sf);
+    ui_fill(&cv, (struct rect){ 0, 0, 1024, 768 }, 0x123456);
+    m.pins[1].st = UI_BUTTON_PRESSED;
+    ui_wm_draw_taskbar(&cv, &m, &fo);
+    CHECK_EQ(surface_get(&sf, 426, 725), UI_TILE_FILES);
+    CHECK_EQ(surface_get(&sf, 424, 725), ui_mix(UI_TILE_FILES, 0xFFFFFFu, UI_TASK_EDGE_ALPHA));
+    CHECK_EQ(surface_get(&sf, 440, 748), UI_ACCENT_2);
+    {   /* the dot read from the run-time table (S4a's rule): another accent.2, another dot */
+        struct ui_palette p = ui_palette_dark;
+        p.rgb[UI_C_ACCENT_2] = 0x00FF00u;
+        CHECK(ui_theme_set(&p));
+        ui_fill(&cv, (struct rect){ 0, 0, 1024, 768 }, 0x123456);
+        ui_wm_draw_taskbar(&cv, &m, &fo);
+        CHECK_EQ(surface_get(&sf, 440, 748), 0x00FF00u);
+        CHECK(ui_theme_set(&ui_palette_dark));
+        ui_fill(&cv, (struct rect){ 0, 0, 1024, 768 }, 0x123456);
+        ui_wm_draw_taskbar(&cv, &m, &fo);
+    }
+    CHECK_EQ(surface_get(&sf, 468, 725), ui_mix(UI_TILE_CONSOLE, 0x000000u, UI_TASK_PRESS_MIX));    /* toward black */
+    CHECK_EQ(surface_get(&sf, 482, 748), 0x123456);     /* Console: no window, no dot */
+    CHECK_EQ(surface_get(&sf, 510, 725), UI_TILE_PIN);  /* a.txt: no colour of its own (slate) */
+    CHECK_EQ(surface_get(&sf, 552, 725), UI_TILE_ABOUT);
+    CHECK_EQ(surface_get(&sf, 600, 725), 0x123456);     /* B's button: not drawn */
+    /* Files' colour icon (the folder) on its app tile: its white silhouette,
+     * so no pixel of the folder's own tint inside the tile (the owner, 26
+     * Dec 2026: the tint on Files' blue is under 3:1). */
+    uint32_t white = 0, tint = 0;
+    for (int32_t y = 708; y < 742; y++)
+        for (int32_t x = 424; x < 458; x++) {
+            uint32_t c = surface_get(&sf, x, y);
+            white += c == UI_TILE_ICON;
+            tint += c == UI_ICON_TINT_FOLDER;
+        }
+    CHECK(white > 20 && tint == 0);
+    ui_wm_minimise(&m, &f);
+    ui_fill(&cv, (struct rect){ 0, 0, 1024, 768 }, 0x123456);
+    ui_wm_draw_taskbar(&cv, &m, &fo);
+    CHECK_EQ(surface_get(&sf, 440, 748), ui_mix(0x123456, UI_ACCENT_2, 128));
+    /* The strip damaged as a whole: every tile and the dots under them. */
+    struct rect st = ui_wm_task_strip(&m);
+    CHECK(ui_rect_inside(d.item[5], st) && st.y + st.h >= 748 + 3);
+}
+
 static void test_taskbar_draw(void)
 {
     struct ui_wm m = wm_1024();
     struct ui_fonts f = fonts_for(4);
     ui_wm_set_taskbar(&m, 44, 952);
-    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL } };
+    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL, 0 } };
     ui_wm_set_pins(&m, 1, pins);
     struct ui_window b = win("B", 300, 200, false), c = win("C", 300, 200, false);
     ui_wm_open(&m, &c);
@@ -1603,6 +1789,7 @@ int main(void)
     RUN(test_task_tip);
     RUN(test_task_focus);
     RUN(test_taskbar_draw);
+    RUN(test_dock_taskbar);             /* 1.6a R4-2c */
     RUN(test_switch);
     RUN(test_double_click);
     RUN(test_resize_band);

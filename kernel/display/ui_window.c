@@ -4,6 +4,7 @@
 #include "kernel/display/ui_window.h"
 #include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_icon.h"
+#include "kernel/display/ui_cicon.h"       /* 1.6a R4-2c: an app tile's white silhouette */
 #include "kernel/display/ui_metrics.h"     /* 1.6a R3 */
 #include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_trace.h"
@@ -410,6 +411,9 @@ void ui_wm_init(struct ui_wm *m, int32_t width, int32_t height, int32_t bar_y, u
     m->tip_text[0] = '\0';
     m->kfocus = -1;
     m->font = 0;
+    m->nfixed = 0;                      /* 1.6a R4-2c */
+    m->dock = 0;
+    m->dock_lead = 0;
 }
 
 void ui_wm_clear_events(struct ui_wm *m)
@@ -533,6 +537,15 @@ struct rect ui_wm_place(const struct ui_wm *m, int32_t w, int32_t h)
 enum ui_hit ui_wm_hit(const struct ui_wm *m, int32_t x, int32_t y, struct ui_window **w)
 {
     *w = 0;
+    if (m->dock && y < m->bar_y) {      /* 1.6a R4-2c: a magnified tile, drawn over the windows */
+        struct ui_task_slot sl[UI_TASK_SLOTS];
+        uint32_t n = ui_wm_task_slots(m, sl);
+        int k = ui_wm_task_at(m, x, y);
+        if (k >= 0 && (uint32_t)k < n) {
+            *w = sl[k].w;
+            return sl[k].w ? UI_HIT_TASKBUTTON : UI_HIT_TASKPIN;
+        }
+    }
     for (uint32_t i = m->n; i-- > 0;) {
         struct ui_window *win = m->z[i];
         if (win->minimised || !ui_rect_contains(win->r, x, y))     /* 1.5 stage 8: minimised: no hit */
@@ -1155,12 +1168,25 @@ void ui_wm_set_taskbar(struct ui_wm *m, int32_t x0, int32_t x1)
     m->task_x1 = x1;
 }
 
-/* 1.5 stage 15f: every button 40 dp wide (icon-only), 4 dp apart. */
+void ui_wm_set_dock(struct ui_wm *m, const struct dock *d, int32_t lead)
+{
+    m->dock = d;
+    m->dock_lead = lead;
+}
+
+/* 1.5 stage 15f: every button 40 dp wide (icon-only), 4 dp apart. 1.6a
+ * R4-2c: with a dock, its tile as drawn. */
 struct rect ui_wm_task_rect(const struct ui_wm *m, uint32_t k)
 {
     struct ui_task_slot sl[UI_TASK_SLOTS];
     if (k >= ui_wm_task_slots(m, sl))
         return (struct rect){ 0, 0, 0, 0 };
+    if (m->dock) {
+        int64_t i = (int64_t)m->dock_lead + k;
+        if (i >= m->dock->n || m->dock->kind[i] != DOCK_KIND_TILE)
+            return (struct rect){ 0, 0, 0, 0 };
+        return m->dock->item[i];
+    }
     int32_t top = m->bar_y + ui_window_edge(m->scale), bw = ui_px(40, m->scale), gap = ui_px(4, m->scale);
     int32_t x = m->task_x0 + (int32_t)k * (bw + gap);
     if ((int64_t)x + bw > m->task_x1)       /* past the span: neither drawn nor hit */
@@ -1170,6 +1196,8 @@ struct rect ui_wm_task_rect(const struct ui_wm *m, uint32_t k)
 
 struct rect ui_wm_task_strip(const struct ui_wm *m)
 {
+    if (m->dock)                        /* 1.6a R4-2c: every tile as drawn, and the dots under them */
+        return ui_rect_inflate(m->dock->bounds, ui_px(8, m->scale));
     int32_t top = m->bar_y + ui_window_edge(m->scale);
     return (struct rect){ m->task_x0, top, m->task_x1 - m->task_x0, m->height - top };
 }
@@ -1189,9 +1217,65 @@ static void win_trace(const struct ui_canvas *c, int kind, uint32_t rgb, int64_t
 #endif
 }
 
+/* 1.6a R4-2c: the tiles (the rules in ui_window.h). */
+static void win_draw_tiles(const struct ui_canvas *c, const struct ui_wm *m)
+{
+    uint32_t s = m->scale;
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    uint32_t n = ui_wm_task_slots(m, sl);
+    int32_t g = ui_px(2, s), dot = ui_px(5, s);
+    for (uint32_t k = 0; k < n; k++) {
+        const struct ui_window *w = sl[k].w;
+        struct rect b = ui_wm_task_rect(m, k);
+        struct rect all = ui_rect_inflate(b, 2 * g);
+        all.h += ui_px(4, s) + dot;
+        struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, all) };
+        if (ui_rect_empty(b) || ui_rect_empty(in.clip))
+            continue;
+        const struct ui_task_pin *p = sl[k].pin >= 0 ? &m->pins[sl[k].pin] : 0;
+        enum ui_button_state st = w ? w->task_st : p->st;
+        uint32_t fill = w && w->tile ? w->tile : p && p->tile ? p->tile : UI_TILE_PIN;
+        if (st == UI_BUTTON_PRESSED)
+            fill = ui_mix(fill, UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX);
+        int32_t R = ui_px(UI_TASK_TILE_RADIUS, s);
+        ui_fill_round_aa(&in, b, R, fill, 256);
+        UI_TRACE_PAIR(UI_TRACE_TILE_MARK, 1, 0);    /* the edge's pairs are a tile's (ui_trace.h) */
+        ui_frame_round_aa(&in, b, R, ui_px(1, s), UI_TILE_ICON, UI_TASK_EDGE_ALPHA);
+        UI_TRACE_PAIR(UI_TRACE_TILE_MARK, 0, 0);
+        int icon = p ? p->icon : w->icon;
+        int32_t ip = b.w * 60 / 100, ix = b.x + (b.w - ip) / 2, iy = b.y + (b.h - ip) / 2;
+        bool app = (w && w->tile) || (p && p->tile);
+        if (app && icon >= UI_CICON_FIRST) {
+            /* An app's tile (its own colour): the icon in white, a colour
+             * icon as its white silhouette (C7.3: white on the tiles; its
+             * own tints on Files' blue are under 3:1); the pair traced, as
+             * the mono drawing records none. */
+            win_trace(&in, UI_TRACE_ICON, UI_TILE_ICON, (int64_t)b.x + b.w / 2, (int64_t)b.y + b.h / 2);
+            ui_cicon_draw_mono(&in, icon, ix, iy, ip, UI_TILE_ICON);
+        } else {                        /* a pin with no app colour: a colour icon keeps its tints */
+            ui_icon_draw(&in, icon, ix, iy, ip, icon >= UI_CICON_FIRST ? ui_col(UI_C_TEXT) : UI_TILE_ICON);
+        }
+        if (w) {                        /* the open dot (accent.2, C7.3), half strength while minimised */
+            struct rect d = { b.x + (b.w - dot) / 2, b.y + b.h + ui_px(4, s), dot, dot };
+            uint32_t dc = ui_col(UI_C_ACCENT_2);
+            win_trace(&in, UI_TRACE_STATE, dc, (int64_t)d.x + d.w / 2, (int64_t)d.y + d.h / 2);
+            ui_fill_round_aa(&in, d, dot / 2, dc, w->minimised ? 128 : 256);
+        }
+        if ((m->switching && w && m->target == w) || m->kfocus == (int)k) {  /* the Alt+Tab mark, the focus */
+            struct rect ring = ui_rect_inflate(b, 2 * g);
+            win_trace(&in, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)ring.x + ring.w / 2, ring.y);
+            ui_frame_round_aa(&in, ring, R + 2 * g, g, ui_col(UI_C_ACCENT), 256);
+        }
+    }
+}
+
 void ui_wm_draw_taskbar(const struct ui_canvas *c, const struct ui_wm *m, const struct ui_fonts *f)
 {
     (void)f;                            /* 1.5 stage 15f: icon-only (the title in the tooltip) */
+    if (m->dock) {
+        win_draw_tiles(c, m);
+        return;
+    }
     uint32_t s = m->scale;
     struct ui_task_slot sl[UI_TASK_SLOTS];
     uint32_t n = ui_wm_task_slots(m, sl);
@@ -1478,17 +1562,52 @@ static bool win_same(const char *a, const char *b)
     return *a == *b;
 }
 
+/* 1.6a R4-2c: one pin into m->pins[at] (its state normal). */
+static void win_pin_copy(struct ui_wm *m, uint32_t at, const struct ui_task_pin *p, int src)
+{
+    m->pins[at].key = p->key;
+    m->pins[at].title = p->title;
+    m->pins[at].icon = p->icon;
+    m->pins[at].tile = p->tile;
+    m->pins[at].st = UI_BUTTON_NORMAL;
+    m->pin_src[at] = (int8_t)src;
+}
+
+void ui_wm_set_fixed(struct ui_wm *m, uint32_t n, const struct ui_task_pin *pins)
+{
+    if (n > UI_TASK_FIXED_MAX)
+        n = UI_TASK_FIXED_MAX;
+    for (uint32_t i = 0; i < n; i++)
+        m->fixed[i] = pins[i];
+    m->nfixed = n;
+    ui_wm_set_pins(m, 0, 0);            /* the owner's pins come again (ui_wm_set_pins) */
+}
+
+int ui_wm_pin_src(const struct ui_wm *m, int p)
+{
+    if (p < 0 || (uint32_t)p >= m->npins)
+        return -2;
+    return m->pin_src[p];
+}
+
 void ui_wm_set_pins(struct ui_wm *m, uint32_t n, const struct ui_task_pin *pins)
 {
     if (n > UI_TASK_PINS_MAX)
         n = UI_TASK_PINS_MAX;
     win_tip_hide(m);
+    /* 1.6a R4-2c: the fixed pins first; an owner's pin with a fixed key
+     * left out (the fixed tile is that button). */
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < m->nfixed; i++)
+        win_pin_copy(m, at++, &m->fixed[i], -1);
     for (uint32_t i = 0; i < n; i++) {
-        m->pins[i].key = pins[i].key;
-        m->pins[i].title = pins[i].title;
-        m->pins[i].icon = pins[i].icon;
-        m->pins[i].st = UI_BUTTON_NORMAL;
+        bool dup = false;
+        for (uint32_t j = 0; j < m->nfixed; j++)
+            dup = dup || win_same(m->fixed[j].key, pins[i].key);
+        if (!dup)
+            win_pin_copy(m, at++, &pins[i], (int)i);
     }
+    n = at;
     m->npins = n;
     m->pin_pressed = -1;
     m->pin_open = -1;
@@ -1536,7 +1655,7 @@ uint32_t ui_wm_task_slots(const struct ui_wm *m, struct ui_task_slot *out)
 
 int ui_wm_task_at(const struct ui_wm *m, int32_t x, int32_t y)
 {
-    if (y < m->bar_y)
+    if (y < m->bar_y && !m->dock)       /* 1.6a R4-2c: a magnified tile rises above bar_y */
         return -1;
     struct ui_task_slot sl[UI_TASK_SLOTS];
     uint32_t n = ui_wm_task_slots(m, sl);
@@ -1658,6 +1777,25 @@ static void win_tip_hide(struct ui_wm *m)
     event_state(m, UI_EV_TIP_HIDE, 0, UI_BUTTON_NORMAL);
 }
 
+struct rect ui_wm_plate_rect(const struct ui_wm *m, uint32_t k, int32_t w, int32_t h)
+{
+    uint32_t s = m->scale;
+    struct rect b = ui_wm_task_rect(m, k);
+    int32_t cx = b.x + b.w / 2, top = m->bar_y;
+    if (m->dock && !ui_rect_empty(b)) {  /* 1.6a R4-2c: over the tile's rest centre and its largest size */
+        int32_t i = m->dock_lead + (int32_t)k;
+        int32_t rh = m->dock->rest_w[i], bottom = m->dock->bar_y + (m->dock->bar_h - rh) / 2 + rh;
+        cx = m->dock->rest_cx2[i] / 2;
+        top = bottom - m->dock->peak[i];
+    }
+    int32_t x = cx - w / 2, lo = ui_px(8, s), hi = m->width - ui_px(8, s) - w;
+    if (x > hi)
+        x = hi;
+    if (x < lo)
+        x = lo;
+    return (struct rect){ x, top - ui_px(8, s) - h, w, h };
+}
+
 /* The tooltip of button k shown (the rules in ui_window.h). */
 static void win_tip_show(struct ui_wm *m, int k)
 {
@@ -1671,12 +1809,7 @@ static void win_tip_show(struct ui_wm *m, int k)
     uint32_t s = m->scale;
     win_tip_fit(m, title, ui_px(320, s));
     int32_t pad = ui_px(8, s), w = win_text_w(m, m->tip_text) + 2 * pad, h = ui_px(28, s);
-    int32_t x = b.x + b.w / 2 - w / 2, lo = ui_px(8, s), hi = m->width - ui_px(8, s) - w;
-    if (x > hi)
-        x = hi;
-    if (x < lo)
-        x = lo;
-    m->tip_r = (struct rect){ x, m->bar_y - ui_px(8, s) - h, w, h };
+    m->tip_r = ui_wm_plate_rect(m, (uint32_t)k, w, h);
     m->tip_on = true;
     m->tip_shown = k;
     damage(m, m->tip_r);
@@ -1691,9 +1824,52 @@ static void win_tip_show(struct ui_wm *m, int k)
 /* After the pointer or the windows changed: the button the pointer rests
  * on (nothing held or pressed, no drag), its clock started again when it
  * changes; a tooltip shown elsewhere hidden. */
+/* 1.6a R4-2c (the review): the slot under the pointer, and in a gap between
+ * two tiles on the dock's bar the slot of the tile whose drawn centre is
+ * nearest (the left one on a tie), as dock_core.c's dock_hot_at chooses the
+ * tile it magnifies (test_ui_window compares the two across the bar). Read
+ * from the pointer, never from the dock's hot tile, which a keyboard focus
+ * just left still holds until the next frame. -1: none. */
+static int win_slot_near(const struct ui_wm *m)
+{
+    int at = ui_wm_task_at(m, m->x, m->y);
+    const struct dock *d = m->dock;
+    if (at >= 0 || !d)
+        return at;
+    struct rect b = d->bar;
+    if (m->x < b.x || m->x >= b.x + b.w || m->y < b.y || m->y >= b.y + b.h)
+        return -1;
+    int32_t first = -1, last = -1;
+    for (int32_t i = 0; i < d->n; i++)
+        if (d->kind[i] == DOCK_KIND_TILE) {
+            if (first < 0)
+                first = i;
+            last = i;
+        }
+    if (first < 0 || m->x < d->item[first].x || m->x >= d->item[last].x + d->item[last].w)
+        return -1;
+    int32_t best = -1;
+    int64_t bd = 0;
+    for (int32_t i = first; i <= last; i++) {
+        if (d->kind[i] != DOCK_KIND_TILE)
+            continue;
+        int64_t dx = 2 * (int64_t)m->x + 1 - (2 * (int64_t)d->item[i].x + d->item[i].w);
+        if (dx < 0)
+            dx = -dx;
+        if (best < 0 || dx < bd) {
+            best = i;
+            bd = dx;
+        }
+    }
+    if (best < m->dock_lead || !win_slot_title(m, (int)(best - m->dock_lead)))
+        return -1;
+    return (int)(best - m->dock_lead);
+}
+
 static void win_tip_update(struct ui_wm *m)
 {
-    int at = m->drag || m->resize ? -1 : ui_wm_task_at(m, m->x, m->y);
+    /* 1.6a R4-2c (the review): in a gap the nearest tile's plate stays, as its magnify does */
+    int at = m->drag || m->resize ? -1 : win_slot_near(m);
     if (m->tip_block >= 0 && at != m->tip_block)
         m->tip_block = -1;
     if (m->kfocus >= 0)
@@ -1710,7 +1886,7 @@ static void win_tip_update(struct ui_wm *m)
 
 void ui_wm_tip_press(struct ui_wm *m)
 {
-    int at = ui_wm_task_at(m, m->x, m->y);
+    int at = win_slot_near(m);              /* 1.6a R4-2c (the review): a press in a gap blocks that plate too */
     m->tip_block = at;
     m->tip_slot = -1;
     win_tip_hide(m);
@@ -1729,7 +1905,8 @@ void ui_wm_tip_poll(struct ui_wm *m, uint64_t now, bool allowed)
     }
     if (m->tip_on && !win_slot_title(m, m->tip_shown))
         win_tip_hide(m);                /* its button gone */
-    if (m->tip_slot >= 0 && !m->tip_on && now - m->tip_since >= UI_WM_TIP_TICKS)
+    /* 1.6a R4-2c: the name plate at once (no rest) with a dock */
+    if (m->tip_slot >= 0 && !m->tip_on && (m->dock || now - m->tip_since >= UI_WM_TIP_TICKS))
         win_tip_show(m, m->tip_slot);
 }
 
@@ -1742,8 +1919,9 @@ void ui_wm_draw_tip(const struct ui_canvas *c, const struct ui_wm *m, const stru
         return;
     uint32_t s = m->scale;
     struct rect r = m->tip_r;
-    ui_fill_round(&in, r, ui_px(4, s), UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
-    ui_frame_round(&in, r, ui_px(4, s), ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
+    int32_t R = ui_px(m->dock ? 6 : 4, s);  /* 1.6a R4-2c: the name plate's radius */
+    ui_fill_round(&in, r, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE));
+    ui_frame_round(&in, r, R, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
     ui_text(&in, f->regular, r.x + ui_px(8, s), r.y + (r.h - (int32_t)f->regular->height) / 2, m->tip_text, ui_col(UI_C_TEXT));
 }
 

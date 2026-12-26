@@ -5309,6 +5309,7 @@ void files_app_setup(const struct files_app_env *env)
     w->title = "Files";
     w->icon = UI_ICON_FOLDER;
     w->pin_key = "Files";               /* 1.5 stage 15f: the Files app's pin */
+    w->tile = UI_TILE_FILES;            /* 1.6a R4-2c: its taskbar tile */
     w->paint = files_app_paint;
     w->grows = true;
     w->fx = true;                       /* 1.6a R3: the v0.3 frame on every window */
@@ -8491,6 +8492,21 @@ static void fa_pins_load(void)
     fa_pins_log();                      /* 1.5 stage 15e: for the tests */
     pins_setup(&fa_m->tpins, TPINS_MAX, true);      /* 1.5 stage 15f: the taskbar's */
     fa_pins_read(&fa_m->tpins, TPINS_FILE, "Taskbar", "no pins");
+    /* 1.6a R4-2c (the owner's decision, 26 Dec 2026): Files and Console are
+     * fixed tiles, so a pin of either (made in v1.5) is left out as it is
+     * read: it holds none of the 9 places. The file is not written for it;
+     * it loses the line at its next save (a pin added or removed). */
+    for (uint32_t i = 0; i < fa_m->tpins.n;) {
+        uint32_t len = 0;
+        const char *p = pins_path(&fa_m->tpins, i, &len);
+        int app = pins_app(p, len);
+        if (app == 0 || app == 1) {     /* pins_core.c's Files and Console */
+            klogf("Taskbar: the pin '%s' left out (a fixed tile)\n", p);
+            pins_remove(&fa_m->tpins, i);
+            continue;
+        }
+        i++;
+    }
     files_app_taskbar_layout();
 }
 
@@ -8865,6 +8881,7 @@ void files_app_panel_action(enum ui_menu_action a, int tile)
  * pins (pins_core.h; files_app.h) ---- */
 
 static const int fa_tpin_app_icons[3] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT };
+static const uint32_t fa_tpin_app_tiles[3] = { UI_TILE_FILES, UI_TILE_CONSOLE, UI_TILE_ABOUT };    /* 1.6a R4-2c */
 
 /* For the tests (desktoplog): "files: tpins <n>", then "files: tpin <i>
  * <kind> <key>" each (A an app, D, F, L, E, N as the M panel's). */
@@ -8919,6 +8936,7 @@ void files_app_taskbar_layout(void)
         fa_m->task[i].icon = app >= 0 ? fa_tpin_app_icons[app]
                                       : fa_path_icon(p, len, (enum files_kind)fa_m->tpin_kind[i]);
         fa_m->task[i].st = UI_BUTTON_NORMAL;
+        fa_m->task[i].tile = app >= 0 ? fa_tpin_app_tiles[app] : 0;     /* 1.6a R4-2c */
     }
     fa_tpins_log();
     if (fa_env.taskbar)

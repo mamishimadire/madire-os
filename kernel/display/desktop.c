@@ -243,15 +243,18 @@ bool desktop_clock_hold(bool desktop_test, bool clockrun)
     return desk_clock_held;
 }
 
+_Static_assert(DESKTOP_DATE_SIZE == RTC_DATE_SIZE, "the taskbar's date holds rtc_date_text's text");
+
 static void read_clock(char out[DESKTOP_CLOCK_SIZE])
 {
     if (desk_clock_held && desk_clock_kept) {
         ksnprintf(out, DESKTOP_CLOCK_SIZE, "%s", desk_clock_first);
-        return;
+        return;                         /* 1.6a R4-2c: the date held with it (lay.date unchanged) */
     }
     struct rtc_raw raw;
     bool ok = cmos_rtc_read(&raw);
     rtc_clock_text(&raw, ok, out);
+    rtc_date_text(&raw, ok, lay.date);  /* 1.6a R4-2c: the clock's second line */
     if (desk_clock_held) {
         ksnprintf(desk_clock_first, DESKTOP_CLOCK_SIZE, "%s", out);
         desk_clock_kept = true;
@@ -404,10 +407,76 @@ static void desk_occlude(void)
         comp_occlude(&comp, desk_windows_k, desk_occ);      /* refused (none) past the last layer */
 }
 
+/* 1.6a R4-2c: the floating taskbar kept in step (desktop_core.h): the
+ * dock's tiles with the taskbar's slots, the hot tile with the pointer or
+ * the keyboard's focus, the easing a frame every DESK_DOCK_FRAME ticks; the
+ * menus told where the M button and the clock went. */
+#define DESK_DOCK_FRAME 2
+static int32_t desk_dock_n = -1;        /* the slots last laid out */
+static uint64_t desk_dock_at;           /* the last easing frame */
+
+static void desk_dock_moved(struct rect dmg)
+{
+    comp_damage(&comp, dmg);
+    desk_menus.m_cell = lay.m_cell;
+    desk_menus.clock = lay.clock_box;
+}
+
+static bool desk_dock_step(void)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    int32_t n = (int32_t)ui_wm_task_slots(&wm, sl);
+    struct rect dmg;
+    bool any = n != desk_dock_n;
+    if (n != desk_dock_n) {
+        struct rect was = desktop_dock_extent(&lay);
+        int32_t got = desktop_layout_slots(&lay, n);
+        if (got < n)
+            klogf("Desktop: the taskbar shows %d of %d buttons (no room for more)\n", got, n);
+        desk_dock_n = n;
+        desk_dock_moved(ui_rect_union(was, desktop_dock_extent(&lay)));
+    }
+    uint64_t now = timer_ticks();
+    bool inside = !desk_menus.menu_open && !desk_menus.dlg_open && !files_app_dialog_open() && !wm.drag &&
+                  !wm.resize && !wm.switching;
+    bool moved = wm.kfocus >= 0 ? desktop_dock_hot_slot(&lay, wm.kfocus, now, &dmg)
+                                : desktop_dock_hot(&lay, desk_px, desk_py, inside, now, &dmg);
+    if (moved)
+        desk_dock_moved(dmg);
+    if (lay.dock.moving && now - desk_dock_at >= DESK_DOCK_FRAME) {
+        desk_dock_at = now;
+        if (desktop_dock_tick(&lay, now, &dmg))
+            desk_dock_moved(dmg);
+    }
+    return any || moved;
+}
+
+/* 1.6a R4-2c: the dock settled for a packet's place before the packet is
+ * hit, so the tile hit is the tile magnified there (a test boot's sizes
+ * change at once; eased, only the targets do and the tiles as drawn are
+ * hit). Without it a pointer moved from a magnified tile to a gap was hit
+ * on the old sizes: one tile's hover and name plate over another tile
+ * magnified. */
+static void desk_dock_settle(int32_t x, int32_t y)
+{
+    desk_px = x;
+    desk_py = y;
+    int i = 0;
+    while (i < 8 && desk_dock_step())
+        i++;
+    if (i == 8)     /* the review: never seen; a tile that flips with its neighbour is said, not hidden */
+        klogf("desktop: the dock not settled at (%d, %d) after 8 steps\n", (int)x, (int)y);
+}
+
 static void taskbar_layer(void *ctx, struct surface *b, struct rect r)
 {
     (void)ctx;
+    /* 1.6a R4-2c (R-11): the bar over the frosted copy at the glass strength. */
+    struct ui_backdrop bd;
+    lay.bd = desk_backdrop(&bd);
+    lay.glass = desk_glass_a;
     desktop_draw_taskbar_m(b, &lay, r, clock, desk_menus.m_state);    /* 1.3 stage 5: the M button's state */
+    lay.bd = 0;
     struct ui_canvas c;                 /* 1.5 stage 8: the window buttons */
     ui_canvas_init(&c, b);
     ui_canvas_clip(&c, r);
@@ -652,6 +721,7 @@ static void desk_keys_composed(uint64_t now)
  * the damaged rectangles merged first (ui_damage_merge_overlaps). */
 static void compose(void)
 {
+    desk_dock_step();                   /* 1.6a R4-2c */
     refresh_surfaces();
     if (comp_pending(&comp)) {
         uint64_t rects_in = comp.damage.n, px_in = 0, px_out = 0;
@@ -1028,8 +1098,8 @@ static void log_events(void)
 static void desk_taskbar_pins(uint32_t n, const struct ui_task_pin *pins)
 {
     ui_wm_set_pins(&wm, n, pins);
-    if (logging)
-        kserialf("desktop: taskbar pins %u\n", wm.npins);
+    if (logging)                        /* 1.6a R4-2c: the owner's pins (the fixed ones not counted) */
+        kserialf("desktop: taskbar pins %u\n", wm.npins - wm.nfixed);
 }
 
 /* ---- The background cache (slot 506's third area) ---- */
@@ -1226,6 +1296,7 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     console_win.w.paint = desk_console_paint;   /* 1.3 stage 4b */
     console_win.w.buttons = UI_WIN_MINIMISE;    /* 1.5 stage 8: 80x25 stays: minimise only (C4) */
     console_win.w.pin_key = "Console";          /* 1.5 stage 15f: the app's taskbar pin */
+    console_win.w.tile = UI_TILE_CONSOLE;       /* 1.6a R4-2c */
     console_win.w.fx = true;                    /* 1.6a R3: the v0.3 frame on every window */
     ksnprintf(about_display, sizeof(about_display), "%ux%ux%u", fi->width, fi->height, fi->bpp);
     ksnprintf(about_memory, sizeof(about_memory), "%u MB", usable_mb);
@@ -1247,6 +1318,7 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     about_win.w.h = h;
     about_win.w.esc_closes = true;
     about_win.w.pin_key = "About";              /* 1.5 stage 15f */
+    about_win.w.tile = UI_TILE_ABOUT;           /* 1.6a R4-2c */
     about_win.w.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;   /* 1.5 stage 8 (C4) */
     about_win.w.resizable = true;       /* 1.5 stage 9 (C4): it grows; its own size is the smallest */
     about_win.w.min_w = w;
@@ -1553,9 +1625,18 @@ static void desk_pointer_busy_once(const char *why)
 /* 1.5 stage 15f: taskbar pin p opened (its button clicked, Enter on it,
  * its menu's Open): an app opened here (the Console window: true, the
  * caller starts the console), a path by files_app. */
+static bool same(const char *a, const char *b);
+
 static bool desk_pin_open(int p)
 {
-    int app = files_app_tpin_open(p);
+    /* 1.6a R4-2c: p is the window manager's pin; a fixed one (Files,
+     * Console) opens its app here, any other files_app's pin src. */
+    int src = ui_wm_pin_src(&wm, p);
+    if (src == -2)
+        return false;
+    int app = src >= 0 ? files_app_tpin_open(src) : same(wm.pins[p].key, "Files") ? 0 : 1;
+    if (src == -1)
+        klogf("Taskbar: '%s' opened (a fixed tile)\n", wm.pins[p].key);
     if (app == 0) {
         desk_open_files();
     } else if (app == 1) {
@@ -1580,7 +1661,7 @@ static enum ui_menu_action desk_menu_done(void)
     if (pin >= 0 && (a == UI_MENU_F_OPEN || a == UI_MENU_TUNPIN)) {
         log_events();
         if (a == UI_MENU_TUNPIN) {
-            files_app_tpin_remove(pin);
+            files_app_tpin_remove(ui_wm_pin_src(&wm, pin));  /* 1.6a R4-2c: never a fixed one (-1: nothing) */
             log_events();
         } else if (desk_pin_open(pin)) {
             a = UI_MENU_CONSOLE;
@@ -1746,16 +1827,31 @@ static void desk_perf_compose_full(void)
  * test=perf boots (desk_perf). */
 static bool desk_perf_frost_build(void);
 
+/* 1.6a R4-2c: the probe's magnify-step: the dock's magnify on tile slot
+ * (-1: at rest), as the pointer or the keyboard focus moves it, the whole
+ * change at once (instant, as on test=desktop boots: a step's largest
+ * damage, on every boot the probe runs on). */
+static bool desk_perf_dock_step(int32_t slot, struct rect *dmg)
+{
+    bool was = lay.dock.instant;
+    *dmg = (struct rect){ 0, 0, 0, 0 };
+    lay.dock.instant = true;
+    bool moved = desktop_dock_hot_slot(&lay, slot, timer_ticks(), dmg);
+    lay.dock.instant = was;
+    return moved;
+}
+
 static void desk_perf_run(void)
 {
     struct perf_env pe;                 /* field by field (no struct copy the compiler could turn into a call) */
     pe.frost = desk_frost.w > 0 && !desk_glass_off;     /* 1.6a R4-2 */
     pe.frost_build = desk_perf_frost_build;
     pe.backdrop = desk_backdrop;
+    pe.dock_step = desk_perf_dock_step;
     pe.back = back;
     pe.scale = scale;
     pe.work = (struct rect){ 0, 0, (int32_t)back->width, lay.bar.y };
-    pe.tile = (struct rect){ lay.bar.x + lay.bar.w / 2 - 17, lay.bar.y + (lay.bar.h - 34) / 2, 34, 34 };
+    pe.tile = desktop_dock_slot(&lay, 0);  /* 1.6a R4-2c: Files' fixed tile */
     pe.below = desk_perf_below;
     pe.above = desk_perf_above;
     pe.present = desk_perf_present;
@@ -1763,6 +1859,8 @@ static void desk_perf_run(void)
     pe.files_open = desk_open_files;
     perf_probe_fonts(fonts.regular, ui_fonts_mono(&fonts));     /* 1.6a R2: the text ops */
     perf_probe_run(&pe);
+    struct rect dock_dmg;
+    desk_perf_dock_step(-1, &dock_dmg); /* 1.6a R4-2c: the dock back at rest (the whole screen follows) */
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)back->width, (int32_t)back->height });
 }
 
@@ -1961,7 +2059,12 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     scale = cl->scale;
     desk_uifont_open(scale);            /* 1.6a R2: before the windows take their fonts */
     setup_windows(fi, cl);
-    desktop_layout_clock(&lay, fonts.regular);  /* 1.6a R2: the clock in the interface font */
+    /* 1.6a R2: the clock in the interface font; 1.6a R4-2c: two lines (the
+     * time 13/600, the date 12/400), the magnify instant on test boots. */
+    desktop_layout_clock2(&lay, fonts.bold, ui_fonts_small(&fonts));     /* the bitmap faces without the module */
+    lay.dock.instant = wanted;
+    if (logging)                        /* the tests' proof (the ease ends before any screenshot) */
+        kserialf("desktop: dock magnify %s\n", lay.dock.instant ? "instant (a test boot)" : "eased over 14 ticks");
     uint32_t free_pages = pmm_free_pages();
     plan_cache(free_pages);
     uint32_t tables, pages;
@@ -1985,9 +2088,14 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     comp_add_layer(&comp, taskbar_layer, 0);
     comp_add_layer(&comp, desk_overlay_layer, 0);                /* 1.3 stage 5 */
     ui_wm_init(&wm, (int32_t)fi->width, (int32_t)fi->height, lay.bar.y, scale, &comp.damage);
-    /* 1.5 stage 8: the window buttons from 4 dp after the M cell to 16 dp
-     * before the clock. */
-    ui_wm_set_taskbar(&wm, lay.m_cell.x + lay.m_cell.w + ui_px(4, scale), lay.clock_box.x - ui_px(16, scale));
+    /* 1.6a R4-2c: the floating taskbar's tiles (the dock's items after the
+     * M button and the separator), Files and Console fixed first. */
+    ui_wm_set_dock(&wm, &lay.dock, DESKTOP_DOCK_LEAD);
+    static const struct ui_task_pin fixed[UI_TASK_FIXED_MAX] = {
+        { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL, UI_TILE_FILES },
+        { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL, UI_TILE_CONSOLE },
+    };
+    ui_wm_set_fixed(&wm, UI_TASK_FIXED_MAX, fixed);
     ui_wm_set_font(&wm, fonts.regular);     /* 1.5 stage 15f: the tooltip's */
     ui_menus_init(&desk_menus, &wm, &about_win.w, &console_win.w, lay.m_cell, &fonts);
     desk_menus.clock = lay.clock_box;   /* 1.5 stage 15c: no menu on the clock */
@@ -2078,6 +2186,7 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
     if (left_down || right_down || middle_down)
         deskkeys_pointer(&desk_keys);   /* 1.5 stage 9b: with Super held, the menu stays shut */
     ui_wm_set_now(&wm, timer_ticks());  /* 1.5 stage 8: the double click's clock */
+    desk_dock_settle(x, y);             /* 1.6a R4-2c */
     /* 1.5 stage 15b (D3): the desktop's dialog keeps every packet while open. */
     if (files_app_dialog_open()) {
         files_app_dialog_pointer(x, y, left_down, left_up);

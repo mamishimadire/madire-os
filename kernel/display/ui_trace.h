@@ -44,12 +44,17 @@
  *     each colour already mixed towards the background, against the same
  *     background (or its mixed trace colour): no token, so checked at
  *     >= 3:1 as computed.
+ * 1.6a R4-2c (R-12: every taskbar tile's 1 dp white edge at 0.40):
+ *   - UI_TRACE_TILE_MARK: not a pair: fg 1 before a tile's edge is drawn,
+ *     0 after it; the tool records the UI_TRACE_EDGE pairs in between as
+ *   - UI_TRACE_TILE_EDGE: a tile's edge, white over the tile's fill (or
+ *     its smooth rim), checked as the edge's colour against the taskbar.
  */
 
 #include <stdint.h>
 
 enum { UI_TRACE_TEXT, UI_TRACE_ICON, UI_TRACE_STATE, UI_TRACE_CARRIED_BAR, UI_TRACE_CARRIED_POINTER,
-       UI_TRACE_LOGO, UI_TRACE_EDGE, UI_TRACE_UNDER, UI_TRACE_CUT };
+       UI_TRACE_LOGO, UI_TRACE_EDGE, UI_TRACE_UNDER, UI_TRACE_CUT, UI_TRACE_TILE_MARK, UI_TRACE_TILE_EDGE };
 
 #ifdef UI_TRACE
 void ui_trace(int kind, uint32_t fg, uint32_t bg);

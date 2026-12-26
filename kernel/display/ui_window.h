@@ -131,6 +131,26 @@
  *     (back: the previous), with a 2 dp `accent` ring of radius 4 dp, 2 dp
  *     inside its taskbar button; the commit restores, raises and focuses
  *     the marked window; cancel just removes the ring.
+ *   - 1.6a R4-2c (docs/plans/1.6.md C7, R-12 and R-13): the floating
+ *     taskbar. With a dock (ui_wm_set_dock; dock_core.h) button k is the
+ *     dock's item lead + k as drawn (magnified tiles included; none past
+ *     the dock's items), hit by its drawn rectangle, even above bar_y
+ *     (over a window there: the tile is drawn on top, so it is hit first).
+ *     The fixed pins (ui_wm_set_fixed: Files and Console) come before the
+ *     owner's pins, which skip a fixed key; ui_wm_pin_src maps a button's
+ *     pin back. A tile is drawn as its rounded square (radius
+ *     UI_TASK_TILE_RADIUS dp) in the app's colour (the pin's or window's
+ *     `tile`; 0: UI_TILE_PIN, slate), mixed UI_TASK_PRESS_MIX/256 toward
+ *     black while pressed; a 1 dp white edge at UI_TASK_EDGE_ALPHA on its
+ *     border (R-12); its icon, 60 % of the tile, centred, white (on an
+ *     app's tile a colour icon as its white silhouette; on a pin with no
+ *     app colour a colour icon in its own colours); an open window's dot (5 dp, `#22D3EE`,
+ *     half strength while minimised) 4 dp under the tile's centre bottom;
+ *     the Alt+Tab ring and the keyboard focus's ring 2 dp outside the
+ *     tile, radius UI_TASK_TILE_RADIUS + 2 dp. The tooltip becomes the name
+ *     plate: shown at once (no rest), radius 6 dp, its bottom 8 dp above
+ *     the tile's largest size at the peak (dock_target), centred over the
+ *     tile's rest centre.
  *
  * 1.5 stage 9 (docs/plans/1.5.md, C4): resizing by the edges and corners.
  *   - a window whose owner sets `resizable` (with its minimum size min_w x
@@ -196,6 +216,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "kernel/display/dock_core.h"
 #include "kernel/display/ui_draw.h"
 #include "kernel/display/ui_font.h"
 #include "kernel/display/ui_rect.h"
@@ -204,8 +225,19 @@
 #define UI_WINDOWS_MAX   6      /* 1.5 stage 8: 4 -> 6 (C4) */
 #define UI_WM_EVENTS     32     /* 1.5 stage 8: 16 -> 32 (a restore logs more) */
 #define UI_WM_DCLICK_TICKS 50u  /* 1.5 stage 8: 500 ms at 100 Hz */
-#define UI_TASK_PINS_MAX 9      /* 1.5 stage 15f: the taskbar's pins (pins_core.h's TPINS_MAX) */
-#define UI_TASK_SLOTS    (UI_TASK_PINS_MAX + UI_WINDOWS_MAX)
+#define UI_TASK_PINS_MAX 9      /* 1.5 stage 15f: the owner's taskbar pins (pins_core.h's TPINS_MAX) */
+#define UI_TASK_FIXED_MAX 2     /* 1.6a R4-2c: the fixed pins (Files, Console) */
+#define UI_TASK_ALL_PINS (UI_TASK_FIXED_MAX + UI_TASK_PINS_MAX)
+#define UI_TASK_SLOTS    (UI_TASK_ALL_PINS + UI_WINDOWS_MAX)
+#define UI_TASK_TILE_RADIUS 9   /* 1.6a R4-2c: dp */
+#define UI_TASK_EDGE_ALPHA  102 /* 1.6a R4-2c (R-12): the tile edge, white at 0.40 */
+#define UI_TASK_PRESS_MIX   31  /* 1.6a R4-2c: pressed, 0.12 toward UI_TASK_PRESS_RGB */
+#define UI_TASK_PRESS_RGB   0x000000u   /* black (the owner, 26 Dec: white put slate pins' tints under 3:1) */
+#define UI_TILE_FILES       0x1E6FD9u   /* 1.6a R4-2c: the apps' tile colours (C7.3) */
+#define UI_TILE_CONSOLE     0x334155u
+#define UI_TILE_ABOUT       0x0F2A4Au
+#define UI_TILE_PIN         0x334155u   /* a tile with no app colour (a pinned item, a window): slate */
+#define UI_TILE_ICON        0xFFFFFFu   /* an icon on an app's tile, and the tile's edge */
 #define UI_WM_TIP_TICKS  50u    /* 1.5 stage 15f: the tooltip after 500 ms at 100 Hz */
 #define UI_WM_TIP_TEXT   128    /* the tooltip's text as shown (cut with "...") */
 
@@ -265,6 +297,7 @@ struct ui_window {
     /* 1.5 stage 15f: what a taskbar pin of this window names ("Files", "Console", "About", or the Text
      * Viewer's file), set by the window's owner; null: it cannot be pinned. */
     const char *pin_key;
+    uint32_t tile;              /* 1.6a R4-2c: its taskbar tile's colour (0: UI_TILE_PIN) */
 };
 
 /* 1.5 stage 15f: a taskbar pin as the window manager shows it (the owner's
@@ -275,6 +308,7 @@ struct ui_task_pin {
     const char *title;
     int icon;
     enum ui_button_state st;    /* its button's state while no window uses it */
+    uint32_t tile;              /* 1.6a R4-2c: its tile's colour (0: UI_TILE_PIN) */
 };
 
 /* 1.5 stage 15f: a taskbar button: a pin (from 0; -1 none) and the window
@@ -368,8 +402,15 @@ struct ui_wm {
      * when, the button a press blocked until the pointer leaves it, shown
      * or not, on which button, its rectangle and text), the button with
      * the keyboard focus (-1) and the font the tooltip is measured with. */
-    struct ui_task_pin pins[UI_TASK_PINS_MAX];
+    struct ui_task_pin pins[UI_TASK_ALL_PINS];  /* 1.6a R4-2c: the fixed ones first */
     uint32_t npins;
+    /* 1.6a R4-2c: the fixed pins (nfixed of them, first in pins), each
+     * pin's place in the owner's list (-1: fixed), the dock. */
+    struct ui_task_pin fixed[UI_TASK_FIXED_MAX];
+    uint32_t nfixed;
+    int8_t pin_src[UI_TASK_ALL_PINS];
+    const struct dock *dock;
+    int32_t dock_lead;
     int pin_pressed, pin_open;
     int tip_slot, tip_block, tip_shown;
     uint64_t tip_since;
@@ -594,6 +635,23 @@ void ui_wm_set_pins(struct ui_wm *m, uint32_t n, const struct ui_task_pin *pins)
 
 /* The pin naming key (or a window's pin_key), or -1. */
 int ui_wm_pin_of(const struct ui_wm *m, const char *key);
+
+/* 1.6a R4-2c: the fixed pins (at most UI_TASK_FIXED_MAX; Files and
+ * Console), before the owner's; the owner's are dropped until the next
+ * ui_wm_set_pins (the desktop sets the fixed ones once, at its start). */
+void ui_wm_set_fixed(struct ui_wm *m, uint32_t n, const struct ui_task_pin *pins);
+
+/* 1.6a R4-2c: pin p's place in the owner's list (ui_wm_set_pins), -1 for
+ * a fixed pin, -2 for no such pin. */
+int ui_wm_pin_src(const struct ui_wm *m, int p);
+
+/* 1.6a R4-2c: the buttons at the dock's items lead + k (0: as before
+ * R4-2c, from task_x0). */
+void ui_wm_set_dock(struct ui_wm *m, const struct dock *d, int32_t lead);
+
+/* 1.6a R4-2c: where the name plate of button k goes (its size from the
+ * text), as the rules above say. */
+struct rect ui_wm_plate_rect(const struct ui_wm *m, uint32_t k, int32_t w, int32_t h);
 
 /* The taskbar's buttons in order (the rules above) into out (at least
  * UI_TASK_SLOTS of them); their number. */

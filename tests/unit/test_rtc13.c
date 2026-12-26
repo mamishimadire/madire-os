@@ -69,6 +69,46 @@ static void test_unreadable(void)
     CHECK(shows(0x13, 0x10, BCD12, true, "--:--"));         /* hour 13 on a 12-hour clock */
 }
 
+/* 1.6a R4-2c: rtc_date_text, the taskbar clock's second line. */
+static int dated(uint8_t day, uint8_t month, uint8_t status_b, bool ok, const char *want)
+{
+    struct rtc_raw r = { 0x30, 0x10, 0x12, day, month, 0x26, status_b };
+    char out[RTC_DATE_SIZE];
+    memset(out, 'x', sizeof(out));
+    rtc_date_text(&r, ok, out);
+    if (strcmp(out, want) != 0) {
+        printf("    got '%s', expected '%s'\n", out, want);
+        return 0;
+    }
+    return 1;
+}
+
+static void test_date(void)
+{
+    CHECK(dated(0x26, 0x12, BCD24, true, "26 Dec"));
+    CHECK(dated(0x06, 0x12, BCD24, true, "6 Dec"));     /* no leading zero */
+    CHECK(dated(0x01, 0x01, BCD24, true, "1 Jan"));
+    CHECK(dated(0x31, 0x10, BCD24, true, "31 Oct"));
+    CHECK(dated(10, 2, BIN24, true, "10 Feb"));
+    CHECK(dated(0x09, 0x03, BCD12, true, "9 Mar"));    /* hour 0x12: 12 PM on a BCD 12-hour clock */
+    static const char *names[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    int bad = 0;
+    for (uint8_t m = 1; m <= 12; m++) {
+        char want[8] = { '1', '5', ' ', names[m - 1][0], names[m - 1][1], names[m - 1][2], 0, 0 };
+        bad += !dated(15, m, BIN24, true, want);
+    }
+    CHECK_EQ(bad, 0);
+    CHECK_EQ(strlen("31 Dec") + 1, RTC_DATE_SIZE);
+    /* The read failed or a field is invalid: no second line. */
+    CHECK(dated(0x26, 0x12, BCD24, false, ""));
+    CHECK(dated(0x00, 0x12, BCD24, true, ""));          /* day 0 */
+    CHECK(dated(0x32, 0x12, BCD24, true, ""));          /* day 32 */
+    CHECK(dated(0x15, 0x13, BCD24, true, ""));          /* month 13 */
+    CHECK(dated(0x15, 0x00, BCD24, true, ""));          /* month 0 */
+    CHECK(dated(0x30, 0x02, BCD24, true, ""));          /* 30 February */
+}
+
 int main(void)
 {
     printf("test_rtc13\n");
@@ -76,5 +116,6 @@ int main(void)
     RUN(test_binary_24);
     RUN(test_12_hour);
     RUN(test_unreadable);
+    RUN(test_date);
     return unit_report("test_rtc13");
 }

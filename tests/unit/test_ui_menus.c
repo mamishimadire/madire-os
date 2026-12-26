@@ -837,6 +837,67 @@ static const char *tile_key_of(int tile)
     return tile == 5 ? "/home/user/notes.txt" : 0;
 }
 
+/* 1.6a R4-2c: the fixed tiles (Files, Console; ui_wm_set_fixed) are never
+ * unpinned: a fixed tile with no window, its Unpin row greyed; a window on
+ * a fixed tile, its Unpin from taskbar row greyed; the taskbar full at 9
+ * of the owner's pins, the fixed ones not counted (8 leave Pin to
+ * taskbar working, where 10 pins in all greyed it before). */
+static void test_r4_fixed_menus(void)
+{
+    setup();
+    ui_wm_set_taskbar(&wm, 44, 952);
+    console.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    console.pin_key = "Console";
+    about.pin_key = "About";
+    static const struct ui_task_pin fixed[2] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL, 0 },
+                                                 { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL, 0 } };
+    ui_wm_set_fixed(&wm, 2, fixed);
+    struct ui_task_pin pins[UI_TASK_PINS_MAX];
+    static const char *const keys[UI_TASK_PINS_MAX] = { "/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h", "/i" };
+    for (int i = 0; i < (int)UI_TASK_PINS_MAX; i++)
+        pins[i] = (struct ui_task_pin){ keys[i], keys[i] + 1, UI_ICON_OPEN, UI_BUTTON_NORMAL, 0 };
+    ui_wm_set_pins(&wm, 8, pins);
+    CHECK(wm.npins == 10 && wm.nfixed == 2);
+    clear();
+    /* Files' fixed tile with no window: Open, Unpin greyed. */
+    struct rect b0 = ui_wm_task_rect(&wm, 0);
+    right(b0.x + 20, b0.y + 20);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_PIN && mn.menu_pin == 0 && mn.menu.greyed == 0x002);
+    click(mn.menu.r.x + 100, mn.menu.r.y + 49 + 18);     /* the greyed row: nothing chosen */
+    CHECK(mn.menu_open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
+    key(UI_MKEY_ESC);
+    clear();
+    /* Console's window on its fixed tile: Unpin from taskbar shown, greyed. */
+    ui_wm_open(&wm, &console);
+    clear();
+    CHECK_EQ(ui_wm_task_slot_of(&wm, &console), 1);
+    struct rect b1 = ui_wm_task_rect(&wm, 1);
+    right(b1.x + 20, b1.y + 20);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_WIN && mn.menu.alt == 0x008 && mn.menu.greyed == 0x008);
+    key(UI_MKEY_ESC);
+    clear();
+    /* About, not pinned, with 8 of the owner's pins: Pin to taskbar works. */
+    ui_wm_open(&wm, &about);
+    clear();
+    int ka = ui_wm_task_slot_of(&wm, &about);
+    CHECK_EQ(ka, 10);
+    struct rect ba = ui_wm_task_rect(&wm, ka);
+    CHECK(same_rect(ba, 44 + 10 * 44, 729, 40, 39));
+    right(ba.x + 20, ba.y + 20);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_WIN_CLOSE && mn.menu.greyed == 0);
+    key(UI_MKEY_ESC);
+    clear();
+    /* 9 of the owner's pins: full, greyed. */
+    ui_wm_set_pins(&wm, 9, pins);
+    CHECK_EQ(wm.npins, 11);
+    clear();
+    ui_menus_task_menu(&mn, ui_wm_task_slot_of(&wm, &about), 500, 700, false);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_TASK_WIN_CLOSE && mn.menu.greyed == 0x002);
+    key(UI_MKEY_ESC);
+    clear();
+}
+
 static void test_s15f_task_menus(void)
 {
     setup();
@@ -844,9 +905,9 @@ static void test_s15f_task_menus(void)
     console.buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
     console.pin_key = "Console";
     about.pin_key = "About";
-    struct ui_task_pin pins[UI_TASK_PINS_MAX] = { { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL },
+    struct ui_task_pin pins[UI_TASK_PINS_MAX] = { { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL, 0 },
                                                   { "/home/user/notes.txt", "notes.txt", UI_ICON_OPEN,
-                                                    UI_BUTTON_NORMAL } };
+                                                    UI_BUTTON_NORMAL, 0 } };
     ui_wm_set_pins(&wm, 2, pins);
     clear();
     /* The pin with no window: Open. */
@@ -912,7 +973,7 @@ static void test_s15f_task_menus(void)
     /* 9 pins: an unpinned window's Pin to taskbar greyed, a click on it chooses nothing. */
     static const char *const keys[UI_TASK_PINS_MAX] = { "/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h", "/i" };
     for (int i = 0; i < (int)UI_TASK_PINS_MAX; i++)
-        pins[i] = (struct ui_task_pin){ keys[i], keys[i] + 1, UI_ICON_OPEN, UI_BUTTON_NORMAL };
+        pins[i] = (struct ui_task_pin){ keys[i], keys[i] + 1, UI_ICON_OPEN, UI_BUTTON_NORMAL, 0 };
     ui_wm_set_pins(&wm, UI_TASK_PINS_MAX, pins);
     clear();
     int ka = ui_wm_task_slot_of(&wm, &about);
@@ -926,7 +987,7 @@ static void test_s15f_task_menus(void)
     key(UI_MKEY_ESC);
     clear();
     /* The tiles' menus: an app's key is its label (Console pinned: Unpin), a pin's the caller's. */
-    pins[0] = (struct ui_task_pin){ "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL };
+    pins[0] = (struct ui_task_pin){ "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL, 0 };
     ui_wm_set_pins(&wm, 1, pins);
     mn.tile_key = tile_key_of;
     mn.panel_tiles = panel_count;
@@ -1277,6 +1338,7 @@ int main(void)
     RUN(test_s15e_panel);           /* 1.5 stage 15e */
     RUN(test_s15e_pages);
     RUN(test_s15f_task_menus);      /* 1.5 stage 15f */
+    RUN(test_r4_fixed_menus);       /* 1.6a R4-2c */
     RUN(test_windows_key_routing);
     RUN(test_dialog_keys);
     RUN(test_dialog_pointer);

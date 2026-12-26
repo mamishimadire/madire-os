@@ -85,10 +85,14 @@ static void menus_tpin_bits(const struct ui_menus *m, const char *key, int row, 
 {
     if (row < 0 || row >= 16)
         return;
-    if (key && ui_wm_pin_of(m->wm, key) >= 0)
+    int p = key ? ui_wm_pin_of(m->wm, key) : -1;
+    if (p >= 0) {
         *alt = (uint16_t)(*alt | (1u << row));
-    else if (!key || m->wm->npins >= UI_TASK_PINS_MAX)
+        if (ui_wm_pin_src(m->wm, p) == -1)      /* 1.6a R4-2c: a fixed tile is never unpinned */
+            *greyed = (uint16_t)(*greyed | (1u << row));
+    } else if (!key || m->wm->npins - m->wm->nfixed >= UI_TASK_PINS_MAX) {
         *greyed = (uint16_t)(*greyed | (1u << row));
+    }
 }
 
 /* A new event, filled from the menu as it is now (0 if the list is full). */
@@ -741,7 +745,9 @@ void ui_menus_task_menu(struct ui_menus *m, int k, int32_t x, int32_t y, bool by
         ui_menus_window_menu(m, sl[k].w, x, y, by_key, true);
         return;
     }
-    ui_menus_open_alt(m, UI_MENU_TASK_PIN, x, y, by_key, 0, 0, 0);
+    /* 1.6a R4-2c: a fixed tile's Unpin row (row 1) greyed */
+    uint16_t greyed = ui_wm_pin_src(m->wm, sl[k].pin) == -1 ? (uint16_t)(1u << 1) : 0;
+    ui_menus_open_alt(m, UI_MENU_TASK_PIN, x, y, by_key, greyed, 0, 0);
     if (m->menu_open && m->menu.kind == UI_MENU_TASK_PIN)
         m->menu_pin = (int16_t)sl[k].pin;
 }

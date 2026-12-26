@@ -20,6 +20,7 @@
 #include "kernel/display/ui_icon.c"
 #include "kernel/display/cicons.c"            /* 1.5 stage 12: ui_icon.c draws the colour icons */
 #include "kernel/display/ui_cicon.c"
+#include "kernel/display/dock_core.c"       /* 1.6a R4-2c: the floating taskbar */
 #include "kernel/display/desktop_core.c"
 
 static void test_surface_pages(void)

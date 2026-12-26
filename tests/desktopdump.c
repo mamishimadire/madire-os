@@ -117,6 +117,7 @@
 #include "kernel/display/ui_fx.h"             /* 1.6a R1 */
 #include "kernel/display/ui_files.h"
 #include "kernel/display/ui_font.h"
+#include "kernel/display/ui_frost.h"          /* 1.6a R4-2c: taskglass */
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_list.h"
 #include "kernel/display/ui_menu.h"
@@ -196,15 +197,32 @@ static int dump_font_load(uint32_t step)
 }
 
 /* The desktop's layout as desktop.c's desk_begin makes it: the console's
- * font first, then the clock's box measured in the interface's regular
- * font (desktop_layout_clock). */
+ * font first, then the clock's box measured in the interface's fonts. 1.6a
+ * R4-2c: the time bold, the date small (desktop_layout_clock2), the date
+ * fixed (desktop_ref.py's TEST_DATE, a test boot's), the magnify instant
+ * (a test boot's). */
 static bool dump_layout(struct desktop_layout *l, const struct surface *s, const struct fbcon_layout *cl)
 {
     struct ui_fonts f;
     if (!desktop_layout(l, s->width, s->height, cl->scale, cl->font) || !ui_fonts_for_scale(cl->scale, &f))
         return false;
-    desktop_layout_clock(l, f.regular);
+    desktop_layout_clock2(l, f.bold, ui_fonts_small(&f));
+    memcpy(l->date, "1 Dec", sizeof("1 Dec"));
+    l->dock.instant = true;
     return true;
+}
+
+/* 1.6a R4-2c: the dock with wm's slots, the tile at slot `hot`'s rest
+ * centre under the pointer (-1: none), as desktop.c's desk_dock_step;
+ * the window manager told of the dock. */
+static void dump_dock(struct desktop_layout *l, struct ui_wm *wm, int hot)
+{
+    struct ui_task_slot sl[UI_TASK_SLOTS];
+    desktop_layout_slots(l, (int32_t)ui_wm_task_slots(wm, sl));
+    ui_wm_set_dock(wm, &l->dock, DESKTOP_DOCK_LEAD);
+    struct rect r = desktop_dock_slot(l, hot);
+    if (!ui_rect_empty(r))
+        desktop_dock_hot(l, r.x + r.w / 2, r.y + r.h / 2, true, 0, 0);
 }
 
 /* ---- The colour pairs drawn (ui_trace.h) ---- */
@@ -220,18 +238,34 @@ static bool trace_off;                  /* 1.3 stage 5: the tiled scenes record 
 
 /* 1.6a R1: the colours a translucent fill wrote, each with its token
  * (UI_TRACE_UNDER), an open-addressed table (one scene per run). */
-#define UNDER_SLOTS 16384
+#define UNDER_SLOTS 262144              /* 1.6a R4-2c: the bar over the frosted copy writes many colours */
 static struct { uint32_t written, token; bool used; } under[UNDER_SLOTS];
+
+static int under_n;                     /* 1.6a R4-2c: the table's entries */
+static bool trace_tile;                 /* 1.6a R4-2c: between a tile's marks (ui_trace.h) */
 
 void ui_trace(int kind, uint32_t fg, uint32_t bg)
 {
     if (trace_off)
         return;
+    if (kind == UI_TRACE_TILE_MARK) {
+        trace_tile = fg != 0;
+        return;
+    }
+    if (kind == UI_TRACE_EDGE && trace_tile)
+        kind = UI_TRACE_TILE_EDGE;
     uint32_t h = (fg * 2654435761u) % UNDER_SLOTS;
     if (kind == UI_TRACE_UNDER) {
         while (under[h].used && under[h].written != fg)
             h = (h + 1) % UNDER_SLOTS;
-        under[h].used = true;           /* the table never fills: a bar is at most a few thousand colours */
+        if (!under[h].used) {
+            if (under_n >= UNDER_SLOTS * 3 / 4) {   /* 1.6a R4-2c: never full (the probe would not end) */
+                pairs_lost++;
+                return;
+            }
+            under_n++;
+        }
+        under[h].used = true;
         under[h].written = fg;
         under[h].token = bg;
         return;
@@ -256,8 +290,9 @@ void ui_trace(int kind, uint32_t fg, uint32_t bg)
 static int write_pairs(const char *scene)
 {
     const char *path = getenv("DESKTOP_PAIRS");
-    static const char *const kinds[9] = { "text", "icon", "state", "carried-bar", "carried-pointer", "logo",
-                                          "edge", "under", "cut" };     /* 1.6a R3: cut (under is never a pair) */
+    static const char *const kinds[11] = { "text", "icon", "state", "carried-bar", "carried-pointer", "logo",
+                                           "edge", "under", "cut", "tile-mark", "tile-edge" };
+    /* 1.6a R3: cut (under is never a pair); 1.6a R4-2c: tile-edge (tile-mark is never one) */
     if (!path)
         return 0;
     FILE *f = fopen(path, "a");
@@ -852,9 +887,11 @@ static int scene_chrome(struct surface *s, const struct fbcon_layout *cl, int va
 }
 
 /* The taskbar (its clock "09:41") with six window buttons, in the order
- * they opened: About (focused: the fill and the bar), Console (hover),
- * a long title clipped (pressed), Power (minimised: normal), Restart (the
- * Alt+Tab ring), Close (normal); the six share the span. */
+ * they opened: About (focused), Console (hover), a long title (pressed),
+ * Power (minimised), Restart (the Alt+Tab ring), Close (normal). 1.6a
+ * R4-2c (CHANGED): the dock's tiles (radius 9, slate with no app
+ * colour, the pressed one lighter, the 0.40 edge, the open dots, the
+ * minimised one's at half strength, the ring 2 dp outside). */
 static int scene_taskbuttons(struct surface *s, const struct fbcon_layout *cl)
 {
     struct desktop_layout l;
@@ -868,9 +905,7 @@ static int scene_taskbuttons(struct surface *s, const struct fbcon_layout *cl)
                                   UI_ICON_RESTART, UI_ICON_CLOSE };
     struct ui_window win[6];
     struct ui_wm wm;
-    desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "09:41");
     ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
-    ui_wm_set_taskbar(&wm, l.m_cell.x + l.m_cell.w + ui_px(4, sc), l.clock_box.x - ui_px(16, sc));
     for (int i = 0; i < 6; i++) {
         win[i] = (struct ui_window){ .name = titles[i], .title = titles[i], .icon = icons[i], .w = 100, .h = 100 };
         if (!ui_wm_open(&wm, &win[i]))
@@ -882,24 +917,30 @@ static int scene_taskbuttons(struct surface *s, const struct fbcon_layout *cl)
     ui_wm_minimise(&wm, &win[3]);
     wm.switching = true;
     wm.target = &win[4];
+    /* 1.6a R4-2c (CHANGED from the 40 dp buttons): the dock's six tiles;
+     * none magnified (Alt+Tab switching: desk_dock_step's rule). */
+    dump_dock(&l, &wm, -1);
+    desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "09:41");
     struct ui_canvas c;
     ui_canvas_init(&c, s);
     ui_wm_draw_taskbar(&c, &wm, &f);
     struct rect b0 = ui_wm_task_rect(&wm, 0);
-    printf("SCENE taskbuttons: scale %u %%, six buttons %dx%d from (%d, %d), 4 dp apart\n", sc * 25, b0.w, b0.h,
-           b0.x, b0.y);
+    printf("SCENE taskbuttons: scale %u %%, six tiles %dx%d from (%d, %d)\n", sc * 25, b0.w, b0.h, b0.x, b0.y);
     return 0;
 }
 
 /* 1.5 stage 15f (note (17)(e)): the taskbar with four pins (Files, the
  * Documents folder, notes.txt, Console) and four windows: Files on its pin
- * (focused: the plate, a 24 dp line), Console on its pin (minimised: a
- * 16 dp line), About and a long title after the pins (16 dp lines). variant
- * 0 (taskpins): the Documents pin on hover, notes.txt's pressed; 1
- * (tasktip): the pointer resting on the long title's button, its tooltip
- * (cut with "..." to 320 dp); 2 (taskfocus): Super+T and Right twice, the
- * keyboard's ring on notes.txt's pin and its tooltip. desktop_ref.py's
- * scene_taskpins. */
+ * (focused), Console on its pin (minimised), About and a long title after
+ * the pins. variant 0 (taskpins): the Documents pin on hover, notes.txt's
+ * pressed; 1 (tasktip): the pointer resting on the long title's button,
+ * its tooltip (cut with "..." to 320 dp); 2 (taskfocus): Super+T and Right
+ * twice, the keyboard's ring on notes.txt's pin and its tooltip.
+ * desktop_ref.py's scene_taskpins. 1.6a R4-2c (CHANGED): the dock's tiles
+ * in the apps' colours (Files, Console, About; the others slate),
+ * open dots (Console's at half strength); the tile hovered (0, 1) or with
+ * the keyboard's focus (2) magnified; the name plate (radius 6) over the
+ * tile's rest centre at once. */
 static const char *const task_scene_names[3] = { "taskpins", "tasktip", "taskfocus" };
 
 static int scene_taskpins(struct surface *s, const struct fbcon_layout *cl, int variant)
@@ -909,12 +950,13 @@ static int scene_taskpins(struct surface *s, const struct fbcon_layout *cl, int 
     if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
         return 1;
     uint32_t sc = cl->scale;
-    static const struct ui_task_pin pins[4] = {
-        { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL },
-        { "/home/user/Documents", "Documents", UI_ICON_DOCUMENTS, UI_BUTTON_NORMAL },
-        { "/home/user/Desktop/notes.txt", "notes.txt", UI_ICON_TEXTFILE, UI_BUTTON_NORMAL },
-        { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL },
+    static const struct ui_task_pin pins[4] = {        /* 1.6a R4-2c: the apps' colours as files_app gives them */
+        { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL, UI_TILE_FILES },
+        { "/home/user/Documents", "Documents", UI_ICON_DOCUMENTS, UI_BUTTON_NORMAL, 0 },
+        { "/home/user/Desktop/notes.txt", "notes.txt", UI_ICON_TEXTFILE, UI_BUTTON_NORMAL, 0 },
+        { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL, UI_TILE_CONSOLE },
     };
+    static const uint32_t tiles[4] = { UI_TILE_FILES, UI_TILE_CONSOLE, UI_TILE_ABOUT, 0 };
     static const char *const names[4] = { "Files", "Console", "About", "Long" };
     static const char *const titles[4] = { "Files", "Console", UI_ABOUT_TITLE,
                                            "A title much longer than its button, cut in the tooltip" };
@@ -922,43 +964,115 @@ static int scene_taskpins(struct surface *s, const struct fbcon_layout *cl, int 
     static const int icons[4] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_CALCULATOR };
     struct ui_window win[4];
     struct ui_wm wm;
-    desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "09:41");
     ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
-    ui_wm_set_taskbar(&wm, l.m_cell.x + l.m_cell.w + ui_px(4, sc), l.clock_box.x - ui_px(16, sc));
     ui_wm_set_font(&wm, f.regular);
     ui_wm_set_pins(&wm, 4, pins);
     for (int i = 0; i < 4; i++) {
         win[i] = (struct ui_window){ .name = names[i], .title = titles[i], .icon = icons[i], .w = 100, .h = 100,
-                                     .pin_key = keys[i] };
+                                     .pin_key = keys[i], .tile = tiles[i] };
         if (!ui_wm_open(&wm, &win[i]))
             return 1;
     }
     ui_wm_minimise(&wm, &win[1]);
     ui_wm_activate(&wm, &win[0]);
+    /* 1.6a R4-2c: the dock's tiles; the tile under the pointer, or the
+     * keyboard's, magnified (as desk_dock_step); the name plate at once. */
     if (variant == 0) {
         wm.pins[1].st = UI_BUTTON_HOVER;
         wm.pins[2].st = UI_BUTTON_PRESSED;
+        dump_dock(&l, &wm, 1);
     } else if (variant == 1) {
+        dump_dock(&l, &wm, 5);
         struct rect b = ui_wm_task_rect(&wm, 5);
         ui_wm_set_now(&wm, 0);
         ui_wm_pointer(&wm, b.x + b.w / 2, b.y + b.h / 2, false, false);
-        ui_wm_tip_poll(&wm, UI_WM_TIP_TICKS, true);
+        ui_wm_tip_poll(&wm, 0, true);
     } else {
+        dump_dock(&l, &wm, -1);
         ui_wm_task_focus(&wm);
         ui_wm_task_move(&wm, 1);
         ui_wm_task_move(&wm, 1);
+        desktop_dock_hot_slot(&l, wm.kfocus, 0, 0);
     }
+    desktop_draw_taskbar(s, &l, (struct rect){ 0, 0, (int32_t)s->width, (int32_t)s->height }, "09:41");
     struct ui_canvas c;
     ui_canvas_init(&c, s);
     ui_wm_draw_taskbar(&c, &wm, &f);
     ui_wm_draw_tip(&c, &wm, &f);
     struct rect b0 = ui_wm_task_rect(&wm, 0);
-    printf("SCENE %s: scale %u %%, six buttons %dx%d from (%d, %d)", task_scene_names[variant], sc * 25, b0.w, b0.h,
-           b0.x, b0.y);
+    printf("SCENE %s: scale %u %%, six tiles, the first %dx%d at (%d, %d)", task_scene_names[variant], sc * 25,
+           b0.w, b0.h, b0.x, b0.y);
     if (wm.tip_on)
         printf(", the tooltip '%s' at (%d, %d) %dx%d", wm.tip_text, wm.tip_r.x, wm.tip_r.y, wm.tip_r.w, wm.tip_r.h);
     printf("\n");
     return 0;
+}
+
+/* 1.6a R4-2c (R-11, R-13): the taskbar as the desktop shows it: the Glow
+ * wallpaper, its frosted copy (cells 4 dp, ui_frost.c), the floating bar
+ * over the copy at the glass strength, Files' and Console's fixed tiles,
+ * About open (its tile after them, its open dot), the pointer resting on
+ * Console's tile (magnified, its name plate at once). desktop_ref.py's
+ * scene_taskglass. */
+static const char *const glass_scene_names[3] = { "taskglass_subtle", "taskglass_medium", "taskglass_strong" };
+
+static int scene_taskglass(struct surface *s, const struct fbcon_layout *cl, int variant)
+{
+    static const int64_t glass[3] = { UI_GLASS_SUBTLE, UI_GLASS_MEDIUM, UI_GLASS_STRONG };
+    static const struct ui_task_pin fixed[UI_TASK_FIXED_MAX] = {     /* desktop.c's */
+        { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_NORMAL, UI_TILE_FILES },
+        { "Console", "Console", UI_ICON_CONSOLE, UI_BUTTON_NORMAL, UI_TILE_CONSOLE },
+    };
+    struct desktop_layout l;
+    struct ui_fonts f;
+    struct wallpaper wp;
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    struct rect all = { 0, 0, (int32_t)s->width, (int32_t)s->height };
+    wallpaper_setup_glow(&wp, s->width, s->height, sc);
+    trace_off = true;                   /* the wallpaper and its faint logo: no pair (the bar's are) */
+    desktop_draw_background(s, &l, &wp, all);
+    trace_off = false;
+    uint32_t cell = (uint32_t)ui_px(4, sc);
+    uint64_t bytes = ui_frost_bytes(s->width, s->height, cell);
+    void *mem = bytes ? malloc((size_t)bytes) : 0;
+    struct ui_frost fr;
+    if (!mem || !ui_frost_build(&fr, mem, bytes, s, cell)) {
+        free(mem);
+        return 1;
+    }
+    struct ui_backdrop bd;
+    ui_frost_backdrop(&bd, &fr);
+    struct ui_wm wm;
+    ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
+    ui_wm_set_font(&wm, f.regular);
+    ui_wm_set_fixed(&wm, UI_TASK_FIXED_MAX, fixed);
+    struct ui_window about = { .name = "About", .title = UI_ABOUT_TITLE, .icon = UI_ICON_ABOUT, .w = 100, .h = 100,
+                               .pin_key = "About", .tile = UI_TILE_ABOUT };
+    if (!ui_wm_open(&wm, &about)) {
+        free(mem);
+        return 1;
+    }
+    dump_dock(&l, &wm, 1);
+    struct rect b = ui_wm_task_rect(&wm, 1);
+    ui_wm_set_now(&wm, 0);
+    ui_wm_pointer(&wm, b.x + b.w / 2, b.y + b.h / 2, false, false);
+    ui_wm_tip_poll(&wm, 0, true);
+    l.bd = &bd;
+    l.glass = glass[variant];
+    desktop_draw_taskbar(s, &l, all, "09:41");
+    l.bd = 0;
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    ui_wm_draw_taskbar(&c, &wm, &f);
+    ui_wm_draw_tip(&c, &wm, &f);
+    free(mem);
+    printf("SCENE %s: scale %u %%, the bar (%d, %d) %dx%d over the frosted copy at %lld/256, the hot tile %dx%d at "
+           "(%d, %d), the plate at (%d, %d) %dx%d\n", glass_scene_names[variant], sc * 25, l.dock.bar.x, l.dock.bar.y,
+           l.dock.bar.w, l.dock.bar.h, (long long)glass[variant], b.w, b.h, b.x, b.y, wm.tip_r.x, wm.tip_r.y,
+           wm.tip_r.w, wm.tip_r.h);
+    return wm.tip_on ? 0 : 1;
 }
 
 /* ---- 1.3 stage 5: the menus, the M button and the Restart dialog ---- */
@@ -1509,7 +1623,7 @@ static int scene_files(struct ui_canvas *c, int variant)
          * opened by the keyboard (New Folder selected, the ring). */
         struct ui_menu m;
         enum ui_menu_kind k = variant == DUMP_MENU_ITEM ? UI_MENU_FILES_ITEM : UI_MENU_FILES_SPACE;
-        int32_t W = (int32_t)c->s->width, bar = (int32_t)c->s->height - d(40);
+        int32_t W = (int32_t)c->s->width, bar = dock_work_h((int32_t)c->s->height, S);     /* 1.6a R4-2c */
         ui_menu_init(&m, k, S, ui_menu_place_kind(k, S, W, bar, d(300), d(200)));
         if (k == UI_MENU_FILES_ITEM) {
             m.greyed = 1u << 4;         /* Paste (1.5 stage 15d: row 4, after Copy as path) */
@@ -1535,7 +1649,7 @@ static int scene_files(struct ui_canvas *c, int variant)
         if (x < r.x)
             x = r.x;
         struct ui_menu m;
-        int32_t W = (int32_t)c->s->width, bar = (int32_t)c->s->height - d(40);
+        int32_t W = (int32_t)c->s->width, bar = dock_work_h((int32_t)c->s->height, S);     /* 1.6a R4-2c */
         ui_menu_init(&m, UI_MENU_FILES_MORE, S, ui_menu_place_kind(UI_MENU_FILES_MORE, S, W, bar, x, y));
         m.greyed = g;
         m.ticked = t;
@@ -1781,7 +1895,7 @@ static int scene_desk(struct ui_canvas *c, int32_t W, int32_t H, int variant)
     static struct ui_desk_dialog dlg;
     if (!ui_fonts_for_scale(S, &fonts))
         return 1;
-    int32_t bar = H - d(40);
+    int32_t bar = dock_work_h(H, S);    /* 1.6a R4-2c: the work area's bottom */
     if (variant >= 6) {
         if (variant == 6) {
             ui_desk_dialog_init(&dlg, S, &fonts, W, bar, "Delete 'notes.txt' permanently?", "", "Delete", true);
@@ -2036,6 +2150,12 @@ int main(int argc, char **argv)
         rc = scene_taskpins(&s, &cl, 1);
     } else if (strcmp(argv[4], "taskfocus") == 0) {
         rc = scene_taskpins(&s, &cl, 2);
+    } else if (strcmp(argv[4], "taskglass_subtle") == 0) {        /* 1.6a R4-2c */
+        rc = scene_taskglass(&s, &cl, 0);
+    } else if (strcmp(argv[4], "taskglass_medium") == 0) {
+        rc = scene_taskglass(&s, &cl, 1);
+    } else if (strcmp(argv[4], "taskglass_strong") == 0) {
+        rc = scene_taskglass(&s, &cl, 2);
     } else if (strcmp(argv[4], "textfield") == 0) {               /* 1.5 stage 10 */
         rc = scene_textfield(&c, (int32_t)w, (int32_t)h);
     } else if (strcmp(argv[4], "textfield_sel") == 0) {           /* 1.5 stage 15d */

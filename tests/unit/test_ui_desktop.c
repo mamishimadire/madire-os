@@ -29,10 +29,16 @@
 #include "kernel/display/ui_icon.c"
 #include "kernel/display/cicons.c"            /* 1.5 stage 12: ui_icon.c draws the colour icons */
 #include "kernel/display/ui_cicon.c"
+#include "kernel/display/dock_core.c"       /* 1.6a R4-2c: the floating taskbar */
 #include "kernel/display/desktop_core.c"
 
 static uint8_t font_bits[4][256 * 32 * 2];
 static struct font fonts[4];
+
+static bool tdk_rect_eq(struct rect a, struct rect b)    /* 1.6a R4-2c */
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
 
 static const struct font *font_for(uint32_t s)
 {
@@ -93,12 +99,28 @@ static void test_layout(void)
         uint32_t w = modes[i][0], h = modes[i][1], s = modes[i][2];
         struct desktop_layout l;
         CHECK(desktop_layout(&l, w, h, s, font_for(s)));
-        int32_t bar = ui_px(40, s);
-        CHECK(l.bar.x == 0 && l.bar.y == (int32_t)h - bar && l.bar.w == (int32_t)w && l.bar.h == bar);
-        CHECK(l.bar_edge.y == l.bar.y && l.bar_edge.h == ui_px(1, s));
-        CHECK(l.m_cell.w == bar && l.m_cell.h == bar && l.m_px == ui_px(24, s));
-        CHECK_EQ(l.clock_box.x + l.clock_box.w, (int32_t)w - ui_px(16, s));
-        CHECK_EQ(l.clock_box.w, 5 * font_for(s)->width);
+        /* 1.6a R4-2c (CHANGED from the 40 dp bar along the bottom): the
+         * band the floating bar lies in (the work area ends at its top),
+         * the bar 58 dp high 14 dp above the bottom and centred, its items
+         * the M (44 dp), the separator and Files' and Console's tiles; the
+         * clock's box after them, two lines high (the time over the date),
+         * as wide as the date's widest text (6 cells of this fixed-width
+         * font: two digits, a space, a month). */
+        int32_t gap = ui_px(14, s), bh = ui_px(58, s);
+        CHECK(l.bar.x == 0 && l.bar.y == (int32_t)h - gap - bh && l.bar.w == (int32_t)w && l.bar.h == gap + bh);
+        CHECK(l.dock.bar.y == l.bar.y && l.dock.bar.h == bh);
+        CHECK(l.dock.bar.x == ((int32_t)w - l.dock.bar.w) / 2);
+        CHECK(l.dock.n == 4 && l.dock.kind[0] == DOCK_KIND_M && l.dock.kind[1] == DOCK_KIND_SEP &&
+              l.dock.kind[2] == DOCK_KIND_TILE && l.dock.kind[3] == DOCK_KIND_TILE);
+        CHECK(tdk_rect_eq(l.m_cell, l.dock.item[0]) && l.m_cell.w == ui_px(44, s) && l.m_cell.h == ui_px(44, s));
+        CHECK(l.m_px == ui_px(24, s) && l.m_x == l.m_cell.x + (l.m_cell.w - l.m_px) / 2);
+        CHECK_EQ(l.clock_w, 6 * font_for(s)->width);
+        CHECK(l.clock_box.x == l.dock.clock.x && l.clock_box.w == l.clock_w);
+        CHECK_EQ(l.clock_box.h, 2 * font_for(s)->height);
+        CHECK_EQ(l.clock_box.y, l.dock.bar.y + (bh - l.clock_box.h) / 2);
+        CHECK_EQ(l.clock_box.x + l.clock_box.w + ui_px(12, s), l.dock.bar.x + l.dock.bar.w);
+        CHECK(tdk_rect_eq(desktop_dock_slot(&l, 0), l.dock.item[2]) && ui_rect_empty(desktop_dock_slot(&l, 2)) &&
+              ui_rect_empty(desktop_dock_slot(&l, -1)));
         struct splash_layout sl;
         CHECK(splash_layout(&sl, w, h, s, font_for(s)->width, font_for(s)->height));
         /* 1.6a R1: the faint logo at the Glow's place (no longer the
@@ -108,7 +130,7 @@ static void test_layout(void)
         CHECK(l.ls == gs && l.lox == gx && l.loy == gy && gs != sl.ls);
         int64_t lh = (wp_mul(wp_fx(167, 1), l.ls) >> 8) - (int64_t)(6 * h / 10);
         CHECK(lh >= -1 && lh <= 1);         /* 60 % of the height, to the pixel */
-        CHECK(ui_rect_inside(l.m_edge, l.m_cell) && l.m_edge.y > l.bar_edge.y);
+        CHECK(tdk_rect_eq(l.m_edge, l.m_cell));      /* 1.6a R4-2c: the edge on the button's border */
     }
     struct desktop_layout l;
     CHECK(!desktop_layout(&l, 800, 140, 4, font_for(4)));       /* no room above the taskbar */
@@ -226,14 +248,17 @@ static void test_clock_aa(void)
         struct wallpaper wp;
         CHECK(desktop_layout(&l, w, h, s, font_for(s)));
         desktop_layout_clock(&l, &aa.f);
+        memcpy(l.date, "31 Dec", 7);    /* 1.6a R4-2c: with the date's line under the time */
         wallpaper_setup_glow(&wp, w, h, s);
         struct rect dmg = desktop_clock_damage(&l);
+        /* 1.6a R4-2c (CHANGED from "to the screen's right edge"): 8 dp each
+         * side of the box, the floating bar's height. */
         CHECK_EQ(dmg.x, l.clock_box.x - ui_px(8, s));
-        CHECK_EQ(dmg.x + dmg.w, (int32_t)w);
-        CHECK_EQ(dmg.y, l.bar.y);
-        CHECK_EQ(dmg.h, l.bar.h);
-        struct rect cmp = { l.clock_box.x - l.clock_box.w, l.bar.y, (int32_t)w - (l.clock_box.x - l.clock_box.w),
-                            l.bar.h };
+        CHECK_EQ(dmg.x + dmg.w, l.clock_box.x + l.clock_box.w + ui_px(8, s));
+        CHECK_EQ(dmg.y, l.dock.bar.y);
+        CHECK_EQ(dmg.h, l.dock.bar.h);
+        int32_t c0 = l.clock_box.x - l.clock_box.w;
+        struct rect cmp = { c0, l.dock.bar.y, l.dock.bar.x + l.dock.bar.w - c0, l.dock.bar.h };
         uint8_t *pa = calloc((size_t)w * h, 4), *pb = calloc((size_t)w * h, 4), *pn = calloc((size_t)w * h, 4);
         uint8_t *pg = calloc((size_t)w * h, 4);
         struct surface sa, sb, sn, sg;
@@ -315,8 +340,11 @@ static void test_m_edge(void)
     }
     /* The bar translucent where the Glow is brighter than its outer stop
      * (at the M cell it is #0B1220, which 225/256 of the bar rounds to the
-     * bar's colour): x = 0.6 W, on the bar's middle row, no text there. */
-    uint32_t bx = w * 6 / 10, by = (uint32_t)(l.bar.y + l.bar.h / 2);
+     * bar's colour). 1.6a R4-2c (CHANGED from x = 0.6 W): in the gap
+     * between the last tile and the clock, on the bar's middle row, no
+     * item or text there (no backdrop in this test: over the layers below). */
+    uint32_t bx = (uint32_t)(l.dock.item[3].x + l.dock.item[3].w + ui_px(6, 4));
+    uint32_t by = (uint32_t)(l.dock.bar.y + l.dock.bar.h / 2);
     CHECK_EQ(surface_get(&sa, bx, by), ui_mix(surface_get(&sb, bx, by), UI_SURFACE_BAR, DESKTOP_BAR_ALPHA));
     CHECK(surface_get(&sa, bx, by) != UI_SURFACE_BAR);
     desktop_draw_background(&sa, &l, &wp, all);
@@ -337,6 +365,93 @@ static void test_clock_held(void)
     CHECK(!desktop_clock_held(true, true));         /* with clockrun */
 }
 
+/* 1.6a R4-2c: how many tiles fit (by hand at 100 %: the bar without tiles
+ * 8 + 44 + 8 + 1 + 12 + 48 + 12 = 133, the most Large magnify adds
+ * 27 + 2 * 14 + 2 * 5 = 65 and a rounding pixel each side 2, a tile with
+ * its gap 42: at 800 wide (800 - 28 - 133 - 67) / 42 = 13, at 1024
+ * 796 / 42 = 18 (19 put the bar one pixel into the left margin: found by
+ * this case), at 1280 the 22 the dock holds); with every fitting tile and
+ * the Large step, the bar stays inside the screen less its 14 dp margins
+ * whichever tile is hot, also in the larger static modes. */
+static void test_dock_fit(void)
+{
+    static const int32_t want[3] = { 13, 18, DESKTOP_DOCK_SLOTS };
+    for (int k = 0; k < 7; k++) {
+        static const uint32_t wide[7] = { 800, 1024, 1280, 1920, 2560, 1366, 1600 };
+        static const uint32_t sc[7] = { 4, 4, 4, 6, 8, 4, 5 };
+        uint32_t w = wide[k], s = sc[k];
+        int32_t m = ui_px(14, s);
+        struct desktop_layout l;
+        CHECK(desktop_layout(&l, w, 600 * s / 4, s, font_for(s)));
+        int32_t n = desktop_layout_slots(&l, 99);
+        if (k < 3)
+            CHECK_EQ(n, want[k]);
+        CHECK_EQ(l.dock.n, DESKTOP_DOCK_LEAD + n);
+        CHECK_EQ(desktop_layout_slots(&l, -3), 0);
+        CHECK_EQ(l.dock.n, DESKTOP_DOCK_LEAD);
+        l.dock.step = DOCK_STEP_LARGE;
+        l.dock.instant = true;
+        CHECK_EQ(desktop_layout_slots(&l, n), n);
+        bool inside = true;
+        for (int32_t t = 0; t < n; t++) {
+            struct rect dmg;
+            desktop_dock_hot_slot(&l, t, 1, &dmg);
+            inside = inside && l.dock.bounds.x >= m && l.dock.bounds.x + l.dock.bounds.w <= (int32_t)w - m;
+        }
+        CHECK(inside);
+    }
+}
+
+/* 1.6a R4-2c: the pointer over a tile magnifies it (instant on a test
+ * boot): the bar widens, the M button and the clock box follow the dock's
+ * items (what the M's menu and the clock's damage use), the damage covers
+ * the extent before and after; the same tile again changes nothing; leaving
+ * the bar puts everything back at rest. The slot under a point: a tile's
+ * index, -1 on the M. */
+static void test_dock_moves(void)
+{
+    struct desktop_layout l;
+    CHECK(desktop_layout(&l, 1024, 768, 4, font_for(4)));
+    l.dock.instant = true;
+    struct rect rest_bar = l.dock.bar, rest_m = l.m_cell, rest_ext = desktop_dock_extent(&l);
+    struct rect t1 = desktop_dock_slot(&l, 1), dmg = { 0, 0, 0, 0 };
+    CHECK_EQ(desktop_dock_slot_at(&l, t1.x + t1.w / 2, t1.y + t1.h / 2), 1);
+    CHECK_EQ(desktop_dock_slot_at(&l, l.m_cell.x + 4, l.m_cell.y + 4), -1);
+    CHECK(desktop_dock_hot(&l, t1.x + t1.w / 2, t1.y + t1.h / 2, true, 5, &dmg));
+    CHECK(l.dock.hot == DESKTOP_DOCK_LEAD + 1);
+    CHECK(l.dock.bar.w > rest_bar.w && desktop_dock_slot(&l, 1).w == l.dock.peak[DESKTOP_DOCK_LEAD + 1]);
+    CHECK(tdk_rect_eq(l.m_cell, l.dock.item[0]) && !tdk_rect_eq(l.m_cell, rest_m));
+    CHECK(l.m_x == l.m_cell.x + (l.m_cell.w - l.m_px) / 2);
+    CHECK_EQ(l.clock_box.x, l.dock.clock.x);
+    CHECK(tdk_rect_eq(ui_rect_union(dmg, rest_ext), dmg) &&
+          tdk_rect_eq(ui_rect_union(dmg, desktop_dock_extent(&l)), dmg));
+    struct rect t1p = desktop_dock_slot(&l, 1);
+    {   /* at the Large step the hot tile's focus ring (ui_window.c: 2 g
+         * outside it, g = 2 dp) inside the extent the damage uses (the
+         * review: it was 1-2 rows above it) */
+        struct desktop_layout lg;
+        struct rect dl;
+        CHECK(desktop_layout(&lg, 1024, 768, 4, font_for(4)));
+        lg.dock.step = DOCK_STEP_LARGE;
+        lg.dock.instant = true;
+        CHECK_EQ(desktop_layout_slots(&lg, 3), 3);
+        CHECK(desktop_dock_hot_slot(&lg, 1, 1, &dl));
+        struct rect ring = ui_rect_inflate(desktop_dock_slot(&lg, 1), 2 * ui_px(2, 4));
+        CHECK(ring.y < lg.dock.bar_y);      /* above the bar */
+        CHECK(tdk_rect_eq(ui_rect_union(desktop_dock_extent(&lg), ring), desktop_dock_extent(&lg)));
+    }
+    CHECK(!desktop_dock_hot(&l, t1p.x + t1p.w / 2, t1p.y + t1p.h / 2, true, 6, &dmg));
+    CHECK(desktop_dock_hot(&l, 0, 0, false, 7, &dmg));
+    CHECK(l.dock.hot == -1 && tdk_rect_eq(l.dock.bar, rest_bar) && tdk_rect_eq(l.m_cell, rest_m));
+    CHECK(!desktop_dock_hot_slot(&l, -1, 8, &dmg));
+    CHECK(!desktop_dock_hot_slot(&l, 2, 8, &dmg));      /* past the last slot: none */
+    /* No small face (a boot without the font module: ui_fonts' small is
+     * null): the date in the time's font, never a null font. */
+    desktop_layout_clock2(&l, font_for(4), 0);
+    CHECK(l.date_font == font_for(4) && l.clock_w == 6 * font_for(4)->width);
+    CHECK_EQ(l.clock_box.h, 2 * font_for(4)->height);
+}
+
 int main(void)
 {
     printf("test_ui_desktop\n");
@@ -347,5 +462,7 @@ int main(void)
     RUN(test_m_edge);
     RUN(test_clock_aa);                 /* 1.6a R3-1c */
     RUN(test_clock_held);               /* 1.6a R3-1c */
+    RUN(test_dock_fit);                 /* 1.6a R4-2c */
+    RUN(test_dock_moves);               /* 1.6a R4-2c */
     return unit_report("test_ui_desktop");
 }

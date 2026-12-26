@@ -14,53 +14,183 @@
 #define FB   8
 #define PAGE 4096u
 
+/* 1.6a R4-2c: the dock's first items: the M button, the separator, then
+ * Files' and Console's fixed tiles until the desktop gives the slots. */
+#define DCORE_FIRST_TILES 2
+
 bool desktop_layout(struct desktop_layout *l, uint32_t width, uint32_t height, uint32_t scale,
                     const struct font *f)
 {
     struct splash_layout sl;
-    int32_t bar = ui_px(40, scale);
     l->width = width;
     l->height = height;
     l->scale = scale;
     l->font = f;
+    l->date_font = f;
+    l->date[0] = '\0';
+    l->bd = 0;
+    l->glass = DESKTOP_BAR_ALPHA;
+    l->clock_w = 0;
     bool laid = splash_layout(&sl, width, height, scale, f->width, f->height);
     wp_glow_logo_place(width, height, &l->lox, &l->loy, &l->ls);    /* 1.6a R1: the faint logo */
 
-    l->bar = (struct rect){ 0, (int32_t)height - bar, (int32_t)width, bar };
-    l->bar_edge = (struct rect){ 0, (int32_t)height - bar, (int32_t)width, ui_px(1, scale) };
-    l->m_cell = (struct rect){ 0, (int32_t)height - bar, bar, bar };
-    int32_t in = ui_px(4, scale), top = l->bar_edge.y + l->bar_edge.h;
-    l->m_edge = (struct rect){ l->m_cell.x + in, top + in, l->m_cell.w - 2 * in,
-                               l->m_cell.y + l->m_cell.h - top - 2 * in };
-    l->m_px = ui_px(24, scale);
-    l->m_x = l->m_cell.x + (bar - l->m_px) / 2;
-    l->m_y = l->m_cell.y + (bar - l->m_px) / 2;
+    /* 1.6a R4-2c: the floating taskbar (dock_core.h); bar is its band. */
+    dock_init(&l->dock, (int32_t)width, (int32_t)height, scale, DOCK_STEP_MEDIUM, false);
+    l->bar = (struct rect){ 0, l->dock.bar_y, (int32_t)width, (int32_t)height - l->dock.bar_y };
+    l->kinds[0] = DOCK_KIND_M;
+    l->kinds[1] = DOCK_KIND_SEP;
+    l->n_items = DESKTOP_DOCK_LEAD;
     desktop_layout_clock(l, f);
+    int32_t got = desktop_layout_slots(l, DCORE_FIRST_TILES);
 
     /* The logo's bottom (its height, 167 units) above the taskbar. */
     int64_t logo_bottom = sl.title_y - ((int64_t)ui_px(28, scale) << FB);
-    return laid && logo_bottom <= ((int64_t)l->bar.y << FB) &&
-           l->clock_box.x > l->m_cell.x + l->m_cell.w && l->clock_box.y >= l->bar_edge.y + l->bar_edge.h;
+    return laid && logo_bottom <= ((int64_t)l->bar.y << FB) && got == DCORE_FIRST_TILES;
 }
 
 void desktop_layout_clock(struct desktop_layout *l, const struct font *f)
 {
-    int32_t digit = 0, bar = l->bar.h;
-    for (char d = '0'; d <= '9'; d++) {
-        int32_t w = ui_text_width_n(f, &d, 1);
-        if (w > digit)
-            digit = w;
+    desktop_layout_clock2(l, f, f);
+}
+
+/* The widest of the glyphs in s (one at a time). */
+static int32_t dcore_widest(const struct font *f, const char *s)
+{
+    int32_t most = 0;
+    for (; *s; s++) {
+        int32_t w = ui_text_width_n(f, s, 1);
+        if (w > most)
+            most = w;
     }
-    int32_t clock_w = 4 * digit + ui_text_width_n(f, ":", 1);
-    l->font = f;
-    l->clock_box = (struct rect){ (int32_t)l->width - ui_px(16, l->scale) - clock_w,
-                                  (int32_t)l->height - bar + (bar - f->height) / 2, clock_w, f->height };
+    return most;
+}
+
+void desktop_layout_clock2(struct desktop_layout *l, const struct font *time_f, const struct font *date_f)
+{
+    static const char *const months[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    if (!date_f)                        /* no small face (no font module): the time's */
+        date_f = time_f;
+    int32_t tw = 4 * dcore_widest(time_f, "0123456789") + ui_text_width_n(time_f, ":", 1);
+    int32_t mw = 0;
+    for (int i = 0; i < 12; i++) {
+        int32_t w = ui_text_width(date_f, months[i]);
+        if (w > mw)
+            mw = w;
+    }
+    int32_t dw = 2 * dcore_widest(date_f, "0123456789") + ui_text_width_n(date_f, " ", 1) + mw;
+    l->font = time_f;
+    l->date_font = date_f;
+    l->clock_w = tw > dw ? tw : dw;
+    dock_set_items(&l->dock, l->kinds, l->n_items, l->clock_w);
+    desktop_layout_sync(l);
+}
+
+int32_t desktop_layout_slots(struct desktop_layout *l, int32_t n)
+{
+    if (n < 0)
+        n = 0;
+    if (n > DESKTOP_DOCK_SLOTS)
+        n = DESKTOP_DOCK_SLOTS;
+    uint32_t s = l->scale;
+    int32_t tile = dock_px(DOCK_TILE_DP, s), gap = dock_px(DOCK_GAP, s);
+    /* The bar at rest without tiles, and the most magnify can add, plus a
+     * pixel on each side: the bar's centring and the hot tile's anchored
+     * centre each round down, which can move it one pixel left. */
+    int32_t base = dock_px(DOCK_PAD_L, s) + dock_px(DOCK_M_DP, s) + gap + dock_px(DOCK_SEP_W_DP, s) +
+                   dock_px(DOCK_CLOCK_GAP, s) + l->clock_w + dock_px(DOCK_PAD_R, s);
+    int64_t extra = (int64_t)(DOCK_STEP_LARGE - 256) * tile;
+    int32_t grow = (int32_t)((extra + 128) / 256) + 2 * (int32_t)((extra * 128 + 32768) / 65536) +
+                   2 * (int32_t)((extra * 51 + 32768) / 65536) + 2;
+    int32_t room = (int32_t)l->width - 2 * dock_px(DOCK_BAR_BOTTOM, s) - base - grow;
+    int32_t fit = room > 0 ? room / (gap + tile) : 0;
+    if (n > fit)
+        n = fit;
+    l->kinds[0] = DOCK_KIND_M;
+    l->kinds[1] = DOCK_KIND_SEP;
+    for (int32_t i = 0; i < n; i++)
+        l->kinds[DESKTOP_DOCK_LEAD + i] = DOCK_KIND_TILE;
+    l->n_items = DESKTOP_DOCK_LEAD + n;
+    dock_set_items(&l->dock, l->kinds, l->n_items, l->clock_w);
+    desktop_layout_sync(l);
+    return n;
+}
+
+void desktop_layout_sync(struct desktop_layout *l)
+{
+    l->m_cell = l->dock.item[0];
+    l->m_edge = l->m_cell;
+    l->m_px = ui_px(24, l->scale);
+    l->m_x = l->m_cell.x + (l->m_cell.w - l->m_px) / 2;
+    l->m_y = l->m_cell.y + (l->m_cell.h - l->m_px) / 2;
+    int32_t h = (int32_t)l->font->height + (int32_t)l->date_font->height;
+    l->clock_box = (struct rect){ l->dock.clock.x, l->dock.bar_y + (l->dock.bar_h - h) / 2, l->clock_w, h };
+}
+
+struct rect desktop_dock_extent(const struct desktop_layout *l)
+{
+    /* 1.6a R4-2c (the review): the focus ring included (ui_window.c draws it
+     * 2 g outside a tile, g = 2 dp) */
+    struct rect r = ui_rect_inflate(dock_bounds(&l->dock), 2 * ui_px(2, l->scale));
+    return ui_rect_union(r, ui_shadow_extent(l->dock.bar, &ui_shadow_taskbar, l->scale));
+}
+
+/* After a move: the extent before (was) and after, joined. */
+static bool dcore_moved(struct desktop_layout *l, bool moved, struct rect was, struct rect *dmg)
+{
+    if (!moved)
+        return false;
+    desktop_layout_sync(l);
+    if (dmg)
+        *dmg = ui_rect_union(was, desktop_dock_extent(l));
+    return true;
+}
+
+bool desktop_dock_hot(struct desktop_layout *l, int32_t x, int32_t y, bool inside, uint64_t now, struct rect *dmg)
+{
+    struct rect was = desktop_dock_extent(l);
+    int32_t hot = inside ? dock_hot_at(&l->dock, x, y) : -1;
+    struct rect before = l->dock.bar;
+    bool moved = dock_set_hot(&l->dock, hot, now) || before.x != l->dock.bar.x || before.w != l->dock.bar.w;
+    return dcore_moved(l, moved, was, dmg);
+}
+
+bool desktop_dock_hot_slot(struct desktop_layout *l, int32_t slot, uint64_t now, struct rect *dmg)
+{
+    struct rect was = desktop_dock_extent(l);
+    int32_t i = slot >= 0 ? DESKTOP_DOCK_LEAD + slot : -1;
+    struct rect before = l->dock.bar;
+    bool moved = dock_set_hot(&l->dock, i < l->dock.n ? i : -1, now) || before.x != l->dock.bar.x ||
+                 before.w != l->dock.bar.w;
+    return dcore_moved(l, moved, was, dmg);
+}
+
+bool desktop_dock_tick(struct desktop_layout *l, uint64_t now, struct rect *dmg)
+{
+    struct rect was = desktop_dock_extent(l);
+    return dcore_moved(l, dock_tick(&l->dock, now), was, dmg);
+}
+
+struct rect desktop_dock_slot(const struct desktop_layout *l, int32_t slot)
+{
+    int32_t i = DESKTOP_DOCK_LEAD + slot;
+    if (slot < 0 || i >= l->dock.n)
+        return (struct rect){ 0, 0, 0, 0 };
+    return l->dock.item[i];
+}
+
+int32_t desktop_dock_slot_at(const struct desktop_layout *l, int32_t x, int32_t y)
+{
+    int32_t i = dock_hit(&l->dock, x, y);
+    return i >= DESKTOP_DOCK_LEAD && l->dock.kind[i] == DOCK_KIND_TILE ? i - DESKTOP_DOCK_LEAD : -1;
 }
 
 struct rect desktop_clock_damage(const struct desktop_layout *l)
 {
-    int32_t x = l->clock_box.x - ui_px(8, l->scale);
-    return (struct rect){ x, l->bar.y, (int32_t)l->width - x, l->bar.h };
+    /* 1.6a R4-2c: the box d(8) wider on each side (glyphs may reach past
+     * their advance), the bar's full height. */
+    int32_t g = ui_px(8, l->scale);
+    return (struct rect){ l->clock_box.x - g, l->dock.bar_y, l->clock_box.w + 2 * g, l->dock.bar_h };
 }
 
 bool desktop_clock_held(bool desktop_test, bool clockrun)
@@ -102,6 +232,46 @@ static void dcore_trace(const struct surface *s, int kind, uint32_t rgb, int64_t
 #endif
 }
 
+/* 1.6a R4-2c: r's smooth shape (radius R) in rgb: each pixel's colour rgb
+ * mixed at `glass` over the backdrop's pixel there (bd; without one, or
+ * outside it, rgb mixed at DESKTOP_BAR_ALPHA over the pixel below), then
+ * mixed over the pixel below by its coverage (256 inside, ui_fx_corner's
+ * in the corners). */
+static void dcore_glass_round(const struct ui_canvas *c, struct rect r, int32_t R, uint32_t rgb,
+                              const struct ui_backdrop *bd, int64_t glass)
+{
+    struct rect k = ui_rect_intersect(c->clip, r);
+    if (ui_rect_empty(k))
+        return;
+    if (R > r.w / 2)
+        R = r.w / 2;
+    if (R > r.h / 2)
+        R = r.h / 2;
+    for (int32_t y = k.y; y < k.y + k.h; y++) {
+        int32_t t = y - r.y, b = r.y + r.h - 1 - y, j = t < b ? t : b;
+        bool in_bd = bd && y >= 0 && y < bd->h && k.x >= 0 && k.x + k.w <= bd->w;
+        const uint8_t *row = in_bd ? bd->row(bd, y, k.x, k.x + k.w) : 0;
+        for (int32_t x = k.x; x < k.x + k.w; x++) {
+            int32_t l = x - r.x, rr = r.x + r.w - 1 - x, i = l < rr ? l : rr;
+            int64_t cov = i < R && j < R ? ui_fx_corner(R, i, j) : 256;
+            if (cov <= 0)
+                continue;
+            uint32_t below = surface_get(c->s, (uint32_t)x, (uint32_t)y), top;
+            if (row) {
+                const uint8_t *p = row + (uint32_t)(x - k.x) * bd->bpp;
+                top = ui_mix((uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0], rgb, glass);
+            } else {
+                top = ui_mix(below, rgb, DESKTOP_BAR_ALPHA);
+            }
+            surface_put(c->s, (uint32_t)x, (uint32_t)y, ui_mix(below, top, cov));
+#ifdef UI_TRACE
+            if (cov == 256)             /* as ui_fill_alpha: marks on it are recorded on rgb */
+                UI_TRACE_PAIR(UI_TRACE_UNDER, top, rgb);
+#endif
+        }
+    }
+}
+
 void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, struct rect clip,
                             const char *clock, enum ui_m_state m)
 {
@@ -110,31 +280,42 @@ void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, s
     ui_canvas_clip(&c, clip);
     if (ui_rect_empty(c.clip))
         return;
-    /* 1.6a R1 (decision Q2): translucent, over what the layers below drew. */
-    struct rect body = { l->bar.x, l->bar_edge.y + l->bar_edge.h, l->bar.w, l->bar.h - l->bar_edge.h };
-    ui_fill_alpha(&c, body, ui_col(UI_C_SURFACE_BAR), DESKTOP_BAR_ALPHA);
-    ui_fill_alpha(&c, l->bar_edge, ui_col(UI_C_SURFACE_BAR_EDGE), DESKTOP_BAR_ALPHA);
+    uint32_t sc = l->scale;
+    struct rect bar = l->dock.bar;
+    int32_t R = ui_px(DOCK_RADIUS, sc);
+    /* 1.6a R4-2c: the floating bar: its shadow, its shape over the frosted
+     * copy at the glass strength (else translucent over the layers below,
+     * as R1's bar), its edge. */
+    ui_shadow(&c, bar, R, &ui_shadow_taskbar, sc);
+    dcore_glass_round(&c, bar, R, ui_col(UI_C_SURFACE_BAR), l->bd, l->glass);
+    ui_frame_round_aa(&c, bar, R, ui_px(1, sc), ui_col(UI_C_SURFACE_BAR_EDGE), DESKTOP_BAR_ALPHA);
+    struct rect cell = l->m_cell;
+    int32_t mr = ui_px(DESKTOP_M_RADIUS, sc);
     if (m != UI_M_NORMAL) {
-        int32_t top = l->bar_edge.y + l->bar_edge.h;
-        struct rect cell = { l->m_cell.x, top, l->m_cell.w, l->m_cell.y + l->m_cell.h - top };
         dcore_trace(s, m == UI_M_HOVER ? UI_TRACE_CARRIED_POINTER : UI_TRACE_CARRIED_BAR, ui_col(UI_C_SURFACE_ACTIVE),
                    (int64_t)cell.x + cell.w / 2, (int64_t)cell.y + cell.h / 2);
-        ui_fill(&c, cell, ui_col(UI_C_SURFACE_ACTIVE));
+        ui_fill_round_aa(&c, cell, mr, ui_col(UI_C_SURFACE_ACTIVE), 256);
         if (m != UI_M_HOVER) {
-            int32_t b = ui_px(2, l->scale);
-            struct rect bar = { cell.x, cell.y + cell.h - b, cell.w, b };
-            dcore_trace(s, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)bar.x + bar.w / 2, (int64_t)bar.y + bar.h / 2);
-            ui_fill(&c, bar, ui_col(UI_C_ACCENT));
+            int32_t b = ui_px(2, sc), lw = ui_px(16, sc);
+            struct rect line = { cell.x + (cell.w - lw) / 2, cell.y + cell.h - ui_px(4, sc) - b, lw, b };
+            dcore_trace(s, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)line.x + line.w / 2,
+                        (int64_t)line.y + line.h / 2);
+            ui_fill(&c, line, ui_col(UI_C_ACCENT));
         }
     }
-    /* 1.6a R1 (decision Q6): the button's 1 dp white edge at 0.40. */
-    ui_frame_round_aa(&c, l->m_edge, ui_px(12, l->scale), ui_px(1, l->scale), DESKTOP_M_EDGE_RGB,
-                      DESKTOP_M_EDGE_ALPHA);
+    /* 1.6a R1 (decision Q6), R4-2c (R-12): the button's 1 dp white edge at
+     * 0.40 on its shape's border. */
+    ui_frame_round_aa(&c, l->m_edge, mr, ui_px(1, sc), DESKTOP_M_EDGE_RGB, DESKTOP_M_EDGE_ALPHA);
     ui_icon_draw(&c, UI_ICON_M, l->m_x, l->m_y, l->m_px, ui_col(UI_C_ACCENT));
+    if (l->dock.n > 1 && l->dock.kind[1] == DOCK_KIND_SEP)
+        ui_fill(&c, l->dock.item[1], ui_col(UI_C_BORDER));
     /* 1.6a R2: right-aligned in its box (the interface font's digits are
-     * proportional; the bitmap font fills the box exactly, as before). */
-    ui_text(&c, l->font, l->clock_box.x + l->clock_box.w - ui_text_width(l->font, clock), l->clock_box.y, clock,
-            ui_col(UI_C_TEXT));
+     * proportional). 1.6a R4-2c: the date under the time, muted. */
+    struct rect ck = l->clock_box;
+    ui_text(&c, l->font, ck.x + ck.w - ui_text_width(l->font, clock), ck.y, clock, ui_col(UI_C_TEXT));
+    if (l->date[0])
+        ui_text(&c, l->date_font, ck.x + ck.w - ui_text_width(l->date_font, l->date),
+                ck.y + (int32_t)l->font->height, l->date, ui_col(UI_C_TEXT_MUTED));
 }
 
 bool desktop_plan_cache(uint32_t width, uint32_t height, uint32_t bytes_per_pixel, uint32_t display_pages,

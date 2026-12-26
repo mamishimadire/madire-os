@@ -1075,7 +1075,12 @@ section "[1.5] The title-bar buttons, a maximised window and the taskbar's windo
 # both pixel formats, every scale but 125 %. The colour pairs they draw are
 # checked against the Design Guide's section 12 table as in 1.3 stage 4a
 # (their own pairs file; the hover fills carried by the pointer, the
-# focused and pressed taskbar fills by their accent bar).
+# focused and pressed taskbar fills by their accent bar). 1.6a R4-2c
+# (CHANGED): taskbuttons is the floating taskbar's six tiles (their own
+# colours, a window's slate, pressed mixed toward black, the Alt+Tab
+# ring): no taskbar fill is carried by an accent bar any more, so the
+# carried-bar condition becomes the tiles' two rules: their white edges
+# (>= 3:1 against the taskbar) and their accent ring (>= 3:1 as drawn).
 W8_T0=$(date +%s)
 PAIRS8=$OUT/desktop-pairs-chrome.txt
 rm -f "$PAIRS8"
@@ -1109,11 +1114,12 @@ CONTRAST8=$(python3 "$DREF" --contrast "$PAIRS8" 2>&1)
 printf '%s\n' "$CONTRAST8" | sed 's/^/      /'
 if [ "$(printf '%s\n' "$CONTRAST8" | tail -n 1)" = "CONTRAST result: PASS" ] &&
    printf '%s\n' "$CONTRAST8" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 4 scenes \(chrome chrome_hover chrome_max taskbuttons\)$' &&
-   printf '%s\n' "$CONTRAST8" | grep -qE '^CONTRAST carried pass carried-bar ' &&
+   printf '%s\n' "$CONTRAST8" | grep -qE '^CONTRAST pass tile edges >= 3:1: ' &&
+   printf '%s\n' "$CONTRAST8" | grep -qE '^CONTRAST pass tile ring >= 3:1: ' &&
    printf '%s\n' "$CONTRAST8" | grep -qE '^CONTRAST carried pass carried-pointer '; then
-    pass "[1.5] contrast: every colour pair the title-bar buttons and the taskbar's window buttons draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h; the hover fills carried by the pointer, the focused and pressed taskbar fills by their passing accent bar"
+    pass "[1.5] contrast: every colour pair the title-bar buttons and the taskbar's tiles draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h; the hover fills carried by the pointer; 1.6a R4-2c (CHANGED): the tiles' white edges and their Alt+Tab ring each at 3:1 or more"
 else
-    fail "[1.5] contrast: a colour pair the title-bar or taskbar buttons draw is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its bar or pointer (see the CONTRAST lines)"
+    fail "[1.5] contrast: a colour pair the title-bar buttons or the taskbar's tiles draw is not in the Design Guide's section 12 table, does not pass, a hover fill lacks its pointer, or a tile's edge or ring is under 3:1 (see the CONTRAST lines)"
 fi
 echo "      [1.5] the window buttons (static): $(( $(date +%s) - W8_T0 )) s (report only)"
 

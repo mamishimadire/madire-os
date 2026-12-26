@@ -104,10 +104,10 @@ def desktop_mod():
 
 def clock_mask(w, h):
     """The taskbar clock's cells (x, y, w, h): masked in VirtualBox, where
-    the clock's time is not known (decision 12)."""
+    the clock's time is not known (decision 12). 1.6a R4-2c: the clock's
+    whole box (the time and the date under it)."""
     D = desktop_mod()
-    L = D.layout(w, h)
-    return (L["clock"][0], L["clock"][1], 5 * L["font"][1], L["font"][2])
+    return D.layout(w, h)["clock"]
 
 
 def console_window_desktop(w, h, clock, pointer_at=None):
@@ -122,7 +122,7 @@ def console_window_desktop(w, h, clock, pointer_at=None):
     # 1.5 stage 8: the minimise button and the taskbar's Console button.
     shown = D.wm_shown(wm, None, D.shadow_grid(console_cleared()))
     pix = D.desktop_windows(w, h, clock, shown, {"m": "normal", "menu": None, "dialog": None,
-                                                  "task": wm.task_view()})
+                                                  "task": wm.task_view(), "dock": wm.dock_layout()})
     if pointer_at is not None:
         import pointer_ref  # noqa: E402
         pix, _ = pointer_ref.paint(pix, w, h, *pointer_at)

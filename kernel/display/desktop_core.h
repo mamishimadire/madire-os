@@ -52,16 +52,54 @@
  * plus the cache's pages and tables) stay at or below a quarter of the
  * free pages counted then (FBPLAN_SHARE). Otherwise the background is
  * drawn again for every damaged rectangle.
+ *
+ * 1.6a R4-2c (docs/plans/1.6.md C7 and R-11 to R-13; the R4 pre-code
+ * report's sections 5 and 6): the floating taskbar replaces the 40 dp bar
+ * of the rules above. Its places come from dock_core.h (the layout's
+ * `dock`): the bar 58 dp high, 14 dp above the bottom, sized to its items
+ * and centred; the items the M button (44 dp, item 0), a separator (item
+ * 1), then one tile per taskbar slot (ui_window.h's ui_wm_task_slots,
+ * Files and Console first); the clock's box after them. `bar` is the band
+ * the bar floats in: the screen's width, from the work area's bottom
+ * (dock_work_h: 696 at 768) to the screen's bottom; nothing else lies in
+ * it, so the work area, the windows and the dialogs keep using bar.y.
+ * The drawing, in order: the bar's shadow (ui_fx.h's taskbar style,
+ * radius 16 dp); the bar's shape (radius 16 dp, its corners smooth) in
+ * `surface.bar` mixed at the glass strength over the backdrop (`bd`, the
+ * frosted copy; ui_fx.h's struct ui_backdrop) where the layout has one,
+ * else at DESKTOP_BAR_ALPHA over what the layers below drew; then the
+ * bar's 1 dp smooth edge in `surface.bar.edge` at DESKTOP_BAR_ALPHA. The
+ * M button: hover, pressed and open fill its shape (radius
+ * DESKTOP_M_RADIUS dp) in `surface.active`, pressed and open add a 2 dp
+ * `accent` line 16 dp wide centred on its bottom (the open dot's place);
+ * then its 1 dp white edge at DESKTOP_M_EDGE_ALPHA (R-12) on the shape's
+ * border and the M (24 dp) centred. The separator in `border`. The clock:
+ * "HH:MM" (font, `text`) over the date (date_font, `text.muted`), each
+ * right-aligned in the box; the box as wide as the wider of four of the
+ * time font's widest digit and a colon and of the date's widest text (two
+ * widest digits, a space, the widest month), as high as both lines, centred
+ * in the bar. Magnify moves the M and the clock with the tiles
+ * (desktop_dock_hot, desktop_dock_tick).
  */
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "kernel/display/dock_core.h"
 #include "kernel/display/font.h"
 #include "kernel/display/surface_core.h"
+#include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_menu.h"
 #include "kernel/display/wallpaper_core.h"
 
 #define DESKTOP_CLOCK_SIZE 6        /* "HH:MM" + NUL */
+#define DESKTOP_DATE_SIZE  7        /* "31 Dec" + NUL (rtc_time.h's RTC_DATE_SIZE) */
+
+/* 1.6a R4-2c: the dock's items before the taskbar's slots (the M button
+ * and the separator), the M button's radius (dp), and the dock's items
+ * for the slots at most. */
+#define DESKTOP_DOCK_LEAD  2
+#define DESKTOP_M_RADIUS   12
+#define DESKTOP_DOCK_SLOTS (DOCK_ITEMS_MAX - DESKTOP_DOCK_LEAD)
 
 /* 1.6a R1: the taskbar's transparency (Medium, 0.88 of 256) and the M
  * button's edge (white at 0.40, decision Q6). */
@@ -73,10 +111,19 @@ struct desktop_layout {
     uint32_t width, height, scale;
     const struct font *font;        /* the clock's (desktop_layout_clock; 1.6a R2) */
     int64_t ls, lox, loy;           /* the faint logo (wallpaper_core.h's wp_glow_logo_place) */
-    struct rect bar, bar_edge, m_cell, clock_box;
-    struct rect m_edge;             /* 1.6a R1: the M button's edge */
+    struct rect bar, m_cell, clock_box; /* 1.6a R4-2c: bar the band; m_cell and clock_box from the dock */
+    struct rect m_edge;             /* 1.6a R1: the M button's edge (R4-2c: m_cell itself) */
     int32_t m_px;                   /* the M's box */
     int32_t m_x, m_y;
+    /* 1.6a R4-2c: the floating taskbar. */
+    struct dock dock;
+    uint8_t kinds[DOCK_ITEMS_MAX];  /* the dock's items (enum dock_kind) */
+    int32_t n_items;
+    int32_t clock_w;
+    const struct font *date_font;   /* the clock's second line */
+    char date[DESKTOP_DATE_SIZE];   /* "" : no second line */
+    const struct ui_backdrop *bd;   /* the bar's backdrop (0: over the layers below) */
+    int64_t glass;                  /* the strength over bd */
 };
 
 /* The desktop's places on a width x height screen at scale step `scale`
@@ -91,6 +138,46 @@ bool desktop_layout(struct desktop_layout *l, uint32_t width, uint32_t height, u
  * left of the screen's right edge, centred in the taskbar; f becomes the
  * layout's font, which draws the clock right-aligned in the box. */
 void desktop_layout_clock(struct desktop_layout *l, const struct font *f);
+
+/* 1.6a R4-2c: the clock's two fonts (time, date): the box as the rules
+ * above say, and the dock laid out again (desktop_layout_clock(l, f) is
+ * this with f for both). */
+void desktop_layout_clock2(struct desktop_layout *l, const struct font *time_f, const struct font *date_f);
+
+/* 1.6a R4-2c: the taskbar's slots (n tiles; more than fit are left out):
+ * the dock's items [M, separator, n tiles] laid out again at rest. Returns
+ * how many tiles it holds. The tiles that fit: the bar at rest with every
+ * tile's largest growth at the peak (the hot tile's and two on each side)
+ * stays inside the screen less 14 dp at each end. */
+int32_t desktop_layout_slots(struct desktop_layout *l, int32_t n);
+
+/* After the dock moved (dock_set_hot, dock_tick, desktop_layout_slots):
+ * m_cell, m_edge, the M's place and clock_box from it. */
+void desktop_layout_sync(struct desktop_layout *l);
+
+/* 1.6a R4-2c: everything the taskbar can draw with the dock as it is: the
+ * bar's shadow and every item (a magnified tile rises above the bar). */
+struct rect desktop_dock_extent(const struct desktop_layout *l);
+
+/* 1.6a R4-2c: the hot tile from the pointer at (x, y) (dock_hot_at;
+ * `inside` false: none) at tick now; true if the dock moved, and *dmg
+ * then covers its extent before and after. */
+bool desktop_dock_hot(struct desktop_layout *l, int32_t x, int32_t y, bool inside, uint64_t now, struct rect *dmg);
+
+/* 1.6a R4-2c: the tile `slot` (-1: none) hot from the keyboard (Super+T's
+ * focus), as desktop_dock_hot. */
+bool desktop_dock_hot_slot(struct desktop_layout *l, int32_t slot, uint64_t now, struct rect *dmg);
+
+/* 1.6a R4-2c: the magnify's easing at tick now (dock_tick); true if a
+ * size changed, *dmg as desktop_dock_hot's. */
+bool desktop_dock_tick(struct desktop_layout *l, uint64_t now, struct rect *dmg);
+
+/* 1.6a R4-2c: the slot's tile as drawn ((0, 0, 0, 0) for none). */
+struct rect desktop_dock_slot(const struct desktop_layout *l, int32_t slot);
+
+/* 1.6a R4-2c: the slot of the tile under (x, y) by the drawn rectangles,
+ * or -1. */
+int32_t desktop_dock_slot_at(const struct desktop_layout *l, int32_t x, int32_t y);
 
 /* 1.6a R3-1c: the area drawn again when the clock's text changes: the
  * taskbar's full height from d(8) left of the clock's box to the screen's

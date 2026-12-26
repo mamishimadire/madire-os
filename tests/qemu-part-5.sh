@@ -1162,9 +1162,12 @@ if awk '$0 == "desktop: minimise Console" && !m { m = NR } $0 == "desktop: resto
 else
     fail "[1.5] window management: minimise and restore by the taskbar button: $(grep -E '^(WSCREEN 2|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
 fi
-if [ "$(grep -cxF "desktop: maximise About to (0, 0) 1024x728" "$W8P_L")" -eq 2 ] &&
-   [ "$(grep -cxF "desktop: unmaximise About to (336, 175) 352x377" "$W8P_L")" -eq 2 ] && w8_ws 3 && w8_ws 4; then
-    pass "[1.5] window management: About's maximise button fills the area above the taskbar (0, 0) 1024x728 (its content centred; the restore icon) pixel for pixel; its restore button and a double click on the title bar (maximise, then restore) each logged; back at (336, 175) 352x377 pixel for pixel"
+# 1.6a R4-2c (CHANGED): the area above the floating taskbar is 1024x696
+# (was 1024x728 above the 40 px bar), and About opens centred in it at
+# (336, 159) (was 175); the same steps, each screen still the model's.
+if [ "$(grep -cxF "desktop: maximise About to (0, 0) 1024x696" "$W8P_L")" -eq 2 ] &&
+   [ "$(grep -cxF "desktop: unmaximise About to (336, 159) 352x377" "$W8P_L")" -eq 2 ] && w8_ws 3 && w8_ws 4; then
+    pass "[1.5] window management: About's maximise button fills the area above the taskbar (0, 0) 1024x696 (its content centred; the restore icon) pixel for pixel; its restore button and a double click on the title bar (maximise, then restore) each logged; back at (336, 159) 352x377 pixel for pixel"
 else
     fail "[1.5] window management: maximise, restore or the double click: $(grep -E '^(WSCREEN [34]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
 fi
@@ -1229,6 +1232,13 @@ section "[1.5] Resizing by the edges and corners: About's grab band, its minimum
 # The RESIZE lines give each resize: the window before, the pointer's own
 # movement and where the rules put it; every value below was worked out
 # from the rules by hand.
+# 1.6a R4-2c (CHANGED): the area above the floating taskbar is 1024x696
+# (was 1024x728 above the 40 px bar). About opens centred in it at
+# (336, 159) (was 175), so every y above is 16 less: (256, 159), (256, 59),
+# (356, 109); the bottom stops at 696: 668x587 (was 668x603); the full area
+# 1024x696; the bottom edge's move to the top 641 px (was 657) and the
+# top-left corner's 113 (was 129), the pointer starting 16 px higher; the
+# Console window opens at (191, 131) (was 147). Worked out by hand again.
 R9_T0=$(date +%s)
 R9_L=$OUT/serial-window-resize.log
 R9_N=$OUT/serial-window-resize-nosurface.log
@@ -1263,69 +1273,70 @@ grep -E "^PAGETABLES_SURFACES" <<< "$R9_PT" | sed 's/^/      /'
 r9_ws() { grep -qE "^WSCREEN $1 size=1024x768 differ=0 " <<< "$2"; }
 # r9_rs <output> <n> <edges> <from> <moved> <got>: RESIZE line n, whole.
 r9_rs() { grep -qxF "RESIZE $2 About edges $3 from $4 moved $5 got $6" <<< "$1"; }
-if r9_rs "$R9_OUT" 1 2 "(336, 175) 352x377" "(100, 0)" "(336, 175) 452x377" &&
-   grep -qxF "desktop: resize About to (336, 175) 452x377" "$R9_L" && r9_ws 1 "$R9_OUT"; then
-    pass "[1.5] window resize: About's right edge dragged 100 px right: 452x377, its left edge where it was (logged as predicted: desktop: resize About to (336, 175) 452x377); its content centred in its own size; the screen equals the reference pixel for pixel"
+if r9_rs "$R9_OUT" 1 2 "(336, 159) 352x377" "(100, 0)" "(336, 159) 452x377" &&
+   grep -qxF "desktop: resize About to (336, 159) 452x377" "$R9_L" && r9_ws 1 "$R9_OUT"; then
+    pass "[1.5] window resize: About's right edge dragged 100 px right: 452x377, its left edge where it was (logged as predicted: desktop: resize About to (336, 159) 452x377); its content centred in its own size; the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window resize: the right edge: $(grep -E '^(RESIZE 1 |WSCREEN 1 |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ') (see ${R9_L##*/})"
 fi
-if r9_rs "$R9_OUT" 2 9 "(336, 175) 452x377" "(-80, 60)" "(256, 175) 532x437" &&
-   grep -qxF "desktop: resize About to (256, 175) 532x437" "$R9_L" && r9_ws 2 "$R9_OUT"; then
-    pass "[1.5] window resize: About's bottom-left corner dragged 80 px left and 60 down moves its left and bottom edges together: (256, 175) 532x437 (logged as predicted); the screen equals the reference pixel for pixel"
+if r9_rs "$R9_OUT" 2 9 "(336, 159) 452x377" "(-80, 60)" "(256, 159) 532x437" &&
+   grep -qxF "desktop: resize About to (256, 159) 532x437" "$R9_L" && r9_ws 2 "$R9_OUT"; then
+    pass "[1.5] window resize: About's bottom-left corner dragged 80 px left and 60 down moves its left and bottom edges together: (256, 159) 532x437 (logged as predicted); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window resize: the bottom-left corner: $(grep -E '^(RESIZE 2 |WSCREEN 2 |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ')"
 fi
-if r9_rs "$R9_OUT" 3 4 "(256, 175) 532x437" "(0, -100)" "(256, 75) 532x537" &&
-   grep -qxF "desktop: resize About to (256, 75) 532x537" "$R9_L" && r9_ws 3 "$R9_OUT"; then
-    pass "[1.5] window resize: About's top edge dragged 100 px up: (256, 75) 532x537, its bottom edge where it was (logged as predicted); the screen equals the reference pixel for pixel"
+if r9_rs "$R9_OUT" 3 4 "(256, 159) 532x437" "(0, -100)" "(256, 59) 532x537" &&
+   grep -qxF "desktop: resize About to (256, 59) 532x537" "$R9_L" && r9_ws 3 "$R9_OUT"; then
+    pass "[1.5] window resize: About's top edge dragged 100 px up: (256, 59) 532x537, its bottom edge where it was (logged as predicted); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window resize: the top edge: $(grep -E '^(RESIZE 3 |WSCREEN 3 |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ')"
 fi
-if grep -qxF "desktop: maximise About to (0, 0) 1024x728" "$R9_L" &&
-   grep -qxF "desktop: unmaximise About to (256, 75) 532x537" "$R9_L" &&
-   grep -qxF "DRAG 1 asked (356, 125) got (356, 125) 532x537 bar 728 left -484" <<< "$R9_OUT" &&
-   grep -qxF "desktop: drag About to (356, 125) 532x537" "$R9_L" && r9_ws 4 "$R9_OUT" && r9_ws 5 "$R9_OUT"; then
-    pass "[1.5] window resize: the resized About maximised (the area above the taskbar, pixel for pixel) and restored to its resized rectangle (256, 75) 532x537 (logged); then a drag by its title bar moves it 1:1 at its new size, to (356, 125) (logged as predicted); the screen equals the reference pixel for pixel"
+if grep -qxF "desktop: maximise About to (0, 0) 1024x696" "$R9_L" &&
+   grep -qxF "desktop: unmaximise About to (256, 59) 532x537" "$R9_L" &&
+   grep -qxF "DRAG 1 asked (356, 109) got (356, 109) 532x537 bar 696 left -484" <<< "$R9_OUT" &&
+   grep -qxF "desktop: drag About to (356, 109) 532x537" "$R9_L" && r9_ws 4 "$R9_OUT" && r9_ws 5 "$R9_OUT"; then
+    pass "[1.5] window resize: the resized About maximised (the area above the taskbar, pixel for pixel) and restored to its resized rectangle (256, 59) 532x537 (logged); then a drag by its title bar moves it 1:1 at its new size, to (356, 109) (logged as predicted); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window resize: maximise and restore after a resize, or the drag: $(grep -E '^(DRAG 1 |WSCREEN [45] |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ')"
 fi
-if r9_rs "$R9_OUT" 4 2 "(356, 125) 532x537" "(-883, 0)" "(356, 125) 352x537" &&
-   r9_rs "$R9_OUT" 5 8 "(356, 125) 352x537" "(0, -657)" "(356, 125) 352x377" &&
-   grep -qxF "desktop: resize About to (356, 125) 352x537" "$R9_L" &&
-   grep -qxF "desktop: resize About to (356, 125) 352x377" "$R9_L" && r9_ws 6 "$R9_OUT"; then
+if r9_rs "$R9_OUT" 4 2 "(356, 109) 532x537" "(-883, 0)" "(356, 109) 352x537" &&
+   r9_rs "$R9_OUT" 5 8 "(356, 109) 352x537" "(0, -641)" "(356, 109) 352x377" &&
+   grep -qxF "desktop: resize About to (356, 109) 352x537" "$R9_L" &&
+   grep -qxF "desktop: resize About to (356, 109) 352x377" "$R9_L" && r9_ws 6 "$R9_OUT"; then
     pass "[1.5] window resize: About's right edge and then its bottom edge dragged to the screen's left and top edges stop at its minimum, its own size 352x377 (logged as predicted); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window resize: the minimum: $(grep -E '^(RESIZE [45] |WSCREEN 6 |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ')"
 fi
-if r9_rs "$R9_OUT" 6 10 "(356, 125) 352x377" "(320, 270)" "(356, 125) 668x603" &&
-   r9_rs "$R9_OUT" 7 5 "(356, 125) 668x603" "(-360, -129)" "(0, 0) 1024x728" &&
-   grep -qxF "desktop: resize About to (356, 125) 668x603" "$R9_L" &&
-   grep -qxF "desktop: resize About to (0, 0) 1024x728" "$R9_L" &&
-   [ "$(grep -cxF "desktop: maximise About to (0, 0) 1024x728" "$R9_L")" -eq 1 ] && r9_ws 7 "$R9_OUT"; then
-    pass "[1.5] window resize: About's bottom-right corner dragged past the screen's corner stops at the screen's right edge and the taskbar's top (668x603), its top-left corner past the screen's top-left at (0, 0): 1024x728, the whole area above the taskbar, not maximised (logged as predicted; no second maximise line); the screen equals the reference pixel for pixel"
+if r9_rs "$R9_OUT" 6 10 "(356, 109) 352x377" "(320, 286)" "(356, 109) 668x587" &&
+   r9_rs "$R9_OUT" 7 5 "(356, 109) 668x587" "(-360, -113)" "(0, 0) 1024x696" &&
+   grep -qxF "desktop: resize About to (356, 109) 668x587" "$R9_L" &&
+   grep -qxF "desktop: resize About to (0, 0) 1024x696" "$R9_L" &&
+   [ "$(grep -cxF "desktop: maximise About to (0, 0) 1024x696" "$R9_L")" -eq 1 ] && r9_ws 7 "$R9_OUT"; then
+    pass "[1.5] window resize: About's bottom-right corner dragged past the screen's corner stops at the screen's right edge and the taskbar's top (668x587), its top-left corner past the screen's top-left at (0, 0): 1024x696, the whole area above the taskbar, not maximised (logged as predicted; no second maximise line); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window resize: the area's limits: $(grep -E '^(RESIZE [67] |WSCREEN 7 |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ')"
 fi
 if grep -qxF "Desktop: Ctrl+Alt+T opened the Console window" "$R9_L" &&
-   grep -qxF "desktop: open Console at (191, 147) 642x433" "$R9_L" &&
+   grep -qxF "desktop: open Console at (191, 131) 642x433" "$R9_L" &&
    ! grep -qE "^desktop: (resize|drag) Console " "$R9_L" && r9_ws 8 "$R9_OUT"; then
-    pass "[1.5] window resize: the Console window (not resizable, 80x25) has no grab band: a press 2 px inside its left edge and a move of 100 px to the left change nothing (no resize or drag line; it stays at (191, 147) 642x433); the screen equals the reference pixel for pixel"
+    pass "[1.5] window resize: the Console window (not resizable, 80x25) has no grab band: a press 2 px inside its left edge and a move of 100 px to the left change nothing (no resize or drag line; it stays at (191, 131) 642x433); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window resize: the Console window's edge: $(grep -E '^(WSCREEN 8 |qmp_desktop)' <<< "$R9_OUT" | tr '\n' ' ')"
 fi
 # 1.6a R4-2 (CHANGED: Files' surface, the owner's option (a)): Console, Files, then About.
-if grep -qE "^Desktop: slot 506: window surface About at 0xfffffd00[0-9a-f]{8} \(728 pages of free RAM, 1024x728, pitch 4096\), [0-9]+ page tables; " "$R9_L" &&
+# 1.6a R4-2c (CHANGED): 1024x696, 696 pages (the area above the floating bar).
+if grep -qE "^Desktop: slot 506: window surface About at 0xfffffd00[0-9a-f]{8} \(696 pages of free RAM, 1024x696, pitch 4096\), [0-9]+ page tables; " "$R9_L" &&
    grep -qE "^PAGETABLES_SURFACES label=window-resize cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$R9_PT" &&
    ! grep -q "^Desktop: window About drawn on exposure" "$R9_L" && r9_ws 4 "$R9_OUT" && r9_ws 7 "$R9_OUT"; then
-    pass "[1.5] window resize: About's surface is the screen's width by the area above the taskbar (1024x728, 728 pages, pitch 4096), so its resized and maximised screens are drawn from it (pixel for pixel); tests/pagetables.py models slot 506 with it (and Files' surface before it, 1.6a R4-2): tables and pages equal the kernel's walk"
+    pass "[1.5] window resize: About's surface is the screen's width by the area above the taskbar (1024x696, 696 pages, pitch 4096), so its resized and maximised screens are drawn from it (pixel for pixel); tests/pagetables.py models slot 506 with it (and Files' surface before it, 1.6a R4-2): tables and pages equal the kernel's walk"
 else
     fail "[1.5] window resize: About's full-width surface: $(grep -E '^Desktop: (slot 506: window surface About|window About)' "$R9_L" | tr '\n' ' ') $(grep -E '^PAGETABLES_SURFACES' <<< "$R9_PT")"
 fi
 if grep -qxF "Desktop: window About drawn on exposure (test option desktopnosurface)" "$R9_N" &&
-   r9_rs "$R9_NOUT" 1 2 "(336, 175) 352x377" "(100, 0)" "(336, 175) 452x377" &&
-   r9_rs "$R9_NOUT" 2 9 "(336, 175) 452x377" "(-80, 60)" "(256, 175) 532x437" &&
-   grep -qxF "desktop: resize About to (256, 175) 532x437" "$R9_N" &&
-   grep -qxF "desktop: maximise About to (0, 0) 1024x728" "$R9_N" && r9_ws 1 "$R9_NOUT" && r9_ws 2 "$R9_NOUT" &&
+   r9_rs "$R9_NOUT" 1 2 "(336, 159) 352x377" "(100, 0)" "(336, 159) 452x377" &&
+   r9_rs "$R9_NOUT" 2 9 "(336, 159) 452x377" "(-80, 60)" "(256, 159) 532x437" &&
+   grep -qxF "desktop: resize About to (256, 159) 532x437" "$R9_N" &&
+   grep -qxF "desktop: maximise About to (0, 0) 1024x696" "$R9_N" && r9_ws 1 "$R9_NOUT" && r9_ws 2 "$R9_NOUT" &&
    grep -qE "^EVENTS predicted=([0-9]+) logged=\1 same=yes$" <<< "$R9_NOUT" &&
    grep -qE "^PACKETS sent=([0-9]+) exact=\1$" <<< "$R9_NOUT" &&
    ! grep -qE "PANIC|FAILED|events dropped|bytes dropped|events not logged|MISMATCH" "$R9_N"; then
@@ -1415,35 +1426,41 @@ r9b_order() {
     awk -v want="$(printf '%s\n' "$@")" 'BEGIN { n = split(want, w, "\n"); if (w[n] == "") n--; k = 1 }
          k <= n && $0 == w[k] { k++ } END { exit !(k > n) }' "$log"
 }
-if grep -qxF "DRAG 1 asked (236, -16) got (0, 0) 1024x728 bar 728 left -976" <<< "$R9B_AOUT" &&
-   r9b_order "$R9B_A" "desktop: maximise About to (0, 0) 1024x728" "desktop: unmaximise About to (193, 127) 352x377" &&
+# 1.6a R4-2c (CHANGED): the area above the floating taskbar is 1024x696
+# (was 1024x728 above the 40 px bar): maximised 1024x696, the halves
+# 512x696, every DRAG line's "bar 696" (was 728); About opens at
+# (336, 159) and the Console window at (191, 131) (were 175 and 147). The
+# places the drags and Super+arrows give, (193, 127) and (266, 150), are
+# the pointer's and stay; each screen still equals the model's.
+if grep -qxF "DRAG 1 asked (236, -16) got (0, 0) 1024x696 bar 696 left -976" <<< "$R9B_AOUT" &&
+   r9b_order "$R9B_A" "desktop: maximise About to (0, 0) 1024x696" "desktop: unmaximise About to (193, 127) 352x377" &&
    [ "$(grep -c "^desktop: drag About to " "$R9B_A")" -eq 1 ] && r9b_ws 1 "$R9B_AOUT"; then
-    pass "[1.5] window snapping: About's title bar dragged to the screen's top edge maximises it (0, 0) 1024x728, with no drag line (logged as predicted); the screen equals the reference pixel for pixel"
+    pass "[1.5] window snapping: About's title bar dragged to the screen's top edge maximises it (0, 0) 1024x696, with no drag line (logged as predicted); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window snapping: snap to the top: $(grep -E '^(DRAG 1 |WSCREEN 1 |qmp_desktop)' <<< "$R9B_AOUT" | tr '\n' ' ') (see ${R9B_A##*/})"
 fi
-if grep -qxF "DRAG 2 asked (200, 150) got (266, 150) 352x377 bar 728 left -304" <<< "$R9B_AOUT" &&
+if grep -qxF "DRAG 2 asked (200, 150) got (266, 150) 352x377 bar 696 left -304" <<< "$R9B_AOUT" &&
    r9b_order "$R9B_A" "desktop: unmaximise About to (193, 127) 352x377" "desktop: drag About to (266, 150) 352x377" &&
    r9b_ws 2 "$R9B_AOUT"; then
     pass "[1.5] window snapping: dragging the maximised About away (more than 4 dp) restores it at its size under the pointer, (193, 127), and the drag goes on to (266, 150) (logged as predicted); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window snapping: dragging away: $(grep -E '^(DRAG 2 |WSCREEN 2 |qmp_desktop)' <<< "$R9B_AOUT" | tr '\n' ' ')"
 fi
-if grep -qxF "DRAG 3 asked (-100, 150) got (0, 0) 512x728 bar 728 left -464" <<< "$R9B_AOUT" &&
-   grep -qxF "desktop: snap About to the left half (0, 0) 512x728" "$R9B_A" && r9b_ws 3 "$R9B_AOUT"; then
-    pass "[1.5] window snapping: About dragged to the screen's left edge fills the left half (0, 0) 512x728 (logged as predicted); the screen equals the reference pixel for pixel"
+if grep -qxF "DRAG 3 asked (-100, 150) got (0, 0) 512x696 bar 696 left -464" <<< "$R9B_AOUT" &&
+   grep -qxF "desktop: snap About to the left half (0, 0) 512x696" "$R9B_A" && r9b_ws 3 "$R9B_AOUT"; then
+    pass "[1.5] window snapping: About dragged to the screen's left edge fills the left half (0, 0) 512x696 (logged as predicted); the screen equals the reference pixel for pixel"
 else
     fail "[1.5] window snapping: the left half: $(grep -E '^(DRAG 3 |WSCREEN 3 |qmp_desktop)' <<< "$R9B_AOUT" | tr '\n' ' ')"
 fi
-if r9b_order "$R9B_A" "desktop: snap About to the left half (0, 0) 512x728" "desktop: shortcut Super+Right" \
+if r9b_order "$R9B_A" "desktop: snap About to the left half (0, 0) 512x696" "desktop: shortcut Super+Right" \
        "desktop: unsnap About to (266, 150) 352x377" "desktop: shortcut Super+Right" \
-       "desktop: snap About to the right half (512, 0) 512x728" "desktop: shortcut Super+Left" \
+       "desktop: snap About to the right half (512, 0) 512x696" "desktop: shortcut Super+Left" \
        "desktop: unsnap About to (266, 150) 352x377" && r9b_ws 4 "$R9B_AOUT"; then
-    pass "[1.5] window shortcuts: Super+Right on the left half restores About (266, 150), Super+Right again fills the right half (512, 0) 512x728 (the screen pixel for pixel), Super+Left restores it (logged in order)"
+    pass "[1.5] window shortcuts: Super+Right on the left half restores About (266, 150), Super+Right again fills the right half (512, 0) 512x696 (the screen pixel for pixel), Super+Left restores it (logged in order)"
 else
     fail "[1.5] window shortcuts: Super+Left and Super+Right: $(grep -E '^(WSCREEN 4 |qmp_desktop)' <<< "$R9B_AOUT" | tr '\n' ' ')"
 fi
-if r9b_order "$R9B_A" "desktop: shortcut Super+Left" "desktop: shortcut Super+Up" "desktop: maximise About to (0, 0) 1024x728" \
+if r9b_order "$R9B_A" "desktop: shortcut Super+Left" "desktop: shortcut Super+Up" "desktop: maximise About to (0, 0) 1024x696" \
        "desktop: shortcut Super+Down" "desktop: unmaximise About to (266, 150) 352x377" "desktop: shortcut Super+Down" \
        "desktop: minimise About" && r9b_ws 5 "$R9B_AOUT"; then
     pass "[1.5] window shortcuts: Super+Up maximises About, Super+Down restores it to (266, 150), Super+Down again minimises it (logged in order; the screen without it pixel for pixel)"
@@ -1456,7 +1473,7 @@ if r9b_order "$R9B_A" "desktop: minimise About" "desktop: shortcut Super+Pause" 
 else
     fail "[1.5] window shortcuts: Super+Pause: $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$R9B_AOUT" | tr '\n' ' ')"
 fi
-if r9b_order "$R9B_A" "desktop: open Console at (191, 147) 642x433" "desktop: drag Console to (191, 0) 642x433" \
+if r9b_order "$R9B_A" "desktop: open Console at (191, 131) 642x433" "desktop: drag Console to (191, 0) 642x433" \
        "desktop: drag Console to (-100, 0) 642x433" "desktop: shortcut Super+Up: nothing to do" \
        "desktop: shortcut Super+Down" "desktop: minimise Console" &&
    ! grep -qE "^desktop: (maximise|snap) Console " "$R9B_A" && r9b_ws 7 "$R9B_AOUT"; then
@@ -1479,7 +1496,7 @@ if r9b_ws 1 "$R9B_BOUT" && r9b_ws 2 "$R9B_BOUT" && r9b_ws 3 "$R9B_BOUT" &&
 else
     fail "[1.5] the Super key: the menu on its release: $(grep -E '^(WSCREEN [123] |qmp_desktop)' <<< "$R9B_BOUT" | tr '\n' ' ') (see ${R9B_B##*/})"
 fi
-if r9b_order "$R9B_B" "desktop: open Console at (191, 147) 642x433" "desktop: shortcut Super+D: 2 windows minimised" \
+if r9b_order "$R9B_B" "desktop: open Console at (191, 131) 642x433" "desktop: shortcut Super+D: 2 windows minimised" \
        "desktop: minimise About" "desktop: minimise Console" "desktop: shortcut Super+D: 2 windows restored" \
        "desktop: restore About" "desktop: restore Console" "desktop: focus Console" &&
    r9b_ws 4 "$R9B_BOUT" && r9b_ws 5 "$R9B_BOUT"; then
@@ -1639,13 +1656,15 @@ f12_fsync() { sed -nE "s/^FSYNC $1 line ([0-9]+)$/\1/p" <<< "$F12_AOUT"; }
 F12_START=$(grep -E "^Files: memory for Files and the desktop's icons mapped when the desktop starts: [0-9]+ pages of free RAM at 0xfffffd00c0000000 and [0-9]+ at 0xfffffd00c0140000, zeroed once; 2 page tables added \(free pages [0-9]+ -> [0-9]+\)$" "$F12_A")
 read -r F12_P F12_DP <<< "$(sed -nE 's/^Files: memory for Files and the desktop.s icons mapped when the desktop starts: ([0-9]+) pages of free RAM at 0x[0-9a-f]+ and ([0-9]+) at .*/\1 \2/p' <<< "$F12_START")"
 F12_OPEN=$(grep -m1 -E "^Files: opened at /home/user: its window's part of the memory at 0xfffffd00c0000000 zeroed \([0-9]+ bytes; mapped since the desktop started\)$" "$F12_A")
+# 1.6a R4-2c (CHANGED): Files opens centred in the 696 px area above the
+# floating taskbar, at (152, 72) (was 88 in 728 px); the screen the model's.
 if [ "$(grep -c "^Files: memory for Files and the desktop's icons mapped when the desktop starts: " "$F12_A")" -eq 1 ] &&
    [ -n "$F12_START" ] && [ "${F12_P:-0}" -ge 240 ] && [ "${F12_P:-999}" -le 256 ] && [ "${F12_DP:-0}" -ge 1 ] &&
    [ "${F12_DP:-99}" -le 32 ] && [ -n "$F12_OPEN" ] &&
    f12_order "$F12_A" "Files: memory for Files and the desktop's icons mapped when the desktop starts: $F12_P pages of free RAM at 0xfffffd00c0000000 and $F12_DP at 0xfffffd00c0140000, zeroed once; ${F12_START##*zeroed once; }" \
-       "desktop: shortcut Super+E" "desktop: open Files at (152, 88) 720x552" \
+       "desktop: shortcut Super+E" "desktop: open Files at (152, 72) 720x552" \
        "Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" && f12_ws 1 "$F12_AOUT"; then
-    pass "[1.5] Files: Super+E opens the Files window (152, 88) 720x552 at Home: its memory mapped once when the desktop started, at VM_FILES_BASE ($F12_P pages, at most 256) and the desktop icons' at VM_DESKF_BASE ($F12_DP pages, at most 32), zeroed once, 2 page tables added; the open zeroes the window's part; the six home folders read in one hold, the Live bar; the screen equals the reference pixel for pixel"
+    pass "[1.5] Files: Super+E opens the Files window (152, 72) 720x552 at Home: its memory mapped once when the desktop started, at VM_FILES_BASE ($F12_P pages, at most 256) and the desktop icons' at VM_DESKF_BASE ($F12_DP pages, at most 32), zeroed once, 2 page tables added; the open zeroes the window's part; the six home folders read in one hold, the Live bar; the screen equals the reference pixel for pixel"
 else
     fail "[1.5] Files: Super+E: ${F12_START:-no start line} ${F12_OPEN:-no opened line} $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$F12_AOUT" | tr '\n' ' ')"
 fi
@@ -1685,7 +1704,9 @@ else
     fail "[1.5] Files: New File: $(grep -E "^Files: (file|'New File)" "$F12_A" | tr '\n' ' ')"
 fi
 F12_VC=$(grep -cE '^Text Viewer: closed: [0-9]+ pages unmapped \(TLB invalidated\) and returned; free pages [0-9]+ -> [0-9]+$' "$F12_A")
-if f12_order "$F12_A" "desktop: open Text Viewer at (192, 124) 640x480" \
+# 1.6a R4-2c (CHANGED): the Text Viewer opens centred in the 696 px area,
+# at (192, 108) (was 124 in 728 px).
+if f12_order "$F12_A" "desktop: open Text Viewer at (192, 108) 640x480" \
        "Text Viewer: read $F12_DOC/notes.txt: 19 bytes in 2 holds of at most 4096" \
        "desktop: close Text Viewer (Esc)" \
        "Text Viewer: read $F12_DOC/big.txt: 65536 bytes in 16 holds of at most 4096 (only the first 64 KiB)" &&

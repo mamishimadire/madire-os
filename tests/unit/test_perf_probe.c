@@ -27,7 +27,11 @@
  *   5. 1.6a R4-2, the frosted copy's hooks (desk_perf_run's frost,
  *      frost_build and backdrop): frost-build and frost-rows call them as
  *      the kernel connects them; without the copy both log "skipped
- *      (frosted copy off)". 23 operations, 31 lines (were 21 and 29). */
+ *      (frosted copy off)". 23 operations, 31 lines (were 21 and 29).
+ *   6. 1.6a R4-2c, the dock's hook (desk_perf_run's dock_step):
+ *      magnify-step calls it once a repetition, the tile alternating;
+ *      without it the op logs "skipped (no dock)". 24 operations, 32
+ *      lines (were 23 and 31). */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -170,11 +174,25 @@ static const struct ui_backdrop *tpp_backdrop(struct ui_backdrop *bd)
     return bd;
 }
 
+/* 1.6a R4-2c, the hook (desk_perf_run's dock_step, desktop.c's
+ * desk_perf_dock_step: desktop_dock_hot_slot on the desktop's layout):
+ * calls counted, each repetition's tile checked (0, 1, 0, ...: the step
+ * alternates), the damage it gives a rectangle across the bar. */
+static int tpp_dock_calls, tpp_dock_bad;
+
+static bool tpp_dock_step(int32_t slot, struct rect *dmg)
+{
+    tpp_dock_bad += slot != (tpp_dock_calls & 1);
+    tpp_dock_calls++;
+    *dmg = (struct rect){ 280, 640, 240, 128 };
+    return true;
+}
+
 static struct perf_env tpp_env(struct surface *s)
 {
     struct perf_env e = { s, 4, { 0, 0, (int32_t)s->width, (int32_t)s->height - 72 },
                           { 300, (int32_t)s->height - 50, 40, 40 }, tpp_below, tpp_rect, tpp_rect, tpp_none, tpp_none,
-                          true, tpp_frost_build, tpp_backdrop };
+                          true, tpp_frost_build, tpp_backdrop, tpp_dock_step };
     return e;
 }
 
@@ -187,6 +205,7 @@ static void tpp_reset(int moves)
     tpp_layer_calls = 0;
     tpp_occ_set = tpp_occ_w720 = tpp_occ_w692 = tpp_occ_bad = 0;
     tpp_frost_calls = tpp_backdrop_calls = tpp_rows = tpp_rows_bad = 0;
+    tpp_dock_calls = tpp_dock_bad = 0;
 }
 
 static int tpp_count(const char *line)
@@ -242,7 +261,7 @@ static void test_timer_stopped(void)
     CHECK_EQ(tpp_count("perf: flow-minimise 720x520 360 ms skipped (timer stopped)\n"), 1);
     CHECK_EQ(tpp_count("perf: drag-opaque 720x520 16 steps: "), 1);
     CHECK_EQ(tpp_count("perf: wobbly-drag 720x520 16 steps: "), 1);
-    CHECK_EQ(tpp_count("perf: done: 23 operations, 5 frame loops\n"), 1);
+    CHECK_EQ(tpp_count("perf: done: 24 operations, 5 frame loops\n"), 1);
     CHECK_EQ(tpp_count("perf: jelly-maximise 720x520 540 ms: "), 0);
     /* 1.6a R3: an occluder in each opaque drag frame (drag-opaque and
      * wobbly-drag, 16 each), none at Strong or in recompose-strong. */
@@ -322,13 +341,13 @@ static void test_fonts_hook(void)
     perf_probe_run(&e);
     CHECK_EQ(tpp_count("perf: text-aa-line 60-chars skipped (no interface font)\n"), 1);
     CHECK_EQ(tpp_count("perf: text-bitmap-line 60-chars: 5 reps, min "), 1);
-    CHECK_EQ(tpp_count("perf: done: 23 operations, 5 frame loops\n"), 1);
+    CHECK_EQ(tpp_count("perf: done: 24 operations, 5 frame loops\n"), 1);
     perf_probe_fonts(&tpp_aa.f, &tpp_aa.f);
     tpp_reset(1);
     perf_probe_run(&e);
     CHECK_EQ(tpp_count("perf: text-aa-line 60-chars: 5 reps, min "), 1);
     CHECK_EQ(tpp_count("perf: text-bitmap-line 60-chars skipped (no bitmap font)\n"), 1);
-    CHECK_EQ(tpp_count("perf: done: 23 operations, 5 frame loops\n"), 1);
+    CHECK_EQ(tpp_count("perf: done: 24 operations, 5 frame loops\n"), 1);
     perf_probe_fonts(0, 0);
     free(pix);
 }
@@ -336,15 +355,17 @@ static void test_fonts_hook(void)
 static void test_all_lines(void)
 {
     /* 1.6a R4-2 (CHANGED): frost-build and frost-rows after
-     * recompose-strong (23 operations, 31 lines; were 21 and 29). */
-    static const char *const ops[23] = {
+     * recompose-strong (23 operations, 31 lines; were 21 and 29).
+     * 1.6a R4-2c (CHANGED): magnify-step after frost-rows (24 operations,
+     * 32 lines). */
+    static const char *const ops[24] = {
         "redraw-desktop 1024x768", "redraw-files 1024x768", "present 1024x768", "text-aa-line 60-chars",
         "text-bitmap-line 60-chars", "alpha-fill-strip 1024x58",
         "alpha-fill-panel 560x420", "alpha-blit-panel 560x420", "round-mask-r9 9x9", "round-mask-r14 14x14",
         "round-mask-r16 16x16", "round-mask-r20 20x20", "round-aa-r9 34x34x8", "round-aa-r14 720x520",
         "round-aa-r16 600x58", "round-aa-r20 96x96x24", "shadow-profile 80x80", "shadow-9slice 720x520",
-        "recompose-strong 720x520", "frost-build 1024x768", "frost-rows 720x520", "blur-snapshot 1024x768",
-        "blur-backdrop 1024x768",
+        "recompose-strong 720x520", "frost-build 1024x768", "frost-rows 720x520", "magnify-step two-tiles",
+        "blur-snapshot 1024x768", "blur-backdrop 1024x768",
     };
     static const char *const loops[5] = { "drag-opaque 720x520 16 steps", "drag-strong 720x520 16 steps",
                                           "jelly-maximise 720x520 540 ms", "flow-minimise 720x520 360 ms",
@@ -358,7 +379,7 @@ static void test_all_lines(void)
     perf_probe_fonts(0, 0);
     char want[96];
     int found = 0;
-    for (int i = 0; i < 23; i++) {
+    for (int i = 0; i < 24; i++) {
         snprintf(want, sizeof(want), "perf: %s: 5 reps, min ", ops[i]);
         found += tpp_count(want) == 1;
     }
@@ -368,11 +389,11 @@ static void test_all_lines(void)
     }
     found += tpp_count("perf: start 1024x768x32 scale 100 %: tsc_per_tick 1000 over 1 ticks; 5 repetitions per operation\n");
     found += tpp_count("perf: total ");
-    found += tpp_count("perf: done: 23 operations, 5 frame loops\n");
-    CHECK_EQ(found, 31);
-    CHECK_EQ(tpp_count("perf: "), 31);
+    found += tpp_count("perf: done: 24 operations, 5 frame loops\n");
+    CHECK_EQ(found, 32);
+    CHECK_EQ(tpp_count("perf: "), 32);
     CHECK(strstr(tpp_log, "skipped") == 0);
-    if (found != 31)
+    if (found != 32)
         printf("    the log: %.2000s\n", tpp_log);
     free(pix);
 }
@@ -402,7 +423,34 @@ static void test_frost_hooks(void)
     CHECK_EQ(tpp_frost_calls + tpp_backdrop_calls + tpp_rows, 0);
     CHECK_EQ(tpp_count("perf: frost-build 1024x768 skipped (frosted copy off)\n"), 1);
     CHECK_EQ(tpp_count("perf: frost-rows 720x520 skipped (frosted copy off)\n"), 1);
-    CHECK_EQ(tpp_count("perf: done: 23 operations, 5 frame loops\n"), 1);
+    CHECK_EQ(tpp_count("perf: done: 24 operations, 5 frame loops\n"), 1);
+    perf_probe_fonts(0, 0);
+    free(pix);
+}
+
+/* 1.6a R4-2c, the dock's hook (desk_perf_run's dock_step): magnify-step
+ * calls it once a repetition, tile 0, 1, 0, 1, 0 (a second run starts at 0
+ * again); without it the op logs "skipped (no dock)", calls nothing and
+ * still counts as an operation. */
+static void test_dock_hook(void)
+{
+    struct surface s;
+    uint8_t *pix = tpp_screen(&s);
+    struct perf_env e = tpp_env(&s);
+    tpp_fonts();
+    for (int run = 0; run < 2; run++) {
+        tpp_reset(1);
+        perf_probe_run(&e);
+        CHECK_EQ(tpp_dock_calls, 5);
+        CHECK_EQ(tpp_dock_bad, 0);
+        CHECK_EQ(tpp_count("perf: magnify-step two-tiles: 5 reps, min "), 1);
+    }
+    e.dock_step = 0;
+    tpp_reset(1);
+    perf_probe_run(&e);
+    CHECK_EQ(tpp_dock_calls, 0);
+    CHECK_EQ(tpp_count("perf: magnify-step two-tiles skipped (no dock)\n"), 1);
+    CHECK_EQ(tpp_count("perf: done: 24 operations, 5 frame loops\n"), 1);
     perf_probe_fonts(0, 0);
     free(pix);
 }
@@ -415,5 +463,6 @@ int main(void)
     RUN(test_all_lines);
     RUN(test_fonts_hook);
     RUN(test_frost_hooks);
+    RUN(test_dock_hook);
     return unit_report("test_perf_probe");
 }

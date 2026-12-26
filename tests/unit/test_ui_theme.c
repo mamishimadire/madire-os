@@ -42,6 +42,7 @@
 #include "kernel/display/ui_viewer.c"
 #include "kernel/display/ui_deskicons.c"
 #include "kernel/display/ui_deskdraw.c"
+#include "kernel/display/dock_core.c"       /* 1.6a R4-2c: the floating taskbar */
 #include "kernel/display/desktop_core.c"
 #include "kernel/files/files_core.c"
 
@@ -231,7 +232,7 @@ static void test_probe_window(void)
     ui_damage_init(&dmg, SW, SH);
     ui_wm_init(&m, SW, SH, 728, 4, &dmg);
     ui_wm_set_taskbar(&m, 44, 952);
-    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_HOVER } };
+    struct ui_task_pin pins[1] = { { "Files", "Files", UI_ICON_FOLDER, UI_BUTTON_HOVER, 0 } };
     ui_wm_set_pins(&m, 1, pins);
     struct ui_window b = { .name = "B", .title = "B", .icon = UI_ICON_ABOUT, .w = 300, .h = 200 };
     struct ui_window c = { .name = "C", .title = "C", .icon = UI_ICON_FOLDER, .w = 300, .h = 200 };

@@ -56,6 +56,11 @@ struct perf_env {
     bool frost;
     bool (*frost_build)(void);
     const struct ui_backdrop *(*backdrop)(struct ui_backdrop *bd);
+    /* 1.6a R4-2c: magnify-step moves the taskbar's magnify to tile slot
+     * (-1: the dock at rest) and gives the damage (the bar's extents before
+     * and after); false when nothing changed or there is no dock (null:
+     * logged "skipped (no dock)") */
+    bool (*dock_step)(int32_t slot, struct rect *dmg);
 };
 
 /* Runs every measurement once and logs its lines; the caller damages and

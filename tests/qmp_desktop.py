@@ -385,6 +385,24 @@ def desk_from_lines(lines, w, h):
     return v, dlg
 
 
+def glass_of(lines):
+    """(see, alpha, frost) from the kernel's lines: 1.6a R3 (decision Q1):
+    translucent windows need the background cache (see); 1.6a R4-2 (R-11):
+    over the frosted copy unless the kernel logged "frosted copy off"
+    (frost), at the strength of its "Desktop: glass" line (alpha; glass
+    off: opaque). 1.6a R4-2c: the taskbar's glass the same."""
+    see = not any(ln.startswith("Desktop: background not cached") for ln in lines)
+    frost = not any(ln.startswith("Desktop: frosted copy off") for ln in lines)
+    alpha = desktop_ref.WINDOW_SEE_A
+    for ln in lines:
+        mg = re.match(r"Desktop: glass (Subtle|Medium|Strong) \((\d+)/256\)$", ln.rstrip())
+        if mg:
+            alpha = int(mg.group(2))
+        elif ln.startswith("Desktop: glass off"):
+            see = False
+    return see, alpha, frost
+
+
 def take(qmp, serial, dump, pointer_at):
     """One screen against the desktop with the last logged clock."""
     qmp.command("stop")
@@ -396,7 +414,8 @@ def take(qmp, serial, dump, pointer_at):
     qmp.command("cont")
     if clock is None:
         return w, h, -1, None, "no 'desktop: clock' line after a frame marker", seen
-    want = desktop_ref.desktop(w, h, clock.encode("ascii"), desk)
+    want = desktop_ref.desktop(w, h, clock.encode("ascii"), desk, *glass_of(list(serial.lines)),
+                               pointer=pointer_at)     # 1.6a R4-2c: a tile under the pointer magnified
     desc = "the desktop with the clock %s (frame %d), %d desktop icons" % (clock, frame, desk["layout"]["n"])
     if pointer_at is not None:
         want, pdesc = pointer_ref.paint(want, w, h, *pointer_at)
@@ -1329,6 +1348,7 @@ def wtake(qmp, serial, dump, win, pointer_at):
         shadow = open(mem, "rb").read()
         os.remove(mem)
     win.last_shadow = shadow
+    win.wm.files_dialog = win.dialog_open()     # 1.6a R4-2c: no tile magnified under a dialog
     shell = win.menus.view()                    # 1.3 stage 5
     # 1.5 stage 15f: the taskbar's tooltip from the kernel's last tooltip line up to the screen (shown after
     # the pointer rested 500 ms, or with the taskbar's keyboard focus); its title cut as the kernel cuts it.
@@ -1364,19 +1384,7 @@ def wtake(qmp, serial, dump, win, pointer_at):
             one["viewer"] = win.viewer_view(look[1])
     kind, badge = win.pointer_kind(), win.drag_badge()   # 1.5 stage 14b: up to the screen too
     desk, ddlg = desk_from_lines(win.cut_lines(), w, h)  # 1.5 stage 15b
-    # 1.6a R3 (decision Q1): translucent windows need the background cache.
-    see = not any(ln.startswith("Desktop: background not cached") for ln in win.cut_lines())
-    # 1.6a R4-2 (R-11): over the frosted copy unless the kernel logged
-    # "frosted copy off", at the strength of its "Desktop: glass" line
-    # (glass off: opaque).
-    frost = not any(ln.startswith("Desktop: frosted copy off") for ln in win.cut_lines())
-    alpha = desktop_ref.WINDOW_SEE_A
-    for ln in win.cut_lines():
-        mg = re.match(r"Desktop: glass (Subtle|Medium|Strong) \((\d+)/256\)$", ln.rstrip())
-        if mg:
-            alpha = int(mg.group(2))
-        elif ln.startswith("Desktop: glass off"):
-            see = False
+    see, alpha, frost = glass_of(win.cut_lines())
     win.lines_cut = None
     want = desktop_ref.desktop_windows(w, h, clock.encode("ascii"), shown, shell, desk, ddlg, see, alpha, frost)
     if badge is not None and pointer_at is not None:    # 1.5 stage 14b: the drag's badge, above the windows
@@ -1606,8 +1614,14 @@ def window_step(step, qmp, serial, dump, win, m, shots):
                 else:
                     name, icon = desktop_ref.pin_tile(mm.group(2), key.encode("latin-1"))
                     pins.append({"key": key, "title": name, "icon": icon})
-        if len(pins) != int(TASK_PINS_SET.match(lines[i]).group(1)):
-            raise RuntimeError("the taskbar's pins: %d lines, the kernel says %s" % (len(pins), lines[i]))
+        # 1.6a R4-2c: the kernel counts the owner's pins it lays out
+        # (npins - nfixed): at most 9, and none with a fixed tile's key
+        # (WM.set_pins drops them the same way).
+        fixed = {p["key"] for p in win.wm.fixed}
+        kept = [p for p in pins[:9] if p["key"] not in fixed]
+        if len(kept) != int(TASK_PINS_SET.match(lines[i]).group(1)):
+            raise RuntimeError("the taskbar's pins: %d lines (%d laid out), the kernel says %s" % (
+                len(pins), len(kept), lines[i]))
         before = len(win.wm.events)
         win.sync = i
         win.wm.set_pins(pins)

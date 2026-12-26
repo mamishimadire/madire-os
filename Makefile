@@ -352,7 +352,8 @@ $(BUILD)/unit/%: tests/unit/%.c tests/unit/unit.h $(UNIT_MODULES) $(wildcard ker
 # wallpaper_core.c now calls.
 $(BUILD)/unit/test_ui_%: tests/unit/test_ui_%.c tests/unit/unit.h tests/unit/ui_fx_r1.h $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) \
                          kernel/display/wallpaper_core.c kernel/display/surface_core.c kernel/display/coverage_core.c \
-                         kernel/display/desktop_core.c $(GEN)/splash_data.h $(GEN)/shadow_profile.h
+                         kernel/display/desktop_core.c kernel/display/dock_core.c $(GEN)/splash_data.h \
+                         $(GEN)/shadow_profile.h
 	@mkdir -p $(dir $@)
 	$(UNIT_CC) $(UNIT_CFLAGS) -I$(GEN) $< kernel/display/wallpaper_core.c kernel/display/surface_core.c \
 	    kernel/display/coverage_core.c -o $@
@@ -464,12 +465,12 @@ splashdump: $(SPLASHDUMP)
 DESKTOPDUMP := $(BUILD)/desktopdump
 $(DESKTOPDUMP): tests/desktopdump.c $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) kernel/display/wallpaper_core.c \
                 kernel/display/surface_core.c kernel/display/fbcon_core.c kernel/display/coverage_core.c \
-                kernel/display/desktop_core.c kernel/files/files_core.c kernel/files/files_core.h \
-                $(GEN)/splash_data.h $(GEN)/shadow_profile.h $(FONT_C)
+                kernel/display/desktop_core.c kernel/display/dock_core.c kernel/files/files_core.c \
+                kernel/files/files_core.h $(GEN)/splash_data.h $(GEN)/shadow_profile.h $(FONT_C)
 	@mkdir -p $(dir $@)
 	$(UNIT_CC) $(UNIT_CFLAGS) -DUI_TRACE -I$(GEN) tests/desktopdump.c $(TOOLKIT_SRCS) kernel/display/wallpaper_core.c \
 	    kernel/display/surface_core.c kernel/display/fbcon_core.c kernel/display/coverage_core.c \
-	    kernel/display/desktop_core.c kernel/files/files_core.c $(FONT_C) -o $@
+	    kernel/display/desktop_core.c kernel/display/dock_core.c kernel/files/files_core.c $(FONT_C) -o $@
 
 desktopdump: $(DESKTOPDUMP)
 

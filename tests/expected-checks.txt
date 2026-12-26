@@ -733,5 +733,16 @@
 # (1.3 stage 5: 68 [1.3] checks, 65 scenes, the contrast check and its 2
 # self-tests, and 5 [1.5] scenes) moved unchanged to the end of part 10
 # (docs/plans/1.6.md, R-14). No check added or changed.
-1.6 97
-unit-suites 137
+# 1.6a R4-2c-2 (the floating taskbar, the two-line clock, the tiles): two
+# unit suites added (test_dock_core: the dock's layout, magnify and easing;
+# test_ui_contrast: every pair over the frosted copy at each strength).
+# 10 checks added in part 10: the bar over the frosted copy at Subtle,
+# Medium and Strong in 5 modes (3) and their contrast check (1); the real
+# kernel's N1 session at 1024x768x32 (5: magnify and the name plate under
+# the pointer, then the keyboard focus, a fixed tile opens Files, Files
+# minimised) and N3 at 800x600x24 (1). Changed: part static's 1.5 chrome
+# contrast check (the tile edges and the focus ring in place of the carried
+# bar), part 8's perf format and figures and R1's re-runs (24 operations:
+# magnify-step).
+1.6 107
+unit-suites 139

@@ -652,8 +652,11 @@ desktop_about_case() {
     pt=$(python3 "$(dirname "$0")/pagetables.py" "$log" --label "desktop-about-$name")
     grep -E "window surface|PAGETABLES_SURFACES" <<< "$pt" | sed 's/^/      /'
     # 1.6a R4-2 (CHANGED: Files' surface, the owner's option (a)): Console, Files, then About.
+    # 1.6a R4-2c (CHANGED): About's surface is the screen's width by the work
+    # area above the floating taskbar (dock_work_h: the screen less 14 dp
+    # and 58 dp; was less the 40 dp bar).
     if grep -qE "^Desktop: slot 506: window surface Console at 0xfffffd00[0-9a-f]{8} \([0-9]+ pages of free RAM, [0-9]+x[0-9]+, pitch [0-9]+\), [0-9]+ page tables; " "$log" &&
-       grep -qE "^Desktop: slot 506: window surface About at 0xfffffd00[0-9a-f]{8} \([0-9]+ pages of free RAM, ${w}x$(( h - (40 * s + 2) / 4 )), pitch [0-9]+\), [0-9]+ page tables; " "$log" &&
+       grep -qE "^Desktop: slot 506: window surface About at 0xfffffd00[0-9a-f]{8} \([0-9]+ pages of free RAM, ${w}x$(( h - (14 * s + 2) / 4 - (58 * s + 2) / 4 )), pitch [0-9]+\), [0-9]+ page tables; " "$log" &&
        grep -qE "^PAGETABLES_SURFACES label=desktop-about-$name cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$pt"; then
         pass "[1.3] $label: the window surfaces (Console, then Files since 1.6a R4-2, then About: the screen's width by the area above the taskbar, resizable since 1.5 stage 9) in slot 506 right after the background cache, under the share; tests/pagetables.py models them: tables and pages equal the kernel's walk"
     else
@@ -997,7 +1000,11 @@ desktop_menu_case() {
     w=${mode%%x*}; h=${mode#*x}; h=${h%%x*}; s=$((pct / 25))
     # 1.5 stage 15e: the M panel's size (ui_menu_panel_size).
     pw=$(( (640 * s + 2) / 4 )); ph=$(( (720 * s + 2) / 4 ))
-    pmost=$(( h - (40 * s + 2) / 4 - 2 * ((8 * s + 2) / 4) ))
+    # 1.6a R4-2c (CHANGED): the panel fits above the floating taskbar's
+    # work area (dock_work_h: the screen less the bar's 14 dp gap and its
+    # 58 dp height; was the 40 dp bar): 640x512 at 800x600 (was 640x544) and
+    # 640x680 at 1024x768 (was 640x712); the same rule, 8 dp above and below.
+    pmost=$(( h - (14 * s + 2) / 4 - (58 * s + 2) / 4 - 2 * ((8 * s + 2) / 4) ))
     [ "$ph" -gt "$pmost" ] && ph=$pmost
     shv=$(nm "$OUT/madire.elf" | awk '$3 == "vga_shadow" { print $1 }')
     shp=$(printf '0x%x' $(( 0x${shv:-0} - 0xffffffff80000000 )))
