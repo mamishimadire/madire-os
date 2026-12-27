@@ -112,7 +112,7 @@ Every text pair is at least 4.5:1 and every control at least 3:1; disabled contr
 **Depth (v0.3):**
 - **Opaque:** dialogs and menus' content areas. (A window dragged by its title bar or header stays translucent since 1.6a R4, the owner's decision Q7; R3 drew it opaque.)
 - **Windows at rest (1.6a R3, decision Q1):** a window's own background pixels (`surface.window`, `surface.side`) are blended with the **wallpaper alone** (the cached wallpaper with its faint logo, never the icons or windows under it) at 0.72 (184/256), inside the window's rounded shape; text, icons, selections and edges stay opaque. Every pair passes against the wallpaper's brightest pixel (section 12). The strengths are the owner's choice after R4; windows stay translucent while dragged (1.6a R4, the owner's decision Q7).
-- **Translucent:** the taskbar (Medium 0.88), the widgets' cards (0.78), the M panel and Quick settings (0.96). They blend over the wallpaper and the layers under them, with no live blur. Subtle adds 0.08 and Strong takes 0.08 off. The Transparency switch off makes them opaque. A text on them is checked over the wallpaper's brightest and darkest colours.
+- **Translucent:** the taskbar and the M panel (the widgets' cards and Quick settings when they come, R7 and R8) blend their own background over the frosted copy of the wallpaper at the one glass strength: Subtle 0.86, **Medium 0.72 (the default)**, Strong 0.625 (1.6a R4, R-11). The Transparency switch off makes them opaque (R5). A text on them is checked over the frosted copy's brightest and darkest colours.
 - **Shadows:** soft, downwards, from one integer profile as 9-slices:
   - windows `0 16 40` at 0.40;
   - the taskbar `0 10 28` at 0.40;
