@@ -1671,6 +1671,41 @@ def shape_cov(r, R, x, y):
     return corner_cov(R, i, j) if i < R and j < R else 256
 
 
+def inner_cols(r, R, y):
+    """1.6a R4-3c: the run [x0, x1) of row y where shape_cov(r, R) is 256
+    (R clamped as shape_cov's callers clamp it): the whole row outside the
+    corners' rows, else between the corners; (0, 0) when the row misses r."""
+    if r[2] <= 0 or r[3] <= 0 or not r[1] <= y < r[1] + r[3]:
+        return 0, 0
+    if min(y - r[1], r[1] + r[3] - 1 - y) >= R:
+        return r[0], r[0] + r[2]
+    return r[0] + R, r[0] + r[2] - R
+
+
+_mix_tabs = {}
+
+
+def mix_tables(rgb, a):
+    """1.6a R4-3c: mix(below, rgb, a) one channel at a time (mix works on
+    each channel alone): three 256-byte tables (red, green, blue) for
+    bytes.translate, each entry mix's own result for that channel."""
+    t = _mix_tabs.get((rgb, a))
+    if t is None:
+        t = tuple(bytes((mix(b << sh, rgb & (0xFF << sh), a) >> sh) & 0xFF for b in range(256))
+                  for sh in (16, 8, 0))
+        _mix_tabs[(rgb, a)] = t
+    return t
+
+
+def mix_run(src, tabs):
+    """1.6a R4-3c: src's pixels (bytes, 3 a pixel) each through mix_tables'
+    tables."""
+    out = bytearray(src)
+    for c in range(3):
+        out[c::3] = src[c::3].translate(tabs[c])
+    return out
+
+
 def fill_round_aa(scr, r, radius, c, a):
     """ui_fill_round_aa: the smooth rounded rectangle, each pixel mixed by
     its coverage times a (1.6a R3's model of it: the desktop's plate)."""
@@ -1695,7 +1730,13 @@ def frame_round_aa(scr, r, radius, width, c, a):
     inner = inflate(r, -width)
     Ri = radius_of(inner, R - width)
     for y in range(k[1], k[1] + k[3]):
+        # 1.6a R4-3c (the owner's decision A on the R4 report; the same pixels): where the inner shape
+        # covers a pixel fully its coverage here is at most 0 and nothing is drawn, so those columns
+        # are skipped (inner_cols: the row's run of them, or none).
+        sx0, sx1 = inner_cols(inner, Ri, y)
         for x in range(k[0], k[0] + k[2]):
+            if sx0 <= x < sx1:
+                continue
             cov = shape_cov(r, R, x, y) - shape_cov(inner, Ri, x, y)
             if a != 256:
                 cov = K.mul(cov, a)
@@ -1875,11 +1916,25 @@ def glass_round(scr, r, R, rgb, backdrop, glass, plain_a=None):
         return
     plain_a = BAR_ALPHA if plain_a is None else plain_a
     R = min(R, r[2] // 2, r[3] // 2)
+    pix, W = scr.pix, scr.w
     for y in range(k[1], k[1] + k[3]):
         row = None
         if backdrop is not None and 0 <= y < scr.h and k[0] >= 0 and k[0] + k[2] <= scr.w:
             row = backdrop.row(y) if isinstance(backdrop, Frost) else backdrop[y * scr.w * 3:(y + 1) * scr.w * 3]
+        # 1.6a R4-3c (the owner's decision A on the R4 report; the same pixels): the row's run of full
+        # coverage at once (there the pixel is top itself: rgb over the backdrop's pixel at glass, or
+        # over the pixel below at plain_a, through mix_tables); the rest (the corners) pixel by pixel.
+        sx0, sx1 = inner_cols(r, R, y)
+        sx0, sx1 = max(sx0, k[0]), min(sx1, k[0] + k[2])
+        if sx1 > sx0:
+            o0, o1 = (y * W + sx0) * 3, (y * W + sx1) * 3
+            if row is not None:
+                pix[o0:o1] = mix_run(bytes(row[sx0 * 3:sx1 * 3]), mix_tables(rgb, glass))
+            else:
+                pix[o0:o1] = mix_run(bytes(pix[o0:o1]), mix_tables(rgb, plain_a))
         for x in range(k[0], k[0] + k[2]):
+            if sx0 <= x < sx1:
+                continue
             cov = shape_cov(r, R, x, y)
             if cov <= 0:
                 continue
