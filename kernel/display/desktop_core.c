@@ -31,6 +31,8 @@ bool desktop_layout(struct desktop_layout *l, uint32_t width, uint32_t height, u
     l->bd = 0;
     l->glass = DESKTOP_BAR_ALPHA;
     l->clock_w = 0;
+    l->apps_cell = (struct rect){ 0, 0, 0, 0 };     /* 1.6a R4-3: the App grid button */
+    l->apps = UI_M_NORMAL;
     bool laid = splash_layout(&sl, width, height, scale, f->width, f->height);
     wp_glow_logo_place(width, height, &l->lox, &l->loy, &l->ls);    /* 1.6a R1: the faint logo */
 
@@ -98,6 +100,7 @@ int32_t desktop_layout_slots(struct desktop_layout *l, int32_t n)
      * pixel on each side: the bar's centring and the hot tile's anchored
      * centre each round down, which can move it one pixel left. */
     int32_t base = dock_px(DOCK_PAD_L, s) + dock_px(DOCK_M_DP, s) + gap + dock_px(DOCK_SEP_W_DP, s) +
+                   gap + tile +         /* 1.6a R4-3: the App grid button */
                    dock_px(DOCK_CLOCK_GAP, s) + l->clock_w + dock_px(DOCK_PAD_R, s);
     int64_t extra = (int64_t)(DOCK_STEP_LARGE - 256) * tile;
     int32_t grow = (int32_t)((extra + 128) / 256) + 2 * (int32_t)((extra * 128 + 32768) / 65536) +
@@ -110,7 +113,8 @@ int32_t desktop_layout_slots(struct desktop_layout *l, int32_t n)
     l->kinds[1] = DOCK_KIND_SEP;
     for (int32_t i = 0; i < n; i++)
         l->kinds[DESKTOP_DOCK_LEAD + i] = DOCK_KIND_TILE;
-    l->n_items = DESKTOP_DOCK_LEAD + n;
+    l->kinds[DESKTOP_DOCK_LEAD + n] = DOCK_KIND_APPS;       /* 1.6a R4-3: after the tiles */
+    l->n_items = DESKTOP_DOCK_LEAD + n + 1;
     dock_set_items(&l->dock, l->kinds, l->n_items, l->clock_w);
     desktop_layout_sync(l);
     return n;
@@ -123,6 +127,8 @@ void desktop_layout_sync(struct desktop_layout *l)
     l->m_px = ui_px(24, l->scale);
     l->m_x = l->m_cell.x + (l->m_cell.w - l->m_px) / 2;
     l->m_y = l->m_cell.y + (l->m_cell.h - l->m_px) / 2;
+    int32_t last = l->dock.n - 1;       /* 1.6a R4-3: the App grid button, the last item */
+    l->apps_cell = last >= 0 && l->dock.kind[last] == DOCK_KIND_APPS ? l->dock.item[last] : (struct rect){ 0, 0, 0, 0 };
     int32_t h = (int32_t)l->font->height + (int32_t)l->date_font->height;
     l->clock_box = (struct rect){ l->dock.clock.x, l->dock.bar_y + (l->dock.bar_h - h) / 2, l->clock_w, h };
 }
@@ -174,7 +180,7 @@ bool desktop_dock_tick(struct desktop_layout *l, uint64_t now, struct rect *dmg)
 struct rect desktop_dock_slot(const struct desktop_layout *l, int32_t slot)
 {
     int32_t i = DESKTOP_DOCK_LEAD + slot;
-    if (slot < 0 || i >= l->dock.n)
+    if (slot < 0 || i >= l->dock.n || l->dock.kind[i] != DOCK_KIND_TILE)  /* 1.6a R4-3: never the App grid button */
         return (struct rect){ 0, 0, 0, 0 };
     return l->dock.item[i];
 }
@@ -240,36 +246,7 @@ static void dcore_trace(const struct surface *s, int kind, uint32_t rgb, int64_t
 static void dcore_glass_round(const struct ui_canvas *c, struct rect r, int32_t R, uint32_t rgb,
                               const struct ui_backdrop *bd, int64_t glass)
 {
-    struct rect k = ui_rect_intersect(c->clip, r);
-    if (ui_rect_empty(k))
-        return;
-    if (R > r.w / 2)
-        R = r.w / 2;
-    if (R > r.h / 2)
-        R = r.h / 2;
-    for (int32_t y = k.y; y < k.y + k.h; y++) {
-        int32_t t = y - r.y, b = r.y + r.h - 1 - y, j = t < b ? t : b;
-        bool in_bd = bd && y >= 0 && y < bd->h && k.x >= 0 && k.x + k.w <= bd->w;
-        const uint8_t *row = in_bd ? bd->row(bd, y, k.x, k.x + k.w) : 0;
-        for (int32_t x = k.x; x < k.x + k.w; x++) {
-            int32_t l = x - r.x, rr = r.x + r.w - 1 - x, i = l < rr ? l : rr;
-            int64_t cov = i < R && j < R ? ui_fx_corner(R, i, j) : 256;
-            if (cov <= 0)
-                continue;
-            uint32_t below = surface_get(c->s, (uint32_t)x, (uint32_t)y), top;
-            if (row) {
-                const uint8_t *p = row + (uint32_t)(x - k.x) * bd->bpp;
-                top = ui_mix((uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0], rgb, glass);
-            } else {
-                top = ui_mix(below, rgb, DESKTOP_BAR_ALPHA);
-            }
-            surface_put(c->s, (uint32_t)x, (uint32_t)y, ui_mix(below, top, cov));
-#ifdef UI_TRACE
-            if (cov == 256)             /* as ui_fill_alpha: marks on it are recorded on rgb */
-                UI_TRACE_PAIR(UI_TRACE_UNDER, top, rgb);
-#endif
-        }
-    }
+    ui_glass_round(c, r, R, rgb, bd, glass, DESKTOP_BAR_ALPHA);     /* 1.6a R4-3: shared (ui_fx.h) */
 }
 
 void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, struct rect clip,
@@ -309,6 +286,23 @@ void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, s
     ui_icon_draw(&c, UI_ICON_M, l->m_x, l->m_y, l->m_px, ui_col(UI_C_ACCENT));
     if (l->dock.n > 1 && l->dock.kind[1] == DOCK_KIND_SEP)
         ui_fill(&c, l->dock.item[1], ui_col(UI_C_BORDER));
+    struct rect ac = l->apps_cell;      /* 1.6a R4-3: the App grid button (desktop_core.h) */
+    if (!ui_rect_empty(ac)) {
+        if (l->apps != UI_M_NORMAL) {   /* as the M button's: on hover the pointer carries the fill */
+            dcore_trace(s, l->apps == UI_M_HOVER ? UI_TRACE_CARRIED_POINTER : UI_TRACE_CARRIED_BAR,
+                        ui_col(UI_C_SURFACE_ACTIVE), (int64_t)ac.x + ac.w / 2, (int64_t)ac.y + ac.h / 2);
+            ui_fill_round_aa(&c, ac, ui_px(10, sc), ui_col(UI_C_SURFACE_ACTIVE), 256);
+            if (l->apps != UI_M_HOVER) {
+                int32_t b = ui_px(2, sc), lw = ui_px(12, sc);
+                struct rect line = { ac.x + (ac.w - lw) / 2, ac.y + ac.h - ui_px(3, sc) - b, lw, b };
+                dcore_trace(s, UI_TRACE_STATE, ui_col(UI_C_ACCENT), (int64_t)line.x + line.w / 2,
+                            (int64_t)line.y + line.h / 2);
+                ui_fill(&c, line, ui_col(UI_C_ACCENT));
+            }
+        }
+        int32_t ap = ui_px(20, sc);
+        ui_icon_draw(&c, UI_ICON_APPS, ac.x + (ac.w - ap) / 2, ac.y + (ac.h - ap) / 2, ap, ui_col(UI_C_TEXT));
+    }
     /* 1.6a R2: right-aligned in its box (the interface font's digits are
      * proportional). 1.6a R4-2c: the date under the time, muted. */
     struct rect ck = l->clock_box;

@@ -573,6 +573,13 @@ struct rect ui_wm_task_strip(const struct ui_wm *m);
 
 /* Draws the taskbar buttons (the rules above) with the fonts of m's scale. */
 void ui_wm_draw_taskbar(const struct ui_canvas *c, const struct ui_wm *m, const struct ui_fonts *f);
+/* 1.6a R4-3: a tile as the taskbar draws one (above): b filled in `tile`
+ * (0: UI_TILE_PIN), mixed toward black while pressed, radius R, the white
+ * edge `edge` px wide at UI_TASK_EDGE_ALPHA, its icon at 60 % (an app's
+ * colour icon as its white silhouette); the M panel and the App grid draw
+ * their tiles with it. */
+void ui_wm_tile_paint(const struct ui_canvas *in, struct rect b, int32_t R, uint32_t tile, int icon, bool pressed,
+                      int32_t edge);
 
 /* The time in ticks, before a pointer call (for the double click). */
 void ui_wm_set_now(struct ui_wm *m, uint64_t now);

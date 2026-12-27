@@ -30,6 +30,7 @@ static int32_t dock_rest_size(const struct dock *d, int32_t i)
     case DOCK_KIND_M:
         return dock_px(DOCK_M_DP, d->s);
     case DOCK_KIND_TILE:
+    case DOCK_KIND_APPS:                /* 1.6a R4-3: the App grid button */
         return dock_px(DOCK_TILE_DP, d->s);
     default:
         return dock_px(DOCK_SEP_W_DP, d->s);
@@ -77,7 +78,7 @@ void dock_set_items(struct dock *d, const uint8_t *kinds, int32_t n, int32_t clo
     int32_t gap = dock_px(DOCK_GAP, d->s);
     int32_t total = dock_px(DOCK_PAD_L, d->s) + dock_px(DOCK_CLOCK_GAP, d->s) + d->clock_w + dock_px(DOCK_PAD_R, d->s);
     for (int32_t i = 0; i < n; i++) {
-        d->kind[i] = kinds[i] <= DOCK_KIND_SEP ? kinds[i] : DOCK_KIND_SEP;
+        d->kind[i] = kinds[i] <= DOCK_KIND_APPS ? kinds[i] : DOCK_KIND_SEP;
         d->rest_w[i] = dock_rest_size(d, i);
         total += d->rest_w[i] + (i > 0 ? gap : 0);
     }

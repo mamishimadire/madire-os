@@ -205,6 +205,9 @@ fi
 # cells at the bar's right); the clock is now in the floating taskbar, on
 # two lines (the time, the date under it), so its whole box 560 709 48 32
 # is masked (screen_ref.py's clock_mask; vbox-acceptance.ps1 reads it).
+# 1.6a R4-3 (CHANGED): 581 709 48 32 (was 560): the App grid button after
+# the tiles widens the centred bar by 42 dp, so its right end, and the
+# clock in it, moves 21 px right.
 VB=$OUT/vbox-desktop-ref
 rm -rf "$VB" && mkdir -p "$VB"
 SR=$(dirname "$0")/screen_ref.py
@@ -216,7 +219,7 @@ echo "      plan: $(grep -c '^MOUSE ' <<< "$VBP") mouse packets; $(grep -c '^REF
 VB_SHOTS=$(grep -c '^SHOT ' <<< "$VBP")
 VB_FILES=$(find "$VB" -name 'desktop-*.rgb' ! -name 'desktop-console.rgb' -size "$((1024 * 768 * 3))c" | wc -l)
 if [ "$VB_SHOTS" -gt 0 ] && [ "$VB_FILES" -eq "$VB_SHOTS" ] && ! grep -q "ERROR" <<< "$VBP$VBR$VBG" &&
-   grep -qxF "MASK 560 709 48 32 (the clock's cells)" <<< "$VBG" && cmp -s "$VB/desktop.rgb" "$VB/desktop-ready.rgb" &&
+   grep -qxF "MASK 581 709 48 32 (the clock's cells)" <<< "$VBG" && cmp -s "$VB/desktop.rgb" "$VB/desktop-ready.rgb" &&
    [ "$(stat -c%s "$VB/desktop-console.rgb")" -eq $((1024 * 768 * 3)) ]; then
     pass "[1.3] the VirtualBox desktop group's plan replays through desktop_ref.py's model ($VB_SHOTS shots), each shot's reference is rendered, and the graphics group's references are made (the desktop at System ready equal to the plan's first)"
 else
@@ -1370,8 +1373,12 @@ R0_T0=$(date +%s)
 # 1.6a R4-2c (CHANGED, the R4 pre-code's probe op): one more after
 # frost-rows, magnify-step (the taskbar's magnify moved between its first
 # two tiles, its damage composed and presented): 24 operations and 32 lines.
-R0_DONE="perf: done: 24 operations, 5 frame loops"
-R0_OPS="redraw-desktop 1024x768|redraw-files 1024x768|present 1024x768|text-aa-line 60-chars|text-bitmap-line 60-chars|alpha-fill-strip 1024x58|alpha-fill-panel 560x420|alpha-blit-panel 560x420|round-mask-r9 9x9|round-mask-r14 14x14|round-mask-r16 16x16|round-mask-r20 20x20|round-aa-r9 34x34x8|round-aa-r14 720x520|round-aa-r16 600x58|round-aa-r20 96x96x24|shadow-profile 80x80|shadow-9slice 720x520|recompose-strong 720x520|frost-build 1024x768|frost-rows 720x520|magnify-step two-tiles|blur-snapshot 1024x768|blur-backdrop 1024x768"
+# 1.6a R4-3 (CHANGED, the R4-3 pre-code's probe op): one more after
+# magnify-step, appgrid-open (the App grid opened through the desktop's own
+# hook, the whole screen composed with it open, then closed; "skipped (no
+# App grid)" without the hook): 25 operations and 33 lines.
+R0_DONE="perf: done: 25 operations, 5 frame loops"
+R0_OPS="redraw-desktop 1024x768|redraw-files 1024x768|present 1024x768|text-aa-line 60-chars|text-bitmap-line 60-chars|alpha-fill-strip 1024x58|alpha-fill-panel 560x420|alpha-blit-panel 560x420|round-mask-r9 9x9|round-mask-r14 14x14|round-mask-r16 16x16|round-mask-r20 20x20|round-aa-r9 34x34x8|round-aa-r14 720x520|round-aa-r16 600x58|round-aa-r20 96x96x24|shadow-profile 80x80|shadow-9slice 720x520|recompose-strong 720x520|frost-build 1024x768|frost-rows 720x520|magnify-step two-tiles|appgrid-open 1024x768|blur-snapshot 1024x768|blur-backdrop 1024x768"
 R0_LOOPS="drag-opaque 720x520 16 steps|drag-strong 720x520 16 steps|jelly-maximise 720x520 540 ms|flow-minimise 720x520 360 ms|wobbly-drag 720x520 16 steps"
 R0_OTHERS=${R0_OTHERS:-"$OUT/serial-deskkeys-k1.log $OUT/serial-deskkeys-k2.log $OUT/serial-undo-u1.log $OUT/serial-undo-u2.log $OUT/serial-undo-u3a.log $OUT/serial-undo-u3b.log $OUT/serial-undo-u3c.log $OUT/serial-undo-u4.log $OUT/serial-move-u5.log"}
 if [ -z "${R0_LOG:-}" ]; then
@@ -1406,8 +1413,8 @@ r0_format() {
 }
 R0_F=$(r0_format "$R0_LOG")
 echo "      $R0_F"
-if [ "$R0_F" = "R0 FORMAT lines=32 missing= none extra=0" ]; then
-    pass "[1.6] R0: test=perf: the probe logged its calibration, all 24 operations' lines, all 5 frame loops' lines and its end line in the agreed format ($R0_DONE)"
+if [ "$R0_F" = "R0 FORMAT lines=33 missing= none extra=0" ]; then
+    pass "[1.6] R0: test=perf: the probe logged its calibration, all 25 operations' lines, all 5 frame loops' lines and its end line in the agreed format ($R0_DONE)"
 else
     fail "[1.6] R0: test=perf: the probe's lines ($R0_F; $(grep -E '^perf: .*(skipped|failed|nothing measured)' "$R0_LOG" | head -n 3 | tr '\n' ' '))"
 fi
@@ -1438,7 +1445,8 @@ grep '^R0 BAD ' <<< "$R0_G" | head -n 5 | sed 's/^/      /'
 R0_GL=$(grep '^R0 FIGURES ' <<< "$R0_G")
 echo "      $R0_GL"
 # 1.6a R4-2c (CHANGED): ops=24 (magnify-step; was 23).
-if grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=24 loops=5 bad=0$' <<< "$R0_GL"; then
+# 1.6a R4-3 (CHANGED): ops=25 (appgrid-open; was 24).
+if grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=25 loops=5 bad=0$' <<< "$R0_GL"; then
     pass "[1.6] R0: test=perf: every figure is consistent (tsc_per_tick above 0; min <= median <= max for every operation; every frame loop at least 1 frame, its fps equal to frames x 10000 / ms in tenths)"
 else
     fail "[1.6] R0: test=perf: the figures are not consistent ($R0_GL)"
@@ -1513,8 +1521,9 @@ for f in $R1_LOGS; do
     echo "      ${f##*/}: $fm; $fg"
     # 1.6a R4-2 (CHANGED): 31 lines and 23 operations (frost-build, frost-rows).
     # 1.6a R4-2c (CHANGED): 32 lines and 24 operations (magnify-step).
-    if [ "$fm" = "R0 FORMAT lines=32 missing= none extra=0" ] &&
-       grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=24 loops=5 bad=0$' <<< "$fg"; then
+    # 1.6a R4-3 (CHANGED): 33 lines and 25 operations (appgrid-open).
+    if [ "$fm" = "R0 FORMAT lines=33 missing= none extra=0" ] &&
+       grep -qE '^R0 FIGURES tsc=[1-9][0-9]* ops=25 loops=5 bad=0$' <<< "$fg"; then
         R1_OK=$((R1_OK + 1))
     fi
 done
@@ -1533,7 +1542,7 @@ R1_E=$(awk -v ds="$R1_DS" -v mx="$R1_MX" -v rc="$R1_RC" 'function med(s,   a, n)
         printf "%s ms, median of medians %s ms (band: %s", out, (m < 0 ? "?" : sprintf("%.1f", m / 1000)), band }')
 echo "      R1 E drag-strong medians $R1_E; maxima (us):$R1_MX; recompose-strong medians (us):$R1_RC)"
 if [ "$R1_OK" -eq 2 ]; then
-    pass "[1.6] R1: test=perf runs 2 and 3 each logged the calibration, all 24 operations', all 5 loops' lines and the end line, every figure consistent; e) re-timed: drag-strong medians $R1_E, logged, not judged)"
+    pass "[1.6] R1: test=perf runs 2 and 3 each logged the calibration, all 25 operations', all 5 loops' lines and the end line, every figure consistent; e) re-timed: drag-strong medians $R1_E, logged, not judged)"
 else
     fail "[1.6] R1: test=perf runs 2 and 3: $R1_OK of 2 logged every line in its format with consistent figures ($(grep -hE '^perf: .*(skipped|failed|nothing measured)' $R1_LOGS 2>/dev/null | head -n 3 | tr '\n' ' '))"
 fi

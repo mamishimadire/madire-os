@@ -17,7 +17,8 @@
  * its contents and centred. Inside, left to right: DOCK_PAD_L dp, the
  * items with DOCK_GAP dp between them, DOCK_CLOCK_GAP dp, the clock's box
  * (clock_w pixels, given by the caller), DOCK_PAD_R dp. An item is the M
- * button (44 dp square), a tile (34 dp square) or a separator (1 x 26 dp);
+ * button (44 dp square), a tile (34 dp square), a separator (1 x 26 dp)
+ * or (1.6a R4-3) the App grid button (34 dp square, never magnified);
  * each is centred in the bar's height at rest.
  *
  * Magnify (only tiles magnify; the M button and separators keep their
@@ -65,7 +66,10 @@
 #define DOCK_STEP_MEDIUM 384
 #define DOCK_STEP_LARGE  461
 
-enum dock_kind { DOCK_KIND_M, DOCK_KIND_TILE, DOCK_KIND_SEP };
+/* 1.6a R4-3: DOCK_KIND_APPS, the App grid button after the tiles (the
+ * owner's Q2): DOCK_TILE_DP square like a tile, but it never magnifies
+ * (as the M button). */
+enum dock_kind { DOCK_KIND_M, DOCK_KIND_TILE, DOCK_KIND_SEP, DOCK_KIND_APPS };
 
 struct dock {
     /* Set by dock_init and dock_set_items. */

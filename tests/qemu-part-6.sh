@@ -1304,9 +1304,11 @@ grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$C15_O1" | sed 's/^/ 
 # (160, 120) (was 136); Files and Console are fixed tiles, so a Files
 # button's menus show their Pin row as Unpin from taskbar, greyed (alt and
 # greyed bit 3: a fixed tile is never unpinned).
-if f14_rorder "$C15_M1" "^desktop: menu M panel opened by the mouse at \(8, 8\) 640x680, 3 tiles\$" "^desktop: menu M panel closed \(Esc\)\$" &&
+# 1.6a R4-3 (CHANGED, the owner's Q1 and Q5'): the M panel is 560x672
+# (Medium) centred above the bar, at (232, 16) (was (8, 8) 640x680).
+if f14_rorder "$C15_M1" "^desktop: menu M panel opened by the mouse at \(232, 16\) 560x672, 3 tiles\$" "^desktop: menu M panel closed \(Esc\)\$" &&
    ! grep -qxF "desktop: M button: pressed" "$C15_M1"; then
-    pass "[1.5] Right-click (note 17): a right press on the M button opens the M menu as its left click does (1.5 stage 15e, CHANGED: the M panel, (8, 8) 640x680 with its three app tiles; the button never pressed); Esc closes it"
+    pass "[1.5] Right-click (note 17): a right press on the M button opens the M menu as its left click does (1.5 stage 15e, CHANGED: the M panel, (232, 16) 560x672 with its three app tiles; the button never pressed); Esc closes it"
 else
     fail "[1.5] Right-click: the M button's right press: $(grep -E '^desktop: (menu M panel |M button: )' "$C15_M1" | head -n 3 | tr '\n' ' ')"
 fi
@@ -1675,6 +1677,14 @@ section "[1.5] The M panel and pinning: Live boots P1 and P2, Disk-mode boots D1
 # here, under the heading "Pinned" its tiles 96x88 from (32, 112), 6 a
 # row, 5 rows (30 tiles) a page, Power... at (496, 676)). (1.6a R4-2c,
 # CHANGED: 640x680 above the floating taskbar, Power... 32 px higher.)
+# (1.6a R4-3, CHANGED, the owner's Q1, Q5' and Q7-Q9: 560x672 at
+# (232, 16), centred above the bar; the search field on top, then
+# "Pinned" and All apps; its tiles 84x84 from (260, 136), 6 a row, 5 rows
+# (30 tiles) a page; Power... at (632, 636) in the footer. A pinned
+# tile's menu opens at the tile's centre, so note.txt's (tile 4) at
+# (638, 178) and Work's (tile 3) by the keyboard at (554, 178). Up from
+# the first row now focuses the search field, so D2 reaches Power... by
+# Left (the row wraps from Files to Power...), then Up as before.)
 # Each screen against tests/desktop_ref.py (the panel's pins from the
 # kernel's "files: pins" lines). Every value below was worked out from the
 # rules: a pins file holds each path and a line feed (/home/user/Desktop/
@@ -1719,7 +1729,8 @@ E15_W=$OUT/panel15e
 E15_XY='\(-?[0-9]+, -?[0-9]+\)'
 # 1.6a R4-2c (CHANGED): 640x680 (was 640x712), as tall as fits above the
 # floating taskbar (8 dp above it); the same rule, the tiles' places unchanged.
-E15_PANEL='at \(8, 8\) 640x680'
+# 1.6a R4-3 (CHANGED): 560x672 at (232, 16), centred (was (8, 8) 640x680).
+E15_PANEL='at \(232, 16\) 560x672'
 E15_SAVED="M panel: the pins file saved"
 rm -rf "${E15_W:?}" && mkdir -p "$E15_W"
 printf 'hello\n' > "$E15_W/note.txt"
@@ -1754,7 +1765,7 @@ grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$E15_O1" | sed 's/^/ 
 if grep -qxF "M panel: no pins file (the apps alone)" "$E15_P1" &&
    f14_rorder "$E15_P1" "^files: pins 0\$" "^desktop: menu M panel opened by the mouse $E15_PANEL, 3 tiles\$" &&
    f14_ws 1 "$E15_O1"; then
-    pass "[1.5] M panel (note 17): in Live mode no pins file: the M panel shows the apps alone (Files, Console, About and Power..., 640x680 at (8, 8): the screen pixel for pixel)"
+    pass "[1.5] M panel (note 17): in Live mode no pins file: the M panel shows the apps alone (Files, Console, About and Power..., 560x672 at (232, 16): the screen pixel for pixel)"
 else
     fail "[1.5] M panel: the apps alone: $(grep -E '^(M panel: |desktop: menu M panel opened)' "$E15_P1" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$E15_O1" | tr '\n' ' ')"
 fi
@@ -1809,10 +1820,10 @@ if f14_order "$E15_P1" "desktop: menu M panel: Work chosen" "M panel: '$E15_D/Wo
 else
     fail "[1.5] M panel: opening pins: $(grep -E "^(M panel: '|Text Viewer: opened|desktop: menu M panel: .* chosen)" "$E15_P1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$E15_O1" | tr '\n' ' ')"
 fi
-if [ "$(grep -cE '^desktop: menu M pinned tile opened by the keyboard at \(368, 156\) 264x161, greyed 0000 ticked 0000, Open selected$' "$E15_P1")" -eq 2 ] &&
-   f14_order "$E15_P1" "desktop: menu M panel shown again at (8, 8) 640x680, 6 tiles, Work selected" \
+if [ "$(grep -cE '^desktop: menu M pinned tile opened by the keyboard at \(554, 178\) 264x161, greyed 0000 ticked 0000, Open selected$' "$E15_P1")" -eq 2 ] &&
+   f14_order "$E15_P1" "desktop: menu M panel shown again at (232, 16) 560x672, 6 tiles, Work selected" \
        "desktop: menu M pinned tile: Unpin from M panel chosen" "M panel: '$E15_D/Work' unpinned (its tile's menu)" \
-       "$E15_SAVED (unpinned): 2 pins, 49 bytes" "desktop: menu M panel shown again at (8, 8) 640x680, 5 tiles, note.txt selected" &&
+       "$E15_SAVED (unpinned): 2 pins, 49 bytes" "desktop: menu M panel shown again at (232, 16) 560x672, 5 tiles, note.txt selected" &&
    f14_ws 7 "$E15_O1" && f14_ws 8 "$E15_O1"; then
     pass "[1.5] M panel (note 17): by the keyboard the Menu key, then Shift+F10, open the selected tile's menu at its centre (Open selected: the screen pixel for pixel); Esc returns to the panel; Unpin from M panel removes the tile and keeps the panel open, the next tile selected (pixel for pixel)"
 else
@@ -1840,7 +1851,7 @@ grep -E "^(M panel: |files: pins? |files: panel |desktop: menu M panel (opened|c
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$E15_O2" | sed 's/^/      P2: /'
 if f14_order "$E15_P2" "$E15_SAVED (pinned): 2 pins, 55 bytes" "M panel: a pin's item is gone: '$E15_D/old.txt' dropped" \
        "$E15_SAVED (pins whose item is gone dropped): 1 pins, 28 bytes" \
-       "desktop: menu M panel opened by the mouse at (8, 8) 640x680, 4 tiles" && f14_ws 1 "$E15_O2"; then
+       "desktop: menu M panel opened by the mouse at (232, 16) 560x672, 4 tiles" && f14_ws 1 "$E15_O2"; then
     pass "[1.5] M panel (note 17): a pin whose file was removed is dropped when the panel opens, and the pins file is saved again at once (no dead tile: the screen pixel for pixel)"
 else
     fail "[1.5] M panel: the gone pin: $(grep -E "^(M panel: |desktop: menu M panel opened)" "$E15_P2" | head -n 6 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$E15_O2" | tr '\n' ' ')"
@@ -1913,7 +1924,7 @@ if [ -n "${F14_DISO:-}" ] && [ "$E15_DOK" -eq 1 ]; then
         "wait:M panel: 28 pins read from /home/user/.config/madire/pins" to:m click fsync wshot \
         "kseq:pgdn" "wait:desktop: menu M panel page 2 of 2" fsync wshot \
         to:pdot@0 click "wait:desktop: menu M panel page 1 of 2" fsync "kseq:esc" fsync \
-        "kseq:meta_l" "kseq:up" "kseq:up" "wait:desktop: menu M panel: P26 selected (the keyboard)" fsync wshot \
+        "kseq:meta_l" "kseq:left" "kseq:up" "wait:desktop: menu M panel: P26 selected (the keyboard)" fsync wshot \
         "kseq:esc" fsync to:m click fsync to:pdot@0 \
         "wheel:1" "wait:desktop: menu M panel page 2 of 2" fsync wshot \
         "wheel:-1" "wait:desktop: menu M panel page 1 of 2" fsync wshot "kseq:esc" fsync
@@ -1932,11 +1943,11 @@ else
     fail "[1.5] M panel: the pins after the restart: $(grep -E '^(M panel: |desktop: menu M panel opened)' "$E15_D2" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$E15_OD2" | tr '\n' ' ')"
 fi
 if f14_order "$E15_D2" "desktop: menu M panel page 2 of 2" "desktop: menu M panel page 1 of 2" \
-       "desktop: menu M panel opened by the Super key at (8, 8) 640x680, 31 tiles, Files selected" \
+       "desktop: menu M panel opened by the Super key at (232, 16) 560x672, 31 tiles, Files selected" \
        "desktop: menu M panel: Power... selected (the keyboard)" "desktop: menu M panel page 2 of 2" \
        "desktop: menu M panel: P26 selected (the keyboard)" &&
    [ "$E15_PAGES" -eq 3 ] && f14_ws 2 "$E15_OD2" && f14_ws 3 "$E15_OD2"; then
-    pass "[1.5] M panel (note 17; pages, the owner's decision): PgDn shows page 2 of 2 (one tile, no tile cut: the screen pixel for pixel); a click on the first page's dot shows page 1; the Super key opens page 1 with Files selected; Up selects Power..., Up again the last tile, crossing to page 2 (pixel for pixel); each change of page logged"
+    pass "[1.5] M panel (note 17; pages, the owner's decision): PgDn shows page 2 of 2 (one tile, no tile cut: the screen pixel for pixel); a click on the first page's dot shows page 1; the Super key opens page 1 with Files selected; Left selects Power... (1.6a R4-3, CHANGED from Up: Up from the first row now focuses the search field), Up the last tile, crossing to page 2 (pixel for pixel); each change of page logged"
 else
     fail "[1.5] M panel: the pages: $(grep -E '^desktop: menu M panel (page|opened by the Windows)' "$E15_D2" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN [23] |qmp_desktop)' <<< "$E15_OD2" | tr '\n' ' ')"
 fi
@@ -2019,14 +2030,19 @@ F15_SET1="type:mkdir $F15_D/Work{ret}{wait:1}echo hello > $F15_D/note.txt{ret}{w
 # stand over each tile's rest centre, 8 dp above its largest size; their
 # lines were read from a WSL trial boot of these sessions, whose screens all
 # equalled the model's (differ=0): T1 with five tiles, TD2 with four.
-F15_TIP_FILES="desktop: tooltip 'Files' shown at (407, 655) 44x28"
-F15_TIP_CONSOLE="desktop: tooltip 'Console' shown at (438, 655) 66x28"
-F15_TIP_ABOUT="desktop: tooltip 'About' shown at (487, 655) 53x28"
-F15_TIP_WORK="desktop: tooltip 'Work' shown at (531, 655) 48x28"
-F15_TIP_NOTE="desktop: tooltip 'note.txt' shown at (566, 655) 63x28"
-F15_TIP_FILES2="desktop: tooltip 'Files' shown at (428, 655) 44x28"
-F15_TIP_CONSOLE2="desktop: tooltip 'Console' shown at (459, 655) 66x28"
-F15_TIP_DOCS="desktop: tooltip 'Documents' shown at (491, 655) 86x28"
+# 1.6a R4-3 (CHANGED, the owner's Q2): the App grid button after the tiles
+# widens the centred bar by 42 dp (an 8 dp gap and the 34 dp button), so
+# every tile and its plate stand 21 px further left (was 407, 438, 487,
+# 531, 566; 428, 459, 491); sizes and the line's form unchanged; read
+# again from a WSL trial boot (differ=0).
+F15_TIP_FILES="desktop: tooltip 'Files' shown at (386, 655) 44x28"
+F15_TIP_CONSOLE="desktop: tooltip 'Console' shown at (417, 655) 66x28"
+F15_TIP_ABOUT="desktop: tooltip 'About' shown at (466, 655) 53x28"
+F15_TIP_WORK="desktop: tooltip 'Work' shown at (510, 655) 48x28"
+F15_TIP_NOTE="desktop: tooltip 'note.txt' shown at (545, 655) 63x28"
+F15_TIP_FILES2="desktop: tooltip 'Files' shown at (407, 655) 44x28"
+F15_TIP_CONSOLE2="desktop: tooltip 'Console' shown at (438, 655) 66x28"
+F15_TIP_DOCS="desktop: tooltip 'Documents' shown at (470, 655) 86x28"
 desktop_iso "taskbar15f" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then

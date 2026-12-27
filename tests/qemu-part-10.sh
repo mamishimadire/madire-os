@@ -1092,9 +1092,12 @@ R4N_L1=$OUT/serial-r4n-1.log
 R4N_L3=$OUT/serial-r4n-3.log
 # The name plates' exact lines (read from a WSL trial boot of these
 # sessions, whose screens all equalled the model's, differ=0).
-R4N_TIP_FILES="desktop: tooltip 'Files' shown at (470, 655) 44x28"
-R4N_TIP_CONSOLE="desktop: tooltip 'Console' shown at (501, 655) 66x28"
-R4N_TIP_CONSOLE3="desktop: tooltip 'Console' shown at (389, 487) 66x28"
+# 1.6a R4-3 (CHANGED): 21 px further left (the App grid button after the
+# tiles widens the centred bar by 42 dp); read again from a WSL boot whose
+# screens all equalled the model's (were 470, 501 and 389).
+R4N_TIP_FILES="desktop: tooltip 'Files' shown at (449, 655) 44x28"
+R4N_TIP_CONSOLE="desktop: tooltip 'Console' shown at (480, 655) 66x28"
+R4N_TIP_CONSOLE3="desktop: tooltip 'Console' shown at (368, 487) 66x28"
 desktop_iso "r4n1" "test=desktop livehome desktoplog mouselog" ""
 DT_OUT=""
 if [ -n "$DT_ISO" ]; then
@@ -1231,7 +1234,11 @@ CONTRAST5=$(python3 "$DREF" --contrast "$PAIRS5" 2>&1)
 printf '%s\n' "$CONTRAST5" | sed 's/^/      /'
 if [ "$(printf '%s\n' "$CONTRAST5" | tail -n 1)" = "CONTRAST result: PASS" ] &&
    printf '%s\n' "$CONTRAST5" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 12 scenes \(dialog dialog_key dialog_pressed_cancel dialog_pressed_restart dialog_pressed_shutdown dialog_tab mbutton_hover mbutton_pressed menu_desktop menu_hover menu_key menu_mouse\)$' &&
-   [ "$(printf '%s\n' "$CONTRAST5" | grep -c '^CONTRAST carried pass ')" -eq 4 ]; then
+   [ "$(printf '%s\n' "$CONTRAST5" | grep -c '^CONTRAST carried pass ')" -eq 5 ]; then
+    # 1.6a R4-3 (CHANGED): 5 carried pairs (were 4): the M panel is
+    # surface.window since R4-3 (it was surface), so menu_key's and
+    # menu_hover's selected tile adds surface.active on surface.window,
+    # carried by its accent ring in the same scene as every other.
     pass "[1.3] contrast: every colour pair the menus, the M button and the dialog draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h; each fill marked fail alone is carried by its passing accent bar in the same scene, or by the pointer"
 else
     fail "[1.3] contrast: a colour pair the menus, the M button or the dialog draw is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its bar (see the CONTRAST lines)"
@@ -1339,6 +1346,16 @@ section "[1.5] The M panel with pins against tests/desktop_ref.py, and its contr
 # 2026-12-07: 640 x 720 dp, as tall as fits). Five modes, both pixel
 # formats; their colour pairs checked against the Design Guide's section
 # 12 table (their own pairs file).
+# 1.6a R4-3 (CHANGED, the owner's Q1, Q5', Q7-Q9): the panel is style 1
+# (Grid) at Medium, 560 x 672 dp, centred above the floating taskbar: the
+# search field on top (nothing typed), "Pinned" and "All apps", the
+# tiles, the footer (the avatar and "user" left, Power... right); no
+# header row; the taskbar shows the App grid button after the tiles.
+# panel_ring's pages: 3 rows, 18 tiles a page, at 800x600 (512 px high);
+# 5 rows, 30 a page, at 1024x768 and 1280x800; 4 rows, 24 a page, at
+# 1920x1080 and 2560x1440 (the height fitted above the bar); page 2 of 2
+# in every mode. The pass conditions are unchanged (each scene equal to
+# the model's rendering, the pairs in section 12).
 W15E_T0=$(date +%s)
 PAIRS15E=$OUT/desktop-pairs-panel15e.txt
 rm -f "$PAIRS15E"
@@ -1384,3 +1401,238 @@ else
     fail "[1.5] contrast: a colour pair of the S15e panel scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
 fi
 echo "      [1.5] the S15e static section: $(( $(date +%s) - W15E_T0 )) s (report only)"
+
+# ---- 1.6a R4-3 (the owner's GO on Q1-Q9, 26 Dec 2026; all of R4-3's new
+# QEMU checks are in this part, none in part static) ----
+section "[1.6] R4-3: the M panel at each size, its search and All apps, the App grid and its button against tests/desktop_ref.py, and their contrast check"
+# build/desktopdump draws, with the kernel's toolkit, and desktop_ref.py
+# draws from the rules (one run a mode, --many: the Glow drawn once):
+# panel_small and panel_large (the M panel at Small, 480 x 560 dp, and
+# Large, 640 x 680 dp, centred above the bar, Files with the ring),
+# panel_search ("co" typed, the field focused: Console alone under "Apps",
+# the first match with the ring)
+# and panel_allapps (All apps selected by the keyboard, the ring), each
+# over the taskbar with the M button open; apps_hover and apps_pressed
+# (the taskbar with the App grid button on hover, and pressed: its fill
+# and accent line); and the App grid (ui_appgrid.h) over the Glow's
+# frosted copy dimmed toward bg.deep at 0.55, the taskbar over the same
+# copy at Medium with the App grid button open: appgrid (as the mouse
+# opens it, nothing selected), appgrid_key (by the keyboard, Files with
+# its plate and ring), appgrid_search ("co" typed, the field focused),
+# appgrid_none ("zz": "No apps match"), appgrid_nosearch (search off: no
+# field) and appgrid_plain (no backdrop: the Glow dimmed in place, as
+# glass=off draws it). 5 x 3 cells a page at 800x600, 6 x 4 in the other
+# modes. Five modes, both pixel formats; the colour pairs against the
+# Design Guide's section 12 (their own pairs file).
+R43S_T0=$(date +%s)
+R43S_PAIRS=$OUT/desktop-pairs-r43.txt
+R43S_SCENES="panel_small panel_large panel_search panel_allapps apps_hover apps_pressed appgrid appgrid_key appgrid_search appgrid_none appgrid_nosearch appgrid_plain"
+rm -f "$R43S_PAIRS"
+declare -A R43S_OK=()
+for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
+    read -r r43s_w r43s_h r43s_b <<< "$mode"
+    r43s_dir=$OUT/r43s-$r43s_w
+    rm -rf "$r43s_dir"
+    mkdir -p "$r43s_dir"
+    for scene in $R43S_SCENES; do
+        DESKTOP_PAIRS=$R43S_PAIRS "$OUT/desktopdump" "$r43s_w" "$r43s_h" "$r43s_b" "$scene" "$r43s_dir/c-$scene.ppm" 2>&1 |
+            sed 's/^/      /'
+    done
+    t0=$(date +%s)
+    # shellcheck disable=SC2086
+    python3 "$DREF" "$r43s_w" "$r43s_h" --many "$r43s_dir" $R43S_SCENES 2>&1 | sed 's/^/      /'
+    echo "      ${r43s_w}x$r43s_h: the references in $(( $(date +%s) - t0 )) s"
+    for scene in $R43S_SCENES; do
+        n=$(python3 - "$r43s_dir/c-$scene.ppm" "$r43s_dir/py-$scene.ppm" <<'PYEOF' 2>&1
+import sys
+a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+print("same" if a == b and len(a) > 100 else
+      "%d bytes differ" % sum(x != y for x, y in zip(a, b)) if len(a) == len(b) else "sizes differ")
+PYEOF
+)
+        echo "      ${r43s_w}x${r43s_h}x$((r43s_b * 8)), scene $scene: $n"
+        [ "$n" = same ] && R43S_OK[$scene]=$(( ${R43S_OK[$scene]:-0} + 1 ))
+    done
+done
+for scene in $R43S_SCENES; do
+    case $scene in
+        panel_small) what="the M panel at Small (480 x 560 dp) centred above the bar, Files with the ring" ;;
+        panel_large) what="the M panel at Large (640 x 680 dp, as tall as fits) centred above the bar, Files with the ring" ;;
+        panel_search) what="the M panel with \"co\" typed and the field focused (its 2 dp accent edge and caret): \"Apps\" and Console alone, the first match with the ring" ;;
+        panel_allapps) what="the M panel with All apps selected by the keyboard (its fill and ring)" ;;
+        apps_hover) what="the taskbar with the App grid button on hover (its surface.active fill, the white grid icon)" ;;
+        apps_pressed) what="the taskbar with the App grid button pressed (its fill and the accent line under the icon)" ;;
+        appgrid) what="the App grid as the mouse opens it (the frosted copy dimmed at 0.55, the field, Files, Console and About, nothing selected) under the taskbar with the button open" ;;
+        appgrid_key) what="the App grid as the keyboard opens it (Files with its plate and ring)" ;;
+        appgrid_search) what="the App grid with \"co\" typed and the field focused: Console alone, with its plate and ring" ;;
+        appgrid_none) what="the App grid with \"zz\" typed: \"No apps match\"" ;;
+        appgrid_nosearch) what="the App grid with search off (no field)" ;;
+        *) what="the App grid with no backdrop (the Glow dimmed in place, the bar translucent over it)" ;;
+    esac
+    if [ "${R43S_OK[$scene]:-0}" -eq 5 ]; then
+        pass "[1.6] R4-3: the scene $scene in five modes (both pixel formats): $what equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.6] R4-3: the scene $scene: ${R43S_OK[$scene]:-0} of 5 modes equal (see the lines above)"
+    fi
+done
+R43S_CONTRAST=$(python3 "$DREF" --contrast "$R43S_PAIRS" 2>&1)
+printf '%s\n' "$R43S_CONTRAST" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$R43S_CONTRAST" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   printf '%s\n' "$R43S_CONTRAST" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 12 scenes \(appgrid appgrid_key appgrid_none appgrid_nosearch appgrid_plain appgrid_search apps_hover apps_pressed panel_allapps panel_large panel_search panel_small\)$'; then
+    pass "[1.6] R4-3: contrast: every colour pair the M panel's sizes, its search and All apps, the App grid and its button draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h"
+else
+    fail "[1.6] R4-3: contrast: a colour pair of the R4-3 scenes is not in the Design Guide's section 12 table, does not pass, or a carried fill lacks its mark (see the CONTRAST lines)"
+fi
+echo "      [1.6] R4-3: the static section: $(( $(date +%s) - R43S_T0 )) s (report only)"
+
+section "[1.6] R4-3: the M panel's search, All apps, the App grid and its button in the real kernel: sessions N2 (1024x768x32), N4 (800x600x24, mpanel=small) and N5 (search=nomem)"
+# Each boot as R4-2c's N1 (desktoplog, mouselog, livehome; tests/
+# qmp_desktop.py follows every packet and key with desktop_ref.py's model,
+# whose Menus class holds the App grid's rules, ui_menus.h's; R4-2c's
+# sessions are N1 and N3, so these are N2, N4 and N5). N2: the pointer on
+# the App grid button (hover), a click opens the App grid (by the mouse,
+# nothing selected), the pointer on Console's item selects it; "co" typed
+# goes into the grid's field (type-to-search: Console alone, then
+# selected as by the keyboard: the owner's rule "typing wins"); Esc clears
+# the query, Esc again closes the grid. The Super key opens the M panel,
+# "con" typed filters it (no click on the field) and Enter opens the
+# Console. The Super key again, "x" (no app matches), Esc clears, Esc
+# closes. The Super key, Tab to All apps, Enter: the App grid opens by the
+# keyboard (Files with the ring); Right twice and Enter open About (the
+# grid closes, a row chosen). A click on the button opens the grid, a
+# click on an empty cell closes it; the button opens and closes it. The M
+# button, then Power...: the Power dialog opens; Esc. N4: at 800x600x24
+# (the 3-byte present) with mpanel=small: the App grid 5 x 3 a page, the
+# M panel at Small (480 x 512, as tall as fits). N5: search=nomem (the
+# state page refused): the line, no field in the panel or the grid,
+# typing ignored, Esc closes the grid at once. A key step (kseq) waits
+# itself for every line the model predicts from its keys and moves the
+# sync point to the last of them, so no "wait:" follows a key step (a wait
+# for an earlier line of the same keys would start after it: the first WSL
+# trial's N2, N4 and N5 stopped so); a "wait:" matches a whole line, never
+# a prefix; the checks below read the lines.
+R43N_T0=$(date +%s)
+R43N_L2=$OUT/serial-r43n-2.log
+R43N_L4=$OUT/serial-r43n-4.log
+R43N_L5=$OUT/serial-r43n-5.log
+R43N_PANEL="desktop: menu M panel opened by the Super key at (232, 16) 560x672, 3 tiles, Files selected"
+desktop_iso "r43n2" "test=desktop livehome desktoplog mouselog" ""
+# The Console window N2 opens is drawn from the kernel's cell grid (--shadow).
+R43N_SHV=$(nm "$OUT/madire.elf" | awk '$3 == "vga_shadow" { print $1 }')
+R43N_SHP=$(printf '0x%x' $(( 0x${R43N_SHV:-0} - 0xffffffff80000000 )))
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$R43N_L2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        to:apps "wait:desktop: App grid button: hover" fsync wshot \
+        click "wait:desktop: App grid opened by the mouse, 3 apps, 6 x 4 a page" fsync wshot \
+        to:gitem@Console "wait:desktop: App grid: Console selected (the pointer)" fsync wshot \
+        "kseq:c,o" fsync wshot "kseq:esc" fsync "kseq:esc" fsync wshot \
+        "kseq:meta_l" "kseq:c,o,n" fsync wshot "kseq:ret" fsync wshot \
+        "kseq:meta_l" "kseq:x" "kseq:esc" "kseq:esc" fsync \
+        "kseq:meta_l" "kseq:tab" "kseq:ret" fsync wshot "kseq:right,right" "kseq:ret" fsync wshot \
+        to:apps click "wait:desktop: App grid opened by the mouse, 3 apps, 6 x 4 a page" \
+        rel:0,-300 click "wait:desktop: App grid closed (a click outside)" fsync \
+        to:apps click "wait:desktop: App grid opened by the mouse, 3 apps, 6 x 4 a page" \
+        click "wait:desktop: App grid closed (the App grid button)" fsync wshot \
+        to:m click "to:row@Power..." click "wait:desktop: dialog Power opened at (332, 262) 360x172, Cancel focused" \
+        fsync wshot "kseq:esc" fsync \
+        --shadow "$R43N_SHP"
+else : > "$R43N_L2"; fi
+R43N_O2=$DT_OUT
+grep -E "^desktop: (App grid|menu M panel|dialog Power (opened|closed)|open (Console|About) )" "$R43N_L2" | head -n 70 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R43N_O2" | sed 's/^/      N2: /'
+if r3l_order "$R43N_L2" "desktop: App grid button: hover" "desktop: App grid button: pressed" \
+       "desktop: App grid opened by the mouse, 3 apps, 6 x 4 a page" "desktop: App grid button: open" &&
+   r3l_ws 1 1024x768 "$R43N_O2" && r3l_ws 2 1024x768 "$R43N_O2"; then
+    pass "[1.6] R4-3: N2: the App grid button after the tiles shows its hover, then pressed; released on it, the App grid opens by the mouse (3 apps, 6 x 4 a page, nothing selected) over the frosted copy dimmed at 0.55, the taskbar over it with the button open; both screens equal tests/desktop_ref.py's pixel for pixel"
+else
+    fail "[1.6] R4-3: N2: the App grid button and the grid's opening: $(grep -E '^desktop: App grid' "$R43N_L2" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN [12] |qmp_desktop)' <<< "$R43N_O2" | tr '\n' ' ')"
+fi
+# CHANGED-CHECK (the owner's rule on R4-3's review, "typing wins"): the
+# order now also holds "Console selected (the keyboard)" after the first
+# search line, in the grid here and in the M panel below.
+if r3l_order "$R43N_L2" "desktop: App grid: Console selected (the pointer)" "desktop: App grid: nothing selected" \
+       "desktop: App grid: the search field focused" "desktop: App grid search 'c': 1 app" \
+       "desktop: App grid: Console selected (the keyboard)" \
+       "desktop: App grid search 'co': 1 app" "desktop: App grid search cleared" "desktop: App grid closed (Esc)" &&
+   r3l_ws 3 1024x768 "$R43N_O2" && r3l_ws 4 1024x768 "$R43N_O2" && r3l_ws 5 1024x768 "$R43N_O2"; then
+    pass "[1.6] R4-3: N2: the pointer selects Console's item (its plate and ring); typed letters go into the grid's field (type-to-search, no click: the field focused, Console alone for \"co\", and typing wins: Console then selected as by the keyboard); Esc clears the query first, then closes the grid; the three screens pixel for pixel"
+else
+    fail "[1.6] R4-3: N2: the grid's selection, search and Esc: $(grep -E '^desktop: App grid(:| search| closed)' "$R43N_L2" | head -n 7 | tr '\n' ' ') $(grep -E '^WSCREEN [345] ' <<< "$R43N_O2" | tr '\n' ' ')"
+fi
+if r3l_order "$R43N_L2" "$R43N_PANEL" "desktop: menu M panel: the search field focused" \
+       "desktop: menu M panel search 'c': 1 app" "desktop: menu M panel: Console selected (the keyboard)" \
+       "desktop: menu M panel search 'con': 1 app" "desktop: menu M panel: Console chosen" &&
+   grep -qE "^desktop: open Console at " "$R43N_L2" && r3l_ws 6 1024x768 "$R43N_O2" && r3l_ws 7 1024x768 "$R43N_O2"; then
+    pass "[1.6] R4-3: N2: the Super key opens the M panel (560x672 at (232, 16), centred above the bar); \"con\" typed filters it with no click on the field (Console alone, selected as by the keyboard: typing wins); Enter opens the highlighted Console; both screens pixel for pixel"
+else
+    fail "[1.6] R4-3: N2: the M panel's search and Enter: $(grep -E '^desktop: (menu M panel (opened|search|: Console)|open Console )' "$R43N_L2" | head -n 4 | tr '\n' ' ') $(grep -E '^WSCREEN [67] ' <<< "$R43N_O2" | tr '\n' ' ')"
+fi
+if r3l_order "$R43N_L2" "desktop: menu M panel search 'x': 0 apps" "desktop: menu M panel search cleared" \
+       "desktop: menu M panel closed (Esc)"; then
+    pass "[1.6] R4-3: N2: in the M panel \"x\" matches no app ('desktop: menu M panel search 'x': 0 apps'); Esc clears the query, then Esc closes the panel"
+else
+    fail "[1.6] R4-3: N2: the M panel's Esc steps: $(grep -E '^desktop: menu M panel (search|closed)' "$R43N_L2" | head -n 6 | tr '\n' ' ')"
+fi
+if r3l_order "$R43N_L2" "desktop: menu M panel: All apps selected (the keyboard)" "desktop: menu M panel: All apps chosen" \
+       "desktop: App grid opened by the keyboard, 3 apps, 6 x 4 a page, Files selected" \
+       "desktop: App grid: Console selected (the keyboard)" "desktop: App grid: About selected (the keyboard)" \
+       "desktop: App grid: About chosen" "desktop: App grid closed (a row chosen)" &&
+   grep -qE "^desktop: open About at " "$R43N_L2" && r3l_ws 8 1024x768 "$R43N_O2" && r3l_ws 9 1024x768 "$R43N_O2"; then
+    pass "[1.6] R4-3: N2: Tab moves the M panel's selection to All apps and Enter opens the App grid by the keyboard (Files with its plate and ring); Right twice selects About and Enter opens it (the grid closes, a row chosen); both screens pixel for pixel"
+else
+    fail "[1.6] R4-3: N2: All apps and the grid's keys: $(grep -E '^desktop: (menu M panel: All apps|App grid (opened|:|closed)|open About )' "$R43N_L2" | head -n 8 | tr '\n' ' ') $(grep -E '^WSCREEN [89] ' <<< "$R43N_O2" | tr '\n' ' ')"
+fi
+if [ "$(grep -cxF "desktop: App grid opened by the mouse, 3 apps, 6 x 4 a page" "$R43N_L2")" -eq 3 ] &&
+   r3l_order "$R43N_L2" "desktop: App grid closed (a row chosen)" "desktop: App grid closed (a click outside)" \
+       "desktop: App grid closed (the App grid button)" && r3l_ws 10 1024x768 "$R43N_O2"; then
+    pass "[1.6] R4-3: N2: a click on an empty cell closes the App grid ('desktop: App grid closed (a click outside)'); the App grid button opens it and a second click closes it ('desktop: App grid closed (the App grid button)'); the screen after pixel for pixel"
+else
+    fail "[1.6] R4-3: N2: the empty click and the button's toggle: $(grep -E '^desktop: App grid (opened|closed)' "$R43N_L2" | tail -n 4 | tr '\n' ' ') $(grep -E '^WSCREEN 10 ' <<< "$R43N_O2")"
+fi
+if grep -qE "^desktop: dialog Power opened at " "$R43N_L2" && r3l_ws 11 1024x768 "$R43N_O2" &&
+   r3l_health "$R43N_L2" "$R43N_O2"; then
+    pass "[1.6] R4-3: N2: Power... in the M panel's footer opens the Power dialog (the screen pixel for pixel); the model's window and menu lines (the App grid's among them) equal the kernel's, every packet exact, no panic"
+else
+    fail "[1.6] R4-3: N2: Power..., or the lines: $(grep -E '^desktop: dialog Power' "$R43N_L2" | head -n 2 | tr '\n' ' ') $(grep -E '^(WSCREEN 11 |EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$R43N_O2" | tr '\n' ' ')"
+fi
+desktop_iso "r43n4" "test=desktop livehome desktoplog mouselog mpanel=small" "resolution: 800x600x24"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$R43N_L4" "$DT_ISO" 800x600 ready rel:-1000,-1000 \
+        to:apps click "wait:desktop: App grid opened by the mouse, 3 apps, 5 x 3 a page" fsync wshot \
+        "kseq:esc" fsync \
+        to:m click "wait:desktop: menu M panel opened by the mouse at (160, 8) 480x512, 3 tiles" fsync wshot "kseq:esc" fsync
+else : > "$R43N_L4"; fi
+R43N_O4=$DT_OUT
+grep -E "^(Display: framebuffer |Desktop: M panel |desktop: (App grid (opened|closed)|menu M panel opened))" "$R43N_L4" | head -n 8 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R43N_O4" | sed 's/^/      N4: /'
+if grep -qE "^Display: framebuffer 800x600x24 " "$R43N_L4" && grep -qxF "Desktop: M panel Small (test option)" "$R43N_L4" &&
+   grep -qxF "desktop: App grid opened by the mouse, 3 apps, 5 x 3 a page" "$R43N_L4" &&
+   grep -qxF "desktop: menu M panel opened by the mouse at (160, 8) 480x512, 3 tiles" "$R43N_L4" &&
+   r3l_ws 1 800x600 "$R43N_O4" && r3l_ws 2 800x600 "$R43N_O4" && r3l_health "$R43N_L4" "$R43N_O4"; then
+    pass "[1.6] R4-3: N4: at 800x600x24 (the 3-byte present) the App grid shows 5 x 3 cells a page, and with mpanel=small (its line logged) the M panel is Small, 480 x 512 at (160, 8) (as tall as fits); both screens pixel for pixel; the lines equal the model's, no panic"
+else
+    fail "[1.6] R4-3: N4: at 800x600x24: $(grep -E '^(Display: framebuffer |Desktop: M panel |desktop: (App grid opened|menu M panel opened))' "$R43N_L4" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN|EVENTS|MENUS|qmp_desktop)' <<< "$R43N_O4" | tr '\n' ' ')"
+fi
+desktop_iso "r43n5" "test=desktop livehome desktoplog mouselog search=nomem" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$R43N_L5" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        to:m click "wait:desktop: menu M panel opened by the mouse at (232, 16) 560x672, 3 tiles" fsync wshot \
+        "kseq:c" fsync "kseq:esc" fsync \
+        to:apps click "wait:desktop: App grid opened by the mouse, 3 apps, 6 x 4 a page" fsync wshot \
+        "kseq:c" fsync "kseq:esc" fsync
+else : > "$R43N_L5"; fi
+R43N_O5=$DT_OUT
+grep -E "^desktop: (search off|menu M panel|App grid)" "$R43N_L5" | head -n 12 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$R43N_O5" | sed 's/^/      N5: /'
+if grep -qxF "desktop: search off (no memory): the field is hidden" "$R43N_L5" &&
+   ! grep -qE "^desktop: (menu M panel|App grid)(:? search|: the search field focused)" "$R43N_L5" &&
+   r3l_order "$R43N_L5" "desktop: menu M panel closed (Esc)" "desktop: App grid closed (Esc)" &&
+   r3l_ws 1 1024x768 "$R43N_O5" && r3l_ws 2 1024x768 "$R43N_O5" && r3l_health "$R43N_L5" "$R43N_O5"; then
+    pass "[1.6] R4-3: N5: with the state page refused (search=nomem) the desktop logs 'desktop: search off (no memory): the field is hidden'; the M panel and the App grid show no field (both screens pixel for pixel), a typed letter is ignored (no search line) and Esc closes each at once; the lines equal the model's, no panic"
+else
+    fail "[1.6] R4-3: N5: search off: $(grep -E '^desktop: (search off|menu M panel (search|closed)|App grid (search|closed|:))' "$R43N_L5" | head -n 6 | tr '\n' ' ') $(grep -E '^(WSCREEN|EVENTS|MENUS|qmp_desktop)' <<< "$R43N_O5" | tr '\n' ' ')"
+fi
+echo "      [1.6] R4-3: sessions N2, N4 and N5: $(( $(date +%s) - R43N_T0 )) s (report only)"

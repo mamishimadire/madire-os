@@ -22,11 +22,13 @@
 #include "kernel/display/ui_rect.c"
 #include "kernel/display/ui_draw.c"
 #include "kernel/display/ui_font_aa.c"
+#include "kernel/display/ui_fx.c"            /* 1.6a R4-3: the M panel's glass (ui_glass_round) */
 #include "kernel/display/icons.c"
 #include "kernel/display/ui_icon.c"
 #include "kernel/display/cicons.c"            /* 1.5 stage 12: ui_icon.c draws the colour icons */
 #include "kernel/display/ui_cicon.c"
 #include "kernel/display/ui_widget.c"
+#include "kernel/display/ui_window.c"        /* 1.6a R4-3: the tiles (ui_wm_tile_paint) */
 #include "kernel/display/ui_menu.c"
 #include "kernel/display/ui_about.h"
 
@@ -63,19 +65,46 @@ static void test_sizes_and_rows(void)
      * 224 x 80 -> 264 x 242 dp). 1.5 stage 15e (CHANGED, note (17)(d); the
      * owner's decision, 2026-12-07: Windows 11's size): the M menu (288 x
      * 218 dp) is the M panel, 640 x 720 dp, or as tall as fits above the
-     * taskbar with 8 dp above and below. */
+     * taskbar with 8 dp above and below. 1.6a R4-3 (CHANGED; the owner's
+     * Q5', 26 Dec 2026): three sizes, Small 480 x 560, Medium 560 x 672
+     * (the default; the kind's size) and Large 640 x 680, each as tall as
+     * fits with 8 dp above and below. */
     ui_menu_size(UI_MENU_M, 4, &w, &h);
-    CHECK(w == 640 && h == 720);
+    CHECK(w == 560 && h == 672);
     ui_menu_size(UI_MENU_M, 5, &w, &h);
-    CHECK(w == 800 && h == 900);
-    ui_menu_panel_size(4, 1000, &w, &h);                /* room: 720 dp */
-    CHECK(w == 640 && h == 720);
-    ui_menu_panel_size(4, 728, &w, &h);                 /* 1024 x 768: 728 - 16 */
-    CHECK(w == 640 && h == 712);
-    ui_menu_panel_size(4, 560, &w, &h);                 /* 800 x 600: 560 - 16 */
+    CHECK(w == 700 && h == 840);
+    ui_menu_panel_size(4, UI_MPANEL_MEDIUM, 1000, &w, &h);     /* room: 672 dp */
+    CHECK(w == 560 && h == 672);
+    ui_menu_panel_size(4, UI_MPANEL_MEDIUM, 728, &w, &h);      /* 1024 x 768: 728 - 16 = 712, room */
+    CHECK(w == 560 && h == 672);
+    ui_menu_panel_size(4, UI_MPANEL_MEDIUM, 560, &w, &h);      /* 800 x 600: 560 - 16 */
+    CHECK(w == 560 && h == 544);
+    ui_menu_panel_size(8, UI_MPANEL_MEDIUM, 1360, &w, &h);     /* 2560 x 1440 at 200 %: 1360 - 32 */
+    CHECK(w == 1120 && h == 1328);
+    ui_menu_panel_size(4, UI_MPANEL_SMALL, 1000, &w, &h);
+    CHECK(w == 480 && h == 560);
+    ui_menu_panel_size(4, UI_MPANEL_LARGE, 1000, &w, &h);
+    CHECK(w == 640 && h == 680);
+    ui_menu_panel_size(4, UI_MPANEL_LARGE, 560, &w, &h);
     CHECK(w == 640 && h == 544);
-    ui_menu_panel_size(8, 1360, &w, &h);                /* 2560 x 1440 at 200 %: 1360 - 32 */
-    CHECK(w == 1280 && h == 1328);
+    ui_menu_panel_size(4, 7, 1000, &w, &h);                    /* no such size: Medium */
+    CHECK(w == 560 && h == 672);
+    ui_menu_panel_size(4, -1, 1000, &w, &h);
+    CHECK(w == 560 && h == 672);
+    CHECK(ui_mpanel_size_def(UI_MPANEL_SMALL)->cell_w == 72 && ui_mpanel_size_def(UI_MPANEL_SMALL)->cell_h == 76 &&
+          ui_mpanel_size_def(UI_MPANEL_SMALL)->tile == 40);
+    CHECK(ui_mpanel_size_def(UI_MPANEL_MEDIUM)->cell_w == 84 && ui_mpanel_size_def(UI_MPANEL_MEDIUM)->cell_h == 84 &&
+          ui_mpanel_size_def(UI_MPANEL_MEDIUM)->tile == 44);
+    CHECK(ui_mpanel_size_def(UI_MPANEL_LARGE)->cell_w == 96 && ui_mpanel_size_def(UI_MPANEL_LARGE)->cell_h == 88 &&
+          ui_mpanel_size_def(UI_MPANEL_LARGE)->tile == 48);
+    /* 1.6a R4-3: style 1 (Grid; the owner's addition of 26 Dec 2026), its
+     * parts top-down: search 80, heading 40, the grid (the rest), the page
+     * dots 40, the footer 64; any other style number: Grid. */
+    const struct ui_mpanel_style_def *st = ui_mpanel_style_def(UI_MPANEL_GRID);
+    CHECK(st->n == 5 && st->part[0] == UI_MPP_SEARCH && st->part[1] == UI_MPP_HEADING && st->part[2] == UI_MPP_GRID &&
+          st->part[3] == UI_MPP_DOTS && st->part[4] == UI_MPP_FOOTER);
+    CHECK(st->h_dp[0] == 80 && st->h_dp[1] == 40 && st->h_dp[2] == 0 && st->h_dp[3] == 40 && st->h_dp[4] == 64);
+    CHECK(ui_mpanel_style_def(9) == st && ui_mpanel_style_def(-1) == st);
     ui_menu_size(UI_MENU_DESKTOP, 8, &w, &h);
     CHECK(w == 528 && h == 484);
     CHECK_EQ(ui_menu_rows(UI_MENU_M), 4);
@@ -106,32 +135,42 @@ static void test_sizes_and_rows(void)
     CHECK(ui_menu_hint(UI_MENU_DESKTOP, 4) == 0 && ui_menu_hint(UI_MENU_M, 2) == 0);
     /* 1.5 stage 15e: the M panel's rows (its tiles, then Power...), each
      * row's action; the tiles as drawn without the caller's. */
+    /* 1.6a R4-3 (CHANGED): All apps is the row after Power... (tiles + 1):
+     * 4 -> 5 rows with the three apps, 11 -> 12 with 10 tiles, 36 -> 37
+     * live with 35. */
     struct ui_menu p;
-    ui_menu_init(&p, UI_MENU_M, 4, ui_menu_place_m(4, 728));
+    ui_menu_init(&p, UI_MENU_M, 4, ui_menu_place_m(4, 1024, 728, UI_MPANEL_MEDIUM));
     CHECK_EQ(p.tiles, 3);
-    CHECK_EQ(ui_menu_count(&p), 4);
+    CHECK(p.psize == UI_MPANEL_MEDIUM && p.pstyle == UI_MPANEL_GRID && !p.query && p.match == 0 && !p.field);
+    CHECK_EQ(ui_menu_count(&p), 5);
     p.tiles = 10;
-    CHECK_EQ(ui_menu_count(&p), 11);
+    CHECK_EQ(ui_menu_count(&p), 12);
     CHECK_EQ(ui_menu_row_action(&p, 0), UI_MENU_FILES);
     CHECK_EQ(ui_menu_row_action(&p, 2), UI_MENU_ABOUT);
     CHECK_EQ(ui_menu_row_action(&p, 3), UI_MENU_M_TILE);
     CHECK_EQ(ui_menu_row_action(&p, 9), UI_MENU_M_TILE);
     CHECK_EQ(ui_menu_row_action(&p, 10), UI_MENU_POWER);
-    CHECK_EQ(ui_menu_row_action(&p, 11), UI_MENU_NONE);
+    CHECK_EQ(ui_menu_row_action(&p, 11), UI_MENU_M_ALL);
+    CHECK_EQ(ui_menu_row_action(&p, 12), UI_MENU_NONE);
     CHECK_EQ(ui_menu_row_action(&p, -1), UI_MENU_NONE);
     p.tiles = 35;                                       /* every row live, past 16 too */
-    CHECK(ui_menu_row_live(&p, 20) && ui_menu_row_live(&p, 34) && ui_menu_row_live(&p, 35));
-    CHECK(!ui_menu_row_live(&p, 36) && !ui_menu_row_live(&p, -1));
+    CHECK(ui_menu_row_live(&p, 20) && ui_menu_row_live(&p, 34) && ui_menu_row_live(&p, 35) && ui_menu_row_live(&p, 36));
+    CHECK(!ui_menu_row_live(&p, 37) && !ui_menu_row_live(&p, -1));
     CHECK_EQ(ui_menu_row_action(&p, 34), UI_MENU_M_TILE);
     CHECK_EQ(ui_menu_row_action(&p, 35), UI_MENU_POWER);
+    CHECK_EQ(ui_menu_row_action(&p, 36), UI_MENU_M_ALL);
     p.greyed = 0xFFFF;                                  /* greyed bits mean nothing to the panel */
     CHECK(ui_menu_row_live(&p, 0));
     p.greyed = 0;
     p.tiles = 10;
-    struct ui_menu_tile a0 = ui_menu_app_tile(0), a2 = ui_menu_app_tile(2), a3 = ui_menu_app_tile(3);
-    CHECK(strcmp(a0.label, "Files") == 0 && a0.icon == UI_ICON_OPEN);
-    CHECK(strcmp(a2.label, "About") == 0 && a2.icon == UI_ICON_ABOUT);
-    CHECK(strcmp(a3.label, "") == 0 && a3.icon == UI_ICON_NONE);
+    /* 1.6a R4-3 (CHANGED): the apps' tiles take the taskbar's icons and
+     * colours (Files: the folder, was the open icon; R4-2c's C7.3). */
+    struct ui_menu_tile a0 = ui_menu_app_tile(0), a1 = ui_menu_app_tile(1), a2 = ui_menu_app_tile(2);
+    struct ui_menu_tile a3 = ui_menu_app_tile(3);
+    CHECK(strcmp(a0.label, "Files") == 0 && a0.icon == UI_ICON_FOLDER && a0.tile == UI_TILE_FILES);
+    CHECK(strcmp(a1.label, "Console") == 0 && a1.icon == UI_ICON_CONSOLE && a1.tile == UI_TILE_CONSOLE);
+    CHECK(strcmp(a2.label, "About") == 0 && a2.icon == UI_ICON_ABOUT && a2.tile == UI_TILE_ABOUT);
+    CHECK(strcmp(a3.label, "") == 0 && a3.icon == UI_ICON_NONE && a3.tile == 0);
     /* The tiles' menus. */
     /* 1.5 stage 15f (CHANGED, note (17)(e)): Pin to taskbar after a divider: 44 -> 89 dp, 1 -> 2 rows. */
     ui_menu_size(UI_MENU_M_APP, 4, &w, &h);
@@ -170,12 +209,20 @@ static void test_placement(void)
     /* 1.5 stage 15b (CHANGED): the menus' new sizes, the same rules. 1.5
      * stage 15e (CHANGED): the M panel (640 x 720 dp, or as tall as fits),
      * the M menu's rules (8 dp from the left, 8 dp above the taskbar; and
-     * 8 dp below the screen's top when it is cut to fit). */
-    CHECK(same_rect(ui_menu_place_m(4, 728), 8, 8, 640, 712));
-    CHECK(same_rect(ui_menu_place_m(8, 1360), 16, 16, 1280, 1328));
-    CHECK(same_rect(ui_menu_place_m(4, 100), 8, 8, 640, 84));              /* never above the screen */
-    CHECK(same_rect(ui_menu_place_panel(4, 1000), 8, 272, 640, 720));
-    CHECK(same_rect(ui_menu_place_panel(4, 560), 8, 8, 640, 544));
+     * 8 dp below the screen's top when it is cut to fit). 1.6a R4-3
+     * (CHANGED; the owner's Q1): centred across the screen (8 dp from the
+     * left -> (width - w) / 2, kept 8 dp inside both sides, the left side
+     * first), each size; 8 dp above the taskbar as before. */
+    CHECK(same_rect(ui_menu_place_m(4, 1024, 728, UI_MPANEL_MEDIUM), 232, 48, 560, 672));
+    CHECK(same_rect(ui_menu_place_m(8, 2560, 1360, UI_MPANEL_MEDIUM), 720, 16, 1120, 1328));
+    CHECK(same_rect(ui_menu_place_m(4, 1024, 100, UI_MPANEL_MEDIUM), 232, 8, 560, 84));   /* never above the screen */
+    CHECK(same_rect(ui_menu_place_panel(4, 1024, 1000, UI_MPANEL_MEDIUM), 232, 320, 560, 672));
+    CHECK(same_rect(ui_menu_place_panel(4, 800, 560, UI_MPANEL_MEDIUM), 120, 8, 560, 544));
+    CHECK(same_rect(ui_menu_place_panel(4, 1024, 728, UI_MPANEL_SMALL), 272, 160, 480, 560));
+    CHECK(same_rect(ui_menu_place_panel(4, 800, 560, UI_MPANEL_LARGE), 80, 8, 640, 544));
+    CHECK(same_rect(ui_menu_place_panel(4, 570, 560, UI_MPANEL_MEDIUM), 8, 8, 560, 544));     /* 8 dp from the left */
+    CHECK(same_rect(ui_menu_place_panel(4, 400, 560, UI_MPANEL_MEDIUM), 8, 8, 560, 544));     /* wider than the screen */
+    CHECK(same_rect(ui_menu_place_panel(4, 600, 560, UI_MPANEL_MEDIUM), 20, 8, 560, 544));
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 20), 10, 20, 264, 242));
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 900, 20), 760, 20, 264, 242));  /* moved left */
     CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 700), 10, 486, 264, 242));  /* moved up, above the taskbar */
@@ -187,74 +234,109 @@ static void test_placement(void)
 static void test_rows_hit(void)
 {
     struct ui_menu m;
-    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 728));
+    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 1024, 728, UI_MPANEL_MEDIUM));
     CHECK(m.sel == -1 && !m.ring);
     /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), its four rows. 1.5
      * stage 15e (CHANGED; the owner's decisions, 2026-12-07: Windows 11's
-     * size, pages): the M panel at (8, 8) 640 x 712: the heading "Pinned"
-     * from 64 dp, the tiles' grid from 104 dp to 96 dp above the bottom,
-     * its tiles 96 x 88 dp from (24, 104) dp, 6 a row, 5 rows a page here;
-     * Power... 144 x 36 dp from (488, H - 44) dp. */
-    CHECK(same_rect(ui_menu_panel_area(&m), 8, 112, 640, 512));
+     * size, pages): the M panel at (8, 8) 640 x 712. 1.6a R4-3 (CHANGED;
+     * the owner's Q1-Q9): the Medium panel at (232, 48) 560 x 672, its
+     * parts top-down (style 1, Grid): the search part 80 dp (its field
+     * 512 x 40 from (24, 24) dp, shown only with search on), the heading
+     * row 40 dp (All apps 112 x 32 dp at its right, 24 dp in), the grid
+     * (the rest: 448 dp here), the page dots 40 dp, the footer 64 dp
+     * (Power... 144 x 40 dp, 16 dp in from the right, 12 dp down); the
+     * tiles 84 x 84 dp, 6 a row centred (28 dp in), 5 rows a page here. */
+    CHECK(same_rect(ui_menu_panel_part(&m, UI_MPP_SEARCH), 232, 48, 560, 80));
+    CHECK(same_rect(ui_menu_panel_part(&m, UI_MPP_HEADING), 232, 128, 560, 40));
+    CHECK(same_rect(ui_menu_panel_part(&m, UI_MPP_GRID), 232, 168, 560, 448));
+    CHECK(same_rect(ui_menu_panel_part(&m, UI_MPP_DOTS), 232, 616, 560, 40));
+    CHECK(same_rect(ui_menu_panel_part(&m, UI_MPP_FOOTER), 232, 656, 560, 64));
+    CHECK(ui_rect_empty(ui_menu_panel_part(&m, UI_MPP_NONE)));
+    CHECK(ui_rect_empty(ui_menu_panel_field(&m)));              /* search off: no field */
+    CHECK(same_rect(ui_menu_panel_area(&m), 232, 168, 560, 448));
     CHECK(ui_menu_panel_fit(&m) == 5 && ui_menu_panel_per_page(&m) == 30 && ui_menu_panel_pages(&m) == 1);
-    CHECK(same_rect(ui_menu_row_rect(&m, 0), 32, 112, 96, 88));
-    CHECK(same_rect(ui_menu_row_rect(&m, 1), 128, 112, 96, 88));
-    CHECK(same_rect(ui_menu_row_rect(&m, 2), 224, 112, 96, 88));
-    CHECK(same_rect(ui_menu_row_rect(&m, 3), 496, 676, 144, 36));
-    CHECK(ui_rect_empty(ui_menu_row_rect(&m, 4)));
+    CHECK(same_rect(ui_menu_row_rect(&m, 0), 260, 168, 84, 84));
+    CHECK(same_rect(ui_menu_row_rect(&m, 1), 344, 168, 84, 84));
+    CHECK(same_rect(ui_menu_row_rect(&m, 2), 428, 168, 84, 84));
+    CHECK(same_rect(ui_menu_row_rect(&m, 3), 632, 668, 144, 40));          /* Power... */
+    CHECK(same_rect(ui_menu_row_rect(&m, 4), 656, 128, 112, 32));          /* All apps */
+    CHECK(ui_rect_empty(ui_menu_row_rect(&m, 5)));
     CHECK(ui_rect_empty(ui_menu_row_rect(&m, -1)));
-    CHECK_EQ(ui_menu_row_at(&m, 50, 140), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 127, 140), 0);
-    CHECK_EQ(ui_menu_row_at(&m, 128, 140), 1);
-    CHECK_EQ(ui_menu_row_at(&m, 250, 140), 2);
-    CHECK_EQ(ui_menu_row_at(&m, 330, 140), -1);     /* no fourth tile */
-    CHECK_EQ(ui_menu_row_at(&m, 500, 690), 3);
-    CHECK_EQ(ui_menu_row_at(&m, 50, 40), -1);       /* the header */
-    CHECK_EQ(ui_menu_row_at(&m, 50, 90), -1);       /* the heading "Pinned" */
-    CHECK_EQ(ui_menu_row_at(&m, 50, 668), -1);      /* the bottom divider */
-    CHECK_EQ(ui_menu_row_at(&m, 31, 140), -1);      /* the grid's left margin */
-    CHECK_EQ(ui_menu_row_at(&m, 495, 690), -1);
-    CHECK_EQ(ui_menu_row_at(&m, 639, 690), 3);
-    CHECK_EQ(ui_menu_row_at(&m, 640, 690), -1);
-    CHECK_EQ(ui_menu_row_at(&m, 500, 712), -1);     /* the bottom padding */
-    CHECK_EQ(ui_menu_row_at(&m, 152, 760), -1);     /* outside */
-    CHECK_EQ(ui_menu_panel_dot_at(&m, 320, 640), -1);  /* one page: no dots */
+    CHECK_EQ(ui_menu_row_at(&m, 261, 200), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 343, 200), 0);
+    CHECK_EQ(ui_menu_row_at(&m, 344, 200), 1);
+    CHECK_EQ(ui_menu_row_at(&m, 500, 200), 2);
+    CHECK_EQ(ui_menu_row_at(&m, 520, 200), -1);     /* no fourth tile */
+    CHECK_EQ(ui_menu_row_at(&m, 700, 690), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 700, 140), 4);
+    CHECK_EQ(ui_menu_row_at(&m, 655, 140), -1);     /* the heading "Pinned" */
+    CHECK_EQ(ui_menu_row_at(&m, 700, 160), -1);     /* below All apps */
+    CHECK_EQ(ui_menu_row_at(&m, 300, 90), -1);      /* the search part */
+    CHECK_EQ(ui_menu_row_at(&m, 300, 140), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 300, 660), -1);     /* the footer's divider */
+    CHECK_EQ(ui_menu_row_at(&m, 259, 200), -1);     /* the grid's left margin */
+    CHECK_EQ(ui_menu_row_at(&m, 631, 690), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 775, 690), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 776, 690), -1);
+    CHECK_EQ(ui_menu_row_at(&m, 700, 708), -1);     /* below Power... */
+    CHECK_EQ(ui_menu_row_at(&m, 100, 700), -1);     /* outside */
+    CHECK_EQ(ui_menu_panel_dot_at(&m, 504, 630), -1);  /* one page: no dots */
     /* 1.5 stage 15e: 10 tiles, two rows: tile 6 starts the second; the panel keeps its size. */
     struct ui_menu g;
-    ui_menu_init(&g, UI_MENU_M, 4, ui_menu_place_panel(4, 728));
+    ui_menu_init(&g, UI_MENU_M, 4, ui_menu_place_panel(4, 1024, 728, UI_MPANEL_MEDIUM));
     g.tiles = 10;
-    CHECK(same_rect(ui_menu_row_rect(&g, 6), 32, 200, 96, 88));
-    CHECK(same_rect(ui_menu_row_rect(&g, 5), 512, 112, 96, 88));
-    CHECK(same_rect(ui_menu_row_rect(&g, 10), 496, 676, 144, 36));
-    CHECK_EQ(ui_menu_row_at(&g, 140, 210), 7);
+    CHECK(same_rect(ui_menu_row_rect(&g, 6), 260, 252, 84, 84));
+    CHECK(same_rect(ui_menu_row_rect(&g, 5), 680, 168, 84, 84));
+    CHECK(same_rect(ui_menu_row_rect(&g, 10), 632, 668, 144, 40));
+    CHECK(same_rect(ui_menu_row_rect(&g, 11), 656, 128, 112, 32));
+    CHECK_EQ(ui_menu_row_at(&g, 350, 260), 7);
+    /* 1.6a R4-3: Small and Large: their cells, the grid centred, the parts
+     * the same heights; Large cut to 544 at 800 x 600. */
+    struct ui_menu sz;
+    ui_menu_init(&sz, UI_MENU_M, 4, ui_menu_place_panel(4, 1024, 728, UI_MPANEL_SMALL));
+    sz.psize = UI_MPANEL_SMALL;
+    CHECK(same_rect(ui_menu_panel_area(&sz), 272, 280, 480, 336));         /* 160 + 120 .. 720 - 104 */
+    CHECK(ui_menu_panel_fit(&sz) == 4);                                   /* 4 x 76 = 304; 5 x 76 = 380 */
+    CHECK(same_rect(ui_menu_row_rect(&sz, 1), 272 + 24 + 72, 280, 72, 76));     /* (480 - 432) / 2 = 24 */
+    CHECK(same_rect(ui_menu_row_rect(&sz, 3), 272 + 480 - 16 - 144, 656 + 12, 144, 40));
+    CHECK(same_rect(ui_menu_row_rect(&sz, 4), 272 + 480 - 24 - 112, 240, 112, 32));
+    ui_menu_init(&sz, UI_MENU_M, 4, ui_menu_place_panel(4, 800, 560, UI_MPANEL_LARGE));
+    sz.psize = UI_MPANEL_LARGE;
+    CHECK(same_rect(sz.r, 80, 8, 640, 544));
+    CHECK(same_rect(ui_menu_panel_area(&sz), 80, 128, 640, 320));
+    CHECK(ui_menu_panel_fit(&sz) == 3);                                   /* 3 x 88 = 264 */
+    CHECK(same_rect(ui_menu_row_rect(&sz, 0), 80 + 32, 128, 96, 88));      /* (640 - 576) / 2 = 32 */
     /* 1.5 stage 15e (the owner's decision, 2026-12-07: pages, as Windows 11
      * does for pinned apps): at 800 x 600 the panel is 544 tall, its grid
      * 344: 3 whole rows, 18 tiles a page; 35 tiles take 2 pages. A tile on
      * another page is no row; no tile is shown cut; the page dots' cells
      * (16 x 40 dp) centred across under the grid; at 1024 x 768 the full
-     * panel takes 2 pages of 30. */
+     * panel takes 2 pages of 30. 1.6a R4-3 (CHANGED): the Medium panel at
+     * (120, 8) 560 x 544, its grid 320 from 128: 3 rows of 84; the dots'
+     * cells 16 x 40 dp from 264 dp across (560 - 32) / 2, from 448. */
     struct ui_menu sm;
-    ui_menu_init(&sm, UI_MENU_M, 4, ui_menu_place_panel(4, 560));
+    ui_menu_init(&sm, UI_MENU_M, 4, ui_menu_place_panel(4, 800, 560, UI_MPANEL_MEDIUM));
     sm.tiles = 35;
-    CHECK(same_rect(ui_menu_panel_area(&sm), 8, 112, 640, 344));
+    CHECK(same_rect(ui_menu_panel_area(&sm), 120, 128, 560, 320));
     CHECK(ui_menu_panel_fit(&sm) == 3 && ui_menu_panel_per_page(&sm) == 18 && ui_menu_panel_pages(&sm) == 2);
     CHECK(ui_menu_panel_page_of(&sm, 17) == 0 && ui_menu_panel_page_of(&sm, 18) == 1);
     CHECK(ui_menu_panel_page_of(&sm, 34) == 1 && ui_menu_panel_page_of(&sm, 35) == -1);
-    CHECK(same_rect(ui_menu_row_rect(&sm, 17), 512, 288, 96, 88));         /* page 1's last: wholly shown */
+    CHECK(same_rect(ui_menu_row_rect(&sm, 17), 568, 296, 84, 84));         /* page 1's last: wholly shown */
     CHECK(ui_rect_empty(ui_menu_row_rect(&sm, 18)));                        /* on page 2 */
-    CHECK(same_rect(ui_menu_row_rect(&sm, 35), 496, 508, 144, 36));        /* Power... always shown */
-    CHECK(ui_menu_panel_dot_at(&sm, 320, 470) == 0 && ui_menu_panel_dot_at(&sm, 335, 470) == 1);
-    CHECK(ui_menu_panel_dot_at(&sm, 311, 470) == -1 && ui_menu_panel_dot_at(&sm, 344, 470) == -1);
-    CHECK(ui_menu_panel_dot_at(&sm, 320, 455) == -1 && ui_menu_panel_dot_at(&sm, 320, 496) == -1);
+    CHECK(same_rect(ui_menu_row_rect(&sm, 35), 520, 500, 144, 40));        /* Power... always shown */
+    CHECK(same_rect(ui_menu_row_rect(&sm, 36), 544, 88, 112, 32));         /* All apps always shown */
+    CHECK(ui_menu_panel_dot_at(&sm, 392, 460) == 0 && ui_menu_panel_dot_at(&sm, 405, 460) == 1);
+    CHECK(ui_menu_panel_dot_at(&sm, 383, 460) == -1 && ui_menu_panel_dot_at(&sm, 416, 460) == -1);
+    CHECK(ui_menu_panel_dot_at(&sm, 392, 447) == -1 && ui_menu_panel_dot_at(&sm, 392, 488) == -1);
     CHECK(ui_menu_panel_turn(&sm, 1) && sm.page == 1);
     CHECK(ui_rect_empty(ui_menu_row_rect(&sm, 0)));                         /* on page 1 */
-    CHECK(same_rect(ui_menu_row_rect(&sm, 18), 32, 112, 96, 88));
-    CHECK(same_rect(ui_menu_row_rect(&sm, 34), 416, 288, 96, 88));
-    CHECK_EQ(ui_menu_row_at(&sm, 50, 140), 18);
+    CHECK(same_rect(ui_menu_row_rect(&sm, 18), 148, 128, 84, 84));
+    CHECK(same_rect(ui_menu_row_rect(&sm, 34), 484, 296, 84, 84));
+    CHECK_EQ(ui_menu_row_at(&sm, 150, 140), 18);
     CHECK(!ui_menu_panel_turn(&sm, 1) && !ui_menu_panel_turn(&sm, 5) && sm.page == 1);    /* no page 3 */
     CHECK(ui_menu_panel_turn(&sm, -2) && sm.page == 0);
     struct ui_menu fm;
-    ui_menu_init(&fm, UI_MENU_M, 4, ui_menu_place_panel(4, 728));
+    ui_menu_init(&fm, UI_MENU_M, 4, ui_menu_place_panel(4, 1024, 728, UI_MPANEL_MEDIUM));
     fm.tiles = 35;
     CHECK(ui_menu_panel_pages(&fm) == 2 && ui_menu_panel_page_of(&fm, 29) == 0 && ui_menu_panel_page_of(&fm, 30) == 1);
     struct ui_menu d;
@@ -268,17 +350,19 @@ static void test_rows_hit(void)
 static void test_keyboard(void)
 {
     struct ui_menu m;
-    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 728));
+    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 1024, 728, UI_MPANEL_MEDIUM));
     /* 1.5 stage 15b (CHANGED): four rows in the M menu, six in the desktop
-     * menu. 1.5 stage 15e: the M panel's three tiles and Power..., the same. */
+     * menu. 1.5 stage 15e: the M panel's three tiles and Power..., the same.
+     * 1.6a R4-3 (CHANGED): and All apps, row 4 (ui_menu_next is not the
+     * panel's keys, ui_menu_grid_move is: this proves the row count only). */
     CHECK_EQ(ui_menu_next(&m, 1), 0);
-    CHECK_EQ(ui_menu_next(&m, -1), 3);
+    CHECK_EQ(ui_menu_next(&m, -1), 4);
     m.sel = 0;
     CHECK_EQ(ui_menu_next(&m, 1), 1);
-    CHECK_EQ(ui_menu_next(&m, -1), 3);              /* wraps */
-    m.sel = 3;
+    CHECK_EQ(ui_menu_next(&m, -1), 4);              /* wraps */
+    m.sel = 4;
     CHECK_EQ(ui_menu_next(&m, 1), 0);
-    CHECK_EQ(ui_menu_next(&m, -1), 2);
+    CHECK_EQ(ui_menu_next(&m, -1), 3);
     /* 1.5 stage 15e: the M panel's grid (10 tiles in two rows of 6, Power... row 10). */
     m.tiles = 10;
     m.sel = -1;
@@ -298,6 +382,16 @@ static void test_keyboard(void)
     CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 3);
     m.sel = 1;
     CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 10);     /* Up from the first row: Power... */
+    /* 1.6a R4-3: with search on (a query, even empty) Up from the first
+     * row is the field; All apps selected moves as nothing selected. */
+    m.query = "";
+    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), UI_MENU_GRID_TO_FIELD);
+    m.sel = 7;
+    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 1);
+    m.sel = 11;                                     /* All apps */
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 0);
+    m.sel = 10;
+    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 9);      /* Up from Power...: the last, as before */
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 4, ui_menu_place_at(4, 1024, 728, 0, 0));
     d.sel = 5;
@@ -307,6 +401,67 @@ static void test_keyboard(void)
     d.sel = -1;
     CHECK_EQ(ui_menu_next(&d, 1), 3);
     CHECK_EQ(ui_menu_next(&d, -1), 5);
+}
+
+/* 1.6a R4-3: the M panel's search (the owner's GO: app names only,
+ * word-start matching, any case; pins never match): the matches, the
+ * tiles shown in their places, the page back to 0, the field's rectangle,
+ * and the keys over the tiles shown. Every literal by hand (T4). */
+static void test_search(void)
+{
+    CHECK(ui_menu_name_matches("Console", "co"));
+    CHECK(ui_menu_name_matches("Console", "CO"));
+    CHECK(ui_menu_name_matches("Console", "Console"));
+    CHECK(!ui_menu_name_matches("Console", "on"));             /* not at a word's start */
+    CHECK(!ui_menu_name_matches("Console", "Consoles"));
+    CHECK(ui_menu_name_matches("About Madire", "ma"));         /* the second word */
+    CHECK(ui_menu_name_matches("About Madire", "about m"));    /* across the space */
+    CHECK(!ui_menu_name_matches("About Madire", "bout"));
+    CHECK(!ui_menu_name_matches("Files", ""));
+    CHECK(!ui_menu_name_matches("Files", 0) && !ui_menu_name_matches(0, "f"));
+    struct ui_menu m;
+    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 1024, 728, UI_MPANEL_MEDIUM));
+    CHECK(!ui_menu_panel_searching(&m));
+    CHECK(ui_rect_empty(ui_menu_panel_field(&m)));
+    ui_menu_panel_search(&m, "");                       /* search on, nothing typed */
+    CHECK(!ui_menu_panel_searching(&m) && m.match == 0 && ui_menu_panel_shown(&m) == 3);
+    CHECK(same_rect(ui_menu_panel_field(&m), 256, 72, 512, 40));
+    ui_menu_panel_search(&m, "co");
+    CHECK(ui_menu_panel_searching(&m) && m.match == 0x2 && ui_menu_panel_shown(&m) == 1);
+    CHECK_EQ(ui_menu_panel_first(&m), 1);
+    CHECK(ui_rect_empty(ui_menu_row_rect(&m, 0)) && ui_rect_empty(ui_menu_row_rect(&m, 2)));
+    CHECK(same_rect(ui_menu_row_rect(&m, 1), 260, 168, 84, 84));          /* Console in the first place */
+    CHECK_EQ(ui_menu_row_at(&m, 300, 200), 1);
+    CHECK(same_rect(ui_menu_row_rect(&m, 3), 632, 668, 144, 40));         /* Power... and All apps stay */
+    CHECK(same_rect(ui_menu_row_rect(&m, 4), 656, 128, 112, 32));
+    m.sel = 1;                                          /* the keys over the one tile shown */
+    CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 3);
+    CHECK_EQ(ui_menu_grid_move(&m, -1, 0), 3);
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 3);
+    CHECK_EQ(ui_menu_grid_move(&m, 0, -1), UI_MENU_GRID_TO_FIELD);
+    m.sel = 3;
+    CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 1);
+    m.sel = 0;                                          /* a tile not shown: as nothing selected */
+    CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 1);
+    ui_menu_panel_search(&m, "ABOUT");
+    CHECK(m.match == 0x4 && ui_menu_panel_first(&m) == 2);
+    ui_menu_panel_search(&m, "o");                      /* no app's word starts with o */
+    CHECK(m.match == 0 && ui_menu_panel_shown(&m) == 0 && ui_menu_panel_first(&m) == -1);
+    CHECK(ui_menu_panel_pages(&m) == 1);
+    m.sel = -1;
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 3);           /* nothing shown: Power... */
+    /* Pins never match; the page goes back to 0 while searching, and the
+     * tiles' pages come back when the search is cleared. */
+    m.tiles = 35;
+    m.page = 1;
+    ui_menu_panel_search(&m, "f");
+    CHECK(m.match == 0x1 && m.page == 0 && ui_menu_panel_pages(&m) == 1);
+    CHECK_EQ(ui_menu_panel_page_of(&m, 0), 0);
+    CHECK_EQ(ui_menu_panel_page_of(&m, 30), -1);
+    ui_menu_panel_search(&m, "");
+    CHECK(ui_menu_panel_pages(&m) == 2 && ui_menu_panel_page_of(&m, 30) == 1);
+    ui_menu_panel_search(&m, 0);                        /* search off (no memory): no field */
+    CHECK(ui_rect_empty(ui_menu_panel_field(&m)) && !ui_menu_panel_searching(&m));
 }
 
 static struct surface screen(uint32_t w, uint32_t h, uint32_t bpp)
@@ -329,35 +484,53 @@ static void test_picture(void)
     struct ui_canvas c;
     ui_canvas_init(&c, &s);
     struct ui_menu m;
-    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 728));
+    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_m(4, 1024, 728, UI_MPANEL_MEDIUM));
     m.sel = 1;
     m.ring = true;
     CHECK(ui_menu_scratch(4, 1024, 768) <= UI_ABOUT_SCRATCH);
     CHECK(ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH));
     /* 1.5 stage 15b (CHANGED): the M menu at (8, 502), Console (row 1) from
-     * 599. 1.5 stage 15e (CHANGED): the M panel at (8, 8) 640 x 712,
-     * Console (tile 1) at (128, 112), 96 x 88: the same header and divider,
-     * the heading "Pinned" (bold, text) at (32, 84); the selected tile's
-     * fill inset 2 dp, its bar across [28, 68) dp, down [82, 84) dp, the
-     * ring at its edge; the bottom divider 52 dp above the bottom; no page
-     * dots (one page). */
-    CHECK_EQ(surface_get(&s, 8, 8), UI_BG_DEEP);               /* outside the rounded corner */
-    CHECK_EQ(surface_get(&s, 108, 8), UI_BORDER_PANEL);        /* the edge */
-    CHECK_EQ(surface_get(&s, 208, 12), UI_SURFACE);            /* the header, clear of its M and wordmark */
-    CHECK_EQ(surface_get(&s, 108, 64), UI_BORDER);             /* the divider at 56 dp */
-    CHECK_EQ(surface_get(&s, 18, 64), UI_SURFACE);             /* ... from 16 dp across */
-    CHECK(count_in(&s, (struct rect){ 32, 84, 48, 16 }, UI_TEXT) > 0);     /* the heading "Pinned" */
-    CHECK_EQ(count_in(&s, (struct rect){ 32, 72, 48, 12 }, UI_TEXT), 0);
-    CHECK_EQ(surface_get(&s, 170, 194), UI_ACCENT);            /* the selected tile's bar */
-    CHECK_EQ(surface_get(&s, 132, 160), UI_SURFACE_ACTIVE);    /* ... its fill */
-    CHECK_EQ(surface_get(&s, 128, 155), UI_ACCENT);            /* the focus ring's left side */
-    CHECK_EQ(surface_get(&s, 176, 112), UI_ACCENT);            /* ... its top */
-    CHECK_EQ(surface_get(&s, 176, 115), UI_SURFACE_ACTIVE);
-    CHECK_EQ(surface_get(&s, 34, 160), UI_SURFACE);            /* a tile not selected */
-    CHECK_EQ(surface_get(&s, 300, 668), UI_BORDER);            /* the bottom divider */
-    CHECK_EQ(surface_get(&s, 300, 450), UI_SURFACE);           /* the empty grid */
-    CHECK_EQ(surface_get(&s, 323, 644), UI_SURFACE);           /* no page dots: one page */
-    CHECK_EQ(surface_get(&s, 150, 719), UI_BORDER_PANEL);      /* the bottom edge */
+     * 599. 1.5 stage 15e (CHANGED): the M panel at (8, 8) 640 x 712.
+     * 1.6a R4-3 (CHANGED; the owner's Q1-Q9): the Medium panel at (232,
+     * 48) 560 x 672 in surface.window (no glass given: the plain fill at
+     * full strength), radius 18; no header row (Q8); search off: no field;
+     * the heading "Pinned" (bold) at (24, 88) dp, All apps (its text and
+     * chevron, right-aligned) in (424, 80) 112 x 32 dp; Console (tile 1)
+     * at (112, 120) dp 84 x 84: its plate inset 2 dp (radius 8), the ring
+     * at its edge (radius 10, 2 dp), its tile 44 dp in the console colour
+     * 6 dp down; Files' tile in its own colour, its label (small) below;
+     * the footer's divider at H - 64, the avatar (accent) and "user",
+     * Power...; no page dots (one page). */
+    CHECK_EQ(surface_get(&s, 232, 48), UI_BG_DEEP);            /* outside the rounded corner */
+    CHECK_EQ(surface_get(&s, 500, 48), UI_BORDER_PANEL);       /* the edge */
+    CHECK_EQ(surface_get(&s, 500, 60), UI_SURFACE_WINDOW);     /* the search part, no field */
+    CHECK_EQ(surface_get(&s, 500, 90), UI_SURFACE_WINDOW);
+    CHECK(count_in(&s, (struct rect){ 256, 136, 48, 16 }, UI_TEXT) > 0);   /* the heading "Pinned" */
+    CHECK_EQ(count_in(&s, (struct rect){ 256, 120, 48, 16 }, UI_TEXT), 0);
+    CHECK(count_in(&s, (struct rect){ 740, 136, 16, 16 }, UI_SURFACE_WINDOW) < 256);  /* All apps' chevron (aa) */
+    CHECK_EQ(count_in(&s, (struct rect){ 760, 136, 8, 16 }, UI_SURFACE_WINDOW), 128);  /* ... 12 dp from the right */
+    CHECK(count_in(&s, (struct rect){ 672, 136, 64, 16 }, UI_TEXT) > 0);   /* ... its text */
+    CHECK_EQ(count_in(&s, (struct rect){ 600, 136, 64, 16 }, UI_TEXT), 0);
+    CHECK_EQ(surface_get(&s, 348, 210), UI_SURFACE_ACTIVE);    /* the selected tile's plate */
+    CHECK_EQ(surface_get(&s, 344, 210), UI_ACCENT);            /* the focus ring's left side */
+    CHECK_EQ(surface_get(&s, 386, 168), UI_ACCENT);            /* ... its top */
+    CHECK_EQ(surface_get(&s, 386, 171), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&s, 367, 196), UI_TILE_CONSOLE);      /* Console's tile */
+    CHECK_EQ(surface_get(&s, 262, 210), UI_SURFACE_WINDOW);    /* a tile not selected: no plate */
+    CHECK_EQ(surface_get(&s, 283, 196), UI_TILE_FILES);        /* Files' tile */
+    CHECK_EQ(surface_get(&s, 451, 196), UI_TILE_ABOUT);        /* About's tile */
+    CHECK(count_in(&s, (struct rect){ 260, 224, 84, 16 }, UI_TEXT) > 0);   /* "Files" below its tile */
+    CHECK(count_in(&s, (struct rect){ 260, 180, 84, 40 }, UI_TILE_ICON) > 0);  /* its white silhouette */
+    CHECK_EQ(surface_get(&s, 500, 656), UI_BORDER);            /* the footer's divider */
+    CHECK_EQ(surface_get(&s, 247, 656), UI_SURFACE_WINDOW);    /* ... 16 dp in */
+    CHECK_EQ(surface_get(&s, 259, 688), UI_ACCENT);            /* the avatar */
+    CHECK(count_in(&s, (struct rect){ 300, 680, 32, 16 }, UI_TEXT) > 0);   /* "user" */
+    CHECK(count_in(&s, (struct rect){ 676, 680, 64, 16 }, UI_TEXT) > 0);   /* "Power..." */
+    CHECK(count_in(&s, (struct rect){ 648, 680, 16, 16 }, UI_TEXT) > 0);   /* its icon */
+    CHECK_EQ(surface_get(&s, 500, 400), UI_SURFACE_WINDOW);    /* the empty grid */
+    CHECK_EQ(surface_get(&s, 512, 636), UI_SURFACE_WINDOW);    /* no page dots: one page */
+    CHECK_EQ(surface_get(&s, 500, 719), UI_BORDER_PANEL);      /* the bottom edge */
+    CHECK_EQ(surface_get(&s, 800, 400), UI_BG_DEEP);           /* beside it */
     /* The same menu painted in tiles of 41 x 23 from (-5, -9). */
     struct surface t = screen(1024, 768, 4);
     for (int32_t y = -9; y < 768; y += 23)
@@ -371,8 +544,38 @@ static void test_picture(void)
     /* The ring off; the desktop menu at 150 % on a 3-byte screen. */
     m.ring = false;
     ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH);
-    CHECK_EQ(surface_get(&s, 176, 112), UI_SURFACE);           /* 1.5 stage 15e (CHANGED): the tile's edge */
-    CHECK_EQ(surface_get(&s, 176, 115), UI_SURFACE_ACTIVE);
+    CHECK_EQ(surface_get(&s, 386, 168), UI_SURFACE_WINDOW);    /* 1.6a R4-3 (CHANGED): the cell's edge */
+    CHECK_EQ(surface_get(&s, 386, 171), UI_SURFACE_ACTIVE);
+    /* 1.6a R4-3: the search field. Search on, nothing typed, not focused:
+     * surface.side, a 1 dp text.muted2 edge, the placeholder in
+     * text.muted2 40 dp in; "co" typed and focused: a 2 dp accent edge,
+     * the text, the heading "Apps", Console in the first place, the
+     * second place empty; no match: "No apps match" (muted) 24 dp into
+     * the grid. */
+    ui_menu_panel_search(&m, "");
+    m.sel = -1;
+    ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH);
+    CHECK_EQ(surface_get(&s, 500, 72), UI_TEXT_MUTED2);
+    CHECK_EQ(surface_get(&s, 500, 73), UI_SURFACE_SIDE);
+    CHECK_EQ(surface_get(&s, 500, 90), UI_SURFACE_SIDE);
+    CHECK(count_in(&s, (struct rect){ 296, 84, 88, 16 }, UI_TEXT_MUTED2) > 0);   /* "Search apps" */
+    CHECK(count_in(&s, (struct rect){ 268, 84, 16, 16 }, UI_TEXT_MUTED) > 0);    /* the search icon */
+    ui_menu_panel_search(&m, "co");
+    m.field = true;
+    ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH);
+    CHECK_EQ(surface_get(&s, 500, 72), UI_ACCENT);
+    CHECK_EQ(surface_get(&s, 500, 73), UI_ACCENT);
+    CHECK_EQ(surface_get(&s, 500, 74), UI_SURFACE_SIDE);
+    CHECK(count_in(&s, (struct rect){ 296, 84, 16, 16 }, UI_TEXT) > 0);          /* "co" */
+    CHECK_EQ(count_in(&s, (struct rect){ 296, 84, 88, 16 }, UI_TEXT_MUTED2), 0);
+    CHECK_EQ(surface_get(&s, 283, 196), UI_TILE_CONSOLE);      /* Console in the first place */
+    CHECK_EQ(surface_get(&s, 367, 196), UI_SURFACE_WINDOW);    /* the second place empty */
+    ui_menu_panel_search(&m, "zz");
+    ui_menu_draw(&c, &m, &f, scratch, UI_ABOUT_SCRATCH);
+    CHECK(count_in(&s, (struct rect){ 232, 192, 560, 16 }, UI_TEXT_MUTED) > 0);  /* "No apps match" */
+    CHECK_EQ(surface_get(&s, 283, 196), UI_SURFACE_WINDOW);
+    ui_menu_panel_search(&m, 0);
+    m.field = false;
     struct ui_fonts f6 = fonts_for(6);
     struct surface u = screen(1280, 800, 3);
     struct ui_canvas cu;
@@ -841,6 +1044,7 @@ int main(void)
     RUN(test_placement);
     RUN(test_rows_hit);
     RUN(test_keyboard);
+    RUN(test_search);               /* 1.6a R4-3 */
     RUN(test_picture);
     return unit_report("test_ui_menu");
 }

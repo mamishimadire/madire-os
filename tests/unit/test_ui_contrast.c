@@ -55,6 +55,7 @@
 #include "kernel/display/ui_font.c"
 #include "kernel/display/ui_frost.c"
 #include "kernel/display/desktop_core.h"    /* the M's edge (DESKTOP_M_EDGE_*) */
+#include "kernel/display/ui_appgrid.h"      /* the App grid's dim (UI_AGRID_DIM) */
 
 /* ui_font.c's bitmap fonts, stand-ins (never drawn here). */
 static const uint8_t tcn_font_bits[1];
@@ -356,6 +357,90 @@ static void test_frost_800(void)
     tcn_mode(800, 600, 4, false);
 }
 
+/* 1.6a R4-3: the App grid's backdrop (ui_appgrid.c) is every frosted
+ * pixel mixed toward bg.deep at UI_AGRID_DIM (0.55), the same at every
+ * glass strength; over the darker and lighter extremes: its labels (text),
+ * text.muted and text.muted2 4.5:1; the accent (the ring, the focused
+ * field's edge), the field's text.muted2 edge and every tile's white edge
+ * at rest and pressed 3:1. The search field's fill is surface.side, opaque:
+ * its placeholder (text.muted2) 4.5:1 on it, its edges 3:1 against it, and
+ * on the M panel (surface.window at each glass) its edges 3:1 outside too.
+ * The pre-code figures at 1024x768: text 10.88, muted 5.39, muted2 4.56,
+ * accent 3.97, About's edge 3.14 / 3.01 (pinned below). */
+static void tcn_appgrid(uint32_t w, uint32_t h, bool table)
+{
+    struct tcn_ext e;
+    CHECK(tcn_frost_ext(w, h, 4, &e));
+    uint32_t deep = ui_col(UI_C_BG_DEEP);
+    uint32_t d[2] = { ui_mix(e.lo, deep, UI_AGRID_DIM), ui_mix(e.hi, deep, UI_AGRID_DIM) };
+    static const int text[3] = { UI_C_TEXT, UI_C_TEXT_MUTED, UI_C_TEXT_MUTED2 };
+    static const char *const tname[3] = { "text", "muted", "muted2" };
+    double rt[3];
+    char what[96];
+    printf("  %ux%u App grid: dim #%06X..#%06X:", w, h, d[0], d[1]);
+    for (int t = 0; t < 3; t++) {
+        snprintf(what, sizeof(what), "App grid %s on the dim", tname[t]);
+        rt[t] = tcn_pair(what, tcn_ratio(ui_col(text[t]), d[0]), tcn_ratio(ui_col(text[t]), d[1]), TCN_TEXT);
+        printf(" %s %.2f", tname[t], rt[t]);
+    }
+    double ra = tcn_pair("App grid accent on the dim", tcn_ratio(ui_col(UI_C_ACCENT), d[0]),
+                         tcn_ratio(ui_col(UI_C_ACCENT), d[1]), TCN_CONTROL);
+    double rf = tcn_pair("App grid field edge (muted2) on the dim", tcn_ratio(ui_col(UI_C_TEXT_MUTED2), d[0]),
+                         tcn_ratio(ui_col(UI_C_TEXT_MUTED2), d[1]), TCN_CONTROL);
+    printf(" accent %.2f, field edge %.2f, edges", ra, rf);
+    double about_r = 0, about_p = 0;
+    for (int t = 0; t < 4; t++) {
+        uint32_t rest = ui_mix(tcn_tiles[t], TCN_WHITE, UI_TASK_EDGE_ALPHA);
+        uint32_t pressed = ui_mix(ui_mix(tcn_tiles[t], UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX), TCN_WHITE,
+                                  UI_TASK_EDGE_ALPHA);
+        snprintf(what, sizeof(what), "App grid %s edge at rest", tcn_tile_name[t]);
+        double a = tcn_pair(what, tcn_ratio(rest, d[0]), tcn_ratio(rest, d[1]), TCN_CONTROL);
+        snprintf(what, sizeof(what), "App grid %s edge pressed", tcn_tile_name[t]);
+        double b = tcn_pair(what, tcn_ratio(pressed, d[0]), tcn_ratio(pressed, d[1]), TCN_CONTROL);
+        printf(" %s %.2f/%.2f", tcn_tile_name[t], a, b);
+        if (tcn_tiles[t] == UI_TILE_ABOUT) {
+            about_r = a;
+            about_p = b;
+        }
+    }
+    printf("\n");
+    uint32_t side = ui_col(UI_C_SURFACE_SIDE);
+    double ph = tcn_pair("field placeholder (muted2) on surface.side", tcn_ratio(ui_col(UI_C_TEXT_MUTED2), side),
+                         tcn_ratio(ui_col(UI_C_TEXT_MUTED2), side), TCN_TEXT);
+    double ei = tcn_pair("field edge (muted2) against surface.side", tcn_ratio(ui_col(UI_C_TEXT_MUTED2), side),
+                         tcn_ratio(ui_col(UI_C_TEXT_MUTED2), side), TCN_CONTROL);
+    double ai = tcn_pair("focused field edge (accent) against surface.side", tcn_ratio(ui_col(UI_C_ACCENT), side),
+                         tcn_ratio(ui_col(UI_C_ACCENT), side), TCN_CONTROL);
+    printf("  the field: placeholder %.2f, edges inside %.2f / focused %.2f; on the M panel", ph, ei, ai);
+    for (int gi = 0; gi < 3; gi++) {
+        int64_t g = tcn_glass[gi];
+        uint32_t p0 = ui_mix(e.lo, ui_col(UI_C_SURFACE_WINDOW), g), p1 = ui_mix(e.hi, ui_col(UI_C_SURFACE_WINDOW), g);
+        snprintf(what, sizeof(what), "%s M panel field edge (muted2)", tcn_glass_name[gi]);
+        double m = tcn_pair(what, tcn_ratio(ui_col(UI_C_TEXT_MUTED2), p0), tcn_ratio(ui_col(UI_C_TEXT_MUTED2), p1),
+                            TCN_CONTROL);
+        snprintf(what, sizeof(what), "%s M panel focused field edge (accent)", tcn_glass_name[gi]);
+        double fa = tcn_pair(what, tcn_ratio(ui_col(UI_C_ACCENT), p0), tcn_ratio(ui_col(UI_C_ACCENT), p1),
+                             TCN_CONTROL);
+        printf(" %s %.2f / %.2f", tcn_glass_name[gi], m, fa);
+    }
+    printf("\n");
+    if (table) {
+        CHECK_EQ(tcn_r2(rt[0]), 1088);
+        CHECK_EQ(tcn_r2(rt[1]), 539);
+        CHECK_EQ(tcn_r2(rt[2]), 456);
+        CHECK_EQ(tcn_r2(ra), 397);
+        CHECK_EQ(tcn_r2(about_r), 314);
+        CHECK_EQ(tcn_r2(about_p), 301);
+    }
+}
+
+static void test_appgrid(void)
+{
+    CHECK_EQ(UI_AGRID_DIM, 141);
+    tcn_appgrid(1024, 768, true);
+    tcn_appgrid(800, 600, false);
+}
+
 /* The strengths in use: Strong is 0.625 (the owner's decision), and the
  * rules hold at it (above); the three are in order. */
 static void test_strengths(void)
@@ -376,6 +461,7 @@ int main(void)
     RUN(test_tile_icons);
     RUN(test_frost_1024);
     RUN(test_frost_800);
+    RUN(test_appgrid);
     RUN(test_strengths);
     return unit_report("test_ui_contrast");
 }

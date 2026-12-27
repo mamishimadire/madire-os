@@ -101,6 +101,15 @@
  * full (32 pins: the six and "Pin 06" to "Pin 31", folders), the ring on
  * the last tile, on its page (2 of 2 where the rows do not all fit) with
  * the page dots; see scene_panel.
+ * 1.6a R4-3: the App grid (ui_appgrid.h) over the Glow's frosted copy,
+ * the taskbar over the same copy at Medium with the App grid button open:
+ * appgrid (as the mouse opens it, nothing selected), appgrid_key (by the
+ * keyboard, Files with the ring), appgrid_search ("co" typed, the field
+ * focused), appgrid_none ("zz": "No apps match"), appgrid_nosearch
+ * (search off: no field, Files selected) and appgrid_plain (no backdrop:
+ * the Glow dimmed in place, as with glass=off); apps_hover and
+ * apps_pressed are the taskbar with the App grid button in that state;
+ * see scene_appgrid.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,6 +118,7 @@
 #include "kernel/display/fbcon_core.h"
 #include "kernel/display/tokens.h"
 #include "kernel/display/ui_about.h"
+#include "kernel/display/ui_appgrid.h"        /* 1.6a R4-3 */
 #include "kernel/display/ui_console.h"
 #include "kernel/display/ui_deskdraw.h"
 #include "kernel/display/ui_deskicons.h"
@@ -1104,7 +1114,8 @@ static int scene_menus(struct surface *s, const struct fbcon_layout *cl, const c
         has_menu = true;
     } else if (strncmp(name, "menu_", 5) == 0) {
         m = UI_M_OPEN;
-        ui_menu_init(&menu, UI_MENU_M, sc, ui_menu_place_m(sc, l.bar.y));
+        ui_menu_init(&menu, UI_MENU_M, sc, ui_menu_place_m(sc, W, l.bar.y, UI_MPANEL_MEDIUM));     /* 1.6a R4-3 */
+        ui_menu_panel_search(&menu, "");                /* search on, nothing typed (as the desktop opens it) */
         if (strcmp(name, "menu_key") == 0 || strcmp(name, "menu_tiles") == 0) {
             menu.sel = 0;
             menu.ring = true;
@@ -2004,10 +2015,11 @@ static int scene_rmenus(struct surface *s, const struct fbcon_layout *cl, const 
     return whole ? 0 : 1;
 }
 
-/* 1.5 stage 15e: the M panel with six pins (tests/desktop_ref.py's PANEL_PINS). */
+/* 1.5 stage 15e: the M panel with six pins (tests/desktop_ref.py's PANEL_PINS); 1.6a R4-3: no app colour (slate). */
 static const struct ui_menu_tile panel_pins[6] = {
-    { "Documents", UI_ICON_DOCUMENTS }, { "Music", UI_ICON_MUSIC }, { "Projects", UI_ICON_FOLDER },
-    { "notes.txt", UI_ICON_TEXTFILE }, { "Quarterly report 2026.pdf", UI_ICON_FILE }, { "shortcut", UI_ICON_LINK },
+    { "Documents", UI_ICON_DOCUMENTS, 0 }, { "Music", UI_ICON_MUSIC, 0 }, { "Projects", UI_ICON_FOLDER, 0 },
+    { "notes.txt", UI_ICON_TEXTFILE, 0 }, { "Quarterly report 2026.pdf", UI_ICON_FILE, 0 },
+    { "shortcut", UI_ICON_LINK, 0 },
 };
 
 static int scene_panel(struct surface *s, const struct fbcon_layout *cl, const char *name)
@@ -2026,13 +2038,34 @@ static int scene_panel(struct surface *s, const struct fbcon_layout *cl, const c
         tiles[UI_MENU_APPS + k] = panel_pins[k];
     for (int k = 6; k < UI_MENU_PINS_MAX; k++) {
         snprintf(more[k - 6], sizeof(more[k - 6]), "Pin %02d", k);
-        tiles[UI_MENU_APPS + k] = (struct ui_menu_tile){ more[k - 6], UI_ICON_FOLDER };
+        tiles[UI_MENU_APPS + k] = (struct ui_menu_tile){ more[k - 6], UI_ICON_FOLDER, 0 };
     }
     struct ui_menu m, tm;
     bool has_tm = false;
-    ui_menu_init(&m, UI_MENU_M, sc, ui_menu_place_panel(sc, l.bar.y));
+    /* 1.6a R4-3: each size's placement (panel_small, panel_large; the
+     * others Medium), search on as the desktop opens it (the field);
+     * panel_search ("co" typed, the field focused, Console the first match
+     * with the ring: the owner's rule on R4-3's review), panel_allapps (All
+     * apps selected by the keyboard, the ring). */
+    int size = strcmp(name, "panel_small") == 0   ? UI_MPANEL_SMALL
+               : strcmp(name, "panel_large") == 0 ? UI_MPANEL_LARGE
+                                                  : UI_MPANEL_MEDIUM;
+    ui_menu_init(&m, UI_MENU_M, sc, ui_menu_place_panel(sc, W, l.bar.y, size));
+    m.psize = (uint8_t)size;
     m.tiles = UI_MENU_APPS + 6;
-    if (strcmp(name, "panel_hover") == 0) {
+    ui_menu_panel_search(&m, "");
+    if (strcmp(name, "panel_small") == 0 || strcmp(name, "panel_large") == 0) {
+        m.sel = 0;
+        m.ring = true;
+    } else if (strcmp(name, "panel_search") == 0) {
+        ui_menu_panel_search(&m, "co");
+        m.field = true;
+        m.sel = ui_menu_panel_first(&m);        /* typing wins: the first match with the ring */
+        m.ring = true;
+    } else if (strcmp(name, "panel_allapps") == 0) {
+        m.sel = m.tiles + 1;
+        m.ring = true;
+    } else if (strcmp(name, "panel_hover") == 0) {
         m.sel = 4;
     } else if (strcmp(name, "panel_ring") == 0) {
         m.tiles = UI_MENU_TILES_MAX;
@@ -2049,7 +2082,7 @@ static int scene_panel(struct surface *s, const struct fbcon_layout *cl, const c
                      ui_menu_place_kind(UI_MENU_M_PIN, sc, W, l.bar.y, tr.x + tr.w / 2, tr.y + tr.h / 2));
         tm.sel = 1;
         has_tm = true;
-    } else if (strcmp(name, "panel_pins") != 0) {
+    } else if (strcmp(name, "panel_pins") != 0 && strcmp(name, "panel_search") != 0) {
         return 2;
     }
     struct ui_canvas c;
@@ -2059,12 +2092,78 @@ static int scene_panel(struct surface *s, const struct fbcon_layout *cl, const c
     printf("SCENE %s: scale %u %%, the M panel at (%d, %d) %dx%d, %u tiles, tile %d selected%s, page %u of %d", name,
            sc * 25, m.r.x, m.r.y, m.r.w, m.r.h, (uint32_t)m.tiles, m.sel, m.ring ? ", the ring on" : "",
            (uint32_t)m.page + 1u, ui_menu_panel_pages(&m));
+    if (ui_menu_panel_searching(&m))            /* 1.6a R4-3 */
+        printf(", search '%s': %d shown%s", m.query, ui_menu_panel_shown(&m), m.field ? ", the field focused" : "");
     if (has_tm) {
         whole &= ui_menu_draw(&c, &tm, &f, menu_scratch, UI_ABOUT_SCRATCH);
         printf("; the M pinned tile menu at (%d, %d) %dx%d, row %d selected", tm.r.x, tm.r.y, tm.r.w, tm.r.h, tm.sel);
     }
     printf("\n");
     return whole ? 0 : 1;
+}
+
+/* 1.6a R4-3: the App grid's scenes (see the top of this file). */
+static int scene_appgrid(struct surface *s, const struct fbcon_layout *cl, const char *name)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    struct rect all = { 0, 0, (int32_t)s->width, (int32_t)s->height };
+    if (strcmp(name, "apps_hover") == 0 || strcmp(name, "apps_pressed") == 0) {
+        l.apps = strcmp(name, "apps_hover") == 0 ? UI_M_HOVER : UI_M_PRESSED;
+        desktop_draw_taskbar(s, &l, all, "09:41");
+        printf("SCENE %s: scale %u %%, the App grid button at (%d, %d) %dx%d\n", name, sc * 25, l.apps_cell.x,
+               l.apps_cell.y, l.apps_cell.w, l.apps_cell.h);
+        return ui_rect_empty(l.apps_cell) ? 1 : 0;
+    }
+    const char *query = strcmp(name, "appgrid_search") == 0  ? "co"
+                        : strcmp(name, "appgrid_none") == 0  ? "zz"
+                        : strcmp(name, "appgrid_nosearch") == 0 ? 0
+                                                              : "";
+    bool plain = strcmp(name, "appgrid_plain") == 0;
+    if (strcmp(name, "appgrid") != 0 && strcmp(name, "appgrid_key") != 0 && strcmp(name, "appgrid_search") != 0 &&
+        strcmp(name, "appgrid_none") != 0 && strcmp(name, "appgrid_nosearch") != 0 && !plain)
+        return 2;
+    struct wallpaper wp;
+    wallpaper_setup_glow(&wp, s->width, s->height, sc);
+    trace_off = true;                   /* the wallpaper and its faint logo: no pair */
+    desktop_draw_background(s, &l, &wp, all);
+    trace_off = false;
+    uint32_t cell = (uint32_t)ui_px(4, sc);
+    uint64_t bytes = ui_frost_bytes(s->width, s->height, cell);
+    void *mem = bytes ? malloc((size_t)bytes) : 0;
+    struct ui_frost fr;
+    if (!mem || !ui_frost_build(&fr, mem, bytes, s, cell)) {
+        free(mem);
+        return 1;
+    }
+    struct ui_backdrop bd;
+    ui_frost_backdrop(&bd, &fr);
+    struct ui_appgrid g;
+    ui_appgrid_init(&g, sc, (int32_t)s->width, (int32_t)s->height, l.bar.y, UI_MENU_APPS, query);
+    if (strcmp(name, "appgrid") != 0) {         /* as the keyboard opens it: the first item shown */
+        g.sel = ui_appgrid_first(&g);
+        g.by_key = true;
+    }
+    if (strcmp(name, "appgrid_search") == 0)
+        g.field = true;
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    ui_appgrid_draw(&c, &g, &f, plain ? 0 : &bd);
+    l.bd = plain ? 0 : &bd;
+    l.glass = UI_GLASS_MEDIUM;
+    l.apps = UI_M_OPEN;
+    desktop_draw_taskbar(s, &l, all, "09:41");
+    l.bd = 0;
+    free(mem);
+    struct rect a = ui_appgrid_area(&g), fd = ui_appgrid_field(&g);
+    printf("SCENE %s: scale %u %%, the App grid %d x %d a page (area (%d, %d) %dx%d), the field (%d, %d) %dx%d, "
+           "%d shown, item %d selected%s%s\n", name, sc * 25, ui_appgrid_cols(&g), ui_appgrid_rows(&g), a.x, a.y,
+           a.w, a.h, fd.x, fd.y, fd.w, fd.h, ui_appgrid_shown(&g), g.sel, g.field ? ", the field focused" : "",
+           plain ? ", no backdrop" : "");
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -2178,6 +2277,8 @@ int main(int argc, char **argv)
         rc = scene_storageicons(&c, (int32_t)w);
     } else if (strncmp(argv[4], "panel_", 6) == 0) {              /* 1.5 stage 15e */
         rc = scene_panel(&s, &cl, argv[4]);
+    } else if (strncmp(argv[4], "appgrid", 7) == 0 || strncmp(argv[4], "apps_", 5) == 0) {   /* 1.6a R4-3 */
+        rc = scene_appgrid(&s, &cl, argv[4]);
         if (rc == 2) {
             fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
             return 1;

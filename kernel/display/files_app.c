@@ -8717,6 +8717,7 @@ uint32_t files_app_panel_count(void)
         const char *p = pins_path(&fa_m->pins, i, &len);
         fa_m->tiles[UI_MENU_APPS + i].label = pins_name(p, len, &nl);     /* the name ends the path */
         fa_m->tiles[UI_MENU_APPS + i].icon = fa_pin_icon(i);
+        fa_m->tiles[UI_MENU_APPS + i].tile = 0;      /* 1.6a R4-3: a pin's tile is slate */
     }
     fa_pins_log();
     return UI_MENU_APPS + fa_m->pins.n;

@@ -160,6 +160,13 @@ struct ui_backdrop {
 };
 void ui_backdrop_plain(struct ui_backdrop *bd, const struct surface *wall);
 
+/* 1.6a R4-3 (desktop_core's R4-2c glass shape, shared): r's smooth shape
+ * (radius R) in rgb, each pixel rgb mixed at `glass` over the backdrop's
+ * pixel there (bd; without one, or outside it, at plain_a over the pixel
+ * below), then mixed over the pixel below by its coverage. */
+void ui_glass_round(const struct ui_canvas *c, struct rect r, int32_t R, uint32_t rgb, const struct ui_backdrop *bd,
+                    int64_t glass, int64_t plain_a);
+
 /* The two colours seen through (a window's surface.window and
  * surface.side) and the strength (ui_mix's, clamped to 0..256), with their
  * lanes multiplied once (ui_mix_pre's trb and tg; the ...2 fields the same

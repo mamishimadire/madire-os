@@ -110,8 +110,14 @@ static void test_layout(void)
         CHECK(l.bar.x == 0 && l.bar.y == (int32_t)h - gap - bh && l.bar.w == (int32_t)w && l.bar.h == gap + bh);
         CHECK(l.dock.bar.y == l.bar.y && l.dock.bar.h == bh);
         CHECK(l.dock.bar.x == ((int32_t)w - l.dock.bar.w) / 2);
-        CHECK(l.dock.n == 4 && l.dock.kind[0] == DOCK_KIND_M && l.dock.kind[1] == DOCK_KIND_SEP &&
-              l.dock.kind[2] == DOCK_KIND_TILE && l.dock.kind[3] == DOCK_KIND_TILE);
+        /* 1.6a R4-3 (CHANGED, was 4 items): the App grid button after the
+         * tiles (the owner's Q2), 34 dp, its cell in apps_cell, at rest. */
+        CHECK(l.dock.n == 5 && l.dock.kind[0] == DOCK_KIND_M && l.dock.kind[1] == DOCK_KIND_SEP &&
+              l.dock.kind[2] == DOCK_KIND_TILE && l.dock.kind[3] == DOCK_KIND_TILE &&
+              l.dock.kind[4] == DOCK_KIND_APPS);
+        CHECK(tdk_rect_eq(l.apps_cell, l.dock.item[4]) && l.apps_cell.w == ui_px(34, s) &&
+              l.apps_cell.h == ui_px(34, s) && l.apps == UI_M_NORMAL);
+        CHECK_EQ(l.apps_cell.x, l.dock.item[3].x + l.dock.item[3].w + ui_px(8, s));
         CHECK(tdk_rect_eq(l.m_cell, l.dock.item[0]) && l.m_cell.w == ui_px(44, s) && l.m_cell.h == ui_px(44, s));
         CHECK(l.m_px == ui_px(24, s) && l.m_x == l.m_cell.x + (l.m_cell.w - l.m_px) / 2);
         CHECK_EQ(l.clock_w, 6 * font_for(s)->width);
@@ -384,10 +390,15 @@ static void test_clock_held(void)
  * 796 / 42 = 18 (19 put the bar one pixel into the left margin: found by
  * this case), at 1280 the 22 the dock holds); with every fitting tile and
  * the Large step, the bar stays inside the screen less its 14 dp margins
- * whichever tile is hot, also in the larger static modes. */
+ * whichever tile is hot, also in the larger static modes.
+ * 1.6a R4-3 (CHANGED): the App grid button and its gap (42) in the bar
+ * without tiles (175): at 800 (800 - 28 - 175 - 67) / 42 = 12, at 1024
+ * 754 / 42 = 17, at 1280 1010 / 42 = 24, more than the 21 the dock holds
+ * now (DESKTOP_DOCK_SLOTS: its 24 items less the M, the separator and the
+ * button); the button is always the last item. */
 static void test_dock_fit(void)
 {
-    static const int32_t want[3] = { 13, 18, DESKTOP_DOCK_SLOTS };
+    static const int32_t want[3] = { 12, 17, DESKTOP_DOCK_SLOTS };
     for (int k = 0; k < 7; k++) {
         static const uint32_t wide[7] = { 800, 1024, 1280, 1920, 2560, 1366, 1600 };
         static const uint32_t sc[7] = { 4, 4, 4, 6, 8, 4, 5 };
@@ -398,19 +409,25 @@ static void test_dock_fit(void)
         int32_t n = desktop_layout_slots(&l, 99);
         if (k < 3)
             CHECK_EQ(n, want[k]);
-        CHECK_EQ(l.dock.n, DESKTOP_DOCK_LEAD + n);
+        CHECK_EQ(l.dock.n, DESKTOP_DOCK_LEAD + n + 1);
+        CHECK_EQ(l.dock.kind[l.dock.n - 1], DOCK_KIND_APPS);
         CHECK_EQ(desktop_layout_slots(&l, -3), 0);
-        CHECK_EQ(l.dock.n, DESKTOP_DOCK_LEAD);
+        CHECK_EQ(l.dock.n, DESKTOP_DOCK_LEAD + 1);
         l.dock.step = DOCK_STEP_LARGE;
         l.dock.instant = true;
         CHECK_EQ(desktop_layout_slots(&l, n), n);
-        bool inside = true;
+        bool inside = true, fixed = true;
         for (int32_t t = 0; t < n; t++) {
             struct rect dmg;
             desktop_dock_hot_slot(&l, t, 1, &dmg);
             inside = inside && l.dock.bounds.x >= m && l.dock.bounds.x + l.dock.bounds.w <= (int32_t)w - m;
+            /* 1.6a R4-3: the App grid button keeps its size and follows the tiles */
+            struct rect ab = l.dock.item[l.dock.n - 1], lt = l.dock.item[l.dock.n - 2];
+            fixed = fixed && ab.w == ui_px(34, s) && tdk_rect_eq(l.apps_cell, ab) &&
+                    ab.x == lt.x + lt.w + ui_px(8, s);
         }
         CHECK(inside);
+        CHECK(fixed);
     }
 }
 

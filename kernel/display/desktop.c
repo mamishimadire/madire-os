@@ -199,6 +199,19 @@ void desktop_perf_option(bool on)
     desk_perf = on;
 }
 
+/* 1.6a R4-3: the M panel's size (mpanel=small|large on test boots) and
+ * search refused (search=nomem). */
+static int desk_mpanel_size = UI_MPANEL_MEDIUM;
+static bool desk_search_nomem;
+static char *desk_query;                /* the search queries' state page (desk_state_start), or null: search off */
+static char *desk_grid_query;           /* the App grid's query in it (or null) */
+
+void desktop_mpanel_option(int size, bool search_nomem)
+{
+    desk_mpanel_size = size >= 0 && size < UI_MPANEL_SIZES ? size : UI_MPANEL_MEDIUM;
+    desk_search_nomem = search_nomem;
+}
+
 void desktop_glass_option(bool subtle, bool strong, bool off, bool nomem)
 {
     desk_glass_a = subtle ? UI_GLASS_SUBTLE : strong ? UI_GLASS_STRONG : UI_GLASS_MEDIUM;
@@ -420,6 +433,7 @@ static void desk_dock_moved(struct rect dmg)
     comp_damage(&comp, dmg);
     desk_menus.m_cell = lay.m_cell;
     desk_menus.clock = lay.clock_box;
+    desk_menus.apps_cell = lay.apps_cell;   /* 1.6a R4-3: the App grid button */
 }
 
 static bool desk_dock_step(void)
@@ -437,7 +451,8 @@ static bool desk_dock_step(void)
         desk_dock_moved(ui_rect_union(was, desktop_dock_extent(&lay)));
     }
     uint64_t now = timer_ticks();
-    bool inside = !desk_menus.menu_open && !desk_menus.dlg_open && !files_app_dialog_open() && !wm.drag &&
+    bool inside = !desk_menus.menu_open && !desk_menus.dlg_open && !desk_menus.grid_open &&    /* 1.6a R4-3 */
+                  !files_app_dialog_open() && !wm.drag &&
                   !wm.resize && !wm.switching;
     bool moved = wm.kfocus >= 0 ? desktop_dock_hot_slot(&lay, wm.kfocus, now, &dmg)
                                 : desktop_dock_hot(&lay, desk_px, desk_py, inside, now, &dmg);
@@ -468,6 +483,26 @@ static void desk_dock_settle(int32_t x, int32_t y)
         klogf("desktop: the dock not settled at (%d, %d) after 8 steps\n", (int)x, (int)y);
 }
 
+/* 1.6a R4-3: the App grid while it is open, over the windows and under the
+ * taskbar (the owner's Q3): over the frosted copy (ui_appgrid.h); with no
+ * backdrop (glass=off, or no background cache) the wallpaper is drawn
+ * first and dimmed in place, so the windows are hidden either way. */
+static void desk_appgrid_layer(void *ctx, struct surface *b, struct rect r)
+{
+    (void)ctx;
+    if (!desk_menus.grid_open)
+        return;
+    struct ui_backdrop bd;
+    const struct ui_backdrop *pbd = desk_backdrop(&bd);
+    if (!pbd)
+        background_layer(0, b, r);
+    struct ui_canvas c;
+    ui_canvas_init(&c, b);
+    ui_canvas_clip(&c, r);
+    if (!ui_rect_empty(c.clip))
+        ui_appgrid_draw(&c, &desk_menus.grid, &fonts, pbd);
+}
+
 static void taskbar_layer(void *ctx, struct surface *b, struct rect r)
 {
     (void)ctx;
@@ -475,6 +510,7 @@ static void taskbar_layer(void *ctx, struct surface *b, struct rect r)
     struct ui_backdrop bd;
     lay.bd = desk_backdrop(&bd);
     lay.glass = desk_glass_a;
+    lay.apps = (uint8_t)desk_menus.apps_state;     /* 1.6a R4-3: the App grid button's state */
     desktop_draw_taskbar_m(b, &lay, r, clock, desk_menus.m_state);    /* 1.3 stage 5: the M button's state */
     lay.bd = 0;
     struct ui_canvas c;                 /* 1.5 stage 8: the window buttons */
@@ -496,12 +532,19 @@ static void desk_overlay_layer(void *ctx, struct surface *b, struct rect r)
         return;
     files_app_badge_paint(&c);          /* 1.5 stage 14b: a drag's badge, above the windows */
     ui_wm_draw_tip(&c, &wm, &fonts);    /* 1.5 stage 15f: the taskbar's tooltip, under the menus */
+    /* 1.6a R4-3 (R-11): the M panel over the frosted copy at the glass
+     * strength; opaque with no backdrop (glass=off, or no background
+     * cache: as the windows, R3's decision Q1) */
+    struct ui_backdrop bd;
+    const struct ui_backdrop *pbd = desk_backdrop(&bd);
+    ui_menu_set_glass(pbd, pbd ? desk_glass_a : 256);
     if (desk_menus.menu_open && desk_menus.panel_under)     /* 1.5 stage 15e: the panel under a tile's menu */
         ui_menu_draw_tiles(&c, &desk_menus.panel, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
                            files_app_panel_tiles());
     if (desk_menus.menu_open)           /* 1.5 stage 15e: the M panel's pins from files_app */
         ui_menu_draw_tiles(&c, &desk_menus.menu, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
                            desk_menus.menu.kind == UI_MENU_M ? files_app_panel_tiles() : 0);
+    ui_menu_set_glass(0, 256);
     if (desk_menus.dlg_open)
         ui_dialog_draw(&c, &desk_menus.dlg);
     files_app_dialog_paint(&c);         /* 1.5 stage 15b: the desktop's dialog (D3) */
@@ -799,7 +842,9 @@ _Static_assert(sizeof(desk_menu_names) / sizeof(desk_menu_names[0]) == UI_MENU_K
 static const char *const desk_whys[] = { "the mouse", "the Super key", "Esc", "a click outside", "the Super key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard",       /* 1.5 stage 13: UI_WHY_KEYBOARD */
-                                         "a tile's menu" };    /* 1.5 stage 15e: UI_WHY_TILE_MENU (unused) */
+                                         "a tile's menu",      /* 1.5 stage 15e: UI_WHY_TILE_MENU (unused) */
+                                         "the App grid button" };     /* 1.6a R4-3: UI_WHY_APPS_BUTTON */
+_Static_assert(sizeof(desk_whys) / sizeof(desk_whys[0]) == UI_WHY_APPS_BUTTON + 1, "desk_whys: one per reason");
 
 /* 1.5 stage 13: a Files menu's rows as one '0' or '1' each (row k bit k). */
 static void desk_row_flags(uint16_t bits, int rows, char out[UI_MENU_ROWS_MAX + 1])
@@ -824,10 +869,20 @@ static const char *desk_row_label(const struct ui_menus_event *e)
         return ui_menu_label_top(k, row, e->alt, e->undo_act, e->redo_act);
     if (row == (int)tiles)
         return ui_menu_label(UI_MENU_M, UI_MENU_APPS);
+    if (row == (int)tiles + 1)
+        return "All apps";              /* 1.6a R4-3 */
     if (row >= 0 && row < UI_MENU_APPS)
         return ui_menu_label(UI_MENU_M, row);
     const struct ui_menu_tile *t = files_app_panel_tiles();
     return t && row >= 0 && row < (int)tiles && t[row].label ? t[row].label : "?";
+}
+
+/* 1.6a R4-3: the App grid item's name in its lines ("?" for an item with
+ * none: the fresh-eyes review's NIT, items past the apps have no label). */
+static const char *desk_grid_label(int row)
+{
+    const char *l = row >= 0 ? ui_appgrid_item(row).label : 0;
+    return l ? l : "?";
 }
 
 static void desk_log_menus(void)
@@ -904,6 +959,53 @@ static void desk_log_menus(void)
             break;
         case UI_MEV_MENU_PAGE:          /* 1.5 stage 15e: the M panel's pages */
             kserialf("desktop: menu %s page %d of %u\n", menu, e->state + 1, (uint32_t)e->pages);
+            break;
+        case UI_MEV_MENU_SEARCH:        /* 1.6a R4-3: the query as typed so far (the state page's) */
+            if (e->state < 0)
+                kserialf("desktop: menu %s search cleared\n", menu);
+            else
+                kserialf("desktop: menu %s search '%s': %d %s\n", menu, desk_query ? desk_query : "", e->state,
+                         e->state == 1 ? "app" : "apps");
+            break;
+        case UI_MEV_MENU_FIELD:
+            kserialf("desktop: menu %s: the search field focused\n", menu);
+            break;
+        /* 1.6a R4-3: the App grid */
+        case UI_MEV_GRID_OPEN:
+            kserialf("desktop: App grid opened by %s, %u apps, %d x %d a page%s%s%s\n",
+                     e->why == UI_WHY_KEY ? "the keyboard" : "the mouse", (uint32_t)e->tiles,
+                     ui_appgrid_cols(&desk_menus.grid), ui_appgrid_rows(&desk_menus.grid),
+                     e->row >= 0 ? ", " : "", e->row >= 0 ? desk_grid_label(e->row) : "",
+                     e->row >= 0 ? " selected" : "");
+            break;
+        case UI_MEV_GRID_CLOSE:
+            kserialf("desktop: App grid closed (%s)\n", desk_whys[e->why]);
+            break;
+        case UI_MEV_GRID_SELECT:
+            if (e->row < 0)
+                kserialf("desktop: App grid: nothing selected\n");
+            else
+                kserialf("desktop: App grid: %s selected (%s)\n", desk_grid_label(e->row),
+                         e->ring ? "the keyboard" : "the pointer");
+            break;
+        case UI_MEV_GRID_CHOSEN:
+            kserialf("desktop: App grid: %s chosen\n", desk_grid_label(e->row));
+            break;
+        case UI_MEV_GRID_SEARCH:
+            if (e->state < 0)
+                kserialf("desktop: App grid search cleared\n");
+            else
+                kserialf("desktop: App grid search '%s': %d %s\n", desk_grid_query ? desk_grid_query : "",
+                         e->state, e->state == 1 ? "app" : "apps");
+            break;
+        case UI_MEV_GRID_PAGE:
+            kserialf("desktop: App grid page %d of %u\n", e->state + 1, (uint32_t)e->pages);
+            break;
+        case UI_MEV_GRID_FIELD:
+            kserialf("desktop: App grid: the search field focused\n");
+            break;
+        case UI_MEV_APPS_STATE:
+            kserialf("desktop: App grid button: %s\n", desk_m_states[e->state & 3]);
             break;
         }
     }
@@ -1589,7 +1691,7 @@ static bool desk_pointer_kind(int32_t x, int32_t y, uint64_t now, bool redraw)
     struct ui_window *top = 0;
     enum ui_hit h = ui_wm_hit(&wm, x, y, &top);
     struct pointer_wants pw = { false, wm.drag != 0, wm.resize ? wm.resize_edges : 0u,
-                                desk_menus.menu_open || desk_menus.dlg_open, 0u, -1 };
+                                desk_menus.menu_open || desk_menus.dlg_open || desk_menus.grid_open, 0u, -1 };
     if (h == UI_HIT_RESIZE && top)
         pw.band = ui_window_edges(top, top->r, wm.scale, x, y);
     pw.files = files_app_pointer_kind(h == UI_HIT_BODY ? top : 0, x, y, now, &pw.files_drag);
@@ -1783,8 +1885,9 @@ bool desktop_start_default(bool console_offered)
 /* 1.6a R0 (test=perf, perf_probe.h): the desktop's own layers and present
  * step lent to the probe, so that it times the real compositor's work.
  * The layers through the compositor's table, in desk_begin's order (0 the
- * background, 1 the icons, 2 the windows, 3 the taskbar, 4 the overlay),
- * so that no copy of a layer's code is made for the probe. */
+ * background, 1 the icons, 2 the windows, 3 the App grid (1.6a R4-3;
+ * nothing while it is closed), 4 the taskbar, 5 the overlay), so that no
+ * copy of a layer's code is made for the probe. */
 static void desk_perf_layers(uint32_t first, uint32_t last, struct rect r)
 {
     for (uint32_t k = first; k <= last; k++)
@@ -1805,7 +1908,7 @@ static void desk_perf_below(struct rect r, struct rect occ)
 
 static void desk_perf_above(struct rect r)
 {
-    desk_perf_layers(3, 4, r);
+    desk_perf_layers(3, 5, r);          /* 1.6a R4-3: from the App grid's layer */
 }
 
 static void desk_perf_present(struct rect r)
@@ -1841,9 +1944,21 @@ static bool desk_perf_dock_step(int32_t slot, struct rect *dmg)
     return moved;
 }
 
+/* 1.6a R4-3: the probe's appgrid-open: the App grid opened as its button
+ * opens it (by the mouse), or closed. */
+static void desk_perf_grid(bool open)
+{
+    if (open)
+        ui_menus_open_grid(&desk_menus, false);
+    else
+        ui_menus_close(&desk_menus);
+    ui_menus_clear_events(&desk_menus); /* the probe's opens are not logged */
+}
+
 static void desk_perf_run(void)
 {
     struct perf_env pe;                 /* field by field (no struct copy the compiler could turn into a call) */
+    pe.grid = desk_perf_grid;           /* 1.6a R4-3 */
     pe.frost = desk_frost.w > 0 && !desk_glass_off;     /* 1.6a R4-2 */
     pe.frost_build = desk_perf_frost_build;
     pe.backdrop = desk_backdrop;
@@ -1926,6 +2041,34 @@ static void desk_fx_start(void)
 #define DESK_FROST_BASE       (VM_FX_BASE + (uint64_t)DESK_FX_PAGES * VM_PAGE_SIZE)
 _Static_assert(DESK_FX_PAGES + DESK_FX_STATE_PAGES + DESK_FROST_NOMEM_PAGES <= VM_FX_PAGES,
                "R4's frosted copy has room in VM_FX's area");
+
+/* 1.6a R4-3: the first of R4's state pages (the last DESK_FX_STATE_PAGES
+ * of VM_FX) holds the search queries: the M panel's from its start, the App
+ * grid's from DESK_QUERY_CAP on. If it cannot be mapped (or with the test
+ * option search=nomem) search is off: no field is drawn and typing does
+ * nothing, with one log line. */
+#define DESK_STATE_BASE (VM_FX_BASE + (uint64_t)(VM_FX_PAGES - DESK_FX_STATE_PAGES) * VM_PAGE_SIZE)
+#define DESK_QUERY_CAP  32u
+
+static void desk_state_start(void)
+{
+    uint32_t frame = desk_search_nomem ? 0 : memory_alloc_page();
+    if (frame && paging_map(DESK_STATE_BASE, frame, PTE_WRITE | paging_nx_flag()) != VMM_OK) {
+        memory_free_page(frame);
+        frame = 0;
+    }
+    if (!frame) {
+        klogf("desktop: search off (no memory): the field is hidden\n");
+        ui_menus_set_search(&desk_menus, 0, 0);
+        ui_menus_set_grid_search(&desk_menus, 0, 0);
+        return;
+    }
+    desk_query = (char *)(uintptr_t)DESK_STATE_BASE;
+    ui_menus_set_search(&desk_menus, desk_query, DESK_QUERY_CAP);
+    desk_grid_query = desk_query + DESK_QUERY_CAP;
+    ui_menus_set_grid_search(&desk_menus, desk_grid_query, DESK_QUERY_CAP);
+    klogf("Desktop: search on (app names; its state page at 0x%016llx)\n", (ull)DESK_STATE_BASE);
+}
 
 static void desk_frost_unmap(uint32_t pages)
 {
@@ -2085,6 +2228,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     comp_add_layer(&comp, icons_layer, 0);                       /* 1.5 stage 15b */
     desk_windows_k = comp.n_layers;                              /* 1.6a R3: desk_occlude's layer */
     comp_add_layer(&comp, windows_layer, 0);
+    comp_add_layer(&comp, desk_appgrid_layer, 0);                /* 1.6a R4-3: under the taskbar */
     comp_add_layer(&comp, taskbar_layer, 0);
     comp_add_layer(&comp, desk_overlay_layer, 0);                /* 1.3 stage 5 */
     ui_wm_init(&wm, (int32_t)fi->width, (int32_t)fi->height, lay.bar.y, scale, &comp.damage);
@@ -2099,9 +2243,13 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     ui_wm_set_font(&wm, fonts.regular);     /* 1.5 stage 15f: the tooltip's */
     ui_menus_init(&desk_menus, &wm, &about_win.w, &console_win.w, lay.m_cell, &fonts);
     desk_menus.clock = lay.clock_box;   /* 1.5 stage 15c: no menu on the clock */
+    desk_menus.apps_cell = lay.apps_cell;               /* 1.6a R4-3: the App grid button */
     desk_menus.panel_tiles = files_app_panel_count;     /* 1.5 stage 15e: the M panel's tiles, its pins checked */
     desk_menus.tile_key = files_app_tile_key;           /* 1.5 stage 15f: a pinned tile's path */
     desk_menus.undo_acts = files_app_undo_acts;         /* 1.6 stage 3: the Undo and Redo rows */
+    desk_menus.mpanel_size = (uint8_t)desk_mpanel_size; /* 1.6a R4-3 */
+    if (desk_mpanel_size != UI_MPANEL_MEDIUM)
+        klogf("Desktop: M panel %s (test option)\n", desk_mpanel_size == UI_MPANEL_SMALL ? "Small" : "Large");
     deskkeys_init(&desk_keys, keyboard_dropped());     /* 1.5 stage 9b */
     size_t menu_need = ui_menu_scratch(scale, fi->width, fi->height);
     if (menu_need > UI_ABOUT_SCRATCH)
@@ -2130,6 +2278,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
         files_app_live_home();
     desk_fx_start();                    /* 1.6a R1: after Files' areas (their figures stay) */
     desk_frost_start();                 /* 1.6a R4-2: after R1's pages, from the cache */
+    desk_state_start();                 /* 1.6a R4-3: the search queries (R4's state pages) */
     pointer_desktop();                 /* 1.3 stage 8: the default path's pointer (on already otherwise) */
     showing = true;
     comp_damage(&comp, (struct rect){ 0, 0, (int32_t)fi->width, (int32_t)fi->height });
@@ -2173,7 +2322,8 @@ void desktop_poll(void)
     files_app_mods(desk_mods);
     desk_pointer_kind(desk_px, desk_py, timer_ticks(), true);
     /* 1.5 stage 15f: the taskbar's tooltip after the pointer rested (none while a menu or a dialog is open) */
-    ui_wm_tip_poll(&wm, timer_ticks(), !desk_menus.menu_open && !desk_menus.dlg_open && !files_app_dialog_open());
+    ui_wm_tip_poll(&wm, timer_ticks(), !desk_menus.menu_open && !desk_menus.dlg_open && !desk_menus.grid_open &&
+                                           !files_app_dialog_open());     /* 1.6a R4-3: none over the App grid */
     if (wm.n_ev)
         log_events();
     compose();
@@ -2196,7 +2346,8 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
         desk_pointer_kind(x, y, timer_ticks(), false);
         return;
     }
-    bool modal = desk_menus.menu_open || desk_menus.dlg_open;      /* 1.5 stage 13: before this packet */
+    bool modal = desk_menus.menu_open || desk_menus.dlg_open || desk_menus.grid_open;  /* 1.5 stage 13; 1.6a R4-3 */
+    bool grid_was = desk_menus.grid_open;   /* 1.6a R4-3: the App grid keeps the packet that closes it */
     /* 1.5 stage 15b (C7): over the desktop itself (no window there, above
      * the taskbar); a right press on an icon opens the icon's menu (after
      * Files has seen the packet), not the desktop menu; the desktop menu
@@ -2217,7 +2368,7 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
         files_app_desk_space();
     /* 1.5 stage 8: a middle press on a taskbar button closes its window
      * (nothing while a menu or the dialog is open). */
-    if (middle_down && !desk_menus.menu_open && !desk_menus.dlg_open)
+    if (middle_down && !desk_menus.menu_open && !desk_menus.dlg_open && !desk_menus.grid_open && !grid_was)
         ui_wm_middle(&wm, x, y);
     if (right_down || middle_down)
         ui_wm_tip_press(&wm);           /* 1.5 stage 15f: the tooltip hidden, the taskbar's focus left */
@@ -2228,8 +2379,9 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
     /* 1.5 stage 12: Files and the Text Viewer see the pointer after the
      * window manager (a press on a window's body raised and focused it);
      * `top` the window whose body is under it, none over a title bar, a
-     * grab band, the taskbar or while a menu or the dialog is open. */
-    if (!desk_menus.menu_open && !desk_menus.dlg_open) {
+     * grab band, the taskbar or while a menu or the dialog is open (1.6a
+     * R4-3: or the App grid, or the packet that closed it). */
+    if (!desk_menus.menu_open && !desk_menus.dlg_open && !desk_menus.grid_open && !grid_was) {
         struct ui_window *top = 0;
         enum ui_hit h = ui_wm_hit(&wm, x, y, &top);
         if (h != UI_HIT_BODY)
@@ -2272,10 +2424,11 @@ void desktop_wheel(int32_t x, int32_t y, int32_t notches)
         return;
     struct ui_window *w = 0;
     const char *why = 0;
+    bool grid = desk_menus.grid_open;   /* 1.6a R4-3 */
     if (ui_menus_wheel(&desk_menus, x, y, notches)) {   /* 1.5 stage 15e: over the open M panel, a page */
         if (logging)
-            kserialf("desktop: wheel %c%u over the M panel\n", notches < 0 ? '-' : '+',
-                     (uint32_t)(notches < 0 ? -notches : notches));
+            kserialf("desktop: wheel %c%u over the %s\n", notches < 0 ? '-' : '+',
+                     (uint32_t)(notches < 0 ? -notches : notches), grid ? "App grid" : "M panel");
         log_events();
         return;
     }
@@ -2342,8 +2495,8 @@ static enum ui_menus_key desk_key_of(uint8_t keycode, uint8_t flags)
     case KEY_ENTER:
     case KEY_KP_ENTER:
         return UI_MKEY_ENTER;
-    case KEY_TAB:
-        return UI_MKEY_TAB;
+    case KEY_TAB:                       /* 1.6a R4-3: Shift+Tab back (the M panel; the dialog as Tab) */
+        return flags & KEY_SHIFT ? UI_MKEY_TAB_BACK : UI_MKEY_TAB;
     case KEY_ESC:
         return UI_MKEY_ESC;
     case KEY_LGUI:
@@ -2387,8 +2540,8 @@ static enum ui_wm_shortcut desk_shortcut_of(enum deskkeys_action a)
  * console if it is not running (DESKTOP_KEY_OPENED). */
 static bool desk_console_key(void)
 {
-    if (desk_menus.menu_open)
-        ui_menus_close(&desk_menus);    /* a menu or the M panel closes first */
+    if (desk_menus.menu_open || desk_menus.grid_open)
+        ui_menus_close(&desk_menus);    /* a menu or the M panel closes first (1.6a R4-3: or the App grid) */
     bool was_open = console_win.w.open || console_active();
     if (logging)
         kserialf("desktop: shortcut Ctrl+Alt+T\n");
@@ -2403,7 +2556,8 @@ static bool desk_console_key(void)
  * *opened set when Ctrl+Alt+T opened or showed the Console window. */
 static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t flags, bool *opened)
 {
-    struct deskkeys_ctx kc = { desk_menus.menu_open, desk_menus.dlg_open, wm.switching, wm.focus != 0,
+    struct deskkeys_ctx kc = { desk_menus.menu_open || desk_menus.grid_open, desk_menus.dlg_open, wm.switching,
+                               wm.focus != 0,
                                wm.focus == &console_win.w, files_app_gesture() };
     enum deskkeys_action a = deskkeys_key(&desk_keys, keycode, ascii, pressed, flags, &kc, keyboard_dropped());
     if (deskkeys_take_reset(&desk_keys))
@@ -2419,13 +2573,13 @@ static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t f
     if (a == DK_MENU) {
         ui_menus_key(&desk_menus, UI_MKEY_WINDOWS, true);   /* as the Super key's press did before */
     } else if (a == DK_FILES) {
-        if (desk_menus.menu_open)
+        if (desk_menus.menu_open || desk_menus.grid_open)   /* 1.6a R4-3: the App grid too */
             ui_menus_close(&desk_menus);
         if (logging)
             kserialf("desktop: shortcut Super+E\n");     /* 1.5 stage 12 */
         desk_open_files();
     } else if (a == DK_TASKBAR) {       /* 1.5 stage 15f: the taskbar's keyboard focus */
-        if (desk_menus.menu_open)
+        if (desk_menus.menu_open || desk_menus.grid_open)   /* 1.6a R4-3: the App grid too */
             ui_menus_close(&desk_menus);
         if (wm.switching)
             ui_wm_switch_cancel(&wm);
@@ -2435,7 +2589,7 @@ static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t f
     } else if (a == DK_CONSOLE) {       /* 1.6 stage 2: Ctrl+Alt+T */
         *opened = desk_console_key();
     } else if (a != DK_TAKEN) {
-        if (desk_menus.menu_open)
+        if (desk_menus.menu_open || desk_menus.grid_open)   /* 1.6a R4-3: the App grid too */
             ui_menus_close(&desk_menus);
         ui_wm_shortcut(&wm, desk_shortcut_of(a));
         if (a == DK_ABOUT && ui_wm_open(&wm, &about_win.w))
@@ -2463,7 +2617,7 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
     /* 1.5 stage 15f: the taskbar's keyboard focus (Super+T) keeps every key:
      * Left and Right move it, Enter clicks the button, the Menu key or
      * Shift+F10 opens its menu, Esc and Tab leave; the rest does nothing. */
-    if (wm.kfocus >= 0 && !desk_menus.menu_open && !desk_menus.dlg_open) {
+    if (wm.kfocus >= 0 && !desk_menus.menu_open && !desk_menus.dlg_open && !desk_menus.grid_open) {
         if (pressed) {
             enum ui_menus_key mk = desk_key_of(keycode, flags);
             int k = wm.kfocus;
@@ -2488,8 +2642,8 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
     }
     /* 1.5 stage 8: Alt+Tab and Shift+Alt+Tab, before the menus and the
      * Console window see the key (desktop.h); with no menu and no dialog
-     * open. Plain Tab goes on as before. */
-    if (!desk_menus.menu_open && !desk_menus.dlg_open) {
+     * open (1.6a R4-3: nor the App grid). Plain Tab goes on as before. */
+    if (!desk_menus.menu_open && !desk_menus.dlg_open && !desk_menus.grid_open) {
         bool tab = keycode == KEY_TAB, alt = (flags & KEY_ALT) && !(flags & KEY_CTRL);
         if (tab && pressed && alt) {
             ui_wm_switch_step(&wm, (flags & KEY_SHIFT) != 0);
@@ -2520,6 +2674,13 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
                 return DESKTOP_KEY_TAKEN;
             }
         }
+    }
+    /* 1.6a R4-3: type-to-search: a printable character or Backspace (no
+     * Ctrl or Alt) goes into the open M panel's search field. */
+    if (pressed && !(flags & (KEY_CTRL | KEY_ALT)) &&
+        ui_menus_type(&desk_menus, keycode == KEY_BACKSPACE ? '\b' : ascii)) {
+        log_events();
+        return DESKTOP_KEY_TAKEN;
     }
     /* 1.3 stage 5: the dialog, the Super key and an open menu first.
      * 1.6 stage 2 (P8): then deskkeys_route: a focused window, the

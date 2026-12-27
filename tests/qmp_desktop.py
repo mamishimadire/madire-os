@@ -281,6 +281,26 @@ MARKER = re.compile(r"^display: frame (\d+)$")
 CLOCK = re.compile(r"^desktop: clock (\d\d:\d\d|--:--)$")
 
 
+QCODE_PLAIN = {"spc": b" ", "minus": b"-", "equal": b"=", "bracket_left": b"[", "bracket_right": b"]",
+               "semicolon": b";", "apostrophe": b"'", "grave_accent": b"`", "backslash": b"\\", "comma": b",",
+               "dot": b".", "slash": b"/"}
+QCODE_SHIFTED = {"1": b"!", "2": b"@", "3": b"#", "4": b"$", "5": b"%", "6": b"^", "7": b"&", "8": b"*",
+                 "9": b"(", "0": b")", "minus": b"_", "equal": b"+", "semicolon": b":", "apostrophe": b'"',
+                 "grave_accent": b"~", "backslash": b"|", "comma": b"<", "dot": b">", "slash": b"?"}
+
+
+def qcode_char(qcode, shift):
+    """1.6a R4-3: the character a key types (the keyboard's ascii as
+    desktop_key gets it, US layout, no Caps Lock), or None."""
+    if len(qcode) == 1 and qcode.isalpha():
+        return (qcode.upper() if shift else qcode).encode()
+    if shift and qcode in QCODE_SHIFTED:
+        return QCODE_SHIFTED[qcode]
+    if len(qcode) == 1 and qcode.isdigit():
+        return qcode.encode()
+    return QCODE_PLAIN.get(qcode)
+
+
 def last_clock(serial):
     """(frame number, clock) of the last frame marker that has its clock line."""
     serial.poll()
@@ -451,7 +471,7 @@ def screen(qmp, serial, dump, n, pointer_at):
 # ("taskbar pin", "taskbar focus") are the window manager's and stay.
 WIN_EVENT = re.compile(r"^desktop: (open|raise|focus|drag|close|minimise|restore|maximise|unmaximise|switch:|"
                        r"taskbar(?! pins )|resize|snap|unsnap|shortcut) ")
-MENU_EVENT = re.compile(r"^desktop: (menu|dialog|M button)[ :]")      # 1.3 stage 5
+MENU_EVENT = re.compile(r"^desktop: (menu|dialog|M button|App grid)[ :]")      # 1.3 stage 5; 1.6a R4-3: App grid
 # 1.5 stage 13: a Files menu's "opened" line (desktop.c's).
 # 1.5 stage 15b: the desktop menu and the desktop icons' menus too.
 # 1.5 stage 15c (note (17)): the window, taskbar, This PC and location menus too.
@@ -680,6 +700,27 @@ class Windows:
         mn = self.menus                                 # 1.3 stage 5
         if where == "m":
             c = mn.m_cell
+            return c[0] + c[2] // 2, c[1] + c[3] // 2
+        # 1.6a R4-3: the App grid button; with the App grid open, its item NAME (gitem@NAME), its
+        # search field (gfield), its page dot I (gdot@I)
+        if where == "apps":
+            c = mn.apps_cell
+            if c[2] <= 0:
+                raise RuntimeError("no App grid button (model)")
+            return c[0] + c[2] // 2, c[1] + c[3] // 2
+        if where.startswith("gitem@") or where == "gfield" or where.startswith("gdot@"):
+            if not mn.grid_open:
+                raise RuntimeError("no App grid (model)")
+            g = mn.grid
+            if where == "gfield":
+                c = desktop_ref.agrid_field(g)
+            elif where.startswith("gdot@"):
+                c = desktop_ref.agrid_dot_cell(g, int(where[5:]))
+            else:
+                labels = [lab.decode() for lab in desktop_ref.MENU_DEFS["M"]["labels"][:desktop_ref.MENU_APPS]]
+                c = desktop_ref.agrid_cell(g, labels.index(where[6:]))
+            if c[2] <= 0:
+                raise RuntimeError("%s not shown (model)" % where)
             return c[0] + c[2] // 2, c[1] + c[3] // 2
         if where.startswith("pdot@"):                   # 1.5 stage 15e: the M panel's page dot I
             if not mn.menu or mn.menu["kind"] != "M" or desktop_ref.panel_pages(mn.menu) < 2:
@@ -1157,7 +1198,8 @@ class Windows:
         # (desktop.c's desk_keys_first, deskkeys_core.h).
         foc = self.wm.focus
         chord = desktop_ref.DeskKeys.console_chord(qcode, pressed, mods) and not self.menus.dk.held
-        a = self.menus.dk.key(qcode, pressed, mods, bool(self.menus.menu), bool(self.menus.dlg),
+        a = self.menus.dk.key(qcode, pressed, mods, bool(self.menus.menu) or self.menus.grid_open,   # 1.6a R4-3
+                              bool(self.menus.dlg),
                               self.wm.switching, foc is not None,
                               foc is not None and foc["name"] == "Console", chord and self.gesture_now())
         if a == "none":
@@ -1172,14 +1214,14 @@ class Windows:
             # (the taskbar's focus left among them) are logged after it.
             self.wm.ev("shortcut Ctrl+Alt+T")
             self.wm.task_unfocus()
-            if self.menus.menu:
+            if self.menus.menu or self.menus.grid_open:     # 1.6a R4-3: the App grid too
                 self.menus.close()
             self.wm.open_console(self.console_size)
             return "opened"
         if a not in ("pass", "taken", "taskbar"):
             self.wm.task_unfocus()                      # 1.5 stage 15f: another shortcut leaves the taskbar
         if a == "taskbar":                              # 1.5 stage 15f: Super+T
-            if self.menus.menu:
+            if self.menus.menu or self.menus.grid_open:     # 1.6a R4-3: the App grid too
                 self.menus.close()
             if self.wm.switching:
                 self.wm.switch_cancel()
@@ -1189,7 +1231,7 @@ class Windows:
             return "taken"
         if a != "pass":
             if a == "files":                            # 1.5 stage 12: Super+E
-                if self.menus.menu:
+                if self.menus.menu or self.menus.grid_open:     # 1.6a R4-3: the App grid too
                     self.menus.close()
                 self.wm.ev("shortcut Super+E")          # desktop.c logs it before opening (desktoplog)
                 self.files_open()
@@ -1197,7 +1239,7 @@ class Windows:
             if a == "menu":
                 self.menus.key(qcode, True)             # the Super key's press, as before 9b
             elif a != "taken":
-                if self.menus.menu:
+                if self.menus.menu or self.menus.grid_open:     # 1.6a R4-3: the App grid too
                     self.menus.close()
                 self.wm.shortcut(a)
                 if a == "about":
@@ -1205,7 +1247,7 @@ class Windows:
             return "taken"
         # 1.5 stage 15f: the taskbar's keyboard focus keeps every key (desktop_key): Left and Right move
         # it, Enter clicks the button, the Menu key or Shift+F10 opens its menu, Esc and Tab leave.
-        if self.wm.kfocus >= 0 and not self.menus.menu and not self.menus.dlg:
+        if self.wm.kfocus >= 0 and not self.menus.menu and not self.menus.dlg and not self.menus.grid_open:
             if pressed:
                 plain = not mods & {"ctrl", "ctrl_r", "alt", "alt_r"}
                 k = self.wm.kfocus
@@ -1221,7 +1263,7 @@ class Windows:
                 elif qcode in ("esc", "tab"):
                     self.wm.task_unfocus()
             return "taken"
-        if not self.menus.menu and not self.menus.dlg:
+        if not self.menus.menu and not self.menus.dlg and not self.menus.grid_open:     # 1.6a R4-3
             alt = bool(mods & {"alt", "alt_r"}) and not mods & {"ctrl", "ctrl_r"}
             if qcode == "tab" and pressed and alt:
                 self.wm.switch_step(bool(mods & {"shift", "shift_r"}))
@@ -1243,6 +1285,12 @@ class Windows:
                 if qcode == "esc" and pressed:
                     self.wm.switch_cancel()
                     return "taken"
+        # 1.6a R4-3 (desktop.c): type-to-search: a printable character or
+        # Backspace (no Ctrl or Alt) goes into the open M panel's search field.
+        if pressed and not mods & {"ctrl", "ctrl_r", "alt", "alt_r"}:
+            ch = b"\b" if qcode == "backspace" else qcode_char(qcode, bool(mods & {"shift", "shift_r"}))
+            if ch is not None and self.menus.type(ch):
+                return "taken"
         route = self.menus.key(qcode, pressed, frozenset(mods))    # 1.5 stage 15e: the Menu key, Shift+F10
         self.after_menus()                              # 1.5 stage 15b
         if route == "wm":
@@ -1679,7 +1727,8 @@ def window_step(step, qmp, serial, dump, win, m, shots):
         before = win.state()
         m.check(*wheel_packet(m, n))
         if not win.menus.wheel(m.x, m.y, n):
-            raise RuntimeError("wheel:%d at (%d, %d): the model turns the wheel only over the open M panel"
+            raise RuntimeError("wheel:%d at (%d, %d): the model turns the wheel only over the open M panel "
+                               "or with the App grid open"     # 1.6a R4-3
                                % (n, m.x, m.y))
         if win.changed(before):
             win.sync = m.last_line
@@ -1919,6 +1968,13 @@ def main():
                 if serial.wait(lambda l: MARKER.match(l) is not None, left) is None:
                     print("MARKER not seen in %.0f s" % left, flush=True)
                     return 0
+                if win:                                         # 1.6a R4-3: the test options, as logged
+                    lines = {ln.rstrip() for ln in serial.lines}
+                    if "desktop: search off (no memory): the field is hidden" in lines:
+                        win.menus.search = win.menus.grid_search = None
+                    for size, word in ((desktop_ref.MPANEL_SMALL, "Small"), (desktop_ref.MPANEL_LARGE, "Large")):
+                        if "Desktop: M panel %s (test option)" % word in lines:
+                            win.menus.mpanel_size = size
             elif step.startswith("crash:"):                     # 1.3 stage 4b
                 i = serial.wait(lambda l, s=step[6:]: l.strip() == s.strip(), left)
                 if i is None:

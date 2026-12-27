@@ -148,6 +148,11 @@ void desktop_perf_option(bool on);
  * through instead). */
 void desktop_glass_option(bool subtle, bool strong, bool off, bool nomem);
 
+/* 1.6a R4-3: the test options mpanel=small and mpanel=large (size 0 and 2;
+ * 1 Medium, the default; test=desktop boots only) and search=nomem (the
+ * search queries' state page refused: search off, the field hidden). */
+void desktop_mpanel_option(int size, bool search_nomem);
+
 /* 1.6a R3-1c: the taskbar clock held at its first read for the whole boot
  * when desktop_clock_held (desktop_core.h) says so for a desktop test boot
  * (test=desktop or test=perf) and the option clockrun; returned, for the

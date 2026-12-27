@@ -55,6 +55,7 @@ enum {
     ICON_CHEVRON_DOWN,                                              /* 1.5 stage 15c: the This PC tree */
     ICON_PIN, ICON_UNPIN,                                           /* 1.5 stage 15f: the Pin rows */
     ICON_MORE,                                                      /* 1.6a R3: Files' "..." */
+    ICON_SEARCH, ICON_APPS,                                         /* 1.6a R4-3: search, the App grid */
     ICON_S12_COUNT
 };
 

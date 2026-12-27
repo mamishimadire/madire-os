@@ -54,6 +54,7 @@ enum ui_sicon_id {
     UI_ICON_CHEVRON_DOWN,                                           /* 1.5 stage 15c: the This PC tree */
     UI_ICON_PIN, UI_ICON_UNPIN,                                     /* 1.5 stage 15f: the Pin rows */
     UI_ICON_MORE,                                                   /* 1.6a R3: Files' "..." */
+    UI_ICON_SEARCH, UI_ICON_APPS,                                   /* 1.6a R4-3: search, the App grid */
     UI_SICON_END
 };
 

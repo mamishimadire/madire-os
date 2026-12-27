@@ -41,6 +41,7 @@
 #include "kernel/display/ui_window.c"
 #include "kernel/display/ui_menu.c"
 #include "kernel/display/ui_dialog.c"
+#include "kernel/display/ui_appgrid.c"      /* 1.6a R4-3: ui_menus.c's App grid */
 #include "kernel/display/ui_menus.c"
 #include "kernel/display/ui_textfield.c"
 #include "kernel/display/ui_textclip.c"      /* 1.5 stage 15d: the text field's clipboard rules */

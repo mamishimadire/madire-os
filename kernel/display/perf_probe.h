@@ -61,6 +61,9 @@ struct perf_env {
      * and after); false when nothing changed or there is no dock (null:
      * logged "skipped (no dock)") */
     bool (*dock_step)(int32_t slot, struct rect *dmg);
+    /* 1.6a R4-3: appgrid-open opens (true) and closes the App grid (null:
+     * logged "skipped (no App grid)") */
+    void (*grid)(bool open);
 };
 
 /* Runs every measurement once and logs its lines; the caller damages and

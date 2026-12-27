@@ -14,7 +14,9 @@ logo's strokes (STROKES, RX, RY) and tests/fbcon_ref.py's BDF reader and
 code page 437 table. It never calls or translates the C toolkit.
 
     desktop_ref.py WIDTH HEIGHT SCENE OUT.ppm   the scene as a PPM (P6)
-    desktop_ref.py --tokens                     the token check (part static)
+    desktop_ref.py WIDTH HEIGHT --many DIR SCENE...   each scene as DIR/py-SCENE.ppm, one run
+                                                (the Glow drawn once; 1.6a R4-3)
+    desktop_ref.py --tokens                    the token check (part static)
     desktop_ref.py --coverage-table OUT.h       test_coverage's reference table
     desktop_ref.py --contrast PAIRS             the contrast check (part static, 1.3 stage 4a)
 
@@ -700,11 +702,14 @@ ICONS.update({
               [(3, 3), (21, 21)]],
     # 1.6a R3: Files' "..." button, three dots.
     "more": [[(6, 12)], [(12, 12)], [(18, 12)]],
+    # 1.6a R4-3: the search fields' magnifier and the App grid button's nine dots.
+    "search": [arc(10.5, 10.5, 6.5, 0, 360, 30), [(15.5, 15.5), (20, 20)]],
+    "apps": [[(x, y)] for y in (6, 12, 18) for x in (6, 12, 18)],
 })
 S12_ICON_ORDER = ["new_folder", "new_file", "open", "rename", "list", "grid", "check", "place_home", "place_desktop",
                   "place_documents", "place_downloads", "place_pictures", "place_music", "place_videos",
                   "place_trash", "place_thispc", "cut", "copy", "paste", "restore", "chevron_down",
-                  "pin", "unpin", "more"]
+                  "pin", "unpin", "more", "search", "apps"]
 ICON_ORDER = ["M", "console", "about", "restart", "calculator", "close", "plus", "minus", "times", "divide",
               "backspace", "chevron", "minimise", "maximise", "unmaximise", "power", "back", "forward", "up"]
 
@@ -1402,7 +1407,8 @@ class Dock:
         self.bar_h = px(DOCK_BAR_H, s)
         self.bar_y = h - px(DOCK_BAR_BOTTOM, s) - self.bar_h
         gap = px(DOCK_GAP, s)
-        self.rest = [px(DOCK_M_DP if k == "M" else DOCK_TILE_DP if k == "tile" else DOCK_SEP_W_DP, s)
+        # 1.6a R4-3: "apps", the App grid button, a tile's size, never magnified
+        self.rest = [px(DOCK_M_DP if k == "M" else DOCK_TILE_DP if k in ("tile", "apps") else DOCK_SEP_W_DP, s)
                      for k in self.kinds]
         total = px(DOCK_PAD_L, s) + px(DOCK_CLOCK_GAP, s) + self.clock_w + px(DOCK_PAD_R, s)
         total += sum(self.rest) + gap * max(self.n - 1, 0)
@@ -1499,10 +1505,10 @@ def dock_fit(w, s, clock_w, n):
     """desktop_layout_slots: how many of n tiles the bar holds (the bar at
     rest without tiles, the most Large magnify adds and a rounding pixel
     each side, left inside the screen less 14 dp each side)."""
-    n = max(0, min(n, DOCK_ITEMS_MAX - DOCK_LEAD))
+    n = max(0, min(n, DOCK_ITEMS_MAX - DOCK_LEAD - 1))     # 1.6a R4-3: less the App grid button
     tile, gap = px(DOCK_TILE_DP, s), px(DOCK_GAP, s)
-    base = (px(DOCK_PAD_L, s) + px(DOCK_M_DP, s) + gap + px(DOCK_SEP_W_DP, s) + px(DOCK_CLOCK_GAP, s) + clock_w +
-            px(DOCK_PAD_R, s))
+    base = (px(DOCK_PAD_L, s) + px(DOCK_M_DP, s) + gap + px(DOCK_SEP_W_DP, s) + gap + tile +
+            px(DOCK_CLOCK_GAP, s) + clock_w + px(DOCK_PAD_R, s))
     extra = (DOCK_STEPS["Large"] - 256) * tile
     grow = (extra + 128) // 256 + 2 * ((extra * 128 + 32768) // 65536) + 2 * ((extra * 51 + 32768) // 65536) + 2
     room = w - 2 * px(DOCK_BAR_BOTTOM, s) - base - grow
@@ -1556,7 +1562,7 @@ def _layout(w, h, slots, hot):
     f, df = font(s, True), small_face(s)
     cw = clock_width(f, df)
     n = dock_fit(w, s, cw, slots)
-    d = Dock(w, h, s, ["M", "sep"] + ["tile"] * n, cw)
+    d = Dock(w, h, s, ["M", "sep"] + ["tile"] * n + ["apps"], cw)     # 1.6a R4-3: the App grid button
     d.set_hot(DOCK_LEAD + hot if 0 <= hot < n else -1)
     return dock_places(w, h, s, f, df, d)
 
@@ -1570,6 +1576,8 @@ def dock_places(w, h, s, f, df, d):
         "bar": (0, d.bar_y, w, h - d.bar_y), "m_edge": cell, "m_cell": cell,
         "m": (cell[0] + _tdiv(cell[2] - mp, 2), cell[1] + _tdiv(cell[3] - mp, 2), mp),
         "clock": (d.clock[0], d.bar_y + _tdiv(d.bar_h - ch, 2), d.clock_w, ch),
+        # 1.6a R4-3: the App grid button (the last item)
+        "apps": d.item[-1] if d.n and d.kinds[-1] == "apps" else (0, 0, 0, 0),
     }
 
 
@@ -1582,12 +1590,17 @@ def paint_k(scr, cov, colour_at):
             scr.pix[o:o + 3] = bytes(K.byte(t) for t in v)
 
 
+_glows, _glow_frosts = {}, {}           # 1.6a R4-3: the Glow and its frosted copy by screen size
+
+
 def scene_background(scr, tok, s):
     """1.6a R1 (decisions Q1, Q5): the Glow wallpaper with the logo faint
     (26/256) at 60 % of the height, its centre at 0.58 W (make-wallpaper.py's
     desktop_wallpaper; until R1 the 1.2 wallpaper with the splash's M)."""
     W, H = scr.w, scr.h
-    scr.pix = bytearray(MW.desktop_wallpaper(W, H))
+    if (W, H) not in _glows:            # 1.6a R4-3: kept for the next scene of the same run (--many)
+        _glows[(W, H)] = bytes(MW.desktop_wallpaper(W, H))
+    scr.pix = bytearray(_glows[(W, H)])
     lox, loy, ls = MW.glow_logo_place(W, H)
     return "the Glow with the faint logo (origin %d, %d in 1/256 px, %d per unit)" % (lox, loy, ls)
 
@@ -1849,15 +1862,18 @@ shadow = _ref_memoised("shadow", _shadow_region, shadow)
 fill_alpha = _ref_memoised("fill", lambda scr, r, c, a: meet(scr.clip, r) if a > 0 else None, fill_alpha)
 
 
-def glass_round(scr, r, R, rgb, backdrop, glass):
+def glass_round(scr, r, R, rgb, backdrop, glass, plain_a=None):
     """desktop_core.c's dcore_glass_round (1.6a R4-2c): the rounded shape r
     (radius R): where a backdrop is given (a Frost's rows, or the
     wallpaper's bytes) and the row lies on it, rgb over the backdrop's
     pixel at glass, else rgb over the pixel below at BAR_ALPHA; then that
-    over the pixel below by the shape's coverage."""
+    over the pixel below by the shape's coverage. 1.6a R4-3: ui_fx.c's
+    ui_glass_round, the plain strength plain_a given (None: BAR_ALPHA, the
+    taskbar's)."""
     k = meet(scr.clip, r)
     if k is None:
         return
+    plain_a = BAR_ALPHA if plain_a is None else plain_a
     R = min(R, r[2] // 2, r[3] // 2)
     for y in range(k[1], k[1] + k[3]):
         row = None
@@ -1871,11 +1887,11 @@ def glass_round(scr, r, R, rgb, backdrop, glass):
             if row is not None:
                 top = mix(row[x * 3] << 16 | row[x * 3 + 1] << 8 | row[x * 3 + 2], rgb, glass)
             else:
-                top = mix(below, rgb, BAR_ALPHA)
+                top = mix(below, rgb, plain_a)
             scr.put(x, y, mix(below, top, cov))
 
 
-def taskbar(scr, tok, clock, m="normal", L=None, backdrop=None, glass=None, date=TEST_DATE):
+def taskbar(scr, tok, clock, m="normal", L=None, backdrop=None, glass=None, date=TEST_DATE, apps="normal"):
     """The taskbar (desktop_draw_taskbar_m); 1.3 stage 5: the M button in
     state m. 1.6a R4-2c (CHANGED from the bar along the bottom): the
     floating bar of layout L (layout()'s; None: the desktop's two fixed
@@ -1905,6 +1921,15 @@ def taskbar(scr, tok, clock, m="normal", L=None, backdrop=None, glass=None, date
     icon(scr, "M", mx, my, mp, tok["accent"])
     if d.n > 1 and d.kinds[1] == "sep":
         fill(scr, d.item[1], tok["border"])
+    ac = L["apps"]          # 1.6a R4-3: the App grid button in state apps
+    if ac[2] > 0 and ac[3] > 0:
+        if apps != "normal":
+            fill_round_aa(scr, ac, px(10, s), tok["surface.active"], 256)
+            if apps != "hover":
+                b, lw = px(2, s), px(12, s)
+                fill(scr, (ac[0] + _tdiv(ac[2] - lw, 2), ac[1] + ac[3] - px(3, s) - b, lw, b), tok["accent"])
+        ap = px(20, s)
+        icon(scr, "apps", ac[0] + _tdiv(ac[2] - ap, 2), ac[1] + _tdiv(ac[3] - ap, 2), ap, tok["text"])
     ck, f, df = L["clock"], L["font"], L["date_font"]
     text(scr, f, ck[0] + ck[2] - text_w(f, clock), ck[1], clock, tok["text"])
     if date:
@@ -2225,8 +2250,8 @@ def task_rect(wm, k):
     buttons 4 dp apart): slot k's tile as the dock draws it; no such
     slot, or no room for its tile: (0, 0, 0, 0), neither drawn nor hit."""
     d = wm.dock()
-    if k < 0 or k >= len(task_slots(wm)) or DOCK_LEAD + k >= d.n:
-        return (0, 0, 0, 0)
+    if k < 0 or k >= len(task_slots(wm)) or DOCK_LEAD + k >= d.n or d.kinds[DOCK_LEAD + k] != "tile":
+        return (0, 0, 0, 0)             # 1.6a R4-3: never the App grid button
     return d.item[DOCK_LEAD + k]
 
 
@@ -2271,6 +2296,26 @@ FIXED_PINS = [{"key": "Files", "title": b"Files", "icon": "folder", "tile": APP_
               {"key": "Console", "title": b"Console", "icon": "console", "tile": APP_TILE["Console"]}]
 
 
+def tile_paint(scr, r, R, tile, ic, pressed, edge):
+    """ui_window.c's ui_wm_tile_paint (1.6a R4-3, taken out of the
+    taskbar's tiles unchanged): the tile r (radius R) in its colour (None
+    or 0: TILE_PIN), pressed mixed 31/256 toward black; its white edge
+    (edge wide) at 102/256; the icon 60 % of the tile, centred, white (on
+    an app's tile a colour icon as its white silhouette; on a pin with no
+    app colour its own)."""
+    c = tile or TILE_PIN
+    if pressed:
+        c = mix(c, TASK_PRESS_RGB, TASK_PRESS_MIX)     # toward black (the owner, 26 Dec)
+    fill_round_aa(scr, r, R, c, 256)
+    frame_round_aa(scr, r, R, edge, 0xFFFFFF, TASK_EDGE_ALPHA)
+    ip = r[2] * 60 // 100
+    ix, iy = r[0] + _tdiv(r[2] - ip, 2), r[1] + _tdiv(r[3] - ip, 2)
+    if tile and ic in CICONS:
+        cicon(scr, ic, ix, iy, ip, mono=0xFFFFFF)    # an app's tile: the white silhouette
+    else:
+        icon(scr, ic, ix, iy, ip, 0xFFFFFF)
+
+
 def task_buttons(scr, tok, s, task):
     """The taskbar's tiles (ui_wm_draw_taskbar's win_draw_tiles; 1.6a
     R4-2c, CHANGED from 1.5 stage 15f's 40 dp icon buttons): task is a
@@ -2294,18 +2339,8 @@ def task_buttons(scr, tok, s, task):
         keep = scr.clip
         scr.clip = meet(keep, al)
         if scr.clip is not None:
-            c = b.get("tile") or TILE_PIN
-            if b["state"] == "pressed":
-                c = mix(c, TASK_PRESS_RGB, TASK_PRESS_MIX)     # toward black (the owner, 26 Dec)
             R = px(TASK_TILE_RADIUS, s)
-            fill_round_aa(scr, r, R, c, 256)
-            frame_round_aa(scr, r, R, px(1, s), 0xFFFFFF, TASK_EDGE_ALPHA)
-            ip = r[2] * 60 // 100
-            ix, iy = r[0] + _tdiv(r[2] - ip, 2), r[1] + _tdiv(r[3] - ip, 2)
-            if b.get("tile") and b["icon"] in CICONS:
-                cicon(scr, b["icon"], ix, iy, ip, mono=0xFFFFFF)    # an app's tile: the white silhouette
-            else:
-                icon(scr, b["icon"], ix, iy, ip, 0xFFFFFF)
+            tile_paint(scr, r, R, b.get("tile"), b["icon"], b["state"] == "pressed", px(1, s))
             if b.get("window", True):
                 d = (r[0] + _tdiv(r[2] - dot, 2), r[1] + r[3] + px(4, s), dot, dot)
                 fill_round_aa(scr, d, dot // 2, tok["accent.2"], 128 if b.get("minimised") else 256)
@@ -3430,15 +3465,25 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
         L, task = wm.dock_layout(), wm.task_view()
     else:
         task = shell.get("task", [])
-    taskbar(scr, tok, clock, shell["m"] if shell is not None else "normal", L=L, backdrop=backdrop, glass=alpha)
+    # 1.6a R4-3: the App grid over the windows, under the taskbar (desktop.c's desk_appgrid_layer): over the
+    # backdrop; with none the wallpaper drawn first and dimmed in place.
+    if shell is not None and shell.get("grid") is not None:
+        if backdrop is None:
+            scr.pix = bytearray(_backgrounds[(w, h)])
+        agrid_draw(scr, tok, shell["grid"], backdrop)
+    taskbar(scr, tok, clock, shell["m"] if shell is not None else "normal", L=L, backdrop=backdrop, glass=alpha,
+            apps=shell.get("apps", "normal") if shell is not None else "normal")
     task_buttons(scr, tok, s, task)                                 # 1.5 stage 8
     if shell is not None:
         if shell.get("tip") is not None:                # 1.5 stage 15f: under the menus
             task_tip(scr, tok, s, *shell["tip"])
+        # 1.6a R4-3 (R-11): the M panel over the windows' backdrop at their strength; opaque with none
+        # (glass off, or no background cache: desktop.c's overlay).
+        pg = (backdrop, alpha) if backdrop is not None else (None, 256)
         if shell.get("panel") is not None:              # 1.5 stage 15e: the panel under a tile's menu
-            menu_draw(scr, tok, shell["panel"])
+            menu_draw(scr, tok, shell["panel"], *pg)
         if shell["menu"] is not None:
-            menu_draw(scr, tok, shell["menu"])
+            menu_draw(scr, tok, shell["menu"], *pg)
         if shell["dialog"] is not None:
             dialog_draw(scr, tok, s, shell["dialog"])
     if desk_dialog is not None:
@@ -5130,7 +5175,8 @@ MENU_DEFS = {
     # 1.5 stage 15b (D9): the M menu's Files row (Files' open-folder stroke icon). 1.5 stage 15e (note
     # (17)(d)): the M panel (its geometry: panel_*; the apps Files, Console, About, then the pins, then
     # Power...); 640 x 720 dp before it is fitted above the taskbar (the owner's decision, 2026-12-07).
-    "M": {"w": 640, "h": 720, "header": True, "rows": [], "dividers": [],
+    # 1.6a R4-3: the Medium size, 560 x 672 dp; no header row (the owner's Q8).
+    "M": {"w": 560, "h": 672, "header": False, "rows": [], "dividers": [],
           "labels": [b"Files", b"Console", b"About", b"Power..."], "icons": ["open", "console", "about", "power"],
           "actions": ["files", "console", "about", "power"]},
     # 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features.
@@ -5381,35 +5427,143 @@ MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin", "unpin"),
 
 # ---- 1.5 stage 15e (note (17)(d)): the M panel (ui_menu.h; the owner's decision, 2026-12-07: Windows 11's size) ----
 MENU_APPS, MENU_TILES_MAX, MENU_COLS = 3, 35, 6
-PANEL_W, PANEL_H, PANEL_GRID_X, PANEL_GRID_Y, PANEL_TILE_W, PANEL_TILE_H = 640, 720, 24, 104, 96, 88
-PANEL_HEAD_Y, PANEL_FOOT, PANEL_DOTS, PANEL_ICON, PANEL_POWER_W = 64, 96, 40, 48, 144
-PANEL_HEADING = b"Pinned"
 PANEL_PLACES = (b"Desktop", b"Documents", b"Downloads", b"Pictures", b"Music", b"Videos")
 PANEL_PLACE_ICONS = ("desktop", "documents", "downloads", "pictures", "music", "videos")
+# 1.6a R4-3 (CHANGED; the owner's decisions on R4-3's pre-code report, 26 Dec 2026): the sizes
+# (ui_menu.c's panel_sizes: w, h, cell_w, cell_h, tile, in dp) and style 1, Grid (panel_styles: its
+# parts top-down and their heights; 0: the rest), data-driven so styles 2-3 come in R5.
+MPANEL_SMALL, MPANEL_MEDIUM, MPANEL_LARGE = 0, 1, 2
+PANEL_SIZES = {0: (480, 560, 72, 76, 40), 1: (560, 672, 84, 84, 44), 2: (640, 680, 96, 88, 48)}
+PANEL_STYLES = {0: (("search", 80), ("heading", 40), ("grid", 0), ("dots", 40), ("footer", 64))}
+PANEL_RADIUS, PANEL_FIELD_Y, PANEL_FIELD_H, PANEL_SIDE, PANEL_ROW_H = 18, 24, 40, 24, 32
+PANEL_TILE_Y, PANEL_TILE_R, PANEL_POWER_W = 6, 12, 144
+PANEL_HEADING, PANEL_HEADING_SEARCH, PANEL_ALL = b"Pinned", b"Apps", b"All apps"
+PANEL_NONE, PANEL_PLACEHOLDER = b"No apps match", b"Search apps"
+QUERY_CAP = 32                                          # desktop.c's DESK_QUERY_CAP
+PANEL_APP_ICONS = ("folder", "console", "about")       # the taskbar's (white silhouettes on their tiles)
+PANEL_APP_TILES = (TILE_RGB["folder"], TILE_RGB["console"], TILE_RGB["about"])
 
 
-def panel_size(s, bar):
-    """ui_menu_panel_size: 640 x 720 dp, or as tall as fits above the
-    taskbar with 8 dp above and below."""
-    return px(PANEL_W, s), min(px(PANEL_H, s), bar - 2 * px(8, s))
+def panel_def(m):
+    """ui_mpanel_size_def: the panel's size (Medium for any other)."""
+    return PANEL_SIZES.get(m.get("psize", MPANEL_MEDIUM), PANEL_SIZES[MPANEL_MEDIUM])
 
 
-def menu_place_panel(s, bar, tiles=None):
-    w, h = panel_size(s, bar)
-    return (px(8, s), max(bar - px(8, s) - h, 0), w, h)
+def panel_size(s, bar, size=MPANEL_MEDIUM):
+    """ui_menu_panel_size: the size's w x h dp, or as tall as fits above
+    the taskbar with 8 dp above and below."""
+    d = PANEL_SIZES.get(size, PANEL_SIZES[MPANEL_MEDIUM])
+    return px(d[0], s), min(px(d[1], s), bar - 2 * px(8, s))
+
+
+def menu_place_panel(s, bar, tiles=None, width=None, size=MPANEL_MEDIUM):
+    """ui_menu_place_panel (1.6a R4-3, CHANGED from 8 dp from the left):
+    centred across, kept 8 dp inside both sides (the left first); 8 dp
+    above the taskbar."""
+    w, h = panel_size(s, bar, size)
+    m8 = px(8, s)
+    x = (width - w) // 2
+    x = min(x, width - m8 - w)
+    x = max(x, m8)
+    return (x, max(bar - m8 - h, 0), w, h)
+
+
+def name_matches(name, q):
+    """ui_menu_name_matches: q (bytes) starts a word of name, any case."""
+    if not name or not q:
+        return False
+    name, q = name.lower(), q.lower()
+    return any(name[i:i + len(q)] == q for i in range(len(name)) if i == 0 or name[i - 1:i] == b" ")
+
+
+def panel_searching(m):
+    return bool(m.get("query"))
+
+
+def panel_search(m, query):
+    """ui_menu_panel_search: the apps' matches (pins never match); page 0
+    while searching. query None: search off (no field)."""
+    m["query"] = query
+    m["match"] = 0
+    for k in range(min(MENU_APPS, m["tiles"])):
+        if name_matches(MENU_DEFS["M"]["labels"][k], query):
+            m["match"] |= 1 << k
+    if panel_searching(m):
+        m["page"] = 0
+
+
+def panel_pos(m, k):
+    if not 0 <= k < m["tiles"]:
+        return -1
+    if not panel_searching(m):
+        return k
+    if k >= MENU_APPS or not (m["match"] >> k) & 1:
+        return -1
+    return sum(1 for i in range(k) if (m["match"] >> i) & 1)
+
+
+def panel_item(m, j):
+    if not panel_searching(m):
+        return j if 0 <= j < m["tiles"] else -1
+    for k in range(min(MENU_APPS, m["tiles"])):
+        if (m["match"] >> k) & 1:
+            if j == 0:
+                return k
+            j -= 1
+    return -1
+
+
+def panel_shown(m):
+    if not panel_searching(m):
+        return m["tiles"]
+    return sum(1 for k in range(min(MENU_APPS, m["tiles"])) if (m["match"] >> k) & 1)
+
+
+def panel_part(m, p):
+    """ui_menu_panel_part: the style's fixed parts down from the top to
+    the part of height 0, then up from the bottom; that part the rest."""
+    s, r = m["s"], m["r"]
+    parts = PANEL_STYLES[m.get("pstyle", 0)]
+    top, bottom, flex = r[1], r[1] + r[3], -1
+    for i, (name, h) in enumerate(parts):
+        if not h:
+            flex = i
+            break
+        y1 = top + px(h, s)
+        if name == p:
+            return (r[0], top, r[2], y1 - top)
+        top = y1
+    for i in range(len(parts) - 1, flex, -1):
+        name, h = parts[i]
+        y0 = bottom - px(h, s)
+        if name == p:
+            return (r[0], y0, r[2], bottom - y0)
+        bottom = y0
+    if flex >= 0 and parts[flex][0] == p:
+        return (r[0], top, r[2], max(bottom - top, 0))
+    return (0, 0, 0, 0)
+
+
+def panel_field(m):
+    """ui_menu_panel_field: the search field (empty while search is off)."""
+    pr = panel_part(m, "search")
+    if m.get("query") is None or pr[2] <= 0 or pr[3] <= 0:
+        return (0, 0, 0, 0)
+    s = m["s"]
+    x0, x1 = pr[0] + px(PANEL_SIDE, s), pr[0] + pr[2] - px(PANEL_SIDE, s)
+    y0, y1 = pr[1] + px(PANEL_FIELD_Y, s), pr[1] + px(PANEL_FIELD_Y + PANEL_FIELD_H, s)
+    return (x0, y0, x1 - x0, y1 - y0)
 
 
 def panel_area(m):
-    """ui_menu_panel_area: the tile area."""
-    s, r = m["s"], m["r"]
-    y0, y1 = r[1] + px(PANEL_GRID_Y, s), r[1] + r[3] - px(PANEL_FOOT, s)
-    return (r[0], y0, r[2], max(y1 - y0, 0))
+    """ui_menu_panel_area: the tile area (the grid part)."""
+    return panel_part(m, "grid")
 
 
 def panel_fit(m):
     """The rows a page holds (at least 1)."""
     h, n = panel_area(m)[3], 0
-    while px(PANEL_TILE_H * (n + 1), m["s"]) <= h:
+    while px(panel_def(m)[3] * (n + 1), m["s"]) <= h:
         n += 1
     return max(n, 1)
 
@@ -5420,11 +5574,12 @@ def panel_per_page(m):
 
 def panel_pages(m):
     per = panel_per_page(m)
-    return max((m["tiles"] + per - 1) // per, 1)
+    return max((panel_shown(m) + per - 1) // per, 1)
 
 
 def panel_page_of(m, row):
-    return row // panel_per_page(m) if 0 <= row < m["tiles"] else -1
+    j = panel_pos(m, row)
+    return j // panel_per_page(m) if j >= 0 else -1
 
 
 def panel_turn(m, page):
@@ -5438,9 +5593,10 @@ def panel_turn(m, page):
 
 def panel_dot_cell(m, i):
     s, r = m["s"], m["r"]
-    dx = (PANEL_W - 16 * panel_pages(m)) // 2 + 16 * i
+    row = panel_part(m, "dots")
+    dx = (panel_def(m)[0] - 16 * panel_pages(m)) // 2 + 16 * i
     x0, x1 = r[0] + px(dx, s), r[0] + px(dx + 16, s)
-    return (x0, r[1] + r[3] - px(PANEL_FOOT, s), x1 - x0, px(PANEL_DOTS, s))
+    return (x0, row[1], x1 - x0, row[3])
 
 
 def panel_dot_at(m, x, y):
@@ -5456,24 +5612,37 @@ def panel_tile_rect(m, k):
     s, r = m["s"], m["r"]
     if panel_page_of(m, k) != m["page"]:
         return (0, 0, 0, 0)
-    j = k - m["page"] * panel_per_page(m)
-    cx, cy = PANEL_GRID_X + PANEL_TILE_W * (j % MENU_COLS), PANEL_TILE_H * (j // MENU_COLS)
-    x0, x1 = r[0] + px(cx, s), r[0] + px(cx + PANEL_TILE_W, s)
+    w, _, cw, ch, _ = panel_def(m)
+    j = panel_pos(m, k) - m["page"] * panel_per_page(m)
+    gx = (w - MENU_COLS * cw) // 2
+    cx, cy = gx + cw * (j % MENU_COLS), ch * (j // MENU_COLS)
+    x0, x1 = r[0] + px(cx, s), r[0] + px(cx + cw, s)
     top = panel_area(m)[1]
-    y0, y1 = top + px(cy, s), top + px(cy + PANEL_TILE_H, s)
+    y0, y1 = top + px(cy, s), top + px(cy + ch, s)
     return (x0, y0, x1 - x0, y1 - y0)
 
 
 def panel_rect(m, k):
-    """Tile k (k < tiles: its part in the tile area, empty if none) or
-    Power... (k == tiles) of panel m."""
+    """Tile k (k < tiles: its part in the tile area, empty if none),
+    Power... (k == tiles: in the footer, 16 dp in from the right) or
+    1.6a R4-3's All apps (k == tiles + 1: at the heading row's right)."""
     s, r, n = m["s"], m["r"], m["tiles"]
-    if k < 0 or k > n:
+    wdp = panel_def(m)[0]
+    if k < 0 or k > n + 1:
         return (0, 0, 0, 0)
     if k == n:
-        x0, x1 = r[0] + px(PANEL_W - 8 - PANEL_POWER_W, s), r[0] + px(PANEL_W - 8, s)
-        y0, y1 = r[1] + r[3] - px(44, s), r[1] + r[3] - px(8, s)
+        f = panel_part(m, "footer")
+        if f[2] <= 0 or f[3] <= 0:
+            return f
+        x0, x1 = r[0] + px(wdp - 16 - PANEL_POWER_W, s), r[0] + px(wdp - 16, s)
+        y0, y1 = f[1] + px(12, s), f[1] + px(52, s)
         return (x0, y0, x1 - x0, y1 - y0)
+    if k == n + 1:
+        h = panel_part(m, "heading")
+        if h[2] <= 0 or h[3] <= 0:
+            return h
+        x0, x1 = r[0] + px(wdp - PANEL_SIDE - 112, s), r[0] + px(wdp - PANEL_SIDE, s)
+        return (x0, h[1], x1 - x0, px(PANEL_ROW_H, s))
     return panel_tile_rect(m, k)
 
 
@@ -5494,21 +5663,34 @@ def pin_tile(kind, path):
 
 
 def grid_move(m, dx, dy):
-    """ui_menu_grid_move."""
-    n, i = m["tiles"], m["sel"]
-    if i < 0 or i > n:
-        return 0
+    """ui_menu_grid_move (1.6a R4-3: over the places of the tiles shown,
+    n of them, n standing for Power...; GRID_TO_FIELD from the first row
+    with search on)."""
+    tiles, n = m["tiles"], panel_shown(m)
+    sel = m["sel"]
+    i = n if sel == tiles else panel_pos(m, sel) if 0 <= sel < tiles else -1
+    if i < 0:
+        return panel_item(m, 0) if n > 0 else tiles
+    j = i
     if dx:
-        return (i + 1) % (n + 1) if dx > 0 else (i + n) % (n + 1)
-    if dy > 0:
-        return 0 if i == n else i + MENU_COLS if i + MENU_COLS < n else n
-    if dy < 0:
-        return n - 1 if i == n else i - MENU_COLS if i - MENU_COLS >= 0 else n
-    return i
+        j = (i + 1) % (n + 1) if dx > 0 else (i + n) % (n + 1)
+    elif dy > 0:
+        j = n if n == 0 else 0 if i == n else i + MENU_COLS if i + MENU_COLS < n else n
+    elif dy < 0:
+        if i == n:
+            j = n - 1 if n > 0 else n
+        elif i - MENU_COLS >= 0:
+            j = i - MENU_COLS
+        else:
+            return GRID_TO_FIELD if m.get("query") is not None else tiles
+    return tiles if j == n else panel_item(m, j)
 
 
-def menu_place_m(s, bar):
-    return menu_place_panel(s, bar, MENU_APPS)          # 1.5 stage 15e: the M panel with its apps alone
+GRID_TO_FIELD = -2
+
+
+def menu_place_m(s, bar, width=None, size=MPANEL_MEDIUM):
+    return menu_place_panel(s, bar, MENU_APPS, width, size)     # 1.5 stage 15e: the M panel with its apps alone
 
 
 def menu_place_at(s, width, bar, x, y, kind="desktop"):
@@ -5521,13 +5703,16 @@ def menu_new(kind, s, r, greyed=0, ticked=0, alt=0, pins=None):
     """1.5 stage 15e: alt (the rows showing their alternative); the M
     panel's pins [(name, icon)], its tiles the apps and the pins."""
     pins = list(pins or [])
+    # 1.6a R4-3: the panel's size and style, its query (None: search off), matches, the field's focus.
     return {"kind": kind, "s": s, "r": r, "sel": -1, "ring": False, "greyed": greyed, "ticked": ticked, "alt": alt,
-            "pins": pins, "tiles": MENU_APPS + len(pins), "page": 0}
+            "pins": pins, "tiles": MENU_APPS + len(pins), "page": 0, "psize": MPANEL_MEDIUM, "pstyle": 0,
+            "query": None, "match": 0, "field": False}
 
 
 def menu_count(m):
-    """ui_menu_count: the M panel's tiles and Power..., another menu's rows."""
-    return m["tiles"] + 1 if m["kind"] == "M" else len(MENU_DEFS[m["kind"]]["rows"])
+    """ui_menu_count: the M panel's tiles, Power... and All apps (1.6a
+    R4-3), another menu's rows."""
+    return m["tiles"] + 2 if m["kind"] == "M" else len(MENU_DEFS[m["kind"]]["rows"])
 
 
 def menu_label(m, row):
@@ -5538,6 +5723,8 @@ def menu_label(m, row):
             return d["labels"][row]
         if row == m["tiles"]:
             return d["labels"][MENU_APPS]
+        if row == m["tiles"] + 1:
+            return PANEL_ALL                            # 1.6a R4-3 (desktop.c's desk_row_label)
         i = row - MENU_APPS
         return m["pins"][i][0] if 0 <= i < len(m["pins"]) else b"?"
     a = MENU_ALTS.get((k, row))
@@ -5559,6 +5746,8 @@ def menu_action(m, row):
             return d["actions"][row]
         if row == m["tiles"]:
             return "power"
+        if row == m["tiles"] + 1:
+            return "m_all"                              # 1.6a R4-3
         return "m_tile" if MENU_APPS <= row < m["tiles"] else None
     a = MENU_ALTS.get((k, row))
     if a and (m.get("alt", 0) >> row) & 1:
@@ -5638,22 +5827,16 @@ def wordmark(scr, tok, pen, top, ts, r_heavy, r_light):
         pen += K.mul(a + track, ts)
 
 
-def panel_selected(scr, tok, m, t, power):
-    """1.5 stage 15e: the selected tile's or Power...'s marks."""
+def panel_selected(scr, tok, m, t, row):
+    """1.5 stage 15e: the selected tile's or Power...'s marks. 1.6a R4-3
+    (CHANGED): a cell's plate (radius 8, inset 2 dp) and ring (radius 10,
+    2 dp), a row's (Power..., All apps) plate and ring at its edge
+    (radius 8)."""
     s = m["s"]
     g = px(2, s)
-    if power:
-        fill_round(scr, t, px(4, s), 15, tok["surface.active"])
-        ins = px(4, s)
-        fill(scr, (t[0], t[1] + ins, g, t[3] - 2 * ins), tok["accent"])
-        if m["ring"]:
-            frame_round(scr, (t[0] + g, t[1], t[2] - 2 * g, t[3]), px(4, s), g, 15, tok["accent"])
-        return
-    fill_round(scr, inflate(t, -g), px(6, s), 15, tok["surface.active"])
-    bx0, bx1, by0, by1 = t[0] + px(28, s), t[0] + px(68, s), t[1] + px(82, s), t[1] + px(84, s)
-    fill(scr, (bx0, by0, bx1 - bx0, by1 - by0), tok["accent"])
+    fill_round_aa(scr, t if row else inflate(t, -g), px(8, s), tok["surface.active"], 256)
     if m["ring"]:
-        frame_round(scr, t, px(8, s), g, 15, tok["accent"])
+        frame_round_aa(scr, t, px(8 if row else 10, s), g, tok["accent"], 256)
 
 
 def panel_label(scr, tok, f, t, y, most, label):
@@ -5671,22 +5854,59 @@ def panel_label(scr, tok, f, t, y, most, label):
     text(scr, f, t[0] + (t[2] - w) // 2, y, show, tok["text"])
 
 
-def panel_draw(scr, tok, m):
-    """1.5 stage 15e: the M panel (ui_menu_draw_tiles)."""
+def panel_field_draw(scr, tok, m, f, fr):
+    """1.6a R4-3: the search field (ui_menu.c's panel_field): surface.side
+    (radius 8); a 1 dp text.muted2 edge, or 2 dp accent while focused;
+    the search icon (16 dp, muted) 12 dp in; the query (text) or the
+    placeholder (text.muted2) 40 dp in; the caret after the query while
+    focused."""
+    s = m["s"]
+    R, ip = px(8, s), px(16, s)
+    fill_round_aa(scr, fr, R, tok["surface.side"], 256)
+    edge = tok["accent"] if m["field"] else tok["text.muted2"]
+    frame_round_aa(scr, fr, R, px(2 if m["field"] else 1, s), edge, 256)
+    icon(scr, "search", fr[0] + px(12, s), fr[1] + (fr[3] - ip) // 2, ip, tok["text.muted"])
+    typed = bool(m.get("query"))
+    t = m["query"] if typed else PANEL_PLACEHOLDER
+    tx, ty = fr[0] + px(40, s), fr[1] + (fr[3] - fheight(f)) // 2
+    text(scr, f, tx, ty, t, tok["text"] if typed else tok["text.muted2"])
+    if m["field"]:
+        cx = tx + (text_w(f, t) if typed else 0) + px(1, s)
+        fill(scr, (cx, ty, px(1, s), fheight(f)), tok["text"])
+
+
+def panel_draw(scr, tok, m, backdrop=None, glass=256):
+    """1.5 stage 15e: the M panel (ui_menu_draw_tiles). 1.6a R4-3
+    (CHANGED; the owner's Q1-Q9): style 1 (Grid) of size m["psize"]: the
+    rounded shape (radius 18) in surface.window over backdrop at glass
+    (glass_round; none: plain at glass); the search field (search on); the
+    heading row ("Pinned", or "Apps" while searching, bold; All apps, its
+    text and chevron right-aligned); the tiles shown (the taskbar's tile
+    paint, radius 12, 1 dp edge; the apps in their colours, the pins
+    slate) with their labels (small) below; "No apps match" (muted) when
+    nothing matches; the page dots; the footer (its divider, the avatar
+    in accent with a bold "u", "user", Power...); the 1 dp edge in
+    border.panel. No header row (Q8)."""
     d, s, r = MENU_DEFS["M"], m["s"], m["r"]
-    R, e = px(6, s), px(1, s)
-    fill_round(scr, r, R, 15, tok["surface"])
-    P, hy, hh = px(24, s), r[1] + px(4, s), px(52, s) - px(4, s)
-    icon(scr, "M", r[0] + px(16, s), hy + (hh - P) // 2, P, tok["accent"])
-    wordmark(scr, tok, (r[0] + px(52, s)) << 8, (hy + (hh - px(10, s)) // 2) << 8, K.fx(10 * s, 56),
-             K.fx(500 * s, 2576), K.fx(250 * s, 2576))
-    x0, x1 = r[0] + px(16, s), r[0] + px(PANEL_W - 16, s)
-    fill(scr, (x0, r[1] + px(56, s), x1 - x0, px(57, s) - px(56, s)), tok["border"])
-    fill(scr, (x0, r[1] + r[3] - px(52, s), x1 - x0, px(1, s)), tok["border"])
-    f, fb = font(s, False), font(s, True)
-    ip = px(PANEL_ICON, s)
-    hy, hh = r[1] + px(PANEL_HEAD_Y, s), px(PANEL_HEAD_Y + 40, s) - px(PANEL_HEAD_Y, s)
-    text(scr, fb, r[0] + px(PANEL_GRID_X, s), hy + (hh - fheight(fb)) // 2, PANEL_HEADING, tok["text"])
+    pd = panel_def(m)
+    R, e, sp = px(PANEL_RADIUS, s), px(1, s), px(16, s)
+    glass_round(scr, r, R, tok["surface.window"], backdrop, glass, glass)
+    f, fb, fs = font(s, False), font(s, True), font_small(s)
+    fr = panel_field(m)
+    if fr[2] > 0 and fr[3] > 0:
+        panel_field_draw(scr, tok, m, f, fr)
+    hr = panel_part(m, "heading")
+    if hr[2] > 0 and hr[3] > 0:
+        rh = px(PANEL_ROW_H, s)
+        text(scr, fb, r[0] + px(PANEL_SIDE, s), hr[1] + (rh - fheight(fb)) // 2,
+             PANEL_HEADING_SEARCH if panel_searching(m) else PANEL_HEADING, tok["text"])
+        ar = panel_rect(m, m["tiles"] + 1)
+        if m["sel"] == m["tiles"] + 1:
+            panel_selected(scr, tok, m, ar, True)
+        ix, tw = ar[0] + ar[2] - px(12, s) - sp, text_w(f, PANEL_ALL)
+        icon(scr, "chevron", ix, ar[1] + (ar[3] - sp) // 2, sp, tok["text"])
+        text(scr, f, ix - px(4, s) - tw, ar[1] + (ar[3] - fheight(f)) // 2, PANEL_ALL, tok["text"])
+    tp, ty0 = px(pd[4], s), px(PANEL_TILE_Y, s)
     for k in range(m["tiles"]):
         tr = panel_tile_rect(m, k)
         if tr[2] <= 0 or tr[3] <= 0:
@@ -5694,31 +5914,48 @@ def panel_draw(scr, tok, m):
         if k == m["sel"]:
             panel_selected(scr, tok, m, tr, False)
         if k < MENU_APPS:
-            lab, ic = d["labels"][k], d["icons"][k]
+            lab, ic, tile = d["labels"][k], PANEL_APP_ICONS[k], PANEL_APP_TILES[k]
         else:
             lab, ic = m["pins"][k - MENU_APPS] if k - MENU_APPS < len(m["pins"]) else (b"", None)
+            tile = None
+        tb = (tr[0] + (tr[2] - tp) // 2, tr[1] + ty0, tp, tp)
         if ic:
-            icon(scr, ic, tr[0] + px(24, s), tr[1] + px(8, s), ip, tok["accent"])
-        panel_label(scr, tok, f, tr, tr[1] + px(62, s), px(88, s), lab)
+            tile_paint(scr, tb, px(PANEL_TILE_R, s), tile, ic, False, e)
+        panel_label(scr, tok, fs, tr, tb[1] + tb[3] + ty0, tr[2] - px(8, s), lab)
+    ga = panel_area(m)
+    if panel_searching(m) and panel_shown(m) == 0 and ga[2] > 0 and ga[3] > 0:
+        nw = text_w(f, PANEL_NONE)
+        text(scr, f, r[0] + (r[2] - nw) // 2, ga[1] + px(24, s), PANEL_NONE, tok["text.muted"])
     pages = panel_pages(m)
     for i in range(pages if pages > 1 else 0):          # the page dots
         cell = panel_dot_cell(m, i)
         d0, d1, e0, e1 = px(4, s), px(12, s), px(16, s), px(24, s)
-        fill_round(scr, (cell[0] + d0, cell[1] + e0, d1 - d0, e1 - e0), px(4, s), 15,
-                   tok["accent"] if i == m["page"] else tok["text.muted"])
-    pw = panel_rect(m, m["tiles"])
-    if m["sel"] == m["tiles"]:
-        panel_selected(scr, tok, m, pw, True)
-    sp, ty = px(16, s), pw[1] + (pw[3] - fheight(f)) // 2
-    icon(scr, "power", pw[0] + px(16, s), pw[1] + (pw[3] - sp) // 2, sp, tok["text"])
-    text(scr, f, pw[0] + px(44, s), ty, d["labels"][MENU_APPS], tok["text"])
-    frame_round(scr, r, R, e, 15, tok["border.panel"])
+        fill_round_aa(scr, (cell[0] + d0, cell[1] + e0, d1 - d0, e1 - e0), px(4, s),
+                      tok["accent"] if i == m["page"] else tok["text.muted"], 256)
+    ft = panel_part(m, "footer")
+    if ft[2] > 0 and ft[3] > 0:
+        x0, x1 = r[0] + px(16, s), r[0] + r[2] - px(16, s)
+        fill(scr, (x0, ft[1], x1 - x0, e), tok["border"])
+        av = px(32, s)
+        a = (r[0] + px(PANEL_SIDE, s), ft[1] + (ft[3] - av) // 2, av, av)
+        fill_round_aa(scr, a, av // 2, tok["accent"], 256)
+        uw = text_w(fb, b"u")
+        text(scr, fb, a[0] + (a[2] - uw) // 2, a[1] + (a[3] - fheight(fb)) // 2, b"u", tok["text.on.accent"])
+        text(scr, f, a[0] + a[2] + px(12, s), ft[1] + (ft[3] - fheight(f)) // 2, b"user", tok["text"])
+        pw = panel_rect(m, m["tiles"])
+        if m["sel"] == m["tiles"]:
+            panel_selected(scr, tok, m, pw, True)
+        ty = pw[1] + (pw[3] - fheight(f)) // 2
+        icon(scr, "power", pw[0] + px(16, s), pw[1] + (pw[3] - sp) // 2, sp, tok["text"])
+        text(scr, f, pw[0] + px(44, s), ty, d["labels"][MENU_APPS], tok["text"])
+    frame_round_aa(scr, r, R, e, tok["border.panel"], 256)
 
 
-def menu_draw(scr, tok, m):
-    """A menu (ui_menu.h's rules)."""
+def menu_draw(scr, tok, m, backdrop=None, glass=256):
+    """A menu (ui_menu.h's rules); 1.6a R4-3: the M panel's backdrop and
+    glass (ui_menu_set_glass's; another menu ignores them)."""
     if m["kind"] == "M":
-        return panel_draw(scr, tok, m)                  # 1.5 stage 15e: the M panel
+        return panel_draw(scr, tok, m, backdrop, glass)     # 1.5 stage 15e: the M panel
     d, s, r = MENU_DEFS[m["kind"]], m["s"], m["r"]
     R, e = px(6, s), px(1, s)
     fill_round(scr, r, R, 15, tok["surface"])
@@ -5847,7 +6084,7 @@ def undo_menu_kind(kind, top):
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
        "mouse": "the mouse", "key": "the Super key", "esc": "Esc", "outside": "a click outside",
        "windows": "the Super key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
-       "close": "the close button"}
+       "close": "the close button", "apps": "the App grid button"}     # 1.6a R4-3: the last
 KEYS = {"up": "up", "down": "down", "ret": "enter", "kp_enter": "enter", "tab": "tab", "esc": "esc",
         "meta_l": "windows", "meta_r": "windows",
         "left": "left", "right": "right",             # 1.5 stage 15e: the M panel's grid (the Menu key: key())
@@ -5953,6 +6190,7 @@ class Menus:
         self.dk = DeskKeys()
         self.menu, self.dlg = None, None
         self.x, self.y = wm.x, wm.y
+        self.moved = False
         self.left, self.press = False, None
         self.m_state = "normal"
         self.done, self.restart, self.shutdown = None, False, False
@@ -5978,12 +6216,189 @@ class Menus:
         self.tile_key = lambda tile: "pin %d" % tile
         self.panel, self.menu_tile, self.done_tile = None, -1, -1
         self.menu_pin, self.done_pin, self.done_win = -1, -1, None     # 1.5 stage 15f
+        # 1.6a R4-3: the M panel's size (desktop.c's mpanel= test option) and
+        # its query (the state page's; None: search off, the boot option
+        # search=nomem), at most QUERY_CAP - 1 characters.
+        self.mpanel_size, self.search = MPANEL_MEDIUM, b""
+        # 1.6a R4-3: the App grid (ui_menus.h's rules): open or not, its
+        # state (agrid_new's), the item a left press is on, its query
+        # (None: search off, as the M panel's), the App grid button's
+        # state; grid_was: the grid was open when the last packet came
+        # (desktop.c keeps that packet from the window manager and Files).
+        self.grid_open, self.grid, self.grid_press, self.grid_search = False, None, -1, b""
+        self.apps_state, self.grid_was = "normal", False
 
     # 1.6a R4-2c: the M button's cell and the clock's box where the dock
     # last put them (desktop.c's desk_dock_moved tells the menus).
     @property
     def m_cell(self):
         return self.wm.dock_layout()["m_cell"]
+
+    @property
+    def apps_cell(self):
+        """1.6a R4-3: the App grid button's cell (the dock's last item)."""
+        return self.wm.dock_layout()["apps"]
+
+    def over_apps(self):
+        return WM.inside(self.apps_cell, self.x, self.y)
+
+    # ---- 1.6a R4-3: the App grid (ui_menus.c's menus_grid_*; the lines desktop.c logs) ----
+
+    def grid_label(self, k):
+        return MENU_DEFS["M"]["labels"][k].decode() if 0 <= k < MENU_APPS else "?"
+
+    def grid_select(self, k, by_key):
+        g = self.grid
+        if g["sel"] == k and g["by_key"] == by_key:
+            return
+        g["sel"], g["by_key"] = k, by_key
+        if k < 0:
+            self.ev("App grid: nothing selected")
+        else:
+            self.ev("App grid: %s selected (%s)" % (self.grid_label(k), "the keyboard" if by_key else "the pointer"))
+
+    def grid_field(self, on):
+        g = self.grid
+        if (on and g["query"] is None) or g["field"] == on:
+            return
+        g["field"] = on
+        if on:
+            self.grid_select(-1, False)
+            self.ev("App grid: the search field focused")
+
+    def grid_page_to(self, page):
+        g = self.grid
+        if not agrid_turn(g, page):
+            return
+        self.ev("App grid page %d of %d" % (g["page"] + 1, agrid_pages(g)))
+        sel = g["sel"]
+        if sel >= 0 and agrid_page_of(g, sel) != g["page"]:
+            first = next((k for k in range(g["n"]) if agrid_page_of(g, k) == g["page"]), -1)
+            self.grid_select(first if g["by_key"] else -1, g["by_key"])
+
+    def grid_query(self, clear, ch):
+        if self.grid_search is None:
+            return
+        q = b"" if clear else self.grid_search[:-1] if ch == b"\b" else \
+            self.grid_search + ch if len(self.grid_search) + 1 < QUERY_CAP else self.grid_search
+        self.grid_search = q
+        g = self.grid
+        agrid_search(g, q)
+        first = agrid_first(g) if agrid_searching(g) else -1     # 1.6a R4-3: typing wins
+        if first < 0:
+            self.grid_select(-1, False)
+        if agrid_searching(g):
+            n = agrid_shown(g)
+            self.ev("App grid search '%s': %d %s" % (q.decode(), n, "app" if n == 1 else "apps"))
+        else:
+            self.ev("App grid search cleared")
+        if first >= 0:
+            self.grid_select(first, True)
+
+    def open_grid(self, by_key):
+        """ui_menus_open_grid: the query cleared (search on), the first
+        item selected by the keyboard."""
+        if self.grid_open or self.menu or self.dlg:
+            return
+        if self.grid_search is not None:
+            self.grid_search = b""
+        g = self.grid = agrid_new(self.wm.s, self.wm.w, self.wm.h, self.wm.bar, MENU_APPS, self.grid_search)
+        if by_key:
+            g["sel"], g["by_key"] = agrid_first(g), True
+        self.grid_open, self.grid_press = True, -1
+        self.ev("App grid opened by %s, %d apps, %d x %d a page%s" % (
+            "the keyboard" if by_key else "the mouse", g["n"], agrid_cols(g), agrid_rows(g),
+            ", %s selected" % self.grid_label(g["sel"]) if g["sel"] >= 0 else ""))
+
+    def grid_close(self, why):
+        if not self.grid_open:
+            return
+        self.grid_open, self.grid_press = False, -1
+        self.ev("App grid closed (%s)" % WHY[why])
+        self.wm_follows()
+
+    def grid_choose(self, k):
+        self.ev("App grid: %s chosen" % self.grid_label(k))
+        self.grid_close("chosen")
+        if 0 <= k < MENU_APPS:
+            self.app(k)
+
+    def grid_pointer(self, down, up, right):
+        """menus_grid_pointer: a packet while the App grid is open."""
+        g, x, y = self.grid, self.x, self.y
+        at = -1 if self.over_apps() or self.over_m() else agrid_at(g, x, y)     # the taskbar is over the grid
+        if self.moved and at >= 0:                      # 1.6a R4-3: only a move changes the selection
+            self.grid_select(at, False)
+        elif self.moved and not g["by_key"]:
+            self.grid_select(-1, False)
+        if down and not self.left:
+            self.left, self.grid_press = True, -1
+            if self.over_apps():
+                self.press = "apps"
+            elif self.over_m():
+                self.grid_close("m")
+                self.press = "m"
+            elif at >= 0:
+                self.press, self.grid_press = "grid", at
+            elif WM.inside(agrid_field(g), x, y):
+                self.press = "grid"
+                self.grid_field(True)
+            elif agrid_dot_at(g, x, y) >= 0:
+                self.press = "grid"
+                self.grid_page_to(agrid_dot_at(g, x, y))
+            else:
+                self.press = "outside"
+                self.grid_close("outside")              # the empty-click close
+        elif right and not self.left and at < 0:
+            self.grid_close("outside")
+        if up and self.left:
+            if self.press == "grid":
+                k = self.grid_press
+                self.left, self.press, self.grid_press = False, None, -1
+                if k >= 0 and k == at:
+                    self.grid_choose(k)
+            else:
+                self.release()
+
+    def grid_key(self, k, pressed):
+        """menus_grid_key: the App grid keeps every key."""
+        if not pressed:
+            return
+        g = self.grid
+        if k == "windows":
+            self.grid_close("windows")
+        elif k in ("up", "down", "left", "right"):
+            if g["field"] and k != "down":
+                return                                  # in the field only Down moves
+            to = agrid_move(g, {"left": -1, "right": 1}.get(k, 0), {"up": -1, "down": 1}.get(k, 0))
+            if to == AGRID_TO_FIELD:
+                self.grid_field(True)
+            elif to >= 0:
+                tp = agrid_page_of(g, to)
+                self.grid_field(False)
+                self.grid_select(to, True)
+                self.grid_page_to(tp)                   # across a page's edge: its page shown
+        elif k == "tab":
+            if not g["field"] and g["query"] is not None:
+                self.grid_field(True)
+                return
+            first = next((i for i in range(g["n"]) if agrid_page_of(g, i) == g["page"]), -1)
+            self.grid_field(False)
+            if first >= 0:
+                self.grid_select(first, True)
+        elif k in ("pgup", "pgdn"):
+            self.grid_page_to(g["page"] + (1 if k == "pgdn" else -1))
+        elif k == "enter":
+            first = agrid_first(g) if agrid_searching(g) else -1
+            if g["sel"] >= 0:
+                self.grid_choose(g["sel"])
+            elif first >= 0:                            # a query typed, nothing selected: its first match
+                self.grid_choose(first)
+        elif k == "esc":
+            if agrid_searching(g):
+                self.grid_query(True, b"")              # the query cleared first; the grid stays
+            else:
+                self.grid_close("esc")
 
     @property
     def clock(self):
@@ -5996,8 +6411,10 @@ class Menus:
         # 1.6a R4-2c: no tile magnified while a menu or a dialog is open
         # (desktop.c's desk_dock_step; files_dialog: the desktop's or Files'
         # dialog, set by the caller).
-        self.wm.dock_block = self.menu is not None or self.dlg is not None or self.wm.files_dialog
+        self.wm.dock_block = self.menu is not None or self.dlg is not None or self.wm.files_dialog or \
+            self.grid_open                              # 1.6a R4-3: the App grid too
         return {"m": self.m_state, "menu": dict(self.menu) if self.menu else None,
+                "grid": dict(self.grid) if self.grid_open else None, "apps": self.apps_state,    # 1.6a R4-3
                 "dock": self.wm.dock_layout(),                  # 1.6a R4-2c: the taskbar's layout
                 "panel": dict(self.panel) if self.panel else None,     # 1.5 stage 15e
                 "dialog": {**self.dlg, "btn": list(self.dlg["btn"])} if self.dlg else None,
@@ -6009,7 +6426,10 @@ class Menus:
         d = self.dlg
         return (self.m_state, (m["kind"], m["r"], m["sel"], m["ring"], m["tiles"]) if m else None,
                 (self.panel["sel"], self.panel["tiles"]) if self.panel else None,
-                (d["focus"], d["ring"], tuple(d["btn"]), d["close"]) if d else None)
+                (d["focus"], d["ring"], tuple(d["btn"]), d["close"]) if d else None,
+                # 1.6a R4-3: the App grid and its button
+                self.apps_state, (self.grid["sel"], self.grid["by_key"], self.grid["field"], self.grid["page"],
+                                  self.grid["query"]) if self.grid_open else None)
 
     def over_m(self):
         return WM.inside(self.m_cell, self.x, self.y)
@@ -6022,7 +6442,13 @@ class Menus:
         if kind == "M":
             # 1.5 stage 15e: the M panel with the pins the caller gives (the kernel drops the gone ones first).
             pins = list(self.panel_pins())[:MENU_TILES_MAX - MENU_APPS]
-            self.menu = menu_new(kind, s, menu_place_panel(s, self.wm.bar), pins=pins)
+            # 1.6a R4-3: centred, its size; the query cleared (search on), its matches.
+            self.menu = menu_new(kind, s, menu_place_panel(s, self.wm.bar, None, self.wm.w, self.mpanel_size),
+                                 pins=pins)
+            self.menu["psize"] = self.mpanel_size
+            if self.search is not None:
+                self.search = b""
+            panel_search(self.menu, self.search)
         else:
             k = undo_menu_kind(kind, self.utop)         # 1.6 stage 3: the Undo/Redo rows on top
             self.menu = menu_new(k, s, menu_place_at(s, self.wm.w, self.wm.bar, self.x, self.y, k))
@@ -6160,7 +6586,11 @@ class Menus:
             self.select(m["page"] * panel_per_page(m) if m["ring"] else -1, m["ring"])
 
     def wheel(self, x, y, notches):
-        """ui_menus_wheel: True if the open M panel takes the notches."""
+        """ui_menus_wheel: True if the open M panel takes the notches (1.6a
+        R4-3: or the App grid, anywhere)."""
+        if self.grid_open and not self.dlg:
+            self.grid_page_to(self.grid["page"] + notches)
+            return True
         m = self.menu
         if self.dlg or not m or m["kind"] != "M" or not WM.inside(m["r"], x, y):
             return False
@@ -6198,12 +6628,15 @@ class Menus:
             return
         i = removed - MENU_APPS
         pins = [p_ for k, p_ in enumerate(m["pins"]) if k != i]
-        tiles = MENU_APPS + len(pins)
+        tiles, old = MENU_APPS + len(pins), m["tiles"]
         m["pins"], m["tiles"] = pins, tiles
-        m["r"] = menu_place_panel(m["s"], self.wm.bar)
+        m["r"] = menu_place_panel(m["s"], self.wm.bar, None, self.wm.w, m["psize"])
+        panel_search(m, m["query"])                     # 1.6a R4-3: the matches for the tiles now
         if removed >= 0:
             m["sel"] = removed if removed < tiles else tiles - 1
-        elif m["sel"] > tiles:
+        elif m["sel"] == old + 1:                       # 1.6a R4-3: All apps follows the tiles
+            m["sel"] = tiles + 1
+        elif m["sel"] == old or m["sel"] > tiles:       # Power... too
             m["sel"] = tiles
         sp = panel_page_of(m, m["sel"])                  # the selected tile's page (or the page shown)
         if panel_turn(m, sp if sp >= 0 else m["page"]):
@@ -6221,6 +6654,84 @@ class Menus:
         else:
             self.ev("menu %s: %s selected (%s)" % (self.name(), menu_label(m, row).decode(),
                                                    "the keyboard" if ring else "the pointer"))
+
+    def field(self, on):
+        """1.6a R4-3 (menus_field): the search field takes (on) or leaves
+        the keyboard focus; on it nothing is selected."""
+        m = self.menu
+        if (on and m.get("query") is None) or m["field"] == on:
+            return
+        m["field"] = on
+        if on:
+            self.select(-1, False)
+            self.ev("menu %s: the search field focused" % self.name())
+
+    def query_edit(self, clear, ch):
+        """1.6a R4-3 (menus_query): the query cleared, ch (bytes) added, or
+        b"\\b" its last character removed; nothing selected; the line."""
+        if self.search is None:
+            return
+        q = b"" if clear else self.search[:-1] if ch == b"\b" else \
+            self.search + ch if len(self.search) + 1 < QUERY_CAP else self.search
+        self.search = q
+        m = self.menu
+        panel_search(m, q)
+        first = panel_item(m, 0) if panel_searching(m) else -1   # 1.6a R4-3: typing wins
+        if first < 0:
+            self.select(-1, False)
+        if panel_searching(m):
+            n = panel_shown(m)
+            self.ev("menu %s search '%s': %d %s" % (self.name(), q.decode(), n, "app" if n == 1 else "apps"))
+        else:
+            self.ev("menu %s search cleared" % self.name())
+        if first >= 0:
+            self.select(first, True)
+
+    def tab(self, back):
+        """1.6a R4-3 (menus_tab): the field, the grid's first tile on the
+        page shown, All apps, Power... and round; the field skipped while
+        search is off, the grid while it shows no tile."""
+        m = self.menu
+        tiles, sel = m["tiles"], m["sel"]
+        cur = 0 if m["field"] else 1 if 0 <= sel < tiles else 2 if sel == tiles + 1 else 3 if sel == tiles else \
+            (0 if back else 3)
+        shown = panel_shown(m)
+        for _ in range(4):
+            cur = (cur + 3) % 4 if back else (cur + 1) % 4
+            if (cur == 0 and m.get("query") is None) or (cur == 1 and shown == 0):
+                continue
+            break
+        if cur == 0:
+            self.field(True)
+            return
+        self.field(False)
+        if cur == 1:
+            k = next((t for t in range(tiles) if panel_page_of(m, t) == m["page"]), -1)
+            self.select(k if k >= 0 else panel_item(m, 0), True)
+        else:
+            self.select(tiles + 1 if cur == 2 else tiles, True)
+
+    def type(self, ch):
+        """1.6a R4-3 (ui_menus_type): a printable character (bytes) or
+        b"\\b" typed with the panel open: the field takes the focus and the
+        query changes; False if nothing takes it. 1.6a R4-3: with the App
+        grid open, into its query."""
+        if self.grid_open and not self.dlg:
+            if self.grid_search is None or (ch != b"\b" and not 0x20 <= ch[0] <= 0x7E):
+                return False
+            self.grid_field(True)
+            self.grid_query(False, ch)
+            self.update_m()
+            return True
+        m = self.menu
+        if not m or m["kind"] != "M" or self.panel is not None or self.dlg or self.search is None:
+            return False
+        if ch != b"\b" and not 0x20 <= ch[0] <= 0x7E:
+            return False
+        self.field(True)
+        self.query_edit(False, ch)
+        self.update_m()
+        return True
 
     def wm_open(self, name):
         """ui_wm_open: open the window, or raise and focus it if it is open
@@ -6251,6 +6762,9 @@ class Menus:
             return
         if kind == "M" and action == "m_tile":
             self.done, self.done_tile = action, row
+            return
+        if kind == "M" and action == "m_all":           # 1.6a R4-3: All apps opens the App grid
+            self.open_grid(by_key)
             return
         if kind in ("M app tile", "M pinned tile"):
             if tile < 0:
@@ -6344,6 +6858,19 @@ class Menus:
             st = "hover"
         else:
             st = "normal"
+        # 1.6a R4-3: the App grid button's state, before the M button's (ui_menus.c)
+        aover = self.over_apps()
+        if self.grid_open:
+            ast = "open"
+        elif self.left and self.press == "apps":
+            ast = "pressed" if aover else "normal"
+        elif aover and not self.left and not self.wm.left and not self.menu and not self.dlg:
+            ast = "hover"
+        else:
+            ast = "normal"
+        if ast != self.apps_state:
+            self.apps_state = ast
+            self.ev("App grid button: %s" % ast)
         if st != self.m_state:
             self.m_state = st
             self.ev("M button: %s" % st)
@@ -6355,16 +6882,25 @@ class Menus:
                 self.close_menu("m")
             elif not self.menu:
                 self.open_menu("M", False)
+        elif press == "apps" and self.over_apps():      # 1.6a R4-3: the App grid button
+            if self.grid_open:
+                self.grid_close("apps")
+            else:
+                self.open_grid(False)
         elif press == "menu" and self.menu:
             row = menu_row_at(self.menu, self.x, self.y)
             if row >= 0 and menu_live(self.menu, row):     # 1.5 stage 13: never a greyed row
                 self.choose(row, False)
 
     def pointer(self, x, y, down=False, up=False, right=False, double=False):
+        self.moved = (x, y) != (self.x, self.y)         # 1.6a R4-3: a resting pointer selects nothing (M panel, App grid)
         self.x, self.y = x, y
+        self.grid_was = self.grid_open                  # 1.6a R4-3
         if down or right:
             self.dk.pointer()                           # 1.5 stage 9b
-        if self.dlg:
+        if self.dlg is None and self.grid_open:
+            self.grid_pointer(down, up, right)          # 1.6a R4-3
+        elif self.dlg:
             at = dialog_hit(self.dlg, x, y)
             if down and not self.left:
                 self.left = True
@@ -6388,9 +6924,10 @@ class Menus:
             row = menu_row_at(self.menu, x, y)
             if row >= 0 and not menu_live(self.menu, row):
                 row = -1                                # 1.5 stage 13: a greyed row is as no row
-            if row >= 0:
+            rests = self.menu["kind"] == "M" and not self.moved     # 1.6a R4-3: the owner's rule
+            if not rests and row >= 0:
                 self.select(row, False)
-            elif not self.menu["ring"]:
+            elif not rests and not self.menu["ring"]:
                 self.select(-1, False)
             inside = WM.inside(self.menu["r"], x, y)
             if down and not self.left:
@@ -6403,10 +6940,15 @@ class Menus:
                         dot = panel_dot_at(self.menu, x, y)
                         if dot >= 0:
                             self.page_to(dot)
+                        # 1.6a R4-3: a press on the search field gives it the keyboard focus
+                        self.field(WM.inside(panel_field(self.menu), x, y))
                 else:
                     self.press = "outside"
                     # 1.5 stage 15e: on the panel under a tile's menu: the menu alone
                     self.close_menu("outside", self.panel is not None and WM.inside(self.panel["r"], x, y))
+                    # 1.6a R4-3: on the App grid button with the M panel open: kept as the button's
+                    if not self.menu and self.over_apps():
+                        self.press = "apps"
             elif right and not inside:
                 self.close_menu("outside", self.panel is not None and WM.inside(self.panel["r"], x, y))
             elif right and self.menu["kind"] == "M" and not self.left:
@@ -6420,6 +6962,8 @@ class Menus:
                 self.release()
         elif down and self.over_m() and not self.wm.left:
             self.left, self.press = True, "m"
+        elif down and self.over_apps() and not self.wm.left:
+            self.left, self.press = True, "apps"        # 1.6a R4-3: the App grid button
         elif right and self.over_m() and not self.wm.left:
             self.open_menu("M", False)              # 1.5 stage 15c: as its left click
         else:
@@ -6452,13 +6996,14 @@ class Menus:
         """1.5 stage 8 (desktop_pointer): the middle button pressed, after
         the packet's pointer() call; nothing with a menu or the dialog open."""
         self.dk.pointer()                               # 1.5 stage 9b
-        if not self.menu and not self.dlg:
+        if not self.menu and not self.dlg and not self.grid_open and not self.grid_was:     # 1.6a R4-3
             self.wm.middle(x, y)
         self.wm.tip_press()                             # 1.5 stage 15f
 
     def close(self):
         """1.5 stage 9b (ui_menus_close): a Super key shortcut closes an open
-        menu first."""
+        menu first (1.6a R4-3: and the App grid)."""
+        self.grid_close("windows")
         if self.menu:
             self.close_menu("windows")
         self.update_m()
@@ -6487,6 +7032,8 @@ class Menus:
                 self.ev("dialog Power: %s focused" % DIALOG_PARTS[self.dlg["focus"]])
             elif pressed and k == "esc":
                 self.dlg_close("esc")
+        elif self.grid_open:
+            self.grid_key(k, pressed)                   # 1.6a R4-3: the App grid keeps every key
         elif k == "windows":
             if pressed and self.menu and (self.menu["kind"] == "M" or self.panel is not None):     # 1.5 stage 15e
                 self.close_menu("windows")
@@ -6496,19 +7043,36 @@ class Menus:
                 self.wm.cancel()
                 self.open_menu("M", True)
         elif self.menu and self.menu["kind"] == "M":
-            # 1.5 stage 15e: the M panel's grid, its tiles' menus.
+            # 1.5 stage 15e: the M panel's grid, its tiles' menus. 1.6a R4-3: the field (in it only Down
+            # moves), Tab's order (Shift+Tab back), Enter's first match, Esc's two steps.
+            m = self.menu
             if pressed and k in ("up", "down", "left", "right"):
-                to = grid_move(self.menu, {"left": -1, "right": 1}.get(k, 0), {"up": -1, "down": 1}.get(k, 0))
-                tp = panel_page_of(self.menu, to)
-                if tp >= 0 and panel_turn(self.menu, tp):     # across a page's edge: its page shown
-                    self.ev_paged()
-                self.select(to, True)
+                if not m["field"] or k == "down":
+                    to = grid_move(m, 0, 0) if m["field"] else \
+                        grid_move(m, {"left": -1, "right": 1}.get(k, 0), {"up": -1, "down": 1}.get(k, 0))
+                    if to == GRID_TO_FIELD:
+                        self.field(True)
+                    else:
+                        tp = panel_page_of(m, to)
+                        if tp >= 0 and panel_turn(m, tp):     # across a page's edge: its page shown
+                            self.ev_paged()
+                        self.field(False)
+                        self.select(to, True)
+            elif pressed and k == "tab":
+                self.tab(bool(mods & {"shift", "shift_r"}))
             elif pressed and k in ("pgup", "pgdn"):
-                self.page_to(self.menu["page"] + (1 if k == "pgdn" else -1))
-            elif pressed and k == "enter" and self.menu["sel"] >= 0:
-                self.choose(self.menu["sel"], True)
+                self.page_to(m["page"] + (1 if k == "pgdn" else -1))
+            elif pressed and k == "enter":
+                first = panel_item(m, 0) if panel_searching(m) else -1
+                if m["sel"] >= 0:
+                    self.choose(m["sel"], True)
+                elif first >= 0:                        # a query typed, nothing selected: its first match
+                    self.choose(first, True)
             elif pressed and k == "esc":
-                self.close_menu("esc")
+                if panel_searching(m):
+                    self.query_edit(True, b"")          # the query cleared first; the panel stays
+                else:
+                    self.close_menu("esc")
             elif pressed and k == "menu":
                 self.tile_menu(self.menu["sel"], True)
         elif self.menu:
@@ -6539,7 +7103,8 @@ def scene_menus(scr, tok, s, name):
         menu["sel"] = 1
     elif name.startswith("menu_"):
         m = "open"
-        menu = menu_new("M", s, menu_place_m(s, bar))
+        menu = menu_new("M", s, menu_place_m(s, bar, W))       # 1.6a R4-3: centred
+        panel_search(menu, b"")                                 # search on, nothing typed
         if name == "menu_key":
             menu["sel"], menu["ring"] = 0, True
         elif name == "menu_hover":
@@ -6585,7 +7150,8 @@ MENU_SCENES = ("mbutton_hover", "mbutton_pressed", "menu_mouse", "menu_key", "me
 PANEL_PINS = (("D", b"/home/user/Documents"), ("D", b"/home/user/Music"), ("D", b"/home/user/Work/Projects"),
               ("F", b"/home/user/Desktop/notes.txt"), ("F", b"/home/user/Documents/Quarterly report 2026.pdf"),
               ("L", b"/home/user/Desktop/shortcut"))
-PANEL_SCENES = ("panel_pins", "panel_hover", "panel_ring", "panel_power", "panel_tilemenu")
+PANEL_SCENES = ("panel_pins", "panel_hover", "panel_ring", "panel_power", "panel_tilemenu",
+                "panel_small", "panel_large", "panel_search", "panel_allapps")     # 1.6a R4-3: the last four
 
 
 def scene_panel(scr, tok, s, name):
@@ -6596,9 +7162,22 @@ def scene_panel(scr, tok, s, name):
     pins = [pin_tile(k, pth) for k, pth in PANEL_PINS]
     if name == "panel_ring":
         pins += [pin_tile("D", b"/home/user/Pins/Pin %02d" % k) for k in range(6, 32)]
-    m = menu_new("M", s, menu_place_panel(s, bar), pins=pins)
+    # 1.6a R4-3: each size's placement, search on as the desktop opens it (the field); panel_search ("co"
+    # typed, the field focused), panel_allapps (All apps selected by the keyboard, the ring).
+    size = {"panel_small": MPANEL_SMALL, "panel_large": MPANEL_LARGE}.get(name, MPANEL_MEDIUM)
+    m = menu_new("M", s, menu_place_panel(s, bar, None, W, size), pins=pins)
+    m["psize"] = size
+    panel_search(m, b"")
     tm = None
-    if name == "panel_hover":
+    if name in ("panel_small", "panel_large"):
+        m["sel"], m["ring"] = 0, True
+    elif name == "panel_search":
+        panel_search(m, b"co")
+        m["field"] = True
+        m["sel"], m["ring"] = panel_item(m, 0), True    # typing wins: the first match with the ring
+    elif name == "panel_allapps":
+        m["sel"], m["ring"] = m["tiles"] + 1, True
+    elif name == "panel_hover":
         m["sel"] = 4
     elif name == "panel_ring":
         m["sel"], m["ring"] = m["tiles"] - 1, True
@@ -6615,10 +7194,256 @@ def scene_panel(scr, tok, s, name):
     menu_draw(scr, tok, m)
     desc = "the M panel at (%d, %d) %dx%d, %d tiles, tile %d selected%s, page %d of %d" % (
         m["r"] + (m["tiles"], m["sel"], ", the ring on" if m["ring"] else "", m["page"] + 1, panel_pages(m)))
+    if panel_searching(m):                              # 1.6a R4-3
+        desc += ", search '%s': %d shown%s" % (m["query"].decode(), panel_shown(m),
+                                               ", the field focused" if m["field"] else "")
     if tm is not None:
         menu_draw(scr, tok, tm)
         desc += "; the M pinned tile menu at (%d, %d) %dx%d, row %d selected" % (tm["r"] + (tm["sel"],))
     return desc
+
+
+# ---- 1.6a R4-3: the App grid (kernel/display/ui_appgrid.h) ----
+
+AGRID_FIELD_W, AGRID_FIELD_H, AGRID_FIELD_Y, AGRID_TOP, AGRID_SIDE = 360, 40, 48, 120, 64
+AGRID_CELL_W, AGRID_CELL_H, AGRID_DOTS_H, AGRID_COLS_MAX, AGRID_ROWS_MAX = 128, 124, 24, 6, 4
+AGRID_TILE, AGRID_TILE_R, AGRID_TILE_Y, AGRID_DIM, AGRID_ITEMS_MAX, AGRID_TO_FIELD = 76, 20, 8, 141, 64, -2
+AGRID_NONE = b"No apps match"
+
+
+def agrid_new(s, w, h, bar_y, n, query):
+    """ui_appgrid_init: n items (the apps), nothing selected, page 0;
+    query None: search off (no field)."""
+    g = {"s": s, "w": w, "h": h, "bar_y": bar_y, "n": max(0, min(n, AGRID_ITEMS_MAX)), "sel": -1,
+         "by_key": False, "field": False, "page": 0}
+    agrid_search(g, query)
+    return g
+
+
+def agrid_cols(g):
+    c = (g["w"] * 4 // g["s"] - 2 * AGRID_SIDE) // AGRID_CELL_W
+    return max(1, min(c, AGRID_COLS_MAX))
+
+
+def agrid_rows(g):
+    r = (g["bar_y"] * 4 // g["s"] - AGRID_TOP - AGRID_DOTS_H) // AGRID_CELL_H
+    return max(1, min(r, AGRID_ROWS_MAX))
+
+
+def agrid_per_page(g):
+    return agrid_cols(g) * agrid_rows(g)
+
+
+def agrid_searching(g):
+    return bool(g["query"])
+
+
+def agrid_search(g, query):
+    """ui_appgrid_search: app names only, word starts; page 0 while searching."""
+    g["query"], g["match"] = query, 0
+    for k in range(min(MENU_APPS, g["n"])):
+        if name_matches(MENU_DEFS["M"]["labels"][k], query):
+            g["match"] |= 1 << k
+    if agrid_searching(g):
+        g["page"] = 0
+
+
+def agrid_pos(g, k):
+    if not 0 <= k < g["n"]:
+        return -1
+    if not agrid_searching(g):
+        return k
+    if k >= MENU_APPS or not g["match"] >> k & 1:
+        return -1
+    return sum(1 for i in range(k) if g["match"] >> i & 1)
+
+
+def agrid_item_at(g, j):
+    if not agrid_searching(g):
+        return j if 0 <= j < g["n"] else -1
+    shown = [k for k in range(min(MENU_APPS, g["n"])) if g["match"] >> k & 1]
+    return shown[j] if 0 <= j < len(shown) else -1
+
+
+def agrid_shown(g):
+    if not agrid_searching(g):
+        return g["n"]
+    return sum(1 for k in range(min(MENU_APPS, g["n"])) if g["match"] >> k & 1)
+
+
+def agrid_first(g):
+    return agrid_item_at(g, 0)
+
+
+def agrid_pages(g):
+    per, n = agrid_per_page(g), agrid_shown(g)
+    return (n + per - 1) // per if n > per else 1
+
+
+def agrid_page_of(g, k):
+    p = agrid_pos(g, k)
+    return -1 if p < 0 else p // agrid_per_page(g)
+
+
+def agrid_turn(g, page):
+    page = max(0, min(page, agrid_pages(g) - 1))
+    if page == g["page"]:
+        return False
+    g["page"] = page
+    return True
+
+
+def agrid_field(g):
+    if g["query"] is None:
+        return (0, 0, 0, 0)
+    s, fw = g["s"], px(AGRID_FIELD_W, g["s"])
+    return ((g["w"] - fw) // 2, px(AGRID_FIELD_Y, s), fw, px(AGRID_FIELD_H, s))
+
+
+def agrid_area(g):
+    s = g["s"]
+    w = px(AGRID_CELL_W, s) * agrid_cols(g)
+    return ((g["w"] - w) // 2, px(AGRID_TOP, s), w, px(AGRID_CELL_H, s) * agrid_rows(g))
+
+
+def agrid_cell(g, k):
+    if agrid_page_of(g, k) != g["page"]:
+        return (0, 0, 0, 0)
+    s, cols = g["s"], agrid_cols(g)
+    j = agrid_pos(g, k) - g["page"] * agrid_per_page(g)
+    cw, ch = px(AGRID_CELL_W, s), px(AGRID_CELL_H, s)
+    a = agrid_area(g)
+    return (a[0] + cw * (j % cols), a[1] + ch * (j // cols), cw, ch)
+
+
+def agrid_dot_cell(g, i):
+    pages = agrid_pages(g)
+    if pages < 2 or not 0 <= i < pages:
+        return (0, 0, 0, 0)
+    s, a = g["s"], agrid_area(g)
+    dw = px(16, s)
+    return ((g["w"] - pages * dw) // 2 + dw * i, a[1] + a[3], dw, px(AGRID_DOTS_H, s))
+
+
+def _agrid_in(r, x, y):
+    return r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
+
+
+def agrid_at(g, x, y):
+    return next((k for k in range(g["n"]) if _agrid_in(agrid_cell(g, k), x, y)), -1)
+
+
+def agrid_dot_at(g, x, y):
+    pages = agrid_pages(g)
+    return next((i for i in range(pages if pages > 1 else 0) if _agrid_in(agrid_dot_cell(g, i), x, y)), -1)
+
+
+def agrid_move(g, dx, dy):
+    """ui_appgrid_move: Right/Left wrap; Down a row on, else the last item
+    when a later row exists, else stays; Up a row back, else the field
+    (AGRID_TO_FIELD) when it exists, else stays; from nothing or the
+    field: the first item shown; nothing shown: -1."""
+    n, cols = agrid_shown(g), agrid_cols(g)
+    i = -1 if g["field"] else agrid_pos(g, g["sel"])
+    if n == 0:
+        return -1
+    if i < 0:
+        return agrid_item_at(g, 0)
+    j = i
+    if dx > 0:
+        j = (i + 1) % n
+    elif dx < 0:
+        j = (i + n - 1) % n
+    elif dy > 0:
+        j = i + cols if i + cols < n else n - 1 if i // cols < (n - 1) // cols else i
+    elif dy < 0:
+        if i - cols >= 0:
+            j = i - cols
+        else:
+            return AGRID_TO_FIELD if g["query"] is not None else agrid_item_at(g, i)
+    return agrid_item_at(g, j)
+
+
+def agrid_draw(scr, tok, g, backdrop=None):
+    """ui_appgrid_draw: every pixel of the clip from the backdrop (a
+    Frost; None: the pixel below) mixed toward bg.deep at AGRID_DIM; the
+    field (ui_menu_field_draw); each item shown: when selected its plate
+    (inset 4 dp, radius 12, surface.active) and always the ring (inset
+    2 dp, radius 14, 2 dp accent); its tile (76 dp, radius 20, the
+    taskbar's tile paint) 8 dp down, its label (regular) 8 dp under it;
+    "No apps match" (text.muted) 24 dp into the area when nothing
+    matches; the page dots (8 dp, accent on the page shown)."""
+    s, k0 = g["s"], scr.clip
+    deep, pix, W, memo = tok["bg.deep"], scr.pix, scr.w, {}
+    x0, x1 = max(k0[0], 0), min(k0[0] + k0[2], scr.w)
+    for y in range(max(k0[1], 0), min(k0[1] + k0[3], scr.h)):
+        if backdrop is not None and k0[0] >= 0 and k0[0] + k0[2] <= scr.w:
+            row = bytes(backdrop.row(y) if isinstance(backdrop, Frost) else backdrop[y * W * 3:(y + 1) * W * 3])
+            src, so = row, x0 * 3
+        else:
+            src, so = bytes(pix[(y * W + x0) * 3:(y * W + x1) * 3]), 0
+        out = bytearray()
+        for o in range(so, so + (x1 - x0) * 3, 3):      # each pixel mixed toward bg.deep (memoised)
+            key = src[o:o + 3]
+            v = memo.get(key)
+            if v is None:
+                v = memo[key] = rgb3(mix(key[0] << 16 | key[1] << 8 | key[2], deep, AGRID_DIM))
+            out += v
+        pix[(y * W + x0) * 3:(y * W + x1) * 3] = out
+    f = font(s, False)
+    fr = agrid_field(g)
+    if fr[2] > 0 and fr[3] > 0:
+        panel_field_draw(scr, tok, {"s": s, "field": g["field"], "query": g["query"]}, f, fr)
+    tp, ty, g2 = px(AGRID_TILE, s), px(AGRID_TILE_Y, s), px(2, s)
+    for k in range(g["n"]):
+        t = agrid_cell(g, k)
+        if t[2] <= 0 or t[3] <= 0:
+            continue
+        if k == g["sel"]:
+            fill_round_aa(scr, inflate(t, -2 * g2), px(12, s), tok["surface.active"], 256)
+            frame_round_aa(scr, inflate(t, -g2), px(14, s), g2, tok["accent"], 256)
+        if k >= MENU_APPS:
+            continue
+        tb = (t[0] + (t[2] - tp) // 2, t[1] + ty, tp, tp)
+        tile_paint(scr, tb, px(AGRID_TILE_R, s), PANEL_APP_TILES[k], PANEL_APP_ICONS[k], False, px(1, s))
+        panel_label(scr, tok, f, t, tb[1] + tb[3] + ty, t[2] - px(16, s), MENU_DEFS["M"]["labels"][k])
+    a = agrid_area(g)
+    if agrid_searching(g) and agrid_shown(g) == 0:
+        text(scr, f, (g["w"] - text_w(f, AGRID_NONE)) // 2, a[1] + px(24, s), AGRID_NONE, tok["text.muted"])
+    pages = agrid_pages(g)
+    for i in range(pages if pages > 1 else 0):
+        cell = agrid_dot_cell(g, i)
+        fill_round_aa(scr, (cell[0] + px(4, s), cell[1] + px(8, s), px(8, s), px(8, s)), px(4, s),
+                      tok["accent"] if i == g["page"] else tok["text.muted"], 256)
+
+
+AGRID_SCENES = ("appgrid", "appgrid_key", "appgrid_search", "appgrid_none", "appgrid_nosearch", "appgrid_plain",
+                "apps_hover", "apps_pressed")
+
+
+def scene_appgrid(scr, tok, s, name):
+    """tests/desktopdump.c's scene_appgrid (1.6a R4-3)."""
+    W, H = scr.w, scr.h
+    if name in ("apps_hover", "apps_pressed"):
+        L = taskbar(scr, tok, FIXED_CLOCK, apps="hover" if name == "apps_hover" else "pressed")
+        return "the App grid button at (%d, %d) %dx%d" % L["apps"]
+    query = {"appgrid_search": b"co", "appgrid_none": b"zz", "appgrid_nosearch": None}.get(name, b"")
+    plain = name == "appgrid_plain"
+    scene_background(scr, tok, s)
+    if (W, H) not in _glow_frosts:
+        _glow_frosts[(W, H)] = Frost(bytes(scr.pix), W, H, px(4, s))
+    frost = _glow_frosts[(W, H)]
+    g = agrid_new(s, W, H, work_h(H, s), MENU_APPS, query)
+    if name != "appgrid":
+        g["sel"], g["by_key"] = agrid_first(g), True
+    if name == "appgrid_search":
+        g["field"] = True
+    agrid_draw(scr, tok, g, None if plain else frost)
+    taskbar(scr, tok, FIXED_CLOCK, backdrop=None if plain else frost, glass=GLASS["Medium"], apps="open")
+    a, fd = agrid_area(g), agrid_field(g)
+    return "the App grid %d x %d a page (area (%d, %d) %dx%d), the field (%d, %d) %dx%d, %d shown, item %d " \
+        "selected%s%s" % ((agrid_cols(g), agrid_rows(g)) + a + fd + (agrid_shown(g), g["sel"]) +
+                          (", the field focused" if g["field"] else "", ", no backdrop" if plain else ""))
 
 
 # ---- 1.5 stage 15b: the desktop's icons and dialog (kernel/display/ui_deskicons.h, ui_deskdraw.h) ----
@@ -6986,11 +7811,34 @@ def contrast_check(path):
     if outline:
         print("CONTRAST pass the bar's outline (surface.bar.edge, decorative): %d pixels counted" %
               sum(outline.values()))
+    # 1.6a R4-3: the M panel's 1 dp outline (a frame in border.panel, as a
+    # window's) is decorative too: counted, not judged.
+    pnl_edge = defs.get("UI_BORDER_PANEL")
+    poutline = {k: n for k, n in pairs.items() if k[0] == "edge" and k[1] == pnl_edge and k not in pedge}
+    if poutline:
+        print("CONTRAST pass the M panel's outline (border.panel, decorative): %d pixels counted" %
+              sum(poutline.values()))
+        outline = {**outline, **poutline}
+    # 1.6a R4-3 (the owner's Q7): the search field's 1 dp text.muted2 edge
+    # (the M panel's, the App grid's) must reach 3:1 (N) as computed against
+    # each colour recorded under it (the field's fill and its rim); focused,
+    # its 2 dp accent edge is judged with the rings below.
+    mut2 = defs.get("UI_TEXT_MUTED2")
+    fedge = {k: n for k, n in pairs.items() if k[0] == "edge" and k[1] == mut2 and k not in pedge and k not in outline}
+    if fedge:
+        worst = min((contrast(fg, bg), bg) for (_, fg, bg) in fedge)
+        ok = worst[0] >= RULES["N"]
+        print("CONTRAST %s field edges >= 3:1: text.muted2 (%d pixels, %d colours under it), at worst %.2f (on #%06X)" %
+              ("pass" if ok else "FAIL", sum(fedge.values()), len(fedge), worst[0], worst[1]))
+        bad += not ok
+        outline = {**outline, **fedge}
     edge = {k: n for k, n in pairs.items() if k[0] == "edge" and k not in pedge and k not in outline}
     # 1.6a R4-2c: the taskbar's focus and Alt+Tab ring (an `accent` frame 2 dp
     # outside a tile) is a frame too: judged at >= 3:1 (N) as computed against
     # each colour recorded under it (the bar, a tile's rim, and the wallpaper
     # just above the bar where a magnified tile's ring rises over it).
+    # 1.6a R4-3: the M panel's and the App grid's rings and the focused
+    # search field's 2 dp edge are `accent` frames too, judged here.
     acc = defs.get("UI_ACCENT")
     ring = {k: n for k, n in edge.items() if k[1] == acc}
     if ring:
@@ -7150,6 +7998,7 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           "textfield": scene_textfield, "list": scene_list, "grid": scene_grid, "scrollbar": scene_scrollbar}
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_menus(scr, tok, s, n)) for name in MENU_SCENES})
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_panel(scr, tok, s, n)) for name in PANEL_SCENES})  # 15e
+SCENES.update({name: (lambda scr, tok, s, n=name: scene_appgrid(scr, tok, s, n)) for name in AGRID_SCENES})  # R4-3
 
 
 def scale_of(w, h):
@@ -7449,6 +8298,15 @@ def main():
         return coverage_table(sys.argv[2])
     if len(sys.argv) == 3 and sys.argv[1] == "--contrast":
         return contrast_check(sys.argv[2])
+    if len(sys.argv) >= 6 and sys.argv[3] == "--many":  # 1.6a R4-3: W H --many DIR SCENE...: DIR/py-SCENE.ppm each
+        w, h = int(sys.argv[1]), int(sys.argv[2])
+        use_uifont(os.environ.get("DESKTOP_FONT") or None, scale_of(w, h))
+        for scene in sys.argv[5:]:
+            pix, desc = render(w, h, scene)
+            with open(os.path.join(sys.argv[4], "py-%s.ppm" % scene), "wb") as f:
+                f.write(b"P6\n%d %d\n255\n" % (w, h) + pix)
+            print("REF %s %dx%d: %s" % (scene, w, h, desc))
+        return 0
     if len(sys.argv) != 5:
         print(__doc__)
         return 1

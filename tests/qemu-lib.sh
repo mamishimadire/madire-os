@@ -995,11 +995,18 @@ desktop_boot_end() {
 # Enter; Down and Enter on Console is Right, Enter; Up and Enter still
 # reach Power... (Up from the first row); boot 3's Enter on About is Right,
 # Right, Enter.
+# 1.6a R4-3 (CHANGED, the owner's key rules on the R4-3 pre-code report):
+# Up from the first row now reaches the search field, so boot 2 reaches
+# Power... by Left from the first tile (it wraps); the pass text says so.
+# The panel's size is Medium, 560 x 672 dp (below).
 desktop_menu_case() {
     local name=$1 mode=$2 pct=$3 label=$4 extra=${5:-} log w h s shv shp ws ok i pw ph pmost
     w=${mode%%x*}; h=${mode#*x}; h=${h%%x*}; s=$((pct / 25))
     # 1.5 stage 15e: the M panel's size (ui_menu_panel_size).
-    pw=$(( (640 * s + 2) / 4 )); ph=$(( (720 * s + 2) / 4 ))
+    # 1.6a R4-3 (CHANGED, the owner's Q5'): the panel's default size is
+    # Medium, 560 x 672 dp (was 640 x 720), fitted by the same rule below:
+    # 560x512 at 800x600 and 560x672 at 1024x768.
+    pw=$(( (560 * s + 2) / 4 )); ph=$(( (672 * s + 2) / 4 ))
     # 1.6a R4-2c (CHANGED): the panel fits above the floating taskbar's
     # work area (dock_work_h: the screen less the bar's 14 dp gap and its
     # 58 dp height; was the 40 dp bar): 640x512 at 800x600 (was 640x544) and
@@ -1031,7 +1038,7 @@ desktop_menu_case() {
     if grep -qxF "desktop: M button: hover" "$log" && grep -qxF "desktop: M button: pressed" "$log" &&
        grep -qE "^desktop: menu M panel opened by the mouse at \([0-9]+, [0-9]+\) ${pw}x${ph}, 3 tiles$" "$log" &&
        ws 1 && ws 2 && ws 3; then
-        pass "[1.3] $label: the M button on hover, pressed (a click), then the M menu opened by the mouse (no row selected, the M button open; 1.5 stage 15e: the M panel, 640 dp wide, 720 dp tall or as tall as fits, with its three app tiles, logged); the three screens equal tests/desktop_ref.py's rendering pixel for pixel"
+        pass "[1.3] $label: the M button on hover, pressed (a click), then the M menu opened by the mouse (no row selected, the M button open; 1.5 stage 15e: the M panel, since 1.6a R4-3 at Medium, 560 dp wide, 672 dp tall or as tall as fits, with its three app tiles, logged); the three screens equal tests/desktop_ref.py's rendering pixel for pixel"
     else
         fail "[1.3] $label: the M button's states or the M menu opened by a click: $(grep -E '^(WSCREEN [1-3]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
@@ -1102,7 +1109,7 @@ desktop_menu_case() {
             "type:{esc}" "type:o key-line-ok{ret}" "wait:key-line-ok" "type:history{ret}" "wait:    3  history" \
             "type:{meta_l}{right}{right}{ret}" wshot "type:{meta_l}{right}{ret}" "type:echo enter-console-ok{ret}" \
             "wait:enter-console-ok" wshot \
-            "type:{meta_l}{up}{ret}" wshot "type:{meta_l}" wshot "type:{tab}" wshot \
+            "type:{meta_l}{left}{ret}" wshot "type:{meta_l}" wshot "type:{tab}" wshot \
             "type:{esc}" "type:echo after-dialog-ok{ret}" "wait:after-dialog-ok" wshot --shadow "$shp"
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (menu|dialog|open|focus|close)" "$log" | head -n 40 | sed 's/^/      /'
@@ -1139,7 +1146,7 @@ desktop_menu_case() {
        grep -qxF "desktop: dialog Power: Restart focused" "$log" && grep -qxF "desktop: dialog Power closed (Esc)" "$log" &&
        grep -qxF "madire> echo after-dialog-ok" "$log" && grep -qxF "after-dialog-ok" "$log" &&
        ws 8 && ws 9 && ws 10 && ws 11; then
-        pass "[1.3] $label: Up and Enter on Power... open the power dialog with the ring on Cancel; with the dialog open meta_l changes nothing; Tab focuses Restart; Esc cancels and the console goes on (echo after-dialog-ok); four screens pixel for pixel"
+        pass "[1.3] $label: Left (1.6a R4-3: from the first tile, wrapping; was Up) and Enter on Power... open the power dialog with the ring on Cancel; with the dialog open meta_l changes nothing; Tab focuses Restart; Esc cancels and the console goes on (echo after-dialog-ok); four screens pixel for pixel"
     else
         fail "[1.3] $label: the dialog by the keyboard: $(grep -E '^(WSCREEN (8|9|10|11)|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi

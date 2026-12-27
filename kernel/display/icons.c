@@ -70,6 +70,10 @@
  *               (3, 3)-(21, 21)
  * 1.6a R3 (Files' header):
  *   more        three dots at (6, 12), (12, 12) and (18, 12)
+ * 1.6a R4-3 (the M panel and the App grid):
+ *   search      a magnifier: a circle at (10.5, 10.5), radius 6.5 (30-degree
+ *               steps, closed), and its handle (15.5, 15.5)-(20, 20)
+ *   apps        nine dots, at x and y 6, 12 and 18 (the App grid button)
  * A circle's point at a degrees clockwise from the top is
  * (cx + r sin a, cy - r cos a), rounded to the nearest unit.
  */
@@ -192,6 +196,11 @@ const int16_t icon_points2[][2] = {
     { 48, 24 }, { 144, 24 }, { 64, 24 }, { 64, 80 }, { 32, 120 }, { 160, 120 }, { 128, 80 }, { 128, 24 },
     { 96, 120 }, { 96, 168 }, { 24, 24 }, { 168, 168 },
     { 48, 96 }, { 96, 96 }, { 144, 96 },                           /* more (1.6a R3) */
+    /* 1.6a R4-3: search, apps */
+    { 84, 32 }, { 110, 39 }, { 129, 58 }, { 136, 84 }, { 129, 110 }, { 110, 129 }, { 84, 136 }, { 58, 129 },
+    { 39, 110 }, { 32, 84 }, { 39, 58 }, { 58, 39 }, { 84, 32 }, { 124, 124 }, { 160, 160 },
+    { 48, 48 }, { 96, 48 }, { 144, 48 }, { 48, 96 }, { 96, 96 }, { 144, 96 }, { 48, 144 }, { 96, 144 },
+    { 144, 144 },
 };
 
 const struct icon_poly icon_polys2[] = {
@@ -269,6 +278,17 @@ const struct icon_poly icon_polys2[] = {
     { 267, 1 },   /* more (1.6a R3) */
     { 268, 1 },
     { 269, 1 },
+    { 270, 13 },  /* search (1.6a R4-3) */
+    { 283, 2 },
+    { 285, 1 },   /* apps (1.6a R4-3) */
+    { 286, 1 },
+    { 287, 1 },
+    { 288, 1 },
+    { 289, 1 },
+    { 290, 1 },
+    { 291, 1 },
+    { 292, 1 },
+    { 293, 1 },
 };
 
 const struct icon_def icon_defs2[ICON_S12_COUNT] = {
@@ -296,6 +316,8 @@ const struct icon_def icon_defs2[ICON_S12_COUNT] = {
     [ICON_PIN] = { 64, 3 },             /* 1.5 stage 15f */
     [ICON_UNPIN] = { 67, 4 },
     [ICON_MORE] = { 71, 3 },            /* 1.6a R3: Files' "..." button */
+    [ICON_SEARCH] = { 74, 2 },          /* 1.6a R4-3: the search fields */
+    [ICON_APPS] = { 76, 9 },            /* 1.6a R4-3: the App grid button */
 };
 
 const uint32_t icon_points2_count = sizeof(icon_points2) / sizeof(icon_points2[0]);

@@ -42,8 +42,34 @@ void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about
     m->menu_pin = -1;
     m->done_pin = -1;
     m->done_win = 0;
+    m->mpanel_size = UI_MPANEL_MEDIUM;  /* 1.6a R4-3 */
+    m->query = 0;
+    m->query_cap = 0;
+    m->grid_open = false;               /* 1.6a R4-3: the App grid */
+    ui_appgrid_init(&m->grid, wm->scale, wm->width, wm->height, wm->bar_y, UI_MENU_APPS, 0);
+    m->grid_press = -1;
+    m->grid_query = 0;
+    m->grid_query_cap = 0;
+    m->apps_cell = (struct rect){ 0, 0, 0, 0 };
+    m->apps_state = UI_M_NORMAL;
     m->n_ev = 0;
     m->lost_ev = 0;
+}
+
+void ui_menus_set_grid_search(struct ui_menus *m, char *query, uint32_t cap)
+{
+    m->grid_query = query && cap > 1 ? query : 0;
+    m->grid_query_cap = m->grid_query ? cap : 0;
+    if (m->grid_query)
+        m->grid_query[0] = '\0';
+}
+
+void ui_menus_set_search(struct ui_menus *m, char *query, uint32_t cap)
+{
+    m->query = query && cap > 1 ? query : 0;
+    m->query_cap = m->query ? cap : 0;
+    if (m->query)
+        m->query[0] = '\0';
 }
 
 void ui_menus_clear_events(struct ui_menus *m)
@@ -131,6 +157,154 @@ static bool menus_over_m(const struct ui_menus *m)
     return ui_rect_contains(m->m_cell, m->x, m->y);
 }
 
+/* 1.6a R4-3: the App grid (the rules in ui_menus.h). */
+static bool menus_over_apps(const struct ui_menus *m)
+{
+    return ui_rect_contains(m->apps_cell, m->x, m->y);
+}
+
+static struct rect menus_screen(const struct ui_menus *m)
+{
+    return (struct rect){ 0, 0, m->wm->width, m->wm->height };
+}
+
+/* A new App grid event, filled from the grid as it is now (0 if the list is full). */
+static struct ui_menus_event *menus_grid_event(struct ui_menus *m, enum ui_menus_ev_kind kind)
+{
+    struct ui_menus_event *e = menus_event(m, kind);
+    if (e) {
+        e->row = m->grid.sel;
+        e->ring = m->grid.by_key;
+        e->r = menus_screen(m);
+        e->tiles = (uint8_t)m->grid.n;
+    }
+    return e;
+}
+
+static void menus_grid_select(struct ui_menus *m, int k, bool by_key)
+{
+    if (m->grid.sel == k && m->grid.by_key == by_key)
+        return;
+    m->grid.sel = k;
+    m->grid.by_key = by_key;
+    menus_damage(m, menus_screen(m));
+    menus_grid_event(m, UI_MEV_GRID_SELECT);
+}
+
+/* The grid's search field takes (on) or leaves the keyboard focus; on it
+ * nothing is selected (UI_MEV_GRID_FIELD). */
+static void menus_grid_field(struct ui_menus *m, bool on)
+{
+    if (on && !m->grid.query)
+        return;                         /* search off: no field */
+    if (m->grid.field == on)
+        return;
+    m->grid.field = on;
+    menus_damage(m, menus_screen(m));
+    if (on) {
+        menus_grid_select(m, -1, false);
+        menus_grid_event(m, UI_MEV_GRID_FIELD);
+    }
+}
+
+static void menus_grid_page_to(struct ui_menus *m, int page)
+{
+    if (!ui_appgrid_turn(&m->grid, page))
+        return;
+    menus_damage(m, menus_screen(m));
+    struct ui_menus_event *e = menus_grid_event(m, UI_MEV_GRID_PAGE);
+    if (e) {
+        e->state = m->grid.page;
+        e->pages = (uint8_t)ui_appgrid_pages(&m->grid);
+    }
+    int sel = m->grid.sel;              /* a keyboard's selection to the page's first item; a pointer's dropped */
+    if (sel >= 0 && ui_appgrid_page_of(&m->grid, sel) != (int)m->grid.page) {
+        int first = -1;
+        for (int k = 0; k < m->grid.n && first < 0; k++)
+            if (ui_appgrid_page_of(&m->grid, k) == (int)m->grid.page)
+                first = k;
+        menus_grid_select(m, m->grid.by_key ? first : -1, m->grid.by_key);
+    }
+}
+
+/* The grid's query cleared (clear), ch added, or '\b' its last character
+ * removed: the matches recomputed (UI_MEV_GRID_SEARCH); the first match
+ * selected as by the keyboard, or nothing when none ("typing wins", the
+ * owner's rule on R4-3's review). */
+static void menus_grid_query(struct ui_menus *m, bool clear, char ch)
+{
+    char *q = m->grid_query;
+    if (!q)
+        return;
+    uint32_t n = 0;
+    while (q[n] && n + 1 < m->grid_query_cap)
+        n++;
+    if (clear)
+        n = 0;
+    else if (ch == '\b')
+        n = n ? n - 1 : 0;
+    else if (n + 1 < m->grid_query_cap)
+        q[n++] = ch;
+    q[n] = '\0';
+    ui_appgrid_search(&m->grid, q);
+    menus_damage(m, menus_screen(m));
+    int first = ui_appgrid_searching(&m->grid) ? ui_appgrid_first(&m->grid) : -1;
+    if (first < 0)
+        menus_grid_select(m, -1, false);
+    struct ui_menus_event *e = menus_grid_event(m, UI_MEV_GRID_SEARCH);
+    if (e)
+        e->state = ui_appgrid_searching(&m->grid) ? ui_appgrid_shown(&m->grid) : -1;
+    if (first >= 0)
+        menus_grid_select(m, first, true);
+}
+
+void ui_menus_open_grid(struct ui_menus *m, bool by_key)
+{
+    if (m->grid_open || m->menu_open || m->dlg_open)
+        return;
+    if (m->grid_query)
+        m->grid_query[0] = '\0';
+    ui_appgrid_init(&m->grid, m->wm->scale, m->wm->width, m->wm->height, m->wm->bar_y, UI_MENU_APPS, m->grid_query);
+    if (by_key) {
+        m->grid.sel = ui_appgrid_first(&m->grid);
+        m->grid.by_key = true;
+    }
+    m->grid_open = true;
+    m->grid_press = -1;
+    menus_damage(m, menus_screen(m));
+    struct ui_menus_event *e = menus_grid_event(m, UI_MEV_GRID_OPEN);
+    if (e)
+        e->why = by_key ? UI_WHY_KEY : UI_WHY_MOUSE;
+}
+
+static void menus_wm_follows(struct ui_menus *m);
+
+static void menus_grid_close(struct ui_menus *m, enum ui_menus_why why)
+{
+    if (!m->grid_open)
+        return;
+    m->grid_open = false;
+    m->grid_press = -1;
+    menus_damage(m, menus_screen(m));
+    struct ui_menus_event *e = menus_grid_event(m, UI_MEV_GRID_CLOSE);
+    if (e)
+        e->why = why;
+    menus_wm_follows(m);
+}
+
+static void menus_app(struct ui_menus *m, int tile);
+
+/* Item k chosen: the grid closes, its app opens. */
+static void menus_grid_choose(struct ui_menus *m, int k)
+{
+    struct ui_menus_event *e = menus_grid_event(m, UI_MEV_GRID_CHOSEN);
+    if (e)
+        e->row = k;
+    menus_grid_close(m, UI_WHY_CHOSEN);
+    if (k >= 0 && k < UI_MENU_APPS)
+        menus_app(m, k);
+}
+
 /* 1.6 stage 3: the desktop menu or the Files space menu (k) with its Undo
  * and Redo rows on top while the caller's lists have them: the kind to
  * open, the greyed and ticked rows moved below them, the rows' actions in
@@ -162,10 +336,16 @@ static void menus_open(struct ui_menus *m, enum ui_menu_kind k, bool by_key)
         tiles = UI_MENU_APPS;
     if (tiles > UI_MENU_TILES_MAX)
         tiles = UI_MENU_TILES_MAX;
-    struct rect r = k == UI_MENU_M ? ui_menu_place_panel(s, m->wm->bar_y)
+    struct rect r = k == UI_MENU_M ? ui_menu_place_panel(s, m->wm->width, m->wm->bar_y, m->mpanel_size)
                                    : ui_menu_place_kind(k, s, m->wm->width, m->wm->bar_y, m->x, m->y);
     ui_menu_init(&m->menu, k, s, r);
     m->menu.tiles = (uint8_t)tiles;
+    if (k == UI_MENU_M) {               /* 1.6a R4-3: its size, its search (empty at each opening) */
+        m->menu.psize = m->mpanel_size;
+        if (m->query)
+            m->query[0] = '\0';
+        ui_menu_panel_search(&m->menu, m->query);
+    }
     if (k != UI_MENU_M) {
         m->menu.greyed = greyed;        /* 1.5 stage 15b: the caller's greyed rows (1.6 stage 3: moved) */
         m->menu.undo_act = undo;
@@ -204,6 +384,11 @@ static void menus_copy_menu(struct ui_menu *dst, const struct ui_menu *src)
     dst->page = src->page;
     dst->undo_act = src->undo_act;      /* 1.6 stage 3 */
     dst->redo_act = src->redo_act;
+    dst->psize = src->psize;            /* 1.6a R4-3 */
+    dst->pstyle = src->pstyle;
+    dst->query = src->query;
+    dst->match = src->match;
+    dst->field = src->field;
 }
 
 /* The open menu closed; 1.5 stage 15e: a tile's menu over the panel
@@ -362,6 +547,10 @@ static void menus_choose(struct ui_menus *m, int row, bool by_key)
                                                           : UI_SC_RESTORE_ALL);
         return;
     }
+    if (kind == UI_MENU_M && a == UI_MENU_M_ALL) {      /* 1.6a R4-3: All apps opens the App grid */
+        ui_menus_open_grid(m, by_key);
+        return;
+    }
     /* 1.5 stage 15e: the M panel's tiles and the tiles' menus. */
     if (kind == UI_MENU_M && row >= 0 && row < UI_MENU_APPS) {
         menus_app(m, row);
@@ -486,6 +675,22 @@ static void menus_update_m(struct ui_menus *m)
         st = over ? UI_M_PRESSED : UI_M_NORMAL;
     else if (over && !m->left && !m->wm->left && !m->menu_open && !m->dlg_open)
         st = UI_M_HOVER;
+    /* 1.6a R4-3: the App grid button's state (the rules in ui_menus.h) */
+    bool aover = menus_over_apps(m);
+    enum ui_m_state ast = UI_M_NORMAL;
+    if (m->grid_open)
+        ast = UI_M_OPEN;
+    else if (m->left && m->press == UI_MPRESS_APPS)
+        ast = aover ? UI_M_PRESSED : UI_M_NORMAL;
+    else if (aover && !m->left && !m->wm->left && !m->menu_open && !m->dlg_open)
+        ast = UI_M_HOVER;
+    if (ast != m->apps_state) {
+        m->apps_state = ast;
+        menus_damage(m, m->apps_cell);
+        struct ui_menus_event *e = menus_event(m, UI_MEV_APPS_STATE);
+        if (e)
+            e->state = ast;
+    }
     if (st == m->m_state)
         return;
     m->m_state = st;
@@ -506,6 +711,11 @@ static void menus_release(struct ui_menus *m)
             menus_close(m, UI_WHY_M_BUTTON);
         else if (!m->menu_open)
             menus_open(m, UI_MENU_M, false);
+    } else if (p == UI_MPRESS_APPS && menus_over_apps(m)) {     /* 1.6a R4-3: the App grid button */
+        if (m->grid_open)
+            menus_grid_close(m, UI_WHY_APPS_BUTTON);
+        else
+            ui_menus_open_grid(m, false);
     } else if (p == UI_MPRESS_MENU && m->menu_open) {
         int row = ui_menu_row_at(&m->menu, m->x, m->y);
         if (row >= 0 && ui_menu_row_live(&m->menu, row))    /* 1.5 stage 13: never a greyed row */
@@ -567,8 +777,118 @@ static void menus_page_to(struct ui_menus *m, int page)
         menus_select(m, m->menu.ring ? (int)m->menu.page * ui_menu_panel_per_page(&m->menu) : -1, m->menu.ring);
 }
 
+/* 1.6a R4-3: the search field takes (on) or leaves the keyboard focus; on
+ * it nothing is selected (UI_MEV_MENU_FIELD). */
+static void menus_field(struct ui_menus *m, bool on)
+{
+    if (on && !m->menu.query)
+        return;                         /* search off: no field */
+    if (m->menu.field == on)
+        return;
+    m->menu.field = on;
+    menus_damage(m, m->menu.r);
+    if (on) {
+        menus_select(m, -1, false);
+        menus_event(m, UI_MEV_MENU_FIELD);
+    }
+}
+
+/* 1.6a R4-3: the query cleared (clear), ch added at its end, or '\b' its
+ * last character removed: the matches recomputed (UI_MEV_MENU_SEARCH,
+ * state: the tiles shown); the first match selected as by the keyboard,
+ * or nothing when none ("typing wins", the owner's rule on R4-3's review). */
+static void menus_query(struct ui_menus *m, bool clear, char ch)
+{
+    char *q = m->query;
+    if (!q)
+        return;
+    uint32_t n = 0;
+    while (q[n] && n + 1 < m->query_cap)
+        n++;
+    if (clear)
+        n = 0;
+    else if (ch == '\b')
+        n = n ? n - 1 : 0;
+    else if (n + 1 < m->query_cap)
+        q[n++] = ch;
+    q[n] = '\0';
+    ui_menu_panel_search(&m->menu, q);
+    menus_damage(m, m->menu.r);
+    int first = ui_menu_panel_searching(&m->menu) ? ui_menu_panel_first(&m->menu) : -1;
+    if (first < 0)
+        menus_select(m, -1, false);
+    struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_SEARCH);
+    if (e)
+        e->state = ui_menu_panel_searching(&m->menu) ? ui_menu_panel_shown(&m->menu) : -1;
+    if (first >= 0)
+        menus_select(m, first, true);
+}
+
+/* 1.6a R4-3: Tab (back: Shift+Tab) in the M panel: the field, the grid
+ * (the first tile on the page shown), All apps, Power... and round; the
+ * field skipped while search is off, the grid while it shows no tile. */
+static void menus_tab(struct ui_menus *m, bool back)
+{
+    int tiles = (int)m->menu.tiles, sel = m->menu.sel, cur;
+    if (m->menu.field)
+        cur = 0;
+    else if (sel >= 0 && sel < tiles)
+        cur = 1;
+    else if (sel == tiles + 1)
+        cur = 2;
+    else if (sel == tiles)
+        cur = 3;
+    else
+        cur = back ? 0 : 3;             /* nothing: forward to the field, back to Power... */
+    int shown = ui_menu_panel_shown(&m->menu);
+    for (int i = 0; i < 4; i++) {
+        cur = back ? (cur + 3) % 4 : (cur + 1) % 4;
+        if ((cur == 0 && !m->menu.query) || (cur == 1 && shown == 0))
+            continue;
+        break;
+    }
+    if (cur == 0) {
+        menus_field(m, true);
+        return;
+    }
+    menus_field(m, false);
+    if (cur == 1) {
+        int k = -1;
+        for (int t = 0; t < tiles && k < 0; t++)    /* the first tile on the page shown (places follow tiles) */
+            if (ui_menu_panel_page_of(&m->menu, t) == (int)m->menu.page)
+                k = t;
+        menus_select(m, k >= 0 ? k : ui_menu_panel_first(&m->menu), true);
+    } else {
+        menus_select(m, cur == 2 ? tiles + 1 : tiles, true);
+    }
+}
+
+bool ui_menus_type(struct ui_menus *m, char ch)
+{
+    if (m->grid_open && !m->dlg_open) {  /* 1.6a R4-3: into the App grid's query */
+        if (!m->grid_query || (ch != '\b' && (ch < 0x20 || ch > 0x7e)))
+            return false;
+        menus_grid_field(m, true);
+        menus_grid_query(m, false, ch);
+        menus_update_m(m);
+        return true;
+    }
+    if (!m->menu_open || m->menu.kind != UI_MENU_M || m->panel_under || m->dlg_open || !m->query)
+        return false;
+    if (ch != '\b' && (ch < 0x20 || ch > 0x7e))
+        return false;
+    menus_field(m, true);               /* type-to-search: the field takes the focus */
+    menus_query(m, false, ch);
+    menus_update_m(m);
+    return true;
+}
+
 bool ui_menus_wheel(struct ui_menus *m, int32_t x, int32_t y, int32_t notches)
 {
+    if (m->grid_open && !m->dlg_open) { /* 1.6a R4-3: the App grid takes the wheel */
+        menus_grid_page_to(m, (int)m->grid.page + notches);
+        return true;
+    }
     if (m->dlg_open || !m->menu_open || m->menu.kind != UI_MENU_M || !ui_rect_contains(m->menu.r, x, y))
         return false;
     menus_page_to(m, (int)m->menu.page + notches);
@@ -607,11 +927,15 @@ void ui_menus_panel_refresh(struct ui_menus *m, int removed)
     if (tiles > UI_MENU_TILES_MAX)
         tiles = UI_MENU_TILES_MAX;
     menus_damage(m, m->menu.r);
-    m->menu.r = ui_menu_place_panel(m->wm->scale, m->wm->bar_y);
+    m->menu.r = ui_menu_place_panel(m->wm->scale, m->wm->width, m->wm->bar_y, m->menu.psize);
+    int old = (int)m->menu.tiles;       /* 1.6a R4-3: Power... and All apps follow the tiles (the review's LOW) */
     m->menu.tiles = (uint8_t)tiles;
+    ui_menu_panel_search(&m->menu, m->menu.query);     /* 1.6a R4-3: the matches for the tiles now */
     if (removed >= 0)
         m->menu.sel = removed < (int)tiles ? removed : (int)tiles - 1;
-    else if (m->menu.sel > (int)tiles)
+    else if (m->menu.sel == old + 1)
+        m->menu.sel = (int)tiles + 1;
+    else if (m->menu.sel == old || m->menu.sel > (int)tiles)
         m->menu.sel = (int)tiles;
     /* the selected tile's page (or the page shown, the last if it is gone) */
     int sp = ui_menu_panel_page_of(&m->menu, m->menu.sel);
@@ -629,9 +953,12 @@ static void menus_menu_pointer(struct ui_menus *m, bool down, bool up, bool righ
     int row = ui_menu_row_at(&m->menu, m->x, m->y);
     if (row >= 0 && !ui_menu_row_live(&m->menu, row))
         row = -1;                       /* 1.5 stage 13: a greyed row is as no row */
-    if (row >= 0)
+    /* 1.6a R4-3: in the M panel only a move changes the selection ("what
+     * is highlighted is what Enter opens; typing wins", the owner's rule) */
+    bool rests = m->menu.kind == UI_MENU_M && !m->moved;
+    if (!rests && row >= 0)
         menus_select(m, row, false);
-    else if (!m->menu.ring)
+    else if (!rests && !m->menu.ring)
         menus_select(m, -1, false);
     bool inside = ui_rect_contains(m->menu.r, m->x, m->y);
     if (down && !m->left) {
@@ -644,11 +971,17 @@ static void menus_menu_pointer(struct ui_menus *m, bool down, bool up, bool righ
                 int dot = ui_menu_panel_dot_at(&m->menu, m->x, m->y);
                 if (dot >= 0)
                     menus_page_to(m, dot);
+                /* 1.6a R4-3: a press on the search field gives it the keyboard focus */
+                menus_field(m, ui_rect_contains(ui_menu_panel_field(&m->menu), m->x, m->y));
             }
         } else {
             m->press = UI_MPRESS_OUTSIDE;
             /* 1.5 stage 15e: on the panel under a tile's menu: the menu alone */
             menus_close_to(m, UI_WHY_OUTSIDE, m->panel_under && ui_rect_contains(m->panel.r, m->x, m->y));
+            /* 1.6a R4-3: on the App grid button with the M panel open: kept
+             * as the button's (released on it, the grid opens) */
+            if (!m->menu_open && menus_over_apps(m))
+                m->press = UI_MPRESS_APPS;
         }
     } else if (right && !inside) {
         menus_close_to(m, UI_WHY_OUTSIDE, m->panel_under && ui_rect_contains(m->panel.r, m->x, m->y));
@@ -661,12 +994,63 @@ static void menus_menu_pointer(struct ui_menus *m, bool down, bool up, bool righ
         menus_release(m);
 }
 
+/* 1.6a R4-3: a packet while the App grid is open (the rules in ui_menus.h). */
+static void menus_grid_pointer(struct ui_menus *m, bool down, bool up, bool right)
+{
+    int at = ui_appgrid_at(&m->grid, m->x, m->y);
+    if (menus_over_apps(m) || menus_over_m(m))
+        at = -1;                        /* the taskbar is drawn over the grid */
+    if (m->moved && at >= 0)            /* only a move changes the selection (the owner's rule on R4-3's review) */
+        menus_grid_select(m, at, false);
+    else if (m->moved && !m->grid.by_key)
+        menus_grid_select(m, -1, false);
+    if (down && !m->left) {
+        m->left = true;
+        m->grid_press = -1;
+        if (menus_over_apps(m)) {
+            m->press = UI_MPRESS_APPS;
+        } else if (menus_over_m(m)) {
+            menus_grid_close(m, UI_WHY_M_BUTTON);
+            m->press = UI_MPRESS_M;
+        } else if (at >= 0) {
+            m->press = UI_MPRESS_GRID;
+            m->grid_press = (int16_t)at;
+        } else if (ui_rect_contains(ui_appgrid_field(&m->grid), m->x, m->y)) {
+            m->press = UI_MPRESS_GRID;
+            menus_grid_field(m, true);
+        } else if (ui_appgrid_dot_at(&m->grid, m->x, m->y) >= 0) {
+            m->press = UI_MPRESS_GRID;
+            menus_grid_page_to(m, ui_appgrid_dot_at(&m->grid, m->x, m->y));
+        } else {
+            m->press = UI_MPRESS_OUTSIDE;
+            menus_grid_close(m, UI_WHY_OUTSIDE);    /* the empty-click close */
+        }
+    } else if (right && !m->left && at < 0) {
+        menus_grid_close(m, UI_WHY_OUTSIDE);
+    }
+    if (up && m->left) {
+        if (m->press == UI_MPRESS_GRID) {
+            int k = m->grid_press;
+            m->left = false;
+            m->press = UI_MPRESS_NONE;
+            m->grid_press = -1;
+            if (k >= 0 && k == at)
+                menus_grid_choose(m, k);
+        } else {
+            menus_release(m);
+        }
+    }
+}
+
 void ui_menus_pointer(struct ui_menus *m, int32_t x, int32_t y, bool down, bool up, bool right)
 {
+    m->moved = x != m->x || y != m->y;  /* 1.6a R4-3 */
     m->x = x;
     m->y = y;
     if (m->dlg_open) {
         menus_dlg_pointer(m, down, up);
+    } else if (m->grid_open) {
+        menus_grid_pointer(m, down, up, right);     /* 1.6a R4-3 */
     } else if (m->menu_open) {
         menus_menu_pointer(m, down, up, right);
     } else if (m->left) {
@@ -675,6 +1059,9 @@ void ui_menus_pointer(struct ui_menus *m, int32_t x, int32_t y, bool down, bool 
     } else if (down && menus_over_m(m) && !m->wm->left) {
         m->left = true;
         m->press = UI_MPRESS_M;
+    } else if (down && menus_over_apps(m) && !m->wm->left) {
+        m->left = true;                 /* 1.6a R4-3: the App grid button */
+        m->press = UI_MPRESS_APPS;
     } else if (right && menus_over_m(m) && !m->wm->left) {
         menus_open(m, UI_MENU_M, false);    /* 1.5 stage 15c: as its left click */
     } else {
@@ -754,8 +1141,58 @@ void ui_menus_task_menu(struct ui_menus *m, int k, int32_t x, int32_t y, bool by
 
 void ui_menus_close(struct ui_menus *m)
 {
+    menus_grid_close(m, UI_WHY_WINDOWS);    /* 1.6a R4-3: and the App grid */
     menus_close(m, UI_WHY_WINDOWS);
     menus_update_m(m);
+}
+
+/* 1.6a R4-3: a key while the App grid is open (the rules in ui_menus.h). */
+static void menus_grid_key(struct ui_menus *m, enum ui_menus_key k, bool pressed)
+{
+    if (!pressed)
+        return;
+    struct ui_appgrid *g = &m->grid;
+    if (k == UI_MKEY_WINDOWS) {
+        menus_grid_close(m, UI_WHY_WINDOWS);
+    } else if (k == UI_MKEY_UP || k == UI_MKEY_DOWN || k == UI_MKEY_LEFT || k == UI_MKEY_RIGHT) {
+        if (g->field && k != UI_MKEY_DOWN)
+            return;                     /* in the field only Down moves */
+        int to = ui_appgrid_move(g, k == UI_MKEY_LEFT ? -1 : k == UI_MKEY_RIGHT ? 1 : 0,
+                                 k == UI_MKEY_UP ? -1 : k == UI_MKEY_DOWN ? 1 : 0);
+        if (to == UI_AGRID_TO_FIELD) {
+            menus_grid_field(m, true);
+        } else if (to >= 0) {
+            int tp = ui_appgrid_page_of(g, to);
+            menus_grid_field(m, false);
+            menus_grid_select(m, to, true);
+            menus_grid_page_to(m, tp);  /* across a page's edge: its page shown */
+        }
+    } else if (k == UI_MKEY_TAB || k == UI_MKEY_TAB_BACK) {
+        if (!g->field && g->query) {    /* the grid to the field; the field (or search off) to the grid */
+            menus_grid_field(m, true);
+            return;
+        }
+        int first = -1;
+        for (int i = 0; i < g->n && first < 0; i++)
+            if (ui_appgrid_page_of(g, i) == (int)g->page)
+                first = i;
+        menus_grid_field(m, false);
+        if (first >= 0)
+            menus_grid_select(m, first, true);
+    } else if (k == UI_MKEY_PGUP || k == UI_MKEY_PGDN) {
+        menus_grid_page_to(m, (int)g->page + (k == UI_MKEY_PGDN ? 1 : -1));
+    } else if (k == UI_MKEY_ENTER) {
+        int first = ui_appgrid_searching(g) ? ui_appgrid_first(g) : -1;
+        if (g->sel >= 0)
+            menus_grid_choose(m, g->sel);
+        else if (first >= 0)            /* a query typed, nothing selected: its first match */
+            menus_grid_choose(m, first);
+    } else if (k == UI_MKEY_ESC) {
+        if (ui_appgrid_searching(g))
+            menus_grid_query(m, true, '\0');    /* the query cleared first; the grid stays */
+        else
+            menus_grid_close(m, UI_WHY_ESC);
+    }
 }
 
 enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool pressed)
@@ -764,7 +1201,7 @@ enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool p
     if (m->dlg_open) {
         if (pressed && k == UI_MKEY_ENTER) {
             menus_dlg_enter(m);
-        } else if (pressed && k == UI_MKEY_TAB) {
+        } else if (pressed && (k == UI_MKEY_TAB || k == UI_MKEY_TAB_BACK)) {    /* 1.6a R4-3: Shift+Tab as before */
             m->dlg.focus = (enum ui_dialog_button)((m->dlg.focus + 1) % UI_DLG_BUTTONS);
             m->dlg.ring = true;
             menus_damage(m, m->dlg.w.r);
@@ -774,6 +1211,8 @@ enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool p
         } else if (pressed && k == UI_MKEY_ESC) {
             menus_dlg_close(m, UI_WHY_ESC);
         }
+    } else if (m->grid_open) {
+        menus_grid_key(m, k, pressed);  /* 1.6a R4-3: the App grid keeps every key */
     } else if (k == UI_MKEY_WINDOWS) {
         if (pressed && m->menu_open && (m->menu.kind == UI_MENU_M || m->panel_under)) {
             menus_close(m, UI_WHY_WINDOWS);     /* 1.5 stage 15e: a tile's menu and the panel under it */
@@ -785,22 +1224,43 @@ enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool p
             menus_open(m, UI_MENU_M, true);
         }
     } else if (m->menu_open && m->menu.kind == UI_MENU_M) {
-        /* 1.5 stage 15e: the M panel's grid (the selected tile kept wholly shown), its tiles' menus. */
+        /* 1.5 stage 15e: the M panel's grid (the selected tile kept wholly shown), its tiles' menus.
+         * 1.6a R4-3: the field, Tab's order, Enter's first match, Esc's two steps. */
         if (pressed && (k == UI_MKEY_UP || k == UI_MKEY_DOWN || k == UI_MKEY_LEFT || k == UI_MKEY_RIGHT)) {
-            int to = ui_menu_grid_move(&m->menu, k == UI_MKEY_LEFT ? -1 : k == UI_MKEY_RIGHT ? 1 : 0,
-                                       k == UI_MKEY_UP ? -1 : k == UI_MKEY_DOWN ? 1 : 0);
-            int tp = ui_menu_panel_page_of(&m->menu, to);
-            if (tp >= 0 && ui_menu_panel_turn(&m->menu, tp))  /* across a page's edge: its page shown */
-                menus_paged(m);
-            menus_select(m, to, true);
+            /* In the field only Down moves (the field is the top; the caret
+             * stays at the query's end, so Left and Right do nothing). */
+            if (!m->menu.field || k == UI_MKEY_DOWN) {
+                int to = m->menu.field ? ui_menu_grid_move(&m->menu, 0, 0)
+                                       : ui_menu_grid_move(&m->menu, k == UI_MKEY_LEFT ? -1 : k == UI_MKEY_RIGHT ? 1 : 0,
+                                                           k == UI_MKEY_UP ? -1 : k == UI_MKEY_DOWN ? 1 : 0);
+                if (to == UI_MENU_GRID_TO_FIELD) {
+                    menus_field(m, true);
+                } else {
+                    int tp = ui_menu_panel_page_of(&m->menu, to);
+                    if (tp >= 0 && ui_menu_panel_turn(&m->menu, tp))  /* across a page's edge: its page shown */
+                        menus_paged(m);
+                    menus_field(m, false);
+                    menus_select(m, to, true);
+                }
+            }
+        } else if (pressed && (k == UI_MKEY_TAB || k == UI_MKEY_TAB_BACK)) {
+            menus_tab(m, k == UI_MKEY_TAB_BACK);
         } else if (pressed && (k == UI_MKEY_PGUP || k == UI_MKEY_PGDN)) {
             menus_page_to(m, (int)m->menu.page + (k == UI_MKEY_PGDN ? 1 : -1));
-        } else if (pressed && k == UI_MKEY_ENTER && m->menu.sel >= 0)
-            menus_choose(m, m->menu.sel, true);
-        else if (pressed && k == UI_MKEY_ESC)
-            menus_close(m, UI_WHY_ESC);
-        else if (pressed && k == UI_MKEY_MENU)
+        } else if (pressed && k == UI_MKEY_ENTER) {
+            int first = ui_menu_panel_searching(&m->menu) ? ui_menu_panel_first(&m->menu) : -1;
+            if (m->menu.sel >= 0)
+                menus_choose(m, m->menu.sel, true);
+            else if (first >= 0)        /* a query typed, nothing selected: its first match */
+                menus_choose(m, first, true);
+        } else if (pressed && k == UI_MKEY_ESC) {
+            if (ui_menu_panel_searching(&m->menu))
+                menus_query(m, true, '\0');     /* the query cleared first; the panel stays */
+            else
+                menus_close(m, UI_WHY_ESC);
+        } else if (pressed && k == UI_MKEY_MENU) {
             menus_tile_menu(m, m->menu.sel, true);
+        }
     } else if (m->menu_open) {
         if (pressed && (k == UI_MKEY_UP || k == UI_MKEY_DOWN))
             menus_select(m, ui_menu_next(&m->menu, k == UI_MKEY_DOWN ? 1 : -1), true);

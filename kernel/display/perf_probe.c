@@ -277,6 +277,16 @@ static PP_HOT void pp_do_magnify_step(struct pp *p)
     p->e->present(d);
 }
 
+/* 1.6a R4-3: the App grid opened and the whole screen composed and
+ * presented (its dimmed backdrop, its tiles, the taskbar over it), then
+ * closed again (closing only drops the flag: nothing is composed). */
+static PP_HOT void pp_do_appgrid_open(struct pp *p)
+{
+    p->e->grid(true);
+    p->e->compose_full();
+    p->e->grid(false);
+}
+
 /* 1.6a R2: the text ops' fonts, from the desktop (0: that op skipped). */
 static const struct font *pp_font_aa UIFONT_DATA, *pp_font_bitmap UIFONT_DATA;
 
@@ -661,6 +671,7 @@ static const struct pp_opdef pp_ops[] = {
     { "frost-build", "1024x768", pp_do_frost_build, false, 0 },       /* 1.6a R4-2 */
     { "frost-rows", "720x520", pp_do_frost_rows, false, 0 },          /* 1.6a R4-2 */
     { "magnify-step", "two-tiles", pp_do_magnify_step, false, 0 },    /* 1.6a R4-2c */
+    { "appgrid-open", "1024x768", pp_do_appgrid_open, false, 0 },     /* 1.6a R4-3 */
     { "blur-snapshot", "1024x768", pp_do_blur_snapshot, true, 0 },
     { "blur-backdrop", "1024x768", pp_do_blur_backdrop, true, 0 },
 };
@@ -768,6 +779,11 @@ PP_COLD void perf_probe_run(const struct perf_env *e)
         if (o->fn == pp_do_magnify_step && !e->dock_step) {
             p->ops++;                   /* 1.6a R4-2c: no dock at this boot */
             klogf("perf: %s %s skipped (no dock)\n", o->name, o->dims);
+            continue;
+        }
+        if (o->fn == pp_do_appgrid_open && !e->grid) {
+            p->ops++;                   /* 1.6a R4-3: no App grid at this boot */
+            klogf("perf: %s %s skipped (no App grid)\n", o->name, o->dims);
             continue;
         }
         if ((o->fn == pp_do_text_aa && !p->text_aa) || (o->fn == pp_do_text_bitmap && !p->text_bitmap)) {

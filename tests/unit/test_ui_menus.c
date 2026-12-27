@@ -39,6 +39,7 @@
 #include "kernel/display/ui_window.c"
 #include "kernel/display/ui_menu.c"
 #include "kernel/display/ui_dialog.c"
+#include "kernel/display/ui_appgrid.c"      /* 1.6a R4-3: the App grid */
 #include "kernel/display/ui_menus.c"
 #include "kernel/console/lineedit.c"
 
@@ -68,10 +69,14 @@ static bool same_rect(struct rect a, int32_t x, int32_t y, int32_t w, int32_t h)
  * Files row; CHANGED from (8, 538) 288 x 182), its rows' centres About
  * (152, 581), Console (152, 617), Files (152, 653), Power... (152, 698);
  * 1.5 stage 15e (CHANGED, note (17)(d); the owner's decision, 2026-12-07:
- * Windows 11's size): the M panel at (8, 8) 640 x 712, its tiles (under
- * the heading "Pinned") Files (32, 112), Console (128, 112), About (224,
- * 112), each 96 x 88, Power... (496, 676) 144 x 36: points in them Files
- * (50, 140), Console (150, 140), About (250, 140), Power... (550, 694);
+ * Windows 11's size): the M panel at (8, 8) 640 x 712; 1.6a R4-3
+ * (CHANGED; the owner's Q1-Q9): the Medium panel centred at (232, 48)
+ * 560 x 672, its tiles (under the heading "Pinned") Files (260, 168),
+ * Console (344, 168), About (428, 168), each 84 x 84, Power... (632, 668)
+ * 144 x 40, All apps (656, 128) 112 x 32, the search field (256, 72)
+ * 512 x 40 (search on only): points in them Files (300, 200), Console
+ * (380, 200), About (470, 200), Power... (700, 688), All apps (700, 140),
+ * the field (400, 90);
  * the desktop menu 264 x 242 (1.5 stage 15b: CHANGED from 224 x 80); the About
  * window opens at (336, 175) 352 x 377, the Console window at (191, 147)
  * 642 x 433; the dialog at (332, 278) 360 x 172 (1.5 stage 6: the power
@@ -184,8 +189,9 @@ static void test_m_button(void)
     clear();
     trelease(20, 748);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == -1 && !mn.menu.ring);
-    CHECK(same_rect(mn.menu.r, 8, 8, 640, 712));    /* 1.5 stage 15e (CHANGED): the M panel */
+    CHECK(same_rect(mn.menu.r, 232, 48, 560, 672)); /* 1.5 stage 15e (CHANGED): the M panel; 1.6a R4-3 (CHANGED) */
     CHECK_EQ(mn.menu.tiles, 3);                     /* no panel_tiles: the apps alone */
+    CHECK(mn.menu.psize == UI_MPANEL_MEDIUM && !mn.menu.query && !mn.menu.field);   /* 1.6a R4-3: no search here */
     CHECK_EQ(mn.m_state, UI_M_OPEN);
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
     CHECK(wm.focus == 0 && wm.n_ev == 0);
@@ -212,15 +218,16 @@ static void test_rows_by_pointer(void)
     setup();
     click(20, 748);
     clear();
-    /* 1.5 stage 15e (CHANGED): the M panel's tiles (About is tile 2). */
-    move(250, 140);
+    /* 1.5 stage 15e (CHANGED): the M panel's tiles (About is tile 2).
+     * 1.6a R4-3 (CHANGED): the new places (see the top). */
+    move(470, 200);
     CHECK(mn.menu.sel == 2 && !mn.menu.ring);
     CHECK_EQ(mevents(UI_MEV_MENU_SELECT), 1);
-    move(250, 40);                                  /* the header: the pointer's selection cleared */
+    move(470, 60);                                  /* the search part: the pointer's selection cleared */
     CHECK_EQ(mn.menu.sel, -1);
-    move(250, 140);
+    move(470, 200);
     clear();
-    click(250, 140);
+    click(470, 200);
     CHECK(!mn.menu_open && about.open && wm.focus == &about);
     CHECK_EQ(mevents(UI_MEV_MENU_CHOSEN), 1);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
@@ -229,27 +236,41 @@ static void test_rows_by_pointer(void)
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
     clear();
     click(20, 748);
-    click(150, 140);
+    click(380, 200);
     CHECK(console.open && wm.focus == &console && about.open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
     /* About again: raised and focused, not opened twice. */
     click(20, 748);
     clear();
-    click(250, 140);
+    click(470, 200);
     CHECK(wm.focus == &about && wm.z[wm.n - 1] == &about && wm.n == 2);
     CHECK_EQ(wevents(UI_EV_OPEN), 0);
     CHECK_EQ(wevents(UI_EV_RAISE), 1);
     clear();
     /* A press in the menu released off its rows chooses nothing. */
     click(20, 748);
-    tpress(250, 140);
-    trelease(250, 40);
+    tpress(470, 200);
+    trelease(470, 60);
     CHECK(mn.menu_open);
     clear();
     /* 1.5 stage 15b: the Files row leaves its action for the caller (1.5 stage 15e: the Files tile). */
-    click(50, 140);
+    click(300, 200);
     CHECK(!mn.menu_open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_FILES);
+    clear();
+    /* 1.6a R4-3 (CHANGED, was: All apps left UI_MENU_M_ALL in done for
+     * the caller): All apps closes the panel and opens the App grid itself
+     * (by the mouse: nothing selected); nothing is left for the caller. */
+    click(20, 748);
+    move(700, 140);
+    CHECK_EQ(mn.menu.sel, 4);
+    click(700, 140);
+    CHECK(!mn.menu_open && mn.grid_open);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
+    CHECK_EQ(last_why(UI_MEV_GRID_OPEN), UI_WHY_MOUSE);
+    CHECK_EQ(mn.grid.sel, -1);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
+    CHECK(wm.n_ev == 0 || wevents(UI_EV_OPEN) == 0);
     clear();
 }
 
@@ -499,7 +520,7 @@ static void test_s15c_window_menus(void)
     /* The M button's right press: the M menu, as its left click. */
     right(20, 748);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 8, 8, 640, 712));    /* 1.5 stage 15e (CHANGED): the M panel */
+    CHECK(same_rect(mn.menu.r, 232, 48, 560, 672)); /* 1.5 stage 15e (CHANGED): the M panel; 1.6a R4-3 (CHANGED) */
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
     CHECK(!mn.menu_open);
@@ -521,7 +542,10 @@ static void test_s15c_window_menus(void)
  * by the keyboard (its first row, the ring), nothing on Power...; the item
  * menus' Pin row, and its alternative while the caller's alt bit is set.
  * The panel is 640 x 712 at (8, 8) whatever its tiles (the owner's
- * decision, 2026-12-07); tile k at (32 + 96 (k mod 6), 112 + 88 (k div 6)). */
+ * decision, 2026-12-07); tile k at (32 + 96 (k mod 6), 112 + 88 (k div 6)).
+ * 1.6a R4-3 (CHANGED; the owner's Q1, Q5'): the Medium panel, 560 x 672
+ * at (232, 48) whatever its tiles; tile k at (260 + 84 (k mod 6), 168 +
+ * 84 (k div 6)), 84 x 84; every point below moved into the same tile. */
 static uint32_t panel_n = 10;
 
 static uint32_t panel_count(void)
@@ -536,7 +560,7 @@ static void test_s15e_panel(void)
     mn.panel_tiles = panel_count;
     click(20, 748);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.tiles == 10);
-    CHECK(same_rect(mn.menu.r, 8, 8, 640, 712));
+    CHECK(same_rect(mn.menu.r, 232, 48, 560, 672));
     int opens = 0;
     for (uint32_t i = 0; i < mn.n_ev; i++)
         if (mn.ev[i].kind == UI_MEV_MENU_OPEN) {
@@ -545,19 +569,19 @@ static void test_s15e_panel(void)
         }
     CHECK_EQ(opens, 1);
     clear();
-    click(250, 230);                                /* tile 8: (224, 200), the second row's third */
+    click(470, 280);                                /* tile 8: (428, 252), the second row's third */
     CHECK(!mn.menu_open);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
     CHECK_EQ(ui_menus_take_tile(&mn), 8);
     CHECK_EQ(ui_menus_take_tile(&mn), -1);
     clear();
-    /* A pinned tile's menu at the press, over the panel: tile 5 at (512, 112). */
+    /* A pinned tile's menu at the press, over the panel: tile 5 at (680, 168). */
     click(20, 748);
     clear();
-    right(530, 140);
+    right(700, 200);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 530, 140, 264, 161));     /* 1.5 stage 15f (CHANGED): 125 -> 161 */
+    CHECK(same_rect(mn.menu.r, 700, 200, 264, 161));     /* 1.5 stage 15f (CHANGED): 125 -> 161 */
     CHECK(mn.panel_under && mn.panel.kind == UI_MENU_M && mn.panel.sel == 5 && mn.panel.tiles == 10);
     CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 0);       /* the panel stays open under it */
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
@@ -566,7 +590,7 @@ static void test_s15e_panel(void)
     clear();
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under && mn.menu.sel == 5);
-    CHECK(same_rect(mn.menu.r, 8, 8, 640, 712));
+    CHECK(same_rect(mn.menu.r, 232, 48, 560, 672));
     CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 1);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_ESC);
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_TILE_MENU);
@@ -574,30 +598,30 @@ static void test_s15e_panel(void)
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
     clear();
     /* A press on the panel outside the menu: the menu alone too. */
-    right(530, 140);
+    right(700, 200);
     CHECK(mn.panel_under);
     clear();
-    tpress(50, 140);                                /* on tile 0, outside the menu */
+    tpress(300, 200);                               /* on tile 0, outside the menu */
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under && mn.menu.sel == 5);
-    trelease(50, 140);
+    trelease(300, 200);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_OUTSIDE);
     clear();
     /* A press outside both: both close. */
-    right(530, 140);
+    right(700, 200);
     clear();
-    tpress(900, 300);
-    trelease(900, 300);
+    tpress(900, 600);                               /* 1.6a R4-3 (CHANGED): (900, 300) is in the menu now */
+    trelease(900, 600);
     CHECK(!mn.menu_open && !mn.panel_under);
     CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 2);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_OUTSIDE);
     clear();
     /* Copy as path closes both (the menu's and the panel's "closed"). */
     click(20, 748);
-    right(530, 140);
+    right(700, 200);
     clear();
-    click(580, 140 + 40 + 18);
+    click(750, 200 + 40 + 18);
     CHECK(!mn.menu_open && !mn.panel_under);
     CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 2);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
@@ -606,8 +630,8 @@ static void test_s15e_panel(void)
     clear();
     /* Open closes both: the tile's choice. */
     click(20, 748);
-    right(530, 140);
-    click(580, 140 + 4 + 18);
+    right(700, 200);
+    click(750, 200 + 4 + 18);
     CHECK(!mn.menu_open && !mn.panel_under);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
     CHECK_EQ(ui_menus_take_tile(&mn), 5);
@@ -615,9 +639,9 @@ static void test_s15e_panel(void)
     /* Unpin from M panel: the menu closes, the panel stays; once the
      * caller removed the pin, the next tile (now at 5) is selected. */
     click(20, 748);
-    right(530, 140);
+    right(700, 200);
     clear();
-    click(580, 140 + 85 + 18);
+    click(750, 200 + 85 + 18);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under && mn.menu.sel == 5);
     CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 1);
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_TILE_MENU);
@@ -626,52 +650,70 @@ static void test_s15e_panel(void)
     panel_n = 9;                                    /* the caller removed pin 5 */
     ui_menus_panel_refresh(&mn, 5);
     CHECK(mn.menu_open && mn.menu.tiles == 9 && mn.menu.sel == 5);
-    CHECK(same_rect(mn.menu.r, 8, 8, 640, 712));        /* the panel keeps its size */
+    CHECK(same_rect(mn.menu.r, 232, 48, 560, 672));     /* the panel keeps its size */
     clear();
-    /* The last tile unpinned: the one before selected. Tile 8 of 9 at (224, 200). */
-    right(250, 230);
+    /* The last tile unpinned: the one before selected. Tile 8 of 9 at (428, 252). */
+    right(470, 280);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.panel_under && mn.panel.sel == 8);
-    CHECK(same_rect(mn.menu.r, 250, 230, 264, 161));     /* 1.5 stage 15f (CHANGED): 125 -> 161 */
-    click(300, 230 + 85 + 18);
+    CHECK(same_rect(mn.menu.r, 470, 280, 264, 161));     /* 1.5 stage 15f (CHANGED): 125 -> 161 */
+    click(520, 280 + 85 + 18);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
     CHECK_EQ(ui_menus_take_tile(&mn), 8);
     panel_n = 8;
     ui_menus_panel_refresh(&mn, 8);
     CHECK(mn.menu_open && mn.menu.tiles == 8 && mn.menu.sel == 7);
     clear();
-    /* Tile 7 of 8 at (128, 200). */
-    right(150, 230);
-    click(200, 230 + 85 + 18);
+    /* Tile 7 of 8 at (344, 252). */
+    right(380, 280);
+    click(430, 280 + 85 + 18);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_UNPIN);
     CHECK_EQ(ui_menus_take_tile(&mn), 7);
     panel_n = 7;
     ui_menus_panel_refresh(&mn, 7);
     CHECK(mn.menu_open && mn.menu.tiles == 7 && mn.menu.sel == 6);
-    CHECK(same_rect(mn.menu.r, 8, 8, 640, 712));
+    CHECK(same_rect(mn.menu.r, 232, 48, 560, 672));
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_TILE_MENU);
+    /* 1.6a R4-3 (the fresh-eyes review's LOW): a refresh with no tile
+     * removed keeps All apps (tiles + 1) and Power... (tiles) selected as
+     * the tile count changes, never a tile in their place. */
+    mn.menu.sel = 8;                                /* All apps of 7 tiles */
+    panel_n = 9;
+    ui_menus_panel_refresh(&mn, -1);
+    CHECK(mn.menu.tiles == 9 && mn.menu.sel == 10);
+    CHECK_EQ(ui_menu_row_action(&mn.menu, mn.menu.sel), UI_MENU_M_ALL);
+    mn.menu.sel = 9;                                /* Power... of 9 tiles */
+    panel_n = 11;
+    ui_menus_panel_refresh(&mn, -1);
+    CHECK(mn.menu.tiles == 11 && mn.menu.sel == 11);
+    panel_n = 7;
+    ui_menus_panel_refresh(&mn, -1);
+    CHECK(mn.menu.tiles == 7 && mn.menu.sel == 7);
     key(UI_MKEY_ESC);
     CHECK(!mn.menu_open);
     clear();
     panel_n = 10;
-    /* An app tile's menu: Open alone, as the app's tile, closing both (Console: tile 1 at (128, 112)). */
+    /* An app tile's menu: Open alone, as the app's tile, closing both (Console: tile 1 at (344, 168)). */
     click(20, 748);
-    right(150, 140);
+    right(380, 200);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.panel_under);
-    CHECK(same_rect(mn.menu.r, 150, 140, 264, 89));      /* 1.5 stage 15f (CHANGED): 44 -> 89 */
-    click(200, 140 + 4 + 18);
+    CHECK(same_rect(mn.menu.r, 380, 200, 264, 89));      /* 1.5 stage 15f (CHANGED): 44 -> 89 */
+    click(430, 200 + 4 + 18);
     CHECK(!mn.menu_open && !mn.panel_under && console.open && wm.focus == &console);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
     CHECK_EQ(ui_menus_take_tile(&mn), -1);
     clear();
-    /* No menu on Power... or the header: the panel stays. */
+    /* No menu on Power... or the header: the panel stays. 1.6a R4-3
+     * (CHANGED): the search part (no header row); none on All apps either. */
     click(20, 748);
-    right(550, 694);                                /* Power... */
+    right(700, 688);                                /* Power... */
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under);
-    right(300, 40);                                 /* the header */
+    right(300, 60);                                 /* the search part */
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under);
+    right(700, 140);                                /* All apps */
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under);
     key(UI_MKEY_ESC);
     clear();
-    /* By the keyboard: the Menu key on tile 3 (320, 112) opens its menu at its centre. */
+    /* By the keyboard: the Menu key on tile 3 (512, 168) opens its menu at its centre. */
     key(UI_MKEY_WINDOWS);
     key(UI_MKEY_RIGHT);
     key(UI_MKEY_RIGHT);
@@ -680,7 +722,7 @@ static void test_s15e_panel(void)
     clear();
     CHECK_EQ(key(UI_MKEY_MENU), UI_MENUS_TAKEN);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == 0 && mn.menu.ring && mn.panel_under);
-    CHECK(same_rect(mn.menu.r, 320 + 48, 112 + 44, 264, 161));     /* 1.5 stage 15f (CHANGED) */
+    CHECK(same_rect(mn.menu.r, 512 + 42, 168 + 42, 264, 161));     /* 1.5 stage 15f (CHANGED); 1.6a R4-3 (CHANGED) */
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_KEYBOARD);
     /* Esc: back to the panel, tile 3 still selected with the ring. */
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
@@ -739,7 +781,10 @@ static void test_s15e_panel(void)
  * taken outside it; PgDn and PgUp change the page, the keyboard's
  * selection moving to the new page's first tile; a press on a dot shows
  * its page; with a tile's menu over the panel the wheel is not the
- * panel's; the Super key opens on page 1 with Files selected. */
+ * panel's; the Super key opens on page 1 with Files selected. 1.6a R4-3
+ * (CHANGED): the Medium panel at (120, 8) 560 x 544, its grid (120, 128)
+ * 560 x 320 (3 rows of 84), the dots' cells (384, 448) and (400, 448);
+ * tile 0 at (148, 128); every point moved into the same place. */
 static uint32_t panel_35(void)
 {
     return 35;
@@ -764,7 +809,7 @@ static void test_s15e_pages(void)
     CHECK_EQ(ui_menus_key(&mn, UI_MKEY_WINDOWS, true), UI_MENUS_TAKEN);
     ui_menus_key(&mn, UI_MKEY_WINDOWS, false);
     CHECK(mn.menu_open && mn.menu.tiles == 35 && mn.menu.sel == 0 && mn.menu.page == 0);
-    CHECK(same_rect(mn.menu.r, 8, 8, 640, 544));
+    CHECK(same_rect(mn.menu.r, 120, 8, 560, 544));
     clear();
     key(UI_MKEY_UP);
     CHECK(mn.menu.sel == 35 && mn.menu.page == 0 && mevents(UI_MEV_MENU_PAGE) == 0);
@@ -777,12 +822,13 @@ static void test_s15e_pages(void)
     key(UI_MKEY_RIGHT);                             /* across a row on the same page: no page change */
     CHECK(mn.menu.sel == 1 && mn.menu.page == 0 && mevents(UI_MEV_MENU_PAGE) == 2);
     clear();
-    CHECK(ui_menus_wheel(&mn, 100, 100, 1) && mn.menu.page == 1);
+    CHECK(ui_menus_wheel(&mn, 300, 300, 1) && mn.menu.page == 1);
     CHECK(mn.menu.sel == 18 && mn.menu.ring);       /* the keyboard's selection: the page's first tile */
-    CHECK(ui_menus_wheel(&mn, 100, 100, 5) && mn.menu.page == 1);       /* no page 3: nothing changes */
+    CHECK(ui_menus_wheel(&mn, 300, 300, 5) && mn.menu.page == 1);       /* no page 3: nothing changes */
     CHECK_EQ(mevents(UI_MEV_MENU_PAGE), 1);
     CHECK(!ui_menus_wheel(&mn, 700, 300, -1) && mn.menu.page == 1);     /* not over the panel */
-    CHECK(ui_menus_wheel(&mn, 100, 100, -3) && mn.menu.page == 0 && mn.menu.sel == 0);
+    CHECK(!ui_menus_wheel(&mn, 100, 300, -1) && mn.menu.page == 1);     /* 1.6a R4-3: left of it */
+    CHECK(ui_menus_wheel(&mn, 300, 300, -3) && mn.menu.page == 0 && mn.menu.sel == 0);
     clear();
     key(UI_MKEY_PGDN);
     CHECK(mn.menu.page == 1 && mn.menu.sel == 18 && page_ev(0) == 12);
@@ -791,23 +837,23 @@ static void test_s15e_pages(void)
     key(UI_MKEY_PGUP);
     CHECK(mn.menu.page == 0 && mn.menu.sel == 0);
     key(UI_MKEY_PGDN);
-    right(50, 140);                                 /* tile 18's menu over page 2 */
+    right(180, 160);                                /* tile 18's menu over page 2 */
     CHECK(mn.menu.kind == UI_MENU_M_PIN && mn.panel.page == 1);
     key(UI_MKEY_ESC);                               /* back on page 2 */
     CHECK(mn.menu.kind == UI_MENU_M && mn.menu.page == 1 && mn.menu.sel == 18);
     key(UI_MKEY_PGUP);                              /* the pointer's selection: none on page 1 */
     CHECK(mn.menu.page == 0 && mn.menu.sel == -1);
     clear();
-    tpress(335, 470);                               /* page 2's dot */
+    tpress(405, 470);                               /* page 2's dot */
     CHECK(mn.menu.page == 1 && mn.menu_open && page_ev(0) == 12);
-    trelease(335, 470);
+    trelease(405, 470);
     CHECK(mn.menu_open && mn.menu.page == 1);
-    click(320, 470);                                /* page 1's dot */
+    click(392, 470);                                /* page 1's dot */
     CHECK(mn.menu.page == 0 && mn.menu_open);
     clear();
-    right(50, 140);                                 /* tile 0's menu over the panel */
+    right(180, 160);                                /* tile 0's menu over the panel */
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.panel_under);
-    CHECK(!ui_menus_wheel(&mn, 100, 140, 1) && mn.panel.page == 0);
+    CHECK(!ui_menus_wheel(&mn, 300, 140, 1) && mn.panel.page == 0);
     key(UI_MKEY_ESC);
     key(UI_MKEY_ESC);
     CHECK(!mn.menu_open);
@@ -994,29 +1040,29 @@ static void test_s15f_task_menus(void)
     panel_n = 10;
     clear();
     click(20, 748);
-    right(150, 140);                                /* Console's tile */
+    right(380, 200);                                /* Console's tile (1.6a R4-3 (CHANGED): its new place) */
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.menu.alt == 0x002 && mn.menu.greyed == 0);
-    click(200, 140 + 49 + 18);
+    click(430, 200 + 49 + 18);
     CHECK(!mn.menu_open && !mn.panel_under);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_TUNPIN);
     CHECK_EQ(ui_menus_take_tile(&mn), 1);
     clear();
     click(20, 748);
-    right(250, 140);                                /* About's tile, not pinned */
+    right(470, 200);                                /* About's tile, not pinned */
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_APP && mn.menu.alt == 0 && mn.menu.greyed == 0);
     key(UI_MKEY_ESC);
     key(UI_MKEY_ESC);
     clear();
     click(20, 748);
-    right(530, 140);                                /* tile 5, a pin with a key */
+    right(700, 200);                                /* tile 5, a pin with a key */
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.alt == 0 && mn.menu.greyed == 0);
-    click(560, 140 + 121 + 18);
+    click(730, 200 + 121 + 18);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_TPIN);
     CHECK_EQ(ui_menus_take_tile(&mn), 5);
     clear();
     mn.tile_key = 0;                                /* no key: greyed */
     click(20, 748);
-    right(530, 140);
+    right(700, 200);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.greyed == 0x008);
     key(UI_MKEY_ESC);
     key(UI_MKEY_ESC);
@@ -1061,7 +1107,7 @@ static void test_keyboard(void)
     /* The pointer off the rows keeps the keyboard's selection. */
     move(700, 100);
     CHECK(mn.menu.sel == 3 && mn.menu.ring);
-    move(150, 140);
+    move(380, 200);                                 /* 1.6a R4-3 (CHANGED): Console's new place */
     CHECK(mn.menu.sel == 1 && !mn.menu.ring);
     move(700, 100);
     CHECK_EQ(mn.menu.sel, -1);
@@ -1075,6 +1121,172 @@ static void test_keyboard(void)
     CHECK(!mn.menu_open && mn.dlg_open && mn.dlg.ring && mn.dlg.focus == UI_DLG_CANCEL);
     CHECK(same_rect(mn.dlg.w.r, 332, 278, 360, 172));
     clear();
+}
+
+/* The last event of kind k (its state), or -2. */
+static int last_state(enum ui_menus_ev_kind k)
+{
+    int st = -2;
+    for (uint32_t i = 0; i < mn.n_ev; i++)
+        if (mn.ev[i].kind == k)
+            st = mn.ev[i].state;
+    return st;
+}
+
+/* 1.6a R4-3 (the owner's GO on R4-3: type-to-search, arrows, Tab, Enter,
+ * Esc clears then closes; app names only, word-start matching; the field
+ * hidden if search cannot work): the caller's query buffer
+ * (ui_menus_set_search); typing with the panel open moves the keyboard
+ * focus to the field and edits the query (Backspace '\b'; a control
+ * character not taken; at most cap - 1 characters); each change one
+ * UI_MEV_MENU_SEARCH (state: the tiles shown, -1 cleared), the field's
+ * focus one UI_MEV_MENU_FIELD; Enter on nothing selected chooses the first
+ * match; Esc clears the query first, then closes; the panel opens with
+ * the query cleared; Tab: the field, the grid's first tile, All apps,
+ * Power... and round (Shift+Tab back), the field skipped while search is
+ * off, the grid while nothing matches; in the field only Down moves (to
+ * the first tile shown), Up from the first row goes back to it; a press
+ * on the field focuses it; nothing typed into a tile's menu, the desktop
+ * menu or a closed panel. */
+static void test_r4_3_search(void)
+{
+    static char q[8];
+    setup();
+    ui_menus_set_search(&mn, q, sizeof(q));
+    CHECK(!ui_menus_type(&mn, 'c'));                /* the panel closed */
+    click(20, 748);
+    CHECK(mn.menu.query == q && q[0] == '\0' && !mn.menu.field);
+    clear();
+    CHECK(ui_menus_type(&mn, 'c'));
+    /* CHANGED-CHECK (1.6a R4-3, the owner's rule "typing wins"): was sel == -1;
+     * now the first match, Console, selected as by the keyboard */
+    CHECK(mn.menu.field && strcmp(q, "c") == 0 && mn.menu.sel == 1 && mn.menu.ring);
+    CHECK_EQ(mevents(UI_MEV_MENU_FIELD), 1);
+    CHECK(mevents(UI_MEV_MENU_SEARCH) == 1 && last_state(UI_MEV_MENU_SEARCH) == 1);     /* Console */
+    CHECK(ui_menus_type(&mn, 'o') && strcmp(q, "co") == 0 && mevents(UI_MEV_MENU_FIELD) == 1);
+    clear();
+    CHECK(ui_menus_type(&mn, 'x') && last_state(UI_MEV_MENU_SEARCH) == 0);
+    CHECK(ui_menus_type(&mn, '\b') && strcmp(q, "co") == 0 && last_state(UI_MEV_MENU_SEARCH) == 1);
+    CHECK(!ui_menus_type(&mn, '\n') && !ui_menus_type(&mn, 0x7f) && strcmp(q, "co") == 0);
+    clear();
+    for (int i = 0; i < 10; i++) {
+        ui_menus_type(&mn, 'n');
+        clear();
+    }
+    CHECK_EQ(strlen(q), 7);                         /* cap - 1 */
+    for (int i = 0; i < 5; i++) {
+        ui_menus_type(&mn, '\b');
+        clear();
+    }
+    CHECK(strcmp(q, "co") == 0);
+    clear();
+    CHECK_EQ(key(UI_MKEY_ENTER), UI_MENUS_TAKEN);   /* nothing selected: the first match */
+    CHECK(!mn.menu_open && console.open && wm.focus == &console);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
+    clear();
+    /* Opened again: the query cleared; Esc clears, then closes. */
+    click(20, 748);
+    CHECK(q[0] == '\0' && !mn.menu.field && !ui_menu_panel_searching(&mn.menu));
+    ui_menus_type(&mn, 'A');
+    CHECK(last_state(UI_MEV_MENU_SEARCH) == 1 && mn.menu.match == 0x4);     /* About, any case */
+    clear();
+    CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
+    CHECK(mn.menu_open && q[0] == '\0' && last_state(UI_MEV_MENU_SEARCH) == -1);
+    CHECK_EQ(mevents(UI_MEV_MENU_CLOSE), 0);
+    CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
+    CHECK(!mn.menu_open);
+    CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_ESC);
+    clear();
+    /* Tab's order (by the Super key: Files selected, the ring). */
+    key(UI_MKEY_WINDOWS);
+    CHECK(mn.menu.sel == 0 && mn.menu.ring);
+    key(UI_MKEY_TAB);
+    CHECK(mn.menu.sel == 4 && mn.menu.ring && !mn.menu.field);      /* All apps */
+    clear();
+    key(UI_MKEY_TAB);
+    CHECK_EQ(mn.menu.sel, 3);                                       /* Power... */
+    key(UI_MKEY_TAB);
+    CHECK(mn.menu.field && mn.menu.sel == -1);                      /* the field */
+    clear();
+    key(UI_MKEY_TAB);
+    CHECK(mn.menu.sel == 0 && !mn.menu.field);                      /* the grid's first tile */
+    key(UI_MKEY_TAB_BACK);
+    CHECK(mn.menu.field);
+    clear();
+    key(UI_MKEY_TAB_BACK);
+    CHECK(mn.menu.sel == 3 && !mn.menu.field);
+    /* The arrows: in the field only Down moves; Up from the first row: the field. */
+    key(UI_MKEY_TAB);
+    CHECK(mn.menu.field);
+    clear();
+    key(UI_MKEY_LEFT);
+    key(UI_MKEY_RIGHT);
+    key(UI_MKEY_UP);
+    CHECK(mn.menu.field && mn.menu.sel == -1);
+    CHECK_EQ(mn.n_ev, 0);                           /* nothing happened */
+    key(UI_MKEY_DOWN);
+    CHECK(mn.menu.sel == 0 && !mn.menu.field && mn.menu.ring);
+    clear();
+    key(UI_MKEY_RIGHT);
+    key(UI_MKEY_UP);
+    CHECK(mn.menu.field && mn.menu.sel == -1);
+    clear();
+    /* Nothing matches: Tab skips the grid; Down goes to Power... */
+    ui_menus_type(&mn, 'z');
+    CHECK(last_state(UI_MEV_MENU_SEARCH) == 0);
+    clear();
+    key(UI_MKEY_TAB);
+    CHECK_EQ(mn.menu.sel, 4);
+    key(UI_MKEY_TAB_BACK);
+    clear();
+    key(UI_MKEY_DOWN);
+    CHECK_EQ(mn.menu.sel, 3);
+    key(UI_MKEY_ENTER);                             /* Power... chosen: the dialog */
+    CHECK(!mn.menu_open && mn.dlg_open);
+    CHECK(!ui_menus_type(&mn, 'a'));                /* the dialog open */
+    key(UI_MKEY_ESC);
+    clear();
+    /* A press on the field focuses it; pins never match. */
+    mn.panel_tiles = panel_count;
+    panel_n = 10;
+    click(20, 748);
+    CHECK(!mn.menu.field);
+    click(400, 90);
+    CHECK(mn.menu_open && mn.menu.field && mevents(UI_MEV_MENU_FIELD) == 1);
+    click(300, 600);                                /* the grid's empty space: the field let go */
+    CHECK(mn.menu_open && !mn.menu.field);
+    ui_menus_type(&mn, 'f');
+    CHECK(mn.menu.match == 0x1 && ui_menu_panel_shown(&mn.menu) == 1);
+    ui_menus_type(&mn, '\b');
+    right(700, 200);                                /* tile 5's menu: nothing typed into it */
+    CHECK(mn.menu.kind == UI_MENU_M_PIN && !ui_menus_type(&mn, 'a'));
+    key(UI_MKEY_ESC);
+    key(UI_MKEY_ESC);
+    CHECK(!mn.menu_open);
+    mn.panel_tiles = 0;
+    clear();
+    /* The desktop menu: nothing typed. */
+    right(900, 700);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_DESKTOP && !ui_menus_type(&mn, 'a'));
+    key(UI_MKEY_ESC);
+    clear();
+    /* Search off (no memory): no field, nothing typed, Tab skips it. */
+    ui_menus_set_search(&mn, 0, 0);
+    key(UI_MKEY_WINDOWS);
+    CHECK(!mn.menu.query && ui_rect_empty(ui_menu_panel_field(&mn.menu)));
+    CHECK(!ui_menus_type(&mn, 'c'));
+    key(UI_MKEY_TAB);
+    key(UI_MKEY_TAB);
+    key(UI_MKEY_TAB);
+    CHECK(mn.menu.sel == 0 && !mn.menu.field);      /* All apps, Power..., the grid */
+    key(UI_MKEY_UP);
+    CHECK_EQ(mn.menu.sel, 3);                       /* Up from the first row: Power..., as before */
+    click(400, 90);
+    CHECK(mn.menu_open && !mn.menu.field);
+    key(UI_MKEY_ESC);
+    clear();
+    ui_menus_set_search(&mn, q, 1);                 /* a buffer with no room: search off */
+    CHECK(!mn.query);
 }
 
 static void test_windows_key_routing(void)
@@ -1177,7 +1389,7 @@ static void test_dialog_pointer(void)
 {
     setup();
     click(20, 748);
-    click(550, 694);                                /* 1.5 stage 15e (CHANGED): the M panel's Power... */
+    click(700, 688);                                /* 1.5 stage 15e (CHANGED): the M panel's Power...; 1.6a R4-3 */
     CHECK(mn.dlg_open && !mn.dlg.ring && mn.dlg.focus == UI_DLG_CANCEL);
     CHECK_EQ(mn.m_state, UI_M_NORMAL);
     move(20, 748);
@@ -1225,7 +1437,7 @@ static void test_dialog_pointer(void)
     clear();
     /* Cancel by a click. */
     click(20, 748);
-    click(550, 694);
+    click(700, 688);                                /* 1.6a R4-3 (CHANGED): Power...'s new place */
     clear();
     click(412, 410);
     CHECK(!mn.dlg_open && !mn.restart);
@@ -1325,6 +1537,307 @@ static void test_release_after_closing_key(void)
     clear();
 }
 
+/* 1.6a R4-3: the App grid through the router (ui_menus.h's rules), on this
+ * suite's 1024 x 768 screen (the work area to 728): 6 x 4 cells of
+ * 128 x 124 from (128, 120), Files (128, 120), Console (256, 120), About
+ * (384, 120), their centres (192, 182), (320, 182), (448, 182); the field
+ * (332, 48) 360 x 40; the App grid button's cell put at (60, 728) 40 x 40.
+ * The button: hover, pressed (the press kept from the window manager),
+ * open; released on it the grid opens by the mouse (nothing selected, its
+ * query empty), again closes it (UI_WHY_APPS_BUTTON). Open: the pointer
+ * selects an item (off every item the pointer's selection is dropped); a
+ * click on an item chooses it (the grid closes, its app opens); a press on
+ * an item released off it chooses nothing; an empty click closes the grid
+ * and does nothing else (over a window: no focus, no raise, no press in
+ * the window manager); a right press off every item closes it; the M
+ * button's click closes the grid and opens the M panel; the packets never
+ * reach the window manager while it is open; the M panel's All apps opens
+ * it (by the mouse in test_mouse; by the keyboard here: its first item
+ * selected); from the open M panel a press on the button closes the panel
+ * and its release opens the grid. */
+static void test_r4_3_grid(void)
+{
+    static char q[16], gq[16];
+    setup();
+    mn.apps_cell = (struct rect){ 60, 728, 40, 40 };
+    ui_menus_set_search(&mn, q, sizeof(q));
+    ui_menus_set_grid_search(&mn, gq, sizeof(gq));
+    move(80, 748);
+    CHECK_EQ(mn.apps_state, UI_M_HOVER);
+    CHECK_EQ(mevents(UI_MEV_APPS_STATE), 1);
+    tpress(80, 748);
+    CHECK(mn.apps_state == UI_M_PRESSED && !wm.left);
+    move(200, 748);
+    CHECK_EQ(mn.apps_state, UI_M_NORMAL);           /* off the button while held */
+    move(80, 748);
+    clear();
+    trelease(80, 748);
+    CHECK(mn.grid_open && !mn.menu_open && mn.apps_state == UI_M_OPEN);
+    CHECK_EQ(last_why(UI_MEV_GRID_OPEN), UI_WHY_MOUSE);
+    CHECK(mn.grid.sel == -1 && !mn.grid.field && mn.grid.query == gq && gq[0] == '\0');
+    CHECK(same_rect(ui_appgrid_field(&mn.grid), 332, 48, 360, 40));
+    CHECK(same_rect(ui_appgrid_cell(&mn.grid, 1), 256, 120, 128, 124));
+    CHECK(dmg.n > 0);
+    clear();
+    click(80, 748);                                 /* the button toggles it */
+    CHECK(!mn.grid_open && mn.apps_state == UI_M_HOVER);
+    CHECK_EQ(last_why(UI_MEV_GRID_CLOSE), UI_WHY_APPS_BUTTON);
+    /* the pointer's selection; a click on an item chooses it */
+    click(80, 748);
+    clear();
+    move(192, 182);
+    CHECK(mn.grid.sel == 0 && !mn.grid.by_key && mevents(UI_MEV_GRID_SELECT) == 1);
+    move(900, 400);
+    CHECK_EQ(mn.grid.sel, -1);
+    tpress(320, 182);
+    trelease(320, 300);                             /* released off it: nothing */
+    CHECK(mn.grid_open && !console.open);
+    clear();
+    click(320, 182);
+    CHECK(!mn.grid_open && console.open && wm.focus == &console);
+    CHECK_EQ(mevents(UI_MEV_GRID_CHOSEN), 1);
+    CHECK_EQ(last_why(UI_MEV_GRID_CLOSE), UI_WHY_CHOSEN);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
+    /* the empty click over a window: the grid closes, nothing else */
+    ui_wm_open(&wm, &about);
+    click(80, 748);
+    clear();
+    tpress(600, 400);                               /* inside About's window, on no item */
+    CHECK(!mn.grid_open && !wm.left);
+    CHECK_EQ(last_why(UI_MEV_GRID_CLOSE), UI_WHY_OUTSIDE);
+    trelease(600, 400);
+    CHECK(wm.focus == &about && wevents(UI_EV_RAISE) == 0 && wevents(UI_EV_FOCUS) == 0 && !wm.left);
+    /* a right press off every item; on an item nothing */
+    click(80, 748);
+    clear();
+    right(448, 182);
+    CHECK(mn.grid_open);
+    right(900, 650);
+    CHECK(!mn.grid_open && last_why(UI_MEV_GRID_CLOSE) == UI_WHY_OUTSIDE);
+    CHECK(!mn.menu_open);                           /* no desktop menu from that press */
+    /* the M button: the grid closes, the M panel opens */
+    click(80, 748);
+    clear();
+    click(20, 748);
+    CHECK(!mn.grid_open && mn.menu_open && mn.menu.kind == UI_MENU_M);
+    CHECK_EQ(last_why(UI_MEV_GRID_CLOSE), UI_WHY_M_BUTTON);
+    /* from the open M panel: the button's press closes it, its release opens the grid */
+    clear();
+    tpress(80, 748);
+    CHECK(!mn.menu_open && !mn.grid_open && mn.apps_state == UI_M_PRESSED);
+    trelease(80, 748);
+    CHECK(mn.grid_open);
+    /* while open the window manager sees no packet (About's title bar, on
+     * no item: the empty click closes the grid; no drag starts) */
+    clear();
+    tpress(600, 190);
+    CHECK(!mn.grid_open && !wm.left && !wm.drag);
+    trelease(600, 190);
+    CHECK(!about.minimised && wevents(UI_EV_DRAG) == 0);
+    /* All apps by the keyboard: the grid with its first item selected */
+    click(80, 748);
+    clear();
+    key(UI_MKEY_WINDOWS);
+    CHECK(!mn.grid_open && !mn.menu_open);          /* Super closes the grid, nothing more */
+    CHECK_EQ(last_why(UI_MEV_GRID_CLOSE), UI_WHY_WINDOWS);
+    clear();
+    key(UI_MKEY_WINDOWS);                           /* the M panel, Files selected */
+    key(UI_MKEY_TAB);                               /* All apps */
+    CHECK_EQ(mn.menu.sel, (int)mn.menu.tiles + 1);
+    clear();
+    key(UI_MKEY_ENTER);
+    CHECK(mn.grid_open && !mn.menu_open && mn.grid.sel == 0 && mn.grid.by_key);
+    CHECK_EQ(last_why(UI_MEV_GRID_OPEN), UI_WHY_KEY);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
+    clear();
+    ui_menus_close(&mn);                            /* a Super shortcut closes the grid too */
+    CHECK(!mn.grid_open);
+    clear();
+}
+
+/* 1.6a R4-3: the App grid's keys and search through the router: arrows
+ * (Right and Left wrapping, Down on the last row stays, Up from the first
+ * row to the field, in the field only Down), Tab between the field and the
+ * grid, Enter on the selection or the first match, type-to-search from
+ * anywhere (the first match selected after, since the owner's rule on
+ * R4-3's review), Backspace, Esc clearing the query
+ * first and then closing (m47), every key kept (UI_MENUS_TAKEN); search
+ * off: no field, typing not taken, Up stays on the first row (m45); the
+ * wheel taken while it is open. */
+static void test_r4_3_grid_keys(void)
+{
+    static char gq[16];
+    setup();
+    ui_menus_set_grid_search(&mn, gq, sizeof(gq));
+    ui_menus_open_grid(&mn, true);
+    CHECK(mn.grid_open && mn.grid.sel == 0);
+    clear();
+    CHECK_EQ(key(UI_MKEY_RIGHT), UI_MENUS_TAKEN);
+    CHECK_EQ(mn.grid.sel, 1);
+    key(UI_MKEY_RIGHT);
+    key(UI_MKEY_RIGHT);
+    CHECK_EQ(mn.grid.sel, 0);                       /* wrapped round */
+    key(UI_MKEY_LEFT);
+    CHECK_EQ(mn.grid.sel, 2);
+    key(UI_MKEY_DOWN);
+    CHECK_EQ(mn.grid.sel, 2);                       /* the last row: stays */
+    clear();
+    key(UI_MKEY_UP);
+    CHECK(mn.grid.field && mn.grid.sel == -1 && mevents(UI_MEV_GRID_FIELD) == 1);
+    key(UI_MKEY_LEFT);
+    CHECK(mn.grid.field && mn.grid.sel == -1);      /* in the field only Down moves */
+    key(UI_MKEY_DOWN);
+    CHECK(!mn.grid.field && mn.grid.sel == 0 && mn.grid.by_key);
+    key(UI_MKEY_TAB);
+    CHECK(mn.grid.field);
+    key(UI_MKEY_TAB_BACK);
+    CHECK(!mn.grid.field && mn.grid.sel == 0);
+    CHECK_EQ(key(UI_MKEY_OTHER), UI_MENUS_TAKEN);
+    clear();
+    /* type-to-search from the grid: the field takes the focus */
+    CHECK(ui_menus_type(&mn, 'c'));
+    /* CHANGED-CHECK (1.6a R4-3, the owner's rule "typing wins"): was sel == -1;
+     * now the first match, Console, selected as by the keyboard */
+    CHECK(mn.grid.field && strcmp(gq, "c") == 0 && mn.grid.sel == 1 && mn.grid.by_key);
+    /* CHANGED-CHECK (1.6a R4-3, typing wins): was mn.ev[mn.n_ev - 1].state == 1;
+     * the last event is now the first match's selection, so the search event's state is read */
+    CHECK(mevents(UI_MEV_GRID_SEARCH) == 1 && last_state(UI_MEV_GRID_SEARCH) == 1);     /* Console */
+    CHECK(ui_menus_type(&mn, 'x') && ui_appgrid_shown(&mn.grid) == 0);
+    CHECK(ui_menus_type(&mn, '\b') && strcmp(gq, "c") == 0);
+    clear();
+    key(UI_MKEY_ENTER);                             /* the first match */
+    CHECK(!mn.grid_open && console.open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
+    /* Esc: the query cleared first, then the grid closed */
+    ui_menus_open_grid(&mn, false);
+    CHECK(gq[0] == '\0' && mn.grid.sel == -1);      /* empty at each opening */
+    ui_menus_type(&mn, 'z');
+    clear();
+    key(UI_MKEY_ESC);
+    CHECK(mn.grid_open && gq[0] == '\0' && mn.ev[mn.n_ev - 1].state == -1);
+    key(UI_MKEY_ESC);
+    CHECK(!mn.grid_open && last_why(UI_MEV_GRID_CLOSE) == UI_WHY_ESC);
+    /* Enter with nothing selected and no query: nothing */
+    ui_menus_open_grid(&mn, false);
+    clear();
+    key(UI_MKEY_ENTER);
+    CHECK(mn.grid_open && mevents(UI_MEV_GRID_CHOSEN) == 0);
+    CHECK(ui_menus_wheel(&mn, 10, 10, 1));          /* taken (a single page: no page event) */
+    CHECK_EQ(mevents(UI_MEV_GRID_PAGE), 0);
+    ui_menus_close(&mn);
+    /* search off: no field, typing not taken, Up stays */
+    ui_menus_set_grid_search(&mn, 0, 0);
+    ui_menus_open_grid(&mn, true);
+    CHECK(ui_rect_empty(ui_appgrid_field(&mn.grid)));
+    CHECK(!ui_menus_type(&mn, 'c'));
+    key(UI_MKEY_UP);
+    CHECK(!mn.grid.field && mn.grid.sel == 0);
+    key(UI_MKEY_TAB);
+    CHECK(!mn.grid.field && mn.grid.sel == 0);
+    ui_menus_close(&mn);
+    clear();
+}
+
+/* The centre of rectangle r. */
+static void centre(struct rect r, int32_t *x, int32_t *y)
+{
+    *x = r.x + r.w / 2;
+    *y = r.y + r.h / 2;
+}
+
+/* 1.6a R4-3: the owner's rule on R4-3's review, "what is highlighted is
+ * what Enter opens; typing wins". Typing selects the first match as by
+ * the keyboard, after a hover too, as the last line after the search
+ * line (m51 the panel, m52 the grid); a pointer move onto an item after typing
+ * selects it and Enter opens it; a resting packet (the pointer where it
+ * was) changes no selection, so Enter opens the keyboard's (m53 the panel,
+ * m54 the grid, m55 every packet a move); no match: nothing selected. */
+static void test_r4_3_typing_wins(void)
+{
+    static char q[8], gq[8];
+    int32_t x0, y0, x2, y2, px, py;
+    setup();
+    ui_menus_set_search(&mn, q, sizeof(q));
+    ui_menus_set_grid_search(&mn, gq, sizeof(gq));
+    /* The M panel: type after a hover. */
+    click(20, 748);
+    centre(ui_menu_row_rect(&mn.menu, 0), &x0, &y0);
+    centre(ui_menu_row_rect(&mn.menu, 2), &x2, &y2);
+    centre(ui_menu_row_rect(&mn.menu, 3), &px, &py);
+    move(x2, y2);
+    CHECK(mn.menu.sel == 2 && !mn.menu.ring);       /* About, by the pointer */
+    clear();
+    CHECK(ui_menus_type(&mn, 'c'));
+    CHECK(mn.menu.sel == 1 && mn.menu.ring && mn.menu.field);  /* Console, the first match */
+    CHECK_EQ(mevents(UI_MEV_MENU_SELECT), 2);       /* the field's focus (none), then the first match */
+    CHECK(mn.n_ev > 0 && mn.ev[mn.n_ev - 1].kind == UI_MEV_MENU_SELECT);  /* after the search line */
+    clear();
+    move(x0, y0);                                   /* a move: Console's tile, now first */
+    CHECK(mn.menu.sel == 1 && !mn.menu.ring);
+    move(x0, y0);                                   /* resting: nothing */
+    CHECK_EQ(mevents(UI_MEV_MENU_SELECT), 1);
+    ui_menus_type(&mn, 'z');                        /* no match: nothing selected */
+    CHECK_EQ(mn.menu.sel, -1);
+    ui_menus_type(&mn, '\b');
+    CHECK(mn.menu.sel == 1 && mn.menu.ring);
+    clear();
+    move(px, py);                                   /* hover-move after typing: Power... */
+    CHECK(mn.menu.sel == 3 && !mn.menu.ring);
+    key(UI_MKEY_ENTER);                             /* the highlighted, not the first match */
+    CHECK(!mn.menu_open && mn.dlg_open && !console.open);
+    key(UI_MKEY_ESC);
+    clear();
+    /* The M panel: a resting pointer after a key. */
+    click(20, 748);
+    move(x2, y2);
+    CHECK(mn.menu.sel == 2 && !mn.menu.ring);       /* About, by the pointer */
+    key(UI_MKEY_RIGHT);
+    CHECK(mn.menu.sel == 3 && mn.menu.ring);        /* Power..., by the keyboard */
+    clear();
+    move(x2, y2);                                   /* resting over About */
+    CHECK(mn.menu.sel == 3 && mn.menu.ring && mevents(UI_MEV_MENU_SELECT) == 0);
+    key(UI_MKEY_ENTER);
+    CHECK(!mn.menu_open && mn.dlg_open && !about.open);
+    key(UI_MKEY_ESC);
+    clear();
+    /* The App grid: type after a hover. */
+    ui_menus_open_grid(&mn, false);
+    centre(ui_appgrid_cell(&mn.grid, 0), &x0, &y0);
+    centre(ui_appgrid_cell(&mn.grid, 2), &x2, &y2);
+    move(x2, y2);
+    CHECK(mn.grid.sel == 2 && !mn.grid.by_key);
+    clear();
+    CHECK(ui_menus_type(&mn, 'c'));
+    CHECK(mn.grid.sel == 1 && mn.grid.by_key && mn.grid.field);
+    CHECK_EQ(mevents(UI_MEV_GRID_SELECT), 2);       /* the field's focus (none), then the first match */
+    CHECK(mn.n_ev > 0 && mn.ev[mn.n_ev - 1].kind == UI_MEV_GRID_SELECT);
+    move(x2, y2);                                   /* resting where About was: nothing */
+    CHECK(mn.grid.sel == 1 && mn.grid.by_key);
+    ui_menus_type(&mn, 'z');
+    CHECK_EQ(mn.grid.sel, -1);
+    ui_menus_type(&mn, '\b');
+    clear();
+    move(x0, y0);                                   /* hover-move after typing: Console's cell */
+    CHECK(mn.grid.sel == 1 && !mn.grid.by_key && mevents(UI_MEV_GRID_SELECT) == 1);
+    key(UI_MKEY_ENTER);
+    CHECK(!mn.grid_open && console.open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
+    clear();
+    /* The App grid: a resting pointer after a key. */
+    ui_menus_open_grid(&mn, true);
+    move(x2, y2);
+    CHECK(mn.grid.sel == 2 && !mn.grid.by_key);     /* About, by the pointer */
+    key(UI_MKEY_LEFT);
+    CHECK(mn.grid.sel == 1 && mn.grid.by_key);      /* Console, by the keyboard */
+    clear();
+    move(x2, y2);                                   /* resting over About */
+    CHECK(mn.grid.sel == 1 && mevents(UI_MEV_GRID_SELECT) == 0);
+    key(UI_MKEY_ENTER);
+    CHECK(!mn.grid_open && !about.open);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
+    clear();
+}
+
 int main(void)
 {
     printf("test_ui_menus\n");
@@ -1339,6 +1852,10 @@ int main(void)
     RUN(test_s15e_pages);
     RUN(test_s15f_task_menus);      /* 1.5 stage 15f */
     RUN(test_r4_fixed_menus);       /* 1.6a R4-2c */
+    RUN(test_r4_3_search);          /* 1.6a R4-3 */
+    RUN(test_r4_3_grid);
+    RUN(test_r4_3_grid_keys);
+    RUN(test_r4_3_typing_wins);     /* 1.6a R4-3: the owner's rule on R4-3's review */
     RUN(test_windows_key_routing);
     RUN(test_dialog_keys);
     RUN(test_dialog_pointer);

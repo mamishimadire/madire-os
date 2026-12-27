@@ -80,6 +80,13 @@
  * widest digits, a space, the widest month), as high as both lines, centred
  * in the bar. Magnify moves the M and the clock with the tiles
  * (desktop_dock_hot, desktop_dock_tick).
+ *
+ * 1.6a R4-3 (the owner's Q2): the App grid button, the dock's item after
+ * the tiles (DOCK_KIND_APPS, 34 dp, never magnified; `apps_cell`): hover,
+ * pressed and open as the M button's (its shape, radius 10 dp, filled in
+ * `surface.active`; pressed and open add the 2 dp `accent` line, 12 dp
+ * wide, centred 3 dp above its bottom), then the App grid icon (UI_ICON_APPS, 20 dp) in
+ * `text`, centred.
  */
 
 #include <stdbool.h>
@@ -96,10 +103,10 @@
 
 /* 1.6a R4-2c: the dock's items before the taskbar's slots (the M button
  * and the separator), the M button's radius (dp), and the dock's items
- * for the slots at most. */
+ * for the slots at most (1.6a R4-3: less the App grid button after them). */
 #define DESKTOP_DOCK_LEAD  2
 #define DESKTOP_M_RADIUS   12
-#define DESKTOP_DOCK_SLOTS (DOCK_ITEMS_MAX - DESKTOP_DOCK_LEAD)
+#define DESKTOP_DOCK_SLOTS (DOCK_ITEMS_MAX - DESKTOP_DOCK_LEAD - 1)
 
 /* 1.6a R1: the taskbar's transparency (Medium, 0.88 of 256) and the M
  * button's edge (white at 0.40, decision Q6). */
@@ -124,6 +131,10 @@ struct desktop_layout {
     char date[DESKTOP_DATE_SIZE];   /* "" : no second line */
     const struct ui_backdrop *bd;   /* the bar's backdrop (0: over the layers below) */
     int64_t glass;                  /* the strength over bd */
+    /* 1.6a R4-3: the App grid button (the dock's last item, from the
+     * dock) and its state (drawn as the M button's: enum ui_m_state). */
+    struct rect apps_cell;
+    uint8_t apps;
 };
 
 /* The desktop's places on a width x height screen at scale step `scale`
@@ -145,7 +156,8 @@ void desktop_layout_clock(struct desktop_layout *l, const struct font *f);
 void desktop_layout_clock2(struct desktop_layout *l, const struct font *time_f, const struct font *date_f);
 
 /* 1.6a R4-2c: the taskbar's slots (n tiles; more than fit are left out):
- * the dock's items [M, separator, n tiles] laid out again at rest. Returns
+ * the dock's items [M, separator, n tiles, the App grid button (1.6a R4-3)]
+ * laid out again at rest. Returns
  * how many tiles it holds. The tiles that fit: the bar at rest with every
  * tile's largest growth at the peak (the hot tile's and two on each side)
  * stays inside the screen less 14 dp at each end. */

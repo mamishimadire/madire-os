@@ -949,8 +949,12 @@ fi
 PD_KL=$OUT/serial-power-dialog-keys.log
 desktop_iso "power-keys" "test=desktop desktoplog mouselog" ""
 DT_OUT=""; DT_EXITED=no
+# 1.6a R4-3 (CHANGED): {left} in place of {up}: in the M panel Up from the
+# first row now reaches the search field (the owner's key rules on the R4-3
+# pre-code report), and Left from the first tile wraps to Power... (as Up
+# did before); the same dialog, focus and power-off follow.
 if [ -n "$DT_ISO" ]; then
-    desktop_boot_end "$PD_KL" "$DT_ISO" 1024x768 ready windowed "type:{meta_l}{up}{ret}" wshot "type:{tab}{tab}" wshot \
+    desktop_boot_end "$PD_KL" "$DT_ISO" 1024x768 ready windowed "type:{meta_l}{left}{ret}" wshot "type:{tab}{tab}" wshot \
         "type:{ret}" "wait:Power: shutting down (Live mode)"
 else : > "$PD_KL"; fi
 grep -E "^(Desktop: |Power: |ACPI: |Restart: )|^desktop: (menu M panel: Power|dialog Power)" "$PD_KL" | sed 's/^/      keys: /'
@@ -958,7 +962,7 @@ if grep -qE "^desktop: dialog Power opened at \([0-9]+, [0-9]+\) 360x172, Cancel
    awk '$0 == "desktop: dialog Power: Restart focused" && !r { r = NR }
         $0 == "desktop: dialog Power: Shut down focused" && r && !s { s = NR }
         END { exit !(r && s) }' "$PD_KL" && pd_ws 1 && pd_ws 2; then
-    pass "[1.5] power dialog by the keyboard: meta_l, Up and Enter open it with the ring on Cancel; Tab focuses Restart, then Shut down; both screens pixel for pixel"
+    pass "[1.5] power dialog by the keyboard: meta_l, Left and Enter open it with the ring on Cancel; Tab focuses Restart, then Shut down; both screens pixel for pixel"
 else
     fail "[1.5] power dialog by the keyboard: the dialog or Tab's focus: $(grep -E '^(WSCREEN [12]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see ${PD_KL##*/})"
 fi

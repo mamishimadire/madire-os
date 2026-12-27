@@ -1217,6 +1217,31 @@ static void win_trace(const struct ui_canvas *c, int kind, uint32_t rgb, int64_t
 #endif
 }
 
+/* 1.6a R4-2c: a tile (the rules in ui_window.h); 1.6a R4-3: shared with the
+ * M panel and the App grid (ui_wm_tile_paint). */
+void ui_wm_tile_paint(const struct ui_canvas *in, struct rect b, int32_t R, uint32_t tile, int icon, bool pressed,
+                      int32_t edge)
+{
+    uint32_t fill = tile ? tile : UI_TILE_PIN;
+    if (pressed)
+        fill = ui_mix(fill, UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX);
+    ui_fill_round_aa(in, b, R, fill, 256);
+    UI_TRACE_PAIR(UI_TRACE_TILE_MARK, 1, 0);    /* the edge's pairs are a tile's (ui_trace.h) */
+    ui_frame_round_aa(in, b, R, edge, UI_TILE_ICON, UI_TASK_EDGE_ALPHA);
+    UI_TRACE_PAIR(UI_TRACE_TILE_MARK, 0, 0);
+    int32_t ip = b.w * 60 / 100, ix = b.x + (b.w - ip) / 2, iy = b.y + (b.h - ip) / 2;
+    if (tile && icon >= UI_CICON_FIRST) {
+        /* An app's tile (its own colour): the icon in white, a colour
+         * icon as its white silhouette (C7.3: white on the tiles; its
+         * own tints on Files' blue are under 3:1); the pair traced, as
+         * the mono drawing records none. */
+        win_trace(in, UI_TRACE_ICON, UI_TILE_ICON, (int64_t)b.x + b.w / 2, (int64_t)b.y + b.h / 2);
+        ui_cicon_draw_mono(in, icon, ix, iy, ip, UI_TILE_ICON);
+    } else {                        /* a pin with no app colour: a colour icon keeps its tints */
+        ui_icon_draw(in, icon, ix, iy, ip, icon >= UI_CICON_FIRST ? ui_col(UI_C_TEXT) : UI_TILE_ICON);
+    }
+}
+
 /* 1.6a R4-2c: the tiles (the rules in ui_window.h). */
 static void win_draw_tiles(const struct ui_canvas *c, const struct ui_wm *m)
 {
@@ -1234,27 +1259,9 @@ static void win_draw_tiles(const struct ui_canvas *c, const struct ui_wm *m)
             continue;
         const struct ui_task_pin *p = sl[k].pin >= 0 ? &m->pins[sl[k].pin] : 0;
         enum ui_button_state st = w ? w->task_st : p->st;
-        uint32_t fill = w && w->tile ? w->tile : p && p->tile ? p->tile : UI_TILE_PIN;
-        if (st == UI_BUTTON_PRESSED)
-            fill = ui_mix(fill, UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX);
+        uint32_t tile = w && w->tile ? w->tile : p && p->tile ? p->tile : 0;
         int32_t R = ui_px(UI_TASK_TILE_RADIUS, s);
-        ui_fill_round_aa(&in, b, R, fill, 256);
-        UI_TRACE_PAIR(UI_TRACE_TILE_MARK, 1, 0);    /* the edge's pairs are a tile's (ui_trace.h) */
-        ui_frame_round_aa(&in, b, R, ui_px(1, s), UI_TILE_ICON, UI_TASK_EDGE_ALPHA);
-        UI_TRACE_PAIR(UI_TRACE_TILE_MARK, 0, 0);
-        int icon = p ? p->icon : w->icon;
-        int32_t ip = b.w * 60 / 100, ix = b.x + (b.w - ip) / 2, iy = b.y + (b.h - ip) / 2;
-        bool app = (w && w->tile) || (p && p->tile);
-        if (app && icon >= UI_CICON_FIRST) {
-            /* An app's tile (its own colour): the icon in white, a colour
-             * icon as its white silhouette (C7.3: white on the tiles; its
-             * own tints on Files' blue are under 3:1); the pair traced, as
-             * the mono drawing records none. */
-            win_trace(&in, UI_TRACE_ICON, UI_TILE_ICON, (int64_t)b.x + b.w / 2, (int64_t)b.y + b.h / 2);
-            ui_cicon_draw_mono(&in, icon, ix, iy, ip, UI_TILE_ICON);
-        } else {                        /* a pin with no app colour: a colour icon keeps its tints */
-            ui_icon_draw(&in, icon, ix, iy, ip, icon >= UI_CICON_FIRST ? ui_col(UI_C_TEXT) : UI_TILE_ICON);
-        }
+        ui_wm_tile_paint(&in, b, R, tile, p ? p->icon : w->icon, st == UI_BUTTON_PRESSED, ui_px(1, s));
         if (w) {                        /* the open dot (accent.2, C7.3), half strength while minimised */
             struct rect d = { b.x + (b.w - dot) / 2, b.y + b.h + ui_px(4, s), dot, dot };
             uint32_t dc = ui_col(UI_C_ACCENT_2);

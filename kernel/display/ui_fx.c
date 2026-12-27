@@ -293,6 +293,43 @@ static __attribute__((noinline)) void fx_cover(const struct ui_canvas *c, int64_
         fx_put(c->s, x, y, ui_mix(fx_get(c->s, x, y), rgb, cov));
 }
 
+/* 1.6a R4-3: desktop_core's glass shape (R4-2c), shared with the M panel
+ * and the App grid's field (ui_fx.h); the taskbar's pixels unchanged. */
+void ui_glass_round(const struct ui_canvas *c, struct rect r, int32_t R, uint32_t rgb, const struct ui_backdrop *bd,
+                    int64_t glass, int64_t plain_a)
+{
+    struct rect k = ui_rect_intersect(c->clip, r);
+    if (ui_rect_empty(k))
+        return;
+    if (R > r.w / 2)
+        R = r.w / 2;
+    if (R > r.h / 2)
+        R = r.h / 2;
+    for (int32_t y = k.y; y < k.y + k.h; y++) {
+        int32_t t = y - r.y, b = r.y + r.h - 1 - y, j = t < b ? t : b;
+        bool in_bd = bd && y >= 0 && y < bd->h && k.x >= 0 && k.x + k.w <= bd->w;
+        const uint8_t *row = in_bd ? bd->row(bd, y, k.x, k.x + k.w) : 0;
+        for (int32_t x = k.x; x < k.x + k.w; x++) {
+            int32_t l = x - r.x, rr = r.x + r.w - 1 - x, i = l < rr ? l : rr;
+            int64_t cov = i < R && j < R ? ui_fx_corner(R, i, j) : 256;
+            if (cov <= 0)
+                continue;
+            uint32_t below = surface_get(c->s, (uint32_t)x, (uint32_t)y), top;
+            if (row) {
+                const uint8_t *p = row + (uint32_t)(x - k.x) * bd->bpp;
+                top = ui_mix((uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0], rgb, glass);
+            } else {
+                top = ui_mix(below, rgb, plain_a);
+            }
+            surface_put(c->s, (uint32_t)x, (uint32_t)y, ui_mix(below, top, cov));
+#ifdef UI_TRACE
+            if (cov == 256)             /* as ui_fill_alpha: marks on it are recorded on rgb */
+                UI_TRACE_PAIR(UI_TRACE_UNDER, top, rgb);
+#endif
+        }
+    }
+}
+
 void ui_fill_round_aa(const struct ui_canvas *c, struct rect r, int32_t radius, uint32_t rgb, int64_t a)
 {
     struct rect k = ui_rect_intersect(c->clip, r);

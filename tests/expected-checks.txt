@@ -752,5 +752,17 @@
 # part static's stage 15e section (26 [1.5] checks: the M panel with pins)
 # moved unchanged to part 10, and scripts/static-t2.sh reads it there.
 # Counts per tag unchanged.
-1.6 107
-unit-suites 139
+# 1.6a R4-3b (the owner's GO on the R4-3 pre-code report, 26 Dec 2026): 22
+# more, all part 10: the 12 scenes of the M panel's sizes, its search and
+# All apps, the App grid and its button (12), their contrast (1), session
+# N2 (7: the button and the grid's opening; the grid's selection, search
+# and Esc; the M panel's search and Enter; its Esc steps; All apps and the
+# grid's keys; the empty click and the button's toggle; Power... and the
+# lines), N4 at 800x600x24 (1) and N5 with search off (1). 1 unit suite
+# (ui_appgrid). Changed, not added: part 10's [1.3] menus contrast (5
+# carried pairs, were 4) and R4-2c's N1 and N3 tooltip places, part 8's
+# perf literals (25 operations) and its VirtualBox clock mask, part 5's
+# and tests/qemu-lib.sh's M panel size and power-dialog keys (Left, was
+# Up), part 6's moved tiles.
+1.6 129
+unit-suites 140

@@ -252,12 +252,25 @@ static void test_probe_menu(void)
     struct ui_fonts f = fonts4();
     probe_begin();
     struct ui_menu m;
-    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_panel(4, 728));
+    /* 1.6a R4-3 (CHANGED): the new placement's arguments; the field (not
+     * focused, focused, typed, no match) and All apps selected added. */
+    ui_menu_init(&m, UI_MENU_M, 4, ui_menu_place_panel(4, 1024, 728, UI_MPANEL_MEDIUM));
     m.sel = 1;
     m.ring = true;
     CHECK(ui_menu_draw(&cv, &m, &f, scratch, UI_ABOUT_SCRATCH));
     m.sel = (int)m.tiles;                           /* Power... selected: its own carried bar */
     CHECK(ui_menu_draw(&cv, &m, &f, scratch, UI_ABOUT_SCRATCH));
+    m.sel = (int)m.tiles + 1;                       /* All apps selected */
+    ui_menu_panel_search(&m, "");
+    CHECK(ui_menu_draw(&cv, &m, &f, scratch, UI_ABOUT_SCRATCH));
+    m.field = true;
+    m.sel = -1;
+    ui_menu_panel_search(&m, "co");
+    CHECK(ui_menu_draw(&cv, &m, &f, scratch, UI_ABOUT_SCRATCH));
+    ui_menu_panel_search(&m, "zz");
+    CHECK(ui_menu_draw(&cv, &m, &f, scratch, UI_ABOUT_SCRATCH));
+    ui_menu_panel_search(&m, 0);
+    m.field = false;
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 4, (struct rect){ 700, 100, 264, 242 });
     d.sel = 0;

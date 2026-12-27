@@ -154,10 +154,51 @@
  * app tile's key is its label, a pinned tile's tile_key's, the caller's)
  * greyed and flipped the same way; it leaves its action and the tile in
  * done_tile, and closes the menu and the panel.
+ * 1.6a R4-3 (the owner's decisions on R4-3's pre-code report, 26 Dec
+ * 2026): the App grid (ui_appgrid.h), between the dialog and the menus:
+ *   - it opens by the App grid button (`apps_cell`, the caller's: a left
+ *     press on it released on it, no menu or dialog open; from the open M
+ *     panel the press closes the panel first, the release opens the grid)
+ *     and by the M panel's All apps (its row chosen: the panel closes, the
+ *     grid opens; by the keyboard with its first item selected), with its
+ *     query empty (the caller's room: ui_menus_set_grid_search; null:
+ *     search off, no field), on its first page;
+ *   - open, it keeps every packet: the pointer moved onto an item selects
+ *     it (by the pointer; moved off every item a pointer's selection is
+ *     dropped; a packet that does not move the pointer selects nothing, as
+ *     in the M panel: "what is highlighted is what Enter opens; typing
+ *     wins", the owner's rule on R4-3's review, so each character typed
+ *     selects the first match as the keyboard does); a left
+ *     press on an item released on the same item chooses it; a left press
+ *     on the field gives it the keyboard focus, on a page dot shows its
+ *     page; a left press on the App grid button released on it closes the
+ *     grid (UI_WHY_APPS_BUTTON); a left press on the M button closes the
+ *     grid and is kept as the M button's (released on it, the M panel
+ *     opens); any other left press, and a right press off every item,
+ *     closes it (UI_WHY_OUTSIDE: the empty-click close; the press is
+ *     kept until it is released and does nothing else); the wheel over it
+ *     turns a page a notch;
+ *   - the keys while it is open: Super closes it; the arrows move the
+ *     selection (ui_appgrid_move; Up from the first row to the field, in
+ *     the field only Down moves); Tab and Shift+Tab move the focus between
+ *     the field and the grid (its page's first item); PgUp and PgDn turn a
+ *     page; Enter chooses the selection, or with a query typed and nothing
+ *     selected its first match; Esc clears a query typed, else closes it;
+ *     every key is kept; a character typed goes into its query
+ *     (ui_menus_type) as in the M panel;
+ *   - choosing an item closes the grid (UI_WHY_CHOSEN) and opens its app
+ *     as the M panel's app tiles do;
+ *   - the App grid button's state (`apps_state`, drawn by desktop_core.h):
+ *     open while the grid is open; pressed while a left press on it is
+ *     held and the pointer is over it; on hover while the pointer is over
+ *     it, no left button held, nothing open; else normal.
+ * Each change is an event (UI_MEV_GRID_*, UI_MEV_APPS_STATE) and damage
+ * (the whole screen for the grid, the button's cell for its state).
  */
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "kernel/display/ui_appgrid.h"
 #include "kernel/display/ui_dialog.h"
 #include "kernel/display/ui_font.h"
 #include "kernel/display/ui_menu.h"
@@ -169,18 +210,21 @@
 enum ui_menus_key { UI_MKEY_OTHER, UI_MKEY_UP, UI_MKEY_DOWN, UI_MKEY_ENTER, UI_MKEY_TAB, UI_MKEY_ESC,
                     UI_MKEY_WINDOWS,
                     UI_MKEY_LEFT, UI_MKEY_RIGHT, UI_MKEY_MENU,       /* 1.5 stage 15e: the M panel's */
-                    UI_MKEY_PGUP, UI_MKEY_PGDN };
+                    UI_MKEY_PGUP, UI_MKEY_PGDN,
+                    UI_MKEY_TAB_BACK };                             /* 1.6a R4-3: Shift+Tab (the M panel's) */
 enum ui_menus_route { UI_MENUS_TAKEN, UI_MENUS_TO_WM };
 
 /* What a kept left press was on. */
 enum ui_menus_press { UI_MPRESS_NONE, UI_MPRESS_M, UI_MPRESS_MENU, UI_MPRESS_OUTSIDE, UI_MPRESS_CANCEL,
-                      UI_MPRESS_RESTART, UI_MPRESS_CLOSE, UI_MPRESS_SHUTDOWN };
+                      UI_MPRESS_RESTART, UI_MPRESS_CLOSE, UI_MPRESS_SHUTDOWN,
+                      UI_MPRESS_APPS, UI_MPRESS_GRID };     /* 1.6a R4-3: the App grid button, the grid */
 
 /* How a menu opened or closed, or the dialog closed. */
 enum ui_menus_why { UI_WHY_MOUSE, UI_WHY_KEY, UI_WHY_ESC, UI_WHY_OUTSIDE, UI_WHY_WINDOWS, UI_WHY_M_BUTTON,
                     UI_WHY_CHOSEN, UI_WHY_CANCEL, UI_WHY_CLOSE_BUTTON,
                     UI_WHY_KEYBOARD,            /* 1.5 stage 13: a Files menu opened by the Menu key or Shift+F10 */
-                    UI_WHY_TILE_MENU };         /* 1.5 stage 15e: the M panel shown again after a tile's menu */
+                    UI_WHY_TILE_MENU,           /* 1.5 stage 15e: the M panel shown again after a tile's menu */
+                    UI_WHY_APPS_BUTTON };       /* 1.6a R4-3: the App grid closed by its button */
 
 enum ui_menus_ev_kind {
     UI_MEV_MENU_OPEN,           /* menu, why (mouse or key), r; with key: row 0 selected */
@@ -194,7 +238,19 @@ enum ui_menus_ev_kind {
     UI_MEV_DLG_CLOSE,           /* why */
     UI_MEV_RESTART,
     UI_MEV_SHUTDOWN,            /* 1.5 stage 6 */
-    UI_MEV_MENU_PAGE            /* 1.5 stage 15e: the M panel's page shown (state: the page, from 0; pages) */
+    UI_MEV_MENU_PAGE,           /* 1.5 stage 15e: the M panel's page shown (state: the page, from 0; pages) */
+    UI_MEV_MENU_SEARCH,         /* 1.6a R4-3: the M panel's query changed (state: the apps matching) */
+    UI_MEV_MENU_FIELD,          /* 1.6a R4-3: the M panel's search field took the keyboard focus */
+    /* 1.6a R4-3: the App grid (row: its selection, ring: by the keyboard,
+     * r: the screen, tiles: its items). */
+    UI_MEV_GRID_OPEN,           /* why */
+    UI_MEV_GRID_CLOSE,          /* why */
+    UI_MEV_GRID_SELECT,         /* row (-1 none), ring */
+    UI_MEV_GRID_CHOSEN,         /* row */
+    UI_MEV_GRID_SEARCH,         /* state: the items shown, -1 the query cleared */
+    UI_MEV_GRID_PAGE,           /* state: the page, pages */
+    UI_MEV_GRID_FIELD,          /* its search field took the keyboard focus */
+    UI_MEV_APPS_STATE           /* state: the App grid button's (enum ui_m_state) */
 };
 
 struct ui_menus_event {
@@ -222,6 +278,7 @@ struct ui_menus {
     bool dlg_open;
     struct ui_dialog dlg;
     int32_t x, y;               /* the pointer */
+    bool moved;                 /* 1.6a R4-3: this packet moved it (a resting pointer selects nothing in the M panel or the App grid) */
     bool left;                  /* a left press the menus keep is held */
     enum ui_menus_press press;
     enum ui_m_state m_state;
@@ -250,6 +307,23 @@ struct ui_menus {
     void (*undo_acts)(uint8_t *undo, uint8_t *redo);
     int16_t menu_pin, done_pin;
     struct ui_window *done_win;
+    /* 1.6a R4-3: the M panel's size (enum ui_mpanel_size; the caller's)
+     * and its search query's room (the caller's, in the desktop's state
+     * pages; null: search off, the field hidden), query_cap bytes with its
+     * terminating 0. */
+    uint8_t mpanel_size;
+    char *query;
+    uint32_t query_cap;
+    /* 1.6a R4-3: the App grid (open, its state, the item a left press on
+     * it was on: -1), its query's room (the caller's; null: search off),
+     * the App grid button's cell (the caller's) and state. */
+    bool grid_open;
+    struct ui_appgrid grid;
+    int16_t grid_press;
+    char *grid_query;
+    uint32_t grid_query_cap;
+    struct rect apps_cell;
+    enum ui_m_state apps_state;
     struct ui_menus_event ev[UI_MENUS_EVENTS];
     uint32_t n_ev;
     uint32_t lost_ev;
@@ -265,8 +339,31 @@ void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about
  * left button pressed (down) and/or released (up), the right button pressed. */
 void ui_menus_pointer(struct ui_menus *m, int32_t x, int32_t y, bool down, bool up, bool right);
 
-/* One key event (the rules above). */
+/* One key event (the rules above). 1.6a R4-3, the M panel: Tab moves the
+ * keyboard focus from the field to the grid (its first tile shown), All
+ * apps, Power... and round (Shift+Tab the other way: the caller's
+ * UI_MKEY_TAB_BACK); Up from the grid's first row moves it to the field;
+ * Enter opens the selection, or with a query typed and nothing selected
+ * the first match; Esc clears a query typed, else closes the panel. Each
+ * character typed selects the first match (by the keyboard, the ring), or
+ * nothing when none matches; in the M panel only a packet that moves the
+ * pointer changes the selection (the owner's rule on R4-3's review). */
 enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool pressed);
+
+/* 1.6a R4-3: a character typed (printable ASCII; '\b' Backspace) while the
+ * M panel is open (no tile's menu over it): into its query wherever the
+ * keyboard focus is (type-to-search), the matches recomputed and nothing
+ * selected (UI_MEV_MENU_SEARCH). False (not taken) when the panel is not
+ * open or search is off. */
+bool ui_menus_type(struct ui_menus *m, char ch);
+/* 1.6a R4-3: the query's room (null: search off) and the panel's size. */
+void ui_menus_set_search(struct ui_menus *m, char *query, uint32_t cap);
+/* 1.6a R4-3: the App grid's query room (null: search off), cap bytes with
+ * its terminating 0. */
+void ui_menus_set_grid_search(struct ui_menus *m, char *query, uint32_t cap);
+/* 1.6a R4-3: opens the App grid (the rules above), by the keyboard or the
+ * mouse; nothing if it, a menu or the dialog is open. */
+void ui_menus_open_grid(struct ui_menus *m, bool by_key);
 
 /* 1.5 stage 13: opens Files menu k (UI_MENU_FILES_ITEM ... UI_MENU_TRASH_SPACE)
  * at (x, y) (ui_menu_place_kind), with its greyed and ticked rows, by the

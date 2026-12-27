@@ -271,7 +271,9 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                       /* 1.6 stage 3: Undo and Redo (files_app_menu) */
                       UI_MENU_F_UNDO, UI_MENU_F_REDO,
                       /* 1.6a R3: the "..." menu's Grid view or List view (the header's View folded) */
-                      UI_MENU_F_VIEW };
+                      UI_MENU_F_VIEW,
+                      /* 1.6a R4-3: the M panel's All apps (opens the App grid) */
+                      UI_MENU_M_ALL };
 
 /* 1.6a R3: a row of the Files header's "..." menu (UI_MENU_FILES_MORE):
  * its label, icon, action and hint (or 0), and a divider above it. */
@@ -292,11 +294,72 @@ struct ui_menu_more_row {
 void ui_menu_more_set(const struct ui_menu_more_row *rows, int n);
 
 /* 1.5 stage 15e: an M panel tile as drawn: its label and its icon (an app's
- * stroke icon, drawn in `accent`, or a colour icon). */
+ * stroke icon, drawn in `accent`, or a colour icon). 1.6a R4-3: and its
+ * tile's colour (an app's, ui_window.h's UI_TILE_*; 0: a pin, slate), drawn
+ * as the taskbar's tiles (ui_wm_tile_paint). */
 struct ui_menu_tile {
     const char *label;
     int icon;
+    uint32_t tile;
 };
+
+/* 1.6a R4-3 (docs/plans/1.6.md R-7; the owner's decisions on R4-3's
+ * pre-code report, 26 Dec 2026): the M panel, data-driven, so later styles
+ * and options are added as table rows, not new drawing code.
+ *   - Its sizes (the owner's Q5'): Small 480 x 560 dp (cells 72 x 76, tiles
+ *     40 dp), Medium 560 x 672 (84 x 84, 44; the default) and Large 640 x
+ *     680 (96 x 88, 48), each as tall as fits above the taskbar less 8 dp
+ *     above and below (ui_mpanel_size_def; the user's choice on R5's
+ *     Settings > Taskbar page, a test boot's `mpanel=small|large`).
+ *   - Its styles (the owner's addition of 26 Dec 2026): a style is a list
+ *     of parts stacked down the panel, each with its height in dp; the one
+ *     part of height 0 (the grid) takes what the others leave
+ *     (ui_mpanel_style_def, ui_menu_panel_part). R4-3 builds style 1, Grid:
+ *     the search field (80: the field 40 dp tall from 24 dp), the heading row
+ *     (40: "Pinned", or "Apps" while searching, and "All apps" with its
+ *     chevron on the right, 32 dp tall), the grid, the page dots' row (40)
+ *     and the footer (64: a divider at its top, the avatar and "user" on the
+ *     left, Power... on the right). R5's styles (Grid + list, Profile) and
+ *     options (quick folders, user and Power at the top) add parts.
+ *   - The panel: radius 18 dp, `surface.window` mixed at the glass strength
+ *     over the frosted copy (ui_menu_set_glass; 256, opaque, when it was
+ *     not set), a 1 dp `border.panel` edge; centred across the screen
+ *     (clamped 8 dp from its sides), 8 dp above the taskbar (the owner's
+ *     Q1). No header row (Q8).
+ *   - The search field (when search works: ui_menu_panel_search with a
+ *     query, not null): `surface.side`, radius 8, a 1 dp `text.muted2`
+ *     edge (2 dp `accent` while it has the keyboard focus: the owner's Q7),
+ *     the search icon in `text.muted` at 12 dp, the query in `text` or
+ *     the placeholder "Search apps" in `text.muted2` from 40 dp.
+ *   - Search: app names only (Files, Console, About), a match at the start
+ *     of any word, ignoring case, of the whole query; pins never match.
+ *     While searching the grid shows the matches in order (the other tiles
+ *     have no rectangle); with none, "No apps match" in `text.muted`.
+ *   - The tiles: in each cell the tile centred across from 6 dp (radius 12,
+ *     as the taskbar's: ui_wm_tile_paint), its label (small, 12/400, cut
+ *     with "...") centred from 6 dp below the tile; the selected cell's
+ *     plate in `surface.active` (radius 8, inset 2 dp), with the focus ring
+ *     2 dp `accent` (radius 10) at its edge.
+ *   - Rows: 0 .. tiles - 1 the tiles, `tiles` Power..., tiles + 1 All apps
+ *     (UI_MENU_M_ALL); the field has the keyboard focus while `field`. */
+enum ui_mpanel_size { UI_MPANEL_SMALL, UI_MPANEL_MEDIUM, UI_MPANEL_LARGE, UI_MPANEL_SIZES };
+enum ui_mpanel_style { UI_MPANEL_GRID, UI_MPANEL_STYLES };
+enum ui_mpanel_part { UI_MPP_NONE, UI_MPP_SEARCH, UI_MPP_HEADING, UI_MPP_GRID, UI_MPP_DOTS, UI_MPP_FOOTER };
+#define UI_MPANEL_PARTS_MAX 6
+#define UI_MENU_GRID_TO_FIELD (-2)  /* ui_menu_grid_move: Up from the first row, to the field */
+struct ui_mpanel_size_def {
+    int16_t w, h, cell_w, cell_h, tile;
+};
+struct ui_mpanel_style_def {
+    uint8_t n;
+    uint8_t part[UI_MPANEL_PARTS_MAX];
+    int16_t h_dp[UI_MPANEL_PARTS_MAX];
+};
+const struct ui_mpanel_size_def *ui_mpanel_size_def(int size);
+const struct ui_mpanel_style_def *ui_mpanel_style_def(int style);
+/* Name `name` matches query q (word starts, ignoring case, the whole q; an
+ * empty q matches nothing). */
+bool ui_menu_name_matches(const char *name, const char *q);
 
 /* The M button's states (the Design Guide, section 10; desktop_core.h draws them). */
 enum ui_m_state { UI_M_NORMAL, UI_M_HOVER, UI_M_PRESSED, UI_M_OPEN };
@@ -315,6 +378,14 @@ struct ui_menu {
      * enum undo_action: 1 Move ... 5 Move to Trash; 0 none), for the
      * kinds with those rows (0 when initialised). */
     uint8_t undo_act, redo_act;
+    /* 1.6a R4-3: the M panel's size and style (UI_MPANEL_MEDIUM and
+     * UI_MPANEL_GRID when initialised), its search query (null: search off,
+     * no field; "" none typed), the apps matching it (bit k: app k) and the
+     * field's keyboard focus. */
+    uint8_t psize, pstyle;
+    const char *query;
+    uint16_t match;
+    bool field;
 };
 
 /* 1.6 stage 3: row `row`'s label in a menu of kind k as shown, with the
@@ -353,16 +424,37 @@ int ui_menu_count(const struct ui_menu *m);
 const char *ui_menu_label_alt(enum ui_menu_kind k, int row, uint16_t alt);
 enum ui_menu_action ui_menu_row_action(const struct ui_menu *m, int row);
 
-/* The menu's size at scale s (the M panel: 640 x 720 dp, before it is
- * fitted above the taskbar). */
+/* The menu's size at scale s (the M panel: 560 x 672 dp, Medium, since
+ * 1.6a R4-3; 640 x 720 before; before it is fitted above the taskbar). */
 void ui_menu_size(enum ui_menu_kind k, uint32_t s, int32_t *w, int32_t *h);
-/* 1.5 stage 15e: the M panel's size above a taskbar whose top is at bar_y. */
-void ui_menu_panel_size(uint32_t s, int32_t bar_y, int32_t *w, int32_t *h);
+/* 1.5 stage 15e: the M panel's size above a taskbar whose top is at bar_y
+ * (1.6a R4-3: of size `size`, enum ui_mpanel_size). */
+void ui_menu_panel_size(uint32_t s, int size, int32_t bar_y, int32_t *w, int32_t *h);
 
 /* Where the M menu opens, the taskbar's top at bar_y (1.5 stage 15e: the
- * M panel; ui_menu_place_panel the same). */
-struct rect ui_menu_place_m(uint32_t s, int32_t bar_y);
-struct rect ui_menu_place_panel(uint32_t s, int32_t bar_y);
+ * M panel; ui_menu_place_panel the same; 1.6a R4-3: of size `size`,
+ * centred across a screen `width` wide, 8 dp above the taskbar). */
+struct rect ui_menu_place_m(uint32_t s, int32_t width, int32_t bar_y, int size);
+struct rect ui_menu_place_panel(uint32_t s, int32_t width, int32_t bar_y, int size);
+
+/* 1.6a R4-3: part p of the M panel's style (the screen's rectangle; empty
+ * if its style has none), the search field's rectangle (empty while search
+ * is off) and the All apps button's. */
+struct rect ui_menu_panel_part(const struct ui_menu *m, enum ui_mpanel_part p);
+struct rect ui_menu_panel_field(const struct ui_menu *m);
+/* 1.6a R4-3: the panel's search query from now on (null: search off; the
+ * text must outlive the panel): the matches recomputed; while a query is
+ * typed the page shown is 0. ui_menu_panel_searching: a query is typed.
+ * ui_menu_panel_shown: the tiles the grid shows (the matches while
+ * searching, else all); ui_menu_panel_first: the first tile shown (-1). */
+void ui_menu_panel_search(struct ui_menu *m, const char *query);
+bool ui_menu_panel_searching(const struct ui_menu *m);
+int ui_menu_panel_shown(const struct ui_menu *m);
+int ui_menu_panel_first(const struct ui_menu *m);
+/* 1.6a R4-3: what the M panel is drawn over from now on: the frosted copy
+ * (bd, null: the pixels below) at `glass` (256: opaque, the default). */
+struct ui_backdrop;
+void ui_menu_set_glass(const struct ui_backdrop *bd, int64_t glass);
 
 /* 1.5 stage 15e: the M panel's grid of tiles (the screen's rectangle),
  * the rows a page holds (at least 1), its tiles a page, its pages (at
@@ -386,6 +478,15 @@ int ui_menu_grid_move(const struct ui_menu *m, int dx, int dy);
 /* 1.5 stage 15e: tile k of the M panel as drawn without the caller's
  * tiles (an app's; past the apps an empty label and no icon). */
 struct ui_menu_tile ui_menu_app_tile(int k);
+
+/* 1.6a R4-3, shared with the App grid (ui_appgrid.h): a search field at fr
+ * at scale s as the M panel's (the rules above: its query, null or "" the
+ * placeholder; focused: the 2 dp accent edge and the caret), and a tile's
+ * label in `text`, centred across t at y, cut with "..." to max pixels. */
+void ui_menu_field_draw(const struct ui_canvas *c, uint32_t s, struct rect fr, const char *query, bool focused,
+                        const struct ui_fonts *f);
+void ui_menu_tile_label(const struct ui_canvas *c, const struct font *font, struct rect t, int32_t y, int32_t max,
+                        const char *label);
 
 /* Where the desktop menu opens for the hot spot (x, y) on a screen
  * `width` wide, the taskbar's top at bar_y. */
