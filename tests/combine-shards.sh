@@ -8,7 +8,8 @@
 #     and madire.kernel, and reports whether the ISO is identical too;
 #   - checks every part ran exactly once, in its own job, to its end;
 #   - runs the part "final" over every job's serial logs;
-#   - checks the unit suites and make repro ran once (static job) and the
+#   - checks the unit suites ran once (job shard-unit, since 1.6a R4-4;
+#     before, the static job) and make repro once (static job) and the
 #     static checks (symbols, libgcc/libc, SSE/x87, the kernel margin:
 #     1.0 stage 1, below 4 MiB, computed here from KERNEL_END_VIRTUAL);
 #   - sums the counts and compares them with tests/expected-checks.txt;
@@ -35,7 +36,8 @@ main() {
     # since 1.5 stage 15a part 7's job with tests/qemu-part-7.sh, and since
     # 1.6 stage 1 parts 8 and 9 with tests/qemu-part-8.sh and
     # tests/qemu-part-9.sh, and since 1.6a R3 part 10 with
-    # tests/qemu-part-10.sh.
+    # tests/qemu-part-10.sh, and since 1.6a R4-4 part unit with
+    # tests/qemu-part-unit.sh.
     # A skip is accepted only when this commit has no such part file.
     for f in "$dir"/shard-*/skipped.txt; do
         [ -f "$f" ] || continue
@@ -71,7 +73,8 @@ main() {
             # commit must have built one (6 with part 5; 7 with part 6,
             # since 1.5 stage 14a; 8 with part 7, since 1.5 stage 15a; 9
             # with part 8, since 1.6 stage 1b; 10 with part 10, since 1.6a
-            # R3; 11 with part 9 as well, from 1.6 stage 4b).
+            # R3; 11 with part unit, since 1.6a R4-4; 12 with part 9 as
+            # well, from 1.6 stage 4b).
             if [ "$n" -eq "$(wc -w <<< "$shards")" ] && [ "$(wc -l <<< "$sums")" -eq 1 ]; then echo "ISO_IDENTICAL_IN_ALL_JOBS=yes ($n builds, $sums)"
             else
                 echo "ISO_IDENTICAL_IN_ALL_JOBS=no ($(wc -l <<< "$sums") different in $n builds; required since 1.5)"
@@ -115,12 +118,14 @@ main() {
     grep -E '^(PASS|FAIL)|^SHARD ' "$dir/combined/final.log"
     [ "$final_rc" -eq 0 ] || bad "part final failed"
 
-    echo "== Unit suites, make repro, static checks (job shard-static)"
+    # 1.6a R4-4: the unit suites run in job shard-unit (before: shard-static),
+    # and in no other job.
+    echo "== Unit suites (job shard-unit), make repro, static checks (job shard-static)"
     want_units=$(awk '$1 == "unit-suites" { print $2 }' "$here/expected-checks.txt")
-    units=$(grep -c -- '-> PASS$' "$dir/shard-static/regression.log" 2>/dev/null)
-    elsewhere=$(cat "$dir"/shard-[!s]*/regression.log 2>/dev/null | grep -c -- '-> PASS$')
+    units=$(grep -c -- '-> PASS$' "$dir/shard-unit/regression.log" 2>/dev/null)
+    elsewhere=$(for s in $shards; do [ "$s" = unit ] || cat "$dir/shard-$s/regression.log" 2>/dev/null; done | grep -c -- '-> PASS$')
     echo "UNIT_SUITES_PASS=$units (expected $want_units; in other jobs: $elsewhere)"
-    [ "$units" = "$want_units" ] && [ "$elsewhere" -eq 0 ] || bad "unit suites: $units in shard-static, $elsewhere elsewhere, expected $want_units once"
+    [ "$units" = "$want_units" ] && [ "$elsewhere" -eq 0 ] || bad "unit suites: $units in shard-unit, $elsewhere elsewhere, expected $want_units once"
     repro=$(grep -h '^Reproducible build: ' "$dir"/shard-*/regression.log 2>/dev/null)
     echo "$repro"
     [ "$repro" = "Reproducible build: identical" ] || bad "make repro did not run once with an identical result"
