@@ -1019,7 +1019,8 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
     /* 1.5 stage 12: Live mode's home folders on a test=desktop boot, and
      * the Files window's test options (files_app.h). */
     desktop_files_options(cmdline_word("livehome"), cmdline_word("filesnomem"), cmdline_word("filesfill"),
-                          cmdline_has("test=move-hold"));                   /* 1.6a S3c */
+                          cmdline_has("test=move-hold"),                    /* 1.6a S3c */
+                          cmdline_has("test=desktop") && cmdline_word("deskfail"));     /* 1.6a D1 (review F1) */
     desktop_perf_option(cmdline_has("test=perf"));                          /* 1.6a R0 */
     bool glass_test = cmdline_has("test=desktop");                          /* 1.6a R4-2: test boots only */
     desktop_glass_option(glass_test && cmdline_word("glass=subtle"), glass_test && cmdline_word("glass=strong"),

@@ -225,10 +225,11 @@ void ui_menu_more_set(const struct ui_menu_more_row *rows, int n)
 }
 
 /* 1.6 stage 3: the Undo and Redo rows' labels, by action (undo_core.h's
- * enum undo_action, 1 to 5). */
-static const char *const menu_undo_labels[2][6] = {
-    { "Undo", "Undo Move", "Undo Rename", "Undo New Folder", "Undo New File", "Undo Move to Trash" },
-    { "Redo", "Redo Move", "Redo Rename", "Redo New Folder", "Redo New File", "Redo Move to Trash" },
+ * enum undo_action, 1 to 6; 1.6a D1: 6, UNDO_A_PLACE, a move of desktop
+ * icons, "Undo Move" as a move of items is: the owner's Q5). */
+static const char *const menu_undo_labels[2][7] = {
+    { "Undo", "Undo Move", "Undo Rename", "Undo New Folder", "Undo New File", "Undo Move to Trash", "Undo Move" },
+    { "Redo", "Redo Move", "Redo Rename", "Redo New Folder", "Redo New File", "Redo Move to Trash", "Redo Move" },
 };
 
 /* 1.5 stage 15e: the rows with an alternative (shown while the menu's alt bit is set). */
@@ -336,7 +337,7 @@ const char *ui_menu_label_top(enum ui_menu_kind k, int row, uint16_t alt, uint8_
     enum ui_menu_action act = ui_menu_action(k, row);
     if (act == UI_MENU_F_UNDO || act == UI_MENU_F_REDO) {
         uint8_t a = act == UI_MENU_F_UNDO ? undo_act : redo_act;
-        return menu_undo_labels[act == UI_MENU_F_REDO][a <= 5u ? a : 0u];
+        return menu_undo_labels[act == UI_MENU_F_REDO][a <= 6u ? a : 0u];
     }
     return ui_menu_label_alt(k, row, alt);
 }

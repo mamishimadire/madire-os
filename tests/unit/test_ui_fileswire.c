@@ -50,6 +50,7 @@
 #include "kernel/display/ui_viewer.c"
 #include "kernel/display/ui_deskicons.c"      /* 1.5 stage 15b: the desktop's icons */
 #include "kernel/display/ui_deskdraw.c"
+#include "kernel/display/ui_desklayout.c"   /* 1.6a D1: the desktop icons' places */
 #include "kernel/files/files_core.c"
 #include "kernel/files/trash_core.c"
 #include "kernel/files/pins_core.c"         /* 1.5 stage 15e: the M panel's pins */
@@ -262,7 +263,7 @@ uint64_t paging_nx_flag(void)
 
 /* ---- the RAM filesystem's memory and file pages ---- */
 
-#define FW_POOL 64u
+#define FW_POOL 128u                    /* 1.6a D1: 64 before; review E's file needs 10 more */
 static unsigned char fw_pool[FW_POOL][RAMFS_PAGE] __attribute__((aligned(4096)));
 static unsigned char fw_used[FW_POOL];
 
@@ -320,8 +321,35 @@ static int fw_wleft = -1;
 static bool fw_wnospc, fw_weio;
 static int fw_writes;
 
+/* 1.6a D1 (the owner's guard, 27 Dec 2026): with fw_wover, a write of the
+ * desktop's layout file's first bytes writes a file of the same length
+ * whose two places overlap instead (a writer's fault). */
+static bool fw_wover;
+
+/* 1.6a D1 (the third review): with fw_wdrop, such a write stores the
+ * file without its last line but says it wrote every byte (a size the
+ * guard's read back does not find). */
+static bool fw_wdrop;
+
 static int64_t fw_write(void *fs, struct vnode *file, uint64_t off, const void *buf, uint64_t len)
 {
+    static char over[8192];
+    static const char start[] = DESK_LAYOUT_HEAD "\n20 22 /trash\n20 22 ";
+    if (fw_wover && off == 0 && len > sizeof(start) && len <= sizeof(over) &&
+        memcmp(buf, DESK_LAYOUT_HEAD "\n", sizeof(DESK_LAYOUT_HEAD)) == 0) {
+        memcpy(over, start, sizeof(start) - 1u);
+        memset(over + sizeof(start) - 1u, 'x', len - sizeof(start));
+        over[len - 1u] = '\n';
+        buf = over;
+    }
+    if (fw_wdrop && off == 0 && len > sizeof(DESK_LAYOUT_HEAD) &&
+        memcmp(buf, DESK_LAYOUT_HEAD "\n", sizeof(DESK_LAYOUT_HEAD)) == 0) {
+        uint64_t cut = len - 1u;
+        while (cut > 0 && ((const char *)buf)[cut - 1u] != '\n')
+            cut--;
+        int64_t w = ramfs_ops.write(fs, file, off, buf, cut);
+        return w == (int64_t)cut ? (int64_t)len : w;
+    }
     fw_writes++;
     if (fw_weio)
         return -FS_EIO;
@@ -332,6 +360,23 @@ static int64_t fw_write(void *fs, struct vnode *file, uint64_t off, const void *
     if (fw_wmax && len > fw_wmax)
         len = fw_wmax;
     return ramfs_ops.write(fs, file, off, buf, len);
+}
+
+/* 1.6a D1 (review D): the filesystem's read with a fault: -FS_EIO with
+ * fw_reio, nothing read (a short read) with fw_rzero; the third review: at
+ * most fw_rmax bytes a read (0: no limit). */
+static bool fw_reio, fw_rzero;
+static uint64_t fw_rmax;
+
+static int64_t fw_read(void *fs, struct vnode *file, uint64_t off, void *buf, uint64_t len)
+{
+    if (fw_reio)
+        return -FS_EIO;
+    if (fw_rzero)
+        return 0;
+    if (fw_rmax && len > fw_rmax)
+        len = fw_rmax;
+    return ramfs_ops.read(fs, file, off, buf, len);
 }
 
 static void fw_dir(const char *path)
@@ -458,6 +503,7 @@ static void fw_setup(void)
     ramfs_set_pages(&fw_fs, &fw_source, FW_POOL);
     fw_ops = ramfs_ops;
     fw_ops.write = fw_write;
+    fw_ops.read = fw_read;              /* 1.6a D1 (review D) */
     vfs_mount(&fw_vfs, &fw_ops, &fw_fs, &fw_fs.root->vn, fw_clock);
     fw_dir("/home");
     fw_dir("/home/user");
@@ -1049,9 +1095,11 @@ static void test_s15c_wired(void)
  * in the desktop's dialog (Esc: nothing deleted; Tab, Enter: deleted). */
 static void fw_desk_settle(void)
 {
-    for (int k = 0; k < 4000 && (fa_reading || fa_job != FA_JOB_NONE || fa_dreading || fa_dwant); k++)
+    /* 1.6a D1 (the third review): a places save that waited for an action, too. */
+    for (int k = 0; k < 4000 && (fa_reading || fa_job != FA_JOB_NONE || fa_dreading || fa_dwant || (fa_d && fa_d->lay_wait));
+         k++)
         files_app_poll(++fw_now);
-    CHECK(!fa_reading && fa_job == FA_JOB_NONE && !fa_dreading && !fa_dwant);
+    CHECK(!fa_reading && fa_job == FA_JOB_NONE && !fa_dreading && !fa_dwant && !(fa_d && fa_d->lay_wait));
     CHECK_EQ(fw_holds, 0);
 }
 
@@ -2689,8 +2737,9 @@ static void test_undo_xfs_stopped(void)
  * left in the Trash. */
 static void test_undo_trash_no_parents(void)
 {
-    /* The first filesystem's 64 pages are all in use by now (the earlier
-     * cases' 20,480-byte copies): two of those copies removed. */
+    /* The first filesystem's 64 pages (128 since 1.6a D1) were all in use
+     * by now (the earlier cases' 20,480-byte copies): two of those copies
+     * removed. */
     static const char *const big[] = { "/home/user/Desktop/big17 2.bin", "/home/user/Desktop/Box17/big17.bin" };
     for (int k = 0; k < 2; k++)
         if (fw_exists(big[k]))
@@ -4279,6 +4328,598 @@ static void test_copy_swapped_file(void)
     (void)vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/x1/f3.txt");
 }
 
+/* 1.6a D1, review F1 (the owner's decision of 27 Dec 2026, data safety):
+ * readings of the Desktop folder that fail (the folder renamed away: not
+ * found; a file in its place: not a folder) leave the icons' places alone:
+ * the cells, the places and the layout file stay as they were, nothing is
+ * saved or moved meanwhile, and the first reading that succeeds takes the
+ * places from the file again. Review F3 (option (a)): a later version's
+ * file is refused, moves are not saved, the file is never touched. */
+static void test_desk_places_kept(void)
+{
+    static char was[4096], now[4096];
+    uint16_t cells[DESK_ICONS_MAX];
+    fw_desk_fresh();
+    uint32_t n0 = fa_di.n, cols = fa_di.cols, rows = fa_di.rows;
+    CHECK(n0 >= 3 && cols > 1 && rows > 1);
+    /* Places in use: the Trash at the bottom right, saved. */
+    fa_d->lay_on = true;
+    fa_d->lay_want[0] = desk_layout_cell_place(cols - 1u, rows - 1u);
+    fa_lay_arrange();
+    CHECK_EQ(fa_d->lay_cell[0], (cols - 1u) * rows + rows - 1u);
+    fw_klog_clear();
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    CHECK(fw_klog_has("Files: desktop: the icon places saved (a test): "));
+    int64_t lw = fw_cat(DESK_LAYOUT_FILE, was, sizeof(was));
+    CHECK(lw > 24 && strncmp(was, DESK_LAYOUT_HEAD "\n", 24) == 0);
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        cells[i] = fa_d->lay_cell[i];
+    /* The folder renamed away (here through the filesystem; the Console
+     * cannot move it, a system folder): the reading fails. */
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/Desktop", fw_vfs.root, "/home/user/D2"), 0);
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK_EQ(fa_di.n, 1);
+    CHECK(!fa_d->lay_read && fa_d->lay_on);
+    CHECK(fw_klog_has("Files: desktop: the Desktop folder could not be read: the icon places kept"));
+    CHECK(!fw_klog_has("the icon places saved"));
+    CHECK_EQ(fa_d->lay_cell[0], cells[0]);
+    CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)), lw);
+    CHECK(strcmp(now, was) == 0);
+    /* Meanwhile: a save writes nothing, a move of the Trash moves nothing. */
+    fw_klog_clear();
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    CHECK(fw_klog_has("Files: desktop: the icon places not saved (a test): the Desktop folder could not be read"));
+    fa_di.sel[0] = 1;
+    fa_d->lay_held = 0;
+    fa_d->lay_grab_x = fa_d->lay_grab_y = 0;
+    fa_lay_move(fa_di.area.x + 30, fa_di.area.y + 30);
+    CHECK(fw_klog_has("Files: desktop: the Desktop folder could not be read: nothing moved"));
+    CHECK_EQ(fa_d->lay_cell[0], cells[0]);
+    fa_di.sel[0] = 0;
+    fa_d->lay_held = -1;
+    /* A file in its place: not a folder, the same. */
+    fw_file("/home/user/Desktop", "x\n");
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK_EQ(fa_di.n, 1);
+    CHECK(!fa_d->lay_read);
+    CHECK_EQ(fa_d->lay_cell[0], cells[0]);
+    CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)), lw);
+    CHECK(strcmp(now, was) == 0);
+    /* The folder back: its places read from the file again, as before. */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop"), 0);
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/D2", fw_vfs.root, "/home/user/Desktop"), 0);
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(fa_d->lay_read && fa_d->lay_on);
+    CHECK(fw_klog_has("Files: desktop: icon places read from " DESK_LAYOUT_FILE));
+    CHECK(!fw_klog_has("the icon places saved"));
+    CHECK_EQ(fa_di.n, n0);
+    for (uint32_t i = 0; i < n0; i++)
+        CHECK_EQ(fa_d->lay_cell[i], cells[i]);
+    CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)), lw);
+    CHECK(strcmp(now, was) == 0);
+    /* The test option deskfail (files_app.h; desktop.c passes kernel.c's
+     * boot word on, part 10's P1 boots with it): off,
+     * FA_DESKFAIL_FILE changes nothing; on, each reading fails while it
+     * exists (an I/O error), the places kept; removed, read back again. */
+    if (!fw_exists("/tmp"))
+        fw_dir("/tmp");
+    fw_file(FA_DESKFAIL_FILE, "x\n");
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(fa_d->lay_read && fa_di.n == n0);
+    CHECK(!fw_klog_has("test option deskfail"));
+    files_app_deskfail_option(true);
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(fw_klog_has("Files: desktop: test option deskfail: the reading fails (" FA_DESKFAIL_FILE " exists)"));
+    CHECK(fw_klog_has("Files: desktop: the Desktop folder could not be read: the icon places kept"));
+    CHECK(!fw_klog_has("the icon places saved"));
+    CHECK(!fa_d->lay_read && fa_di.n == 1 && fa_d->lay_cell[0] == cells[0]);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, FA_DESKFAIL_FILE), 0);
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(fa_d->lay_read && fa_d->lay_on && fa_di.n == n0);
+    CHECK(!fw_klog_has("test option deskfail"));
+    for (uint32_t i = 0; i < n0; i++)
+        CHECK_EQ(fa_d->lay_cell[i], cells[i]);
+    CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)), lw);
+    CHECK(strcmp(now, was) == 0);
+    /* F1: the Trash moved, then Ctrl+Z while a reading fails: nothing
+     * moves, the Move stays the newest record; after a good reading the
+     * undo puts the Trash back. */
+    struct desk_place to = desk_layout_cell_place(cols - 2u, rows - 1u);
+    fa_di.sel[0] = 1;
+    fa_d->lay_held = 0;
+    fa_d->lay_grab_x = fa_d->lay_grab_y = 0;
+    fw_klog_clear();
+    fa_lay_move(fa_di.area.x + to.x, fa_di.area.y + to.y);
+    CHECK(fw_klog_has("Files: desktop: 1 icon moved ('Trash' to column "));
+    uint16_t moved_cell = fa_d->lay_cell[0];
+    CHECK(moved_cell != cells[0]);
+    fa_di.sel[0] = 0;
+    fa_d->lay_held = -1;
+    int32_t top = undo_top(&fa_u->hist, UNDO_L_UNDO);
+    CHECK(top >= 0);
+    fw_file(FA_DESKFAIL_FILE, "x\n");
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(!fa_d->lay_read);
+    fw_klog_clear();
+    fa_undo_start(false, true);
+    CHECK(fw_klog_has("Files: undo: the Desktop folder could not be read: nothing moved (the Move kept)"));
+    CHECK_EQ(undo_top(&fa_u->hist, UNDO_L_UNDO), top);
+    CHECK_EQ(fa_d->lay_cell[0], moved_cell);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, FA_DESKFAIL_FILE), 0);
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(fa_d->lay_read && fa_d->lay_cell[0] == moved_cell);
+    fw_klog_clear();
+    fa_undo_start(false, true);
+    CHECK(fw_klog_has("Files: undo: Move of icons: 1 put back, 0 left out; no file touched"));
+    CHECK_EQ(fa_d->lay_cell[0], cells[0]);
+    files_app_deskfail_option(false);
+    /* Review F7: the Trash and another icon dragged onto a file's icon: the
+     * drop is refused (not a folder), so "the Trash icon stays" is not said. */
+    int32_t file_i = -1, other_i = -1;
+    for (uint32_t i = 1; i < fa_di.n; i++) {
+        if (file_i < 0 && fa_d->ditems[i - 1].icon == UI_ICON_TEXTFILE)
+            file_i = (int32_t)i;
+        else if (other_i < 0)
+            other_i = (int32_t)i;
+    }
+    CHECK(file_i > 0 && other_i > 0);
+    if (file_i > 0 && other_i > 0) {
+        files_app_desk_space();
+        fa_di.sel[0] = fa_di.sel[other_i] = 1;
+        fw_klog_clear();
+        fw_desk_drag(other_i, file_i, 0);
+        fw_desk_settle();
+        CHECK(fw_klog_has("Files: drop refused (not a folder): nothing changed"));
+        CHECK(!fw_klog_has("the Trash icon stays"));
+        files_app_desk_space();
+    }
+    /* Review F6: a place kept off the grid (here off this screen, so
+     * never frozen to a cell) is written snapped to its cell's top left. */
+    struct desk_place keep0 = fa_d->lay_want[0];
+    fa_d->lay_want[0] = (struct desk_place){ 16000, 16001 };
+    fw_klog_clear();
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0);
+    CHECK(strstr(now, "\n16034 16030 /trash\n") != NULL);
+    fa_d->lay_want[0] = keep0;
+    /* The owner's guard (27 Dec 2026): the new file read back before it
+     * replaces the old one; a writer's fault (fw_wover: two places in one
+     * cell) never replaces it: the old file kept, no .new left. */
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    int64_t lg = fw_cat(DESK_LAYOUT_FILE, was, sizeof(was));
+    CHECK(lg > 24);
+    fw_wover = true;
+    fw_klog_clear();
+    CHECK(fa_lay_save("a test") != 0);
+    fw_wover = false;
+    if (files_app_dialog_open())                /* the third review: the usual message */
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+    CHECK(fw_klog_has("Files: desktop: layout not saved: the new file failed its check (two icons in one place)"));
+    CHECK(!fw_klog_has("the icon places saved"));
+    CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)), lg);
+    CHECK(strcmp(now, was) == 0);
+    CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW));
+    /* Review B: places in use, the file removed, a failed reading, then a
+     * good one: no file, so no place of before is kept: packed again. */
+    CHECK(fa_d->lay_on && fa_d->lay_cell[0] == cells[0] && cells[0] != 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    files_app_deskfail_option(true);
+    fw_file(FA_DESKFAIL_FILE, "x\n");
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(!fa_d->lay_read);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, FA_DESKFAIL_FILE), 0);
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(fa_d->lay_read && !fa_d->lay_on && fa_di.n == n0);
+    for (uint32_t i = 0; i < n0; i++)
+        CHECK_EQ(fa_d->lay_cell[i], i);
+    /* Review C: a drop of Files' items pending, a failed reading, a good
+     * one, then a new item: packed, never at the old drop's place. */
+    fa_d->lay_drop = true;
+    fa_d->lay_drop_end = fa_d->lay_drop_last = false;
+    fa_d->lay_drop_at = desk_layout_cell_place(cols - 1u, 0);
+    fw_file(FA_DESKFAIL_FILE, "x\n");
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(!fa_d->lay_read && !fa_d->lay_drop);
+    fa_d->lay_drop = true;                      /* as if the drop came during the failure */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, FA_DESKFAIL_FILE), 0);
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(fa_d->lay_read && !fa_d->lay_drop && !fa_d->lay_on);
+    fw_file("/home/user/Desktop/zz-c.txt", "c\n");
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(!fa_d->lay_on && fa_di.n == n0 + 1u);
+    CHECK(!fw_klog_has("items dropped on the desktop"));
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        CHECK_EQ(fa_d->lay_cell[i], i);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/zz-c.txt"), 0);
+    files_app_desk_focus();
+    fw_desk_settle();
+    files_app_deskfail_option(false);
+    /* Review D: a file that cannot be read whole (an I/O error; a short
+     * read) is refused for this boot and never written over. */
+    static const char d_file[] = DESK_LAYOUT_HEAD "\n20 22 /trash\n";
+    for (int k = 0; k < 2; k++) {
+        fw_file(DESK_LAYOUT_FILE, d_file);
+        fa_d->lay_read = false;
+        fw_reio = k == 0;
+        fw_rzero = k == 1;
+        fw_klog_clear();
+        files_app_desk_focus();
+        fw_desk_settle();
+        fw_reio = fw_rzero = false;
+        CHECK(fa_d->lay_read && !fa_d->lay_on && fa_d->lay_keep == FA_KEEP_UNREAD);
+        CHECK(fw_klog_has(k == 0 ? "Files: desktop: the icon places file was refused (a disk error occurred): the "
+                                   "icons arranged"
+                                 : "Files: desktop: the icon places file was refused (read 0 of 37 bytes): the "
+                                   "icons arranged"));
+        fa_d->lay_on = true;                    /* as after a move */
+        fw_klog_clear();
+        CHECK_EQ(fa_lay_save("a move"), 0);
+        CHECK(fw_klog_has("Files: desktop: the icon places not saved (a move): the file could not be read whole, "
+                          "it is kept"));
+        CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0);
+        CHECK(strcmp(now, d_file) == 0);
+        fa_d->lay_on = false;
+        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    }
+    /* Review E: a later version's file too big to read is kept too; one
+     * of this version too big is replaced by the next save. */
+    static char e_file[40000];
+    for (int k = 0; k < 2; k++) {
+        memset(e_file, 'x', sizeof(e_file) - 1u);
+        e_file[sizeof(e_file) - 1u] = '\0';
+        memcpy(e_file, k == 0 ? "madire-desktop-layout 2\n" : DESK_LAYOUT_HEAD "\n", 24);
+        struct vnode *en = NULL;                /* written in pieces: one write takes 12 KiB at most */
+        CHECK_EQ(vfs_create(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, VNODE_FILE, 0644, &en), 0);
+        for (uint64_t o = 0; en && o < sizeof(e_file) - 1u; o += 4096u) {
+            uint64_t m = sizeof(e_file) - 1u - o < 4096u ? sizeof(e_file) - 1u - o : 4096u;
+            CHECK_EQ(vfs_write(&fw_vfs, en, o, e_file + o, m), (int64_t)m);
+        }
+        fa_d->lay_read = false;
+        fw_klog_clear();
+        files_app_desk_focus();
+        fw_desk_settle();
+        CHECK(fw_klog_has("Files: desktop: the icon places file was refused (too big): the icons arranged"));
+        CHECK(fa_d->lay_read && !fa_d->lay_on && fa_d->lay_keep == (k == 0 ? FA_KEEP_LATER : FA_KEEP_NONE));
+        fa_d->lay_on = true;
+        fw_klog_clear();
+        CHECK_EQ(fa_lay_save("a move"), 0);
+        CHECK(fw_klog_has(k == 0 ? "Files: desktop: the icon places not saved (a move): a later version's file is kept"
+                                 : "Files: desktop: the icon places saved (a move): "));
+        struct vnode *ev = NULL;
+        CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, &ev), 0);
+        if (ev && k == 0)
+            CHECK_EQ(ev->size, sizeof(e_file) - 1u);    /* kept whole */
+        if (ev && k == 1)
+            CHECK(ev->size < 4096u);                    /* replaced by the save */
+        fa_d->lay_on = false;
+        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    }
+    /* F3: a later version's file, read at the next first reading: refused,
+     * kept; a save then touches nothing. */
+    CHECK(!fw_exists(DESK_LAYOUT_FILE));        /* removed by review E's case */
+    fw_file(DESK_LAYOUT_FILE, "madire-desktop-layout 2\nanything at all\n");
+    fa_d->lay_read = false;
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK(fa_d->lay_read && !fa_d->lay_on && fa_d->lay_keep == FA_KEEP_LATER);
+    CHECK(fw_klog_has("Files: desktop: the icon places file was refused (a later version): the icons arranged"));
+    fa_d->lay_on = true;                        /* as after a move */
+    fw_klog_clear();
+    CHECK_EQ(fa_lay_save("a move"), 0);
+    CHECK(fw_klog_has("Files: desktop: the icon places not saved (a move): a later version's file is kept"));
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0);
+    CHECK(strcmp(now, "madire-desktop-layout 2\nanything at all\n") == 0);
+    CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW));
+    /* The places as the earlier cases found them: none, no file. */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    fa_d->lay_on = false;
+    fa_d->lay_keep = FA_KEEP_NONE;
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
+    fa_lay_arrange();
+}
+
+/* 1.6a D1, the second review's A and G (the owner's decisions of 27 Dec
+ * 2026): a desktop with more items than cells. A: zzz.txt moved (places in
+ * use), then pushed off the screen by items that sort before it, its place
+ * now under a shown icon: the save writes the icons shown first and leaves
+ * zzz.txt's place out ("on another icon's place"), so the file reads back
+ * whole. G: Ctrl+Z of zzz.txt's move puts its place back though it is not
+ * shown ("1 put back", never "removed since"). */
+static void test_desk_full(void)
+{
+    static char text[8192];
+    static struct desk_layout_parse tp;
+    char nm[96];
+    fw_file("/home/user/Desktop/zzz.txt", "");
+    fw_desk_fresh();
+    uint32_t cols = fa_di.cols, rows = fa_di.rows, cells = cols * rows;
+    int32_t z = fw_desk_icon("zzz.txt");
+    CHECK(z > 0 && !fa_d->lay_on && fa_di.n < cells);
+    if (z <= 0)
+        return;
+    struct desk_place before = desk_layout_cell_place(fa_d->lay_cell[z] / rows, fa_d->lay_cell[z] % rows);
+    struct desk_place to = desk_layout_cell_place(cols - 1u, 0);
+    fa_di.sel[z] = 1;
+    fa_d->lay_held = z;
+    fa_d->lay_grab_x = fa_d->lay_grab_y = 0;
+    fw_klog_clear();
+    fa_lay_move(fa_di.area.x + to.x, fa_di.area.y + to.y);
+    CHECK(fw_klog_has("Files: desktop: 1 icon moved ('zzz.txt' to column "));
+    fa_di.sel[z] = 0;
+    fa_d->lay_held = -1;
+    for (uint32_t i = 0; i < cells; i++) {
+        ksnprintf(nm, sizeof(nm), "/home/user/Desktop/f%03u.txt", i);
+        fw_file(nm, "");
+    }
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    CHECK_EQ(fa_di.n, cells);
+    int32_t zi = fa_lay_find(fa_dfolder(), "zzz.txt", 7);
+    CHECK(zi >= (int32_t)fa_di.n);
+    /* Every icon got a place at the move, and every cell is in use now:
+     * each one not shown that has a place (zzz.txt among them; the new
+     * files not shown have none) is left out. */
+    uint32_t hidden = 0;
+    CHECK(fa_dfolder()->n + 1u <= DESK_ICONS_MAX);
+    for (uint32_t i = fa_di.n; i <= fa_dfolder()->n && i < DESK_ICONS_MAX; i++)
+        hidden += fa_d->lay_want[i].x >= 0;
+    CHECK(hidden >= 1u && fa_d->lay_want[zi].x == to.x && fa_d->lay_want[zi].y == to.y);
+    ksnprintf(nm, sizeof(nm), "Files: desktop: %u icon place%s not saved (on another icon's place)", hidden,
+              hidden == 1u ? "" : "s");
+    CHECK(fw_klog_has(nm));
+    CHECK(fw_klog_has("Files: desktop: the icon places saved (the Desktop folder changed): "));
+    CHECK(!fw_klog_has("layout not saved"));
+    int64_t tl = fw_cat(DESK_LAYOUT_FILE, text, sizeof(text));
+    CHECK(tl > 24);
+    desk_layout_parse_init(&tp);
+    CHECK_EQ(desk_layout_parse_feed(&tp, text, tl > 0 ? (uint32_t)tl : 0u, 0, 0), DESK_LAYOUT_OK);
+    CHECK_EQ(desk_layout_parse_end(&tp, 0, 0), DESK_LAYOUT_OK);
+    CHECK(strstr(text, " zzz.txt\n") == NULL);
+    /* G. */
+    fw_klog_clear();
+    fa_undo_start(false, true);
+    CHECK(fw_klog_has("Files: undo: Move of icons: 1 put back, 0 left out; no file touched"));
+    CHECK(!fw_klog_has("removed since"));
+    zi = fa_lay_find(fa_dfolder(), "zzz.txt", 7);
+    CHECK(zi >= 0 && fa_d->lay_want[zi].x == before.x && fa_d->lay_want[zi].y == before.y);
+    /* As the earlier cases found it: no places, no file. */
+    for (uint32_t i = 0; i < cells; i++) {
+        ksnprintf(nm, sizeof(nm), "/home/user/Desktop/f%03u.txt", i);
+        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, nm), 0);
+    }
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/zzz.txt"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    fa_d->lay_on = false;
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
+    files_app_desk_focus();
+    fw_desk_settle();
+}
+
+/* A later version's (or any) layout file of n bytes (s, any length),
+ * written in pieces: one write takes 12 KiB at most. */
+static void fw_lay_file(const char *s, uint64_t n)
+{
+    struct vnode *en = NULL;
+    CHECK_EQ(vfs_create(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, VNODE_FILE, 0644, &en), 0);
+    for (uint64_t o = 0; en && o < n; o += 4096u) {
+        uint64_t m = n - o < 4096u ? n - o : 4096u;
+        CHECK_EQ(vfs_write(&fw_vfs, en, o, s + o, m), (int64_t)m);
+    }
+}
+
+/* 1.6a D1, the third review (the owner's decisions of 27 Dec 2026): the
+ * guard's every condition through the usual error path (its message and
+ * logs); a name over 255 bytes said in its own words; the save waits
+ * while an action runs and is made when it ends; a too-big later version's
+ * file whose first chunk comes back short is kept; review E beyond a file
+ * too big, and the version rule (a version-1 line with a carriage return
+ * or a space is damaged, replaced). */
+static void test_desk_third(void)
+{
+    static char was[8192], now[8192], big[40000], msg[160];
+    fw_desk_fresh();
+    uint32_t cols = fa_di.cols, rows = fa_di.rows;
+    CHECK(fa_d->lay_read && !fa_d->lay_on && !fw_exists(DESK_LAYOUT_FILE) && fa_di.n >= 2);
+    struct desk_place to = desk_layout_cell_place(cols - 1u, rows - 1u);
+    fa_di.sel[0] = 1;
+    fa_d->lay_held = 0;
+    fa_d->lay_grab_x = fa_d->lay_grab_y = 0;
+    fw_klog_clear();
+    fa_lay_move(fa_di.area.x + to.x, fa_di.area.y + to.y);
+    fa_di.sel[0] = 0;
+    fa_d->lay_held = -1;
+    CHECK(fa_d->lay_on && fw_klog_has("Files: desktop: the icon places saved (a move): "));
+    int64_t lg = fw_cat(DESK_LAYOUT_FILE, was, sizeof(was));
+    CHECK(lg > 24);
+    /* The guard: a writer's fault, a read fault, a short read back, a size
+     * not as written: each its own reason; the old file kept, no .new; the
+     * usual message and log. */
+    static const char *const bad[] = { "two icons in one place", "a disk error occurred", "not read whole",
+                                       "not the size written" };
+    for (int k = 0; k < 4; k++) {
+        fa_d->lay_said = false;
+        fw_wover = k == 0;
+        fw_reio = k == 1;
+        fw_rzero = k == 2;
+        fw_wdrop = k == 3;
+        fw_klog_clear();
+        int sr = fa_lay_save("a test");
+        fw_wover = fw_reio = fw_rzero = fw_wdrop = false;
+        CHECK(sr != 0);
+        ksnprintf(msg, sizeof(msg), "Files: desktop: layout not saved: the new file failed its check (%s)", bad[k]);
+        CHECK(fw_klog_has(msg));
+        CHECK(fw_klog_has("Files: desktop: the icon places not saved (a test): the new file failed its check: kept "
+                          "until the power-off"));
+        CHECK(fw_dlg_says("Icon places not saved: the new file failed its check."));
+        if (files_app_dialog_open())
+            CHECK(files_app_dialog_key(KEY_ESC, true));
+        CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)), lg);
+        CHECK(strcmp(now, was) == 0);
+        CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW));
+    }
+    /* A name over 255 bytes (no filesystem makes one: the first item's
+     * length set for the case): its place not saved, in its own words. */
+    struct files_folder *df = fa_dfolder();
+    uint16_t keep_len = df->e[0].name_len;
+    df->e[0].name_len = 300;
+    fw_klog_clear();
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    df->e[0].name_len = keep_len;
+    CHECK(fw_klog_has("Files: desktop: 1 icon place not saved (a name too long): kept until the power-off"));
+    CHECK(!fw_klog_has("a control byte in the name"));
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    /* The save waits while an action runs (a copy on the desktop): the
+     * Trash moved meanwhile, nothing written until the copy ends, the copy
+     * whole (its guard saw no change of the layout file's). */
+    static char bigtext[FW_BIG + 1];
+    memset(bigtext, 'w', FW_BIG);
+    fw_file("/home/user/Desktop/wbig.bin", bigtext);
+    files_app_desk_focus();
+    fw_desk_settle();
+    int32_t ib = fw_desk_icon("wbig.bin");
+    CHECK(ib > 0);
+    if (ib > 0) {
+        fw_desk_click(ib);
+        CHECK(fw_desk_key(KEY_CHAR, 'c', KEY_CTRL));
+        CHECK(fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+        CHECK(fa_job == FA_JOB_PASTE);
+        files_app_poll(++fw_now);
+        files_app_poll(++fw_now);
+        CHECK(fa_job == FA_JOB_PASTE && fa_lay_busy());
+        CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, was, sizeof(was)), fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)));
+        for (uint32_t i = 0; i < fa_di.n; i++)
+            fa_di.sel[i] = 0;
+        to = desk_layout_cell_place(cols - 2u, rows - 1u);
+        fa_di.sel[0] = 1;
+        fa_d->lay_held = 0;
+        fw_klog_clear();
+        fa_lay_move(fa_di.area.x + to.x, fa_di.area.y + to.y);
+        fa_di.sel[0] = 0;
+        fa_d->lay_held = -1;
+        CHECK(fw_klog_has("Files: desktop: 1 icon moved ('Trash' to column "));
+        CHECK(fw_klog_has("Files: desktop: the icon places wait for the action to end (a move)"));
+        CHECK(!fw_klog_has("the icon places saved"));
+        CHECK(fa_d->lay_wait && fa_job == FA_JOB_PASTE);
+        CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strcmp(now, was) == 0);
+        fw_desk_settle();
+        CHECK(!fa_d->lay_wait);
+        CHECK_EQ(fw_size("/home/user/Desktop/wbig 2.bin"), FW_BIG);    /* the copy whole */
+        CHECK(!fw_klog_has("action stopped"));
+        CHECK(fw_klog_has("Files: desktop: the icon places saved ("));
+        CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strcmp(now, was) != 0);
+        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/wbig 2.bin"), 0);
+    }
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/wbig.bin"), 0);
+    files_app_desk_focus();
+    fw_desk_settle();
+    /* A save that waited, made by the poll once nothing runs. */
+    fa_d->lay_wait = true;
+    fw_klog_clear();
+    files_app_poll(++fw_now);
+    CHECK(!fa_d->lay_wait);
+    CHECK(fw_klog_has("Files: desktop: the icon places saved (after the action): "));
+    /* A later version's file too big, its first chunk short (10 bytes, no
+     * whole version line): refused as not read whole, kept. */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    memset(big, 'x', sizeof(big) - 1u);
+    big[sizeof(big) - 1u] = '\0';
+    memcpy(big, "madire-desktop-layout 2\n", 24);
+    fw_lay_file(big, sizeof(big) - 1u);
+    fa_d->lay_read = false;
+    fw_rmax = 10;
+    fw_klog_clear();
+    files_app_desk_focus();
+    fw_desk_settle();
+    fw_rmax = 0;
+    CHECK(fa_d->lay_read && !fa_d->lay_on && fa_d->lay_keep == FA_KEEP_UNREAD);
+    CHECK(fw_klog_has("Files: desktop: the icon places file was refused (read 10 of 39999 bytes): the icons arranged"));
+    fa_d->lay_on = true;
+    fw_klog_clear();
+    CHECK_EQ(fa_lay_save("a move"), 0);
+    CHECK(fw_klog_has("Files: desktop: the icon places not saved (a move): the file could not be read whole, it is kept"));
+    struct vnode *bv = NULL;
+    CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, &bv), 0);
+    if (bv)
+        CHECK_EQ(bv->size, sizeof(big) - 1u);   /* kept whole */
+    fa_d->lay_on = false;
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    /* Review E beyond a file too big (a later version's first line too
+     * long; a later version with a carriage return), and the version rule:
+     * version 1 with a carriage return or a space is damaged, replaced. */
+    static const struct {
+        const char *head, *reason;
+        uint8_t keep;
+    } vc[] = {
+        { "madire-desktop-layout 2", "not a layout file", FA_KEEP_LATER },   /* followed by 300 bytes */
+        { "madire-desktop-layout 2\r", "a later version", FA_KEEP_LATER },
+        { "madire-desktop-layout 1\r", "not a layout file", FA_KEEP_NONE },
+        { "madire-desktop-layout 1 ", "not a layout file", FA_KEEP_NONE },
+    };
+    for (uint32_t k = 0; k < sizeof(vc) / sizeof(vc[0]); k++) {
+        uint64_t n = 0;
+        for (const char *h = vc[k].head; *h; h++)
+            big[n++] = *h;
+        if (k == 0)
+            for (uint32_t i = 0; i < 300u; i++)
+                big[n++] = 'y';
+        for (const char *t = "\n20 22 /trash\n"; *t; t++)
+            big[n++] = *t;
+        fw_lay_file(big, n);
+        fa_d->lay_read = false;
+        fw_klog_clear();
+        files_app_desk_focus();
+        fw_desk_settle();
+        CHECK(fa_d->lay_read && !fa_d->lay_on && fa_d->lay_keep == vc[k].keep);
+        ksnprintf(msg, sizeof(msg), "Files: desktop: the icon places file was refused (%s): the icons arranged",
+                  vc[k].reason);
+        CHECK(fw_klog_has(msg));
+        fa_d->lay_on = true;
+        fw_klog_clear();
+        CHECK_EQ(fa_lay_save("a move"), 0);
+        int64_t got = fw_cat(DESK_LAYOUT_FILE, now, sizeof(now));
+        if (vc[k].keep == FA_KEEP_LATER) {
+            CHECK(fw_klog_has("Files: desktop: the icon places not saved (a move): a later version's file is kept"));
+            CHECK(got == (int64_t)n && memcmp(now, big, n) == 0);
+        } else {
+            CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): "));
+            CHECK(got >= 24 && memcmp(now, DESK_LAYOUT_HEAD "\n", 24) == 0);   /* replaced (no place in use) */
+            CHECK(got != (int64_t)n || memcmp(now, big, n) != 0);
+        }
+        fa_d->lay_on = false;
+        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    }
+    /* As the earlier cases found it: no places, no file. */
+    fa_d->lay_keep = FA_KEEP_NONE;
+    fa_d->lay_said = false;
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
+    files_app_desk_focus();
+    fw_desk_settle();
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -4329,5 +4970,8 @@ int main(void)
     RUN(test_move_xfs_desk);            /* 1.6a S3b: no window open */
     RUN(test_move_cut_kept_mixed);      /* 1.6a S3c (written first) */
     RUN(test_move_hold);                /* 1.6a S3c (written first) */
+    RUN(test_desk_places_kept);         /* 1.6a D1: review F1 and F3 */
+    RUN(test_desk_full);                /* 1.6a D1: the second review's A and G */
+    RUN(test_desk_third);               /* 1.6a D1: the third review's fixes */
     return unit_report("test_ui_fileswire");
 }

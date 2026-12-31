@@ -6,6 +6,7 @@
 #include <stddef.h>                         /* 1.5 stage 15b: offsetof (the window's part of the memory) */
 #include "kernel/display/ui_deskdraw.h"   /* 1.5 stage 15b: the desktop's icons and dialog, drawn */
 #include "kernel/display/ui_deskicons.h"  /* 1.5 stage 15b: the desktop's icons */
+#include "kernel/display/ui_desklayout.h" /* 1.6a D1: the icons' places */
 #include "kernel/display/pointer_core.h"   /* 1.5 stage 14b: the pointer Files asks for */
 #include "kernel/display/tokens.h"         /* 1.5 stage 15b: the desktop's icons and dialog */
 #include "kernel/display/ui_files.h"
@@ -154,6 +155,10 @@ _Static_assert(FILES_PATH_MAX + 1u >= UI_TEXTCLIP_MAX, "Copy as path's text fits
 #define FA_DESK_ITEMS (DESK_ICONS_MAX - 1u)
 #define FA_DESK_NAMES 32768u                /* every name of FA_DESK_ITEMS items fits */
 #define FA_DESKTOP FILES_HOME "/Desktop"
+/* 1.6a D1: why the layout file is never written over this boot (lay_keep). */
+#define FA_KEEP_NONE   0u
+#define FA_KEEP_LATER  1u                   /* a later version's file (review F3, E) */
+#define FA_KEEP_UNREAD 2u                   /* a file not read whole (review D) */
 struct fa_dmem {
     struct files_entry entries[2][FA_DESK_ITEMS];
     char names[2][FA_DESK_NAMES];
@@ -163,6 +168,27 @@ struct fa_dmem {
     struct ui_textfield field;
     char rname[FILES_NAME_MAX + 1];         /* the item being renamed */
     char select_name[FILES_NAME_MAX + 1];   /* the item to select when the reading ends */
+    /* 1.6a D1 (R-18): the icons' places (ui_desklayout.h), all here so
+     * that .bss stays as it is: each icon's place (0 the Trash; x < 0:
+     * none), its cell (fa_di.cells), the places being read or remapped. */
+    struct desk_place lay_want[DESK_ICONS_MAX];
+    uint16_t lay_cell[DESK_ICONS_MAX];
+    struct desk_place lay_new[DESK_ICONS_MAX];
+    uint16_t lay_out[DESK_ICONS_MAX];
+    struct desk_layout_parse lay_parse;
+    bool lay_on;                            /* places in use (else packed, as before D1) */
+    bool lay_read;                          /* the layout file read (at the first reading) */
+    bool lay_said;                          /* "not saved" said once a boot */
+    bool lay_wait;                          /* a save waits for the action running to end (the third review) */
+    uint8_t lay_keep;                       /* FA_KEEP_*: a file refused that is never written over */
+    bool lay_drop, lay_drop_end;            /* Files' items dropped on the desktop: where, until the job's reading */
+    bool lay_drop_last;                     /* the reading started after the job's end */
+    struct desk_place lay_drop_at;
+    bool lay_carry;                         /* a rename: the new name takes the old one's place */
+    struct desk_place lay_carry_at;
+    char lay_carry_name[FILES_NAME_MAX + 1];
+    int32_t lay_grab_x, lay_grab_y;         /* a drag: the pointer's offset in the held icon's cell */
+    int32_t lay_held;                       /* the icon pressed (-1: none) */
 };
 
 /* The Text Viewer's memory (at VM_VIEWER_BASE while it is open). */
@@ -252,6 +278,7 @@ _Static_assert(sizeof(struct fa_vmem) <= (uint64_t)VM_VIEWER_PAGES * VM_PAGE_SIZ
 static struct files_app_env fa_env;
 static const struct ui_files_view fa_nomem = { .mode = UI_FILES_NOMEM };
 static bool fa_opt_nomem, fa_opt_fill, fa_opt_movehold;
+static bool fa_opt_deskfail;            /* 1.6a D1 (review F1): files_app.h */
 static struct fa_mem *fa_m;             /* 0 while closed (or without memory) */
 static struct fa_vmem *fa_v;
 static bool fa_nomem_view;              /* the window shows only the message */
@@ -929,8 +956,8 @@ static bool fa_exists(void *ctx, const char *path)
 /* An action's short name on the serial line (desktoplog): one word. */
 static const char *fa_undo_token(uint8_t a)
 {
-    static const char *const t[6] = { "none", "move", "rename", "newfolder", "newfile", "trash" };
-    return t[a <= UNDO_A_TRASH ? a : 0];
+    static const char *const t[7] = { "none", "move", "rename", "newfolder", "newfile", "trash", "place" };
+    return t[a <= UNDO_A_PLACE ? a : 0];
 }
 
 /* A record's path or name (len bytes, not NUL-terminated) into out
@@ -2439,6 +2466,8 @@ static void fa_job_end(bool keep)
     fa_jdrag = false;                   /* 1.5 stage 14b */
     fa_jdesk = fa_jdesk_dst = false;
     fa_dwant = true;
+    if (fa_d && fa_d->lay_drop)
+        fa_d->lay_drop_end = true;      /* 1.6a D1: the drop's places until the next reading ends */
     if (desk && keep && fa_m->view.status_error) {
         fa_dlg_message(fa_m->status);
         keep = false;
@@ -4544,6 +4573,8 @@ static void fa_undo_stopped(const char *why)
  * list, as one action (one action at a time); refused whole while /home
  * is read-only and the record touches it (W5, L8); nothing to undo: the
  * log only (L6). desk: started on the desktop (its messages there). */
+static void fa_lay_undo(int32_t k, bool redo);     /* 1.6a D1, below */
+
 static void fa_undo_start(bool redo, bool desk)
 {
     if (!fa_m)
@@ -4559,6 +4590,11 @@ static void fa_undo_start(bool redo, bool desk)
     if (fa_one_action_refused(desk))
         return;
     struct undo_rec *r = undo_rec_at(&fa_u->hist, k);
+    if (r->action == UNDO_A_PLACE) {    /* 1.6a D1: a move of places: at once, no job, no file */
+        if (fa_d)
+            fa_lay_undo(k, redo);
+        return;
+    }
     const char *an = undo_action_name((enum undo_action)r->action);
     fa_undo_path(fa_m->scratch2, undo_rec_src(r), r->src_len);
     fa_undo_path(fa_u->tmp, undo_rec_dst(r), r->dst_len);
@@ -5289,6 +5325,11 @@ void files_app_options(bool nomem, bool fill, bool movehold)
     fa_opt_movehold = movehold;         /* 1.6a S3c */
 }
 
+void files_app_deskfail_option(bool on)
+{
+    fa_opt_deskfail = on;
+}
+
 void files_app_setup(const struct files_app_env *env)
 {
     /* Field by field: no struct copy the compiler could turn into a
@@ -5402,6 +5443,12 @@ void files_app_start(void)
     files_clip_init(&fa_m->clip, fa_m->clip_store);     /* 1.5 stage 13 (Q8); 1.5 stage 15b: once, shared */
     for (uint32_t k = 0; k < 2; k++)
         files_folder_init(&fa_d->folder[k], fa_d->entries[k], FA_DESK_ITEMS, fa_d->names[k], FA_DESK_NAMES, false);
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++) {     /* 1.6a D1: no place yet: packed */
+        fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
+        fa_d->lay_cell[i] = (uint16_t)i;
+    }
+    fa_d->lay_held = -1;
+    fa_di.cells = fa_d->lay_cell;
     fa_dcur = 0;
     fa_job = FA_JOB_NONE;
     fa_step = FA_ST_ITEM;
@@ -5927,6 +5974,9 @@ void files_app_menu(enum ui_menu_action a)
 static void fa_auto_scroll(uint64_t now);  /* 1.5 stage 14b: defined with the gestures below */
 static void fa_desk_poll(void);             /* 1.5 stage 15b: the desktop's icons, at the end */
 
+static bool fa_lay_busy(void);          /* 1.6a D1: the places, below */
+static int fa_lay_save(const char *why);
+
 void files_app_poll(uint64_t now)
 {
     fa_now = now;                       /* 1.5 stage 14b: the readings' start times */
@@ -5943,6 +5993,8 @@ void files_app_poll(uint64_t now)
         if (fa_m->view.mode == UI_FILES_ASK || fa_reading)
             fa_changed();
     } else {
+        if (fa_d && fa_d->lay_wait && !fa_lay_busy() && !fa_dreading && !fa_dwant)
+            (void)fa_lay_save("after the action");     /* 1.6a D1, the third review: the save that waited */
         fa_desk_poll();                 /* 1.5 stage 15b: a hold of the desktop's reading (one hold a pass) */
     }
     if (fa_v && fa_vreading)
@@ -6098,6 +6150,10 @@ static bool fa_drag_target(bool on, int32_t x, int32_t y)
                                 !fa_drag_desk && v->trash, fa_m->drag_prot };
     enum files_drop_why why = FILES_DW_OK;
     enum files_drop d = files_ops_drop(&in, &why);
+    if (fa_drag_desk && fa_drag_n == 0) {      /* 1.6a D1: the Trash alone: no target, only a place */
+        d = FILES_DROP_NO;
+        why = FILES_DW_NOWHERE;
+    }
     /* 1.5 stage 15b: the desktop's target icon marked while a drop there would do something. */
     int32_t mark = dicon >= 0 && d != FILES_DROP_NO ? dicon : -1;
     if (mark != fa_di.drop) {
@@ -6213,8 +6269,31 @@ static void fa_desk_show_msg(void);
 
 static const char *fa_desk_protected(bool say, enum files_prot_act a);     /* 1.5 stage 15d, below */
 
+/* 1.6a D1 (R-18): a release now would move the desktop's dragged icons to
+ * another place: a desktop drag over the desktop itself (no window), on
+ * no icon or on one of the dragged ones. */
+static bool fa_lay_place_drop(int32_t x, int32_t y)
+{
+    if (!fa_d || !fa_drag || !fa_drag_desk || !fa_over_desk || fa_drag_on)
+        return false;
+    int32_t i = desk_icons_at(&fa_di, x, y);
+    return i < 0 || fa_di.sel[i];
+}
+
+static void fa_lay_move(int32_t x, int32_t y);
+static void fa_lay_cell_at(int32_t x, int32_t y, int32_t *col, int32_t *row);
+
 static void fa_drop_go(void)
 {
+    if (fa_lay_place_drop(fa_px, fa_py)) {     /* 1.6a D1: checked first: only places change */
+        int32_t x = fa_px, y = fa_py;
+        if (fa_env.logging)
+            kserialf("files: drop place %u\n", fa_drag_n);     /* the drag's end (tests/qmp_desktop.py) */
+        fa_drag_stop();
+        fa_lay_move(x, y);
+        return;
+    }
+    bool trash_stays = fa_drag_desk && fa_d && fa_di.n > 0 && fa_di.sel[0];     /* 1.6a D1 (the owner's Q1) */
     enum files_drop d = fa_drop;
     enum files_drop_why why = fa_drop_why;
     uint32_t n = fa_drag_n;
@@ -6253,6 +6332,11 @@ static void fa_drop_go(void)
             fa_desk_show_msg();         /* the message in the desktop's dialog */
         return;
     }
+    if (trash_stays) {                  /* review F7: said only when the drop goes ahead */
+        klogf("Files: desktop: the Trash icon stays in its place\n");
+        if (fa_env.logging)
+            kserialf("files: desk trash stays\n");
+    }
     klogf("Files: %u item%s dropped into %s (%s)\n", n, n == 1 ? "" : "s", fa_m->jdir, files_ops_drop_word(d));
     if (fa_env.logging)
         kserialf("files: drop %s %u %s\n", files_ops_drop_word(d), n, fa_m->jdir);
@@ -6262,6 +6346,16 @@ static void fa_drop_go(void)
         fa_src_desk();
     else
         fa_src_files();
+    if (to_desk && !desk && fa_d && fa_same(fa_m->jdir, FA_DESKTOP)) {
+        /* 1.6a D1: Files' items dropped on the desktop land in the free
+         * cells nearest the drop point (their reading's places). */
+        int32_t c, r;
+        uint32_t s = fa_env.scale;
+        fa_lay_cell_at(fa_px - ui_px(DESK_CELL_W_DP, s) / 2, fa_py - ui_px(DESK_CELL_H_DP, s) / 2, &c, &r);
+        fa_d->lay_drop_at = desk_layout_cell_place(c < 0 ? 0u : (uint32_t)c, r < 0 ? 0u : (uint32_t)r);
+        fa_d->lay_drop = true;
+        fa_d->lay_drop_end = false;
+    }
     fa_job_begin(FA_JOB_PASTE, false);
     fa_jdrag = true;
     fa_jdesk_dst = to_desk;
@@ -6700,6 +6794,8 @@ int files_app_pointer_kind(struct ui_window *top, int32_t x, int32_t y, uint64_t
     *dragging = false;
     if (fa_m && fa_drag) {
         *dragging = true;
+        if (!top && fa_lay_place_drop(x, y))
+            return POINTER_DRAG_MOVE;   /* 1.6a D1: icons moved to another place */
         return fa_drop == FILES_DROP_COPY ? POINTER_DRAG_COPY : fa_drop == FILES_DROP_NO ? POINTER_NO_DROP
                                                                                           : POINTER_DRAG_MOVE;
     }
@@ -7207,6 +7303,16 @@ static void fa_desk_log(void)
         kserialf("files: desk field %u %u %s %s\n", (uint32_t)fa_d->field.pos, (uint32_t)fa_d->field.first, st,
                  fa_d->field.buf);
     }
+    if (fa_d && fa_d->lay_on) {         /* 1.6a D1: each icon's cell, 32 a line, while places are in use */
+        for (uint32_t s0 = 0; s0 < fa_di.n; s0 += 32u) {
+            char cl[200];
+            uint32_t ck = 0;
+            for (uint32_t i = s0; i < fa_di.n && i < s0 + 32u && ck + 8 < sizeof(cl); i++)
+                ck += (uint32_t)ksnprintf(cl + ck, sizeof(cl) - ck, "%s%u", ck ? "," : "",
+                                          (uint32_t)fa_d->lay_cell[i]);
+            kserialf("files: desk cells %u %s\n", s0, cl);
+        }
+    }
 }
 
 /* The icons changed: their cells (now and as last drawn) and the band redrawn, logged. */
@@ -7281,11 +7387,583 @@ static void fa_desk_read_start(void)
     files_folder_init(&fa_d->folder[k], fa_d->entries[k], FA_DESK_ITEMS, fa_d->names[k], FA_DESK_NAMES, false);
     fa_dreading = true;
     fa_dwant = false;
+    if (fa_d->lay_drop_end)
+        fa_d->lay_drop_last = true;     /* 1.6a D1: this reading sees the whole drop */
     fa_dcookie = 0;
     fa_dseen = fa_dholds = 0;
 }
 
 static void fa_desk_rename_begin(void);
+
+/* ---- 1.6a D1 (R-18): the icons' places (ui_desklayout.h) ---- */
+
+/* Icon i's name in folder f (the Trash: DESK_LAYOUT_TRASH) and its length. */
+static const char *fa_lay_name(const struct files_folder *f, uint32_t i, uint32_t *len)
+{
+    if (i == 0) {
+        *len = sizeof(DESK_LAYOUT_TRASH) - 1u;
+        return DESK_LAYOUT_TRASH;
+    }
+    *len = f->e[i - 1u].name_len;
+    return files_entry_name(f, i - 1u);
+}
+
+/* The icon of folder f named name (len bytes, not NUL-terminated), or -1. */
+static int32_t fa_lay_find(const struct files_folder *f, const char *name, uint32_t len)
+{
+    for (uint32_t i = 0; i <= f->n && i < DESK_ICONS_MAX; i++) {
+        uint32_t l = 0;
+        const char *s = fa_lay_name(f, i, &l);
+        if (l != len)
+            continue;
+        uint32_t k = 0;
+        while (k < len && s[k] == name[k])
+            k++;
+        if (k == len)
+            return (int32_t)i;
+    }
+    return -1;
+}
+
+/* A line of the layout file read and checked: kept aside (lay_new) for its
+ * icon if the Desktop folder has it (other names are left out). */
+static void fa_lay_each(void *ctx, const char *name, uint32_t len, struct desk_place p)
+{
+    int32_t i = fa_lay_find((const struct files_folder *)ctx, name, len);
+    if (i >= 0)
+        fa_d->lay_new[i] = p;
+}
+
+/* The layout file at path read chunk by chunk with the reader's checks
+ * (each(ctx, ...) for every line read and checked), for the first reading
+ * and for the check of a new file before it replaces the old one: the
+ * reader's verdict once the file is read whole. *err: 0, or the file's
+ * error (-FS_ENOENT or -FS_ENOTDIR: no file; -FS_EINVAL: a folder or a
+ * link, no layout file (rule SL); another: a read error), the verdict
+ * then unused; with no error but *have below *size the file was not read
+ * whole (a short read). A file too big: its first chunk only, for *later
+ * (desk_layout_is_later, review E), *have its bytes read (fewer than a
+ * whole chunk: a short read, the third review), and DESK_LAYOUT_E_BIG. */
+static enum desk_layout_result fa_lay_read(const char *path, desk_layout_each each, void *ctx, int *err, bool *later,
+                                           uint64_t *size_out, uint64_t *have_out)
+{
+    uint64_t size = 0, have = 0;
+    int r = 0;
+    bool big = false;
+    enum desk_layout_result lr = DESK_LAYOUT_OK;
+    *later = false;
+    desk_layout_parse_init(&fa_d->lay_parse);
+    do {
+        uint32_t want = FA_CHUNK;
+        int64_t got = 0;
+        fd_vfs_acquire();
+        {
+            struct vfs *v = vfs_root();
+            struct vnode *n = 0;
+            r = fa_lookup_locked(path, &n);
+            if (r == 0 && (n->type != VNODE_FILE || vnode_is_link(n)))
+                r = -FS_EINVAL;
+            if (r == 0 && have == 0)
+                size = n->size;
+            big = desk_layout_size(size) != DESK_LAYOUT_OK;
+            if (r == 0 && have < size && (!big || have == 0)) {
+                if (want > size - have)
+                    want = (uint32_t)(size - have);
+                got = vfs_read(v, n, have, fa_m->chunk, want);
+                if (got < 0)
+                    r = (int)got;
+            }
+        }
+        fd_vfs_release();
+        if (r == 0 && have == 0 && got > 0)
+            *later = desk_layout_is_later((const char *)fa_m->chunk, (uint32_t)got);
+        if (r == 0 && big && got > 0)
+            have = (uint64_t)got;       /* the third review: the first chunk's bytes, for the short-read rule */
+        if (r < 0 || big || got <= 0)
+            break;
+        have += (uint64_t)got;
+        lr = desk_layout_parse_feed(&fa_d->lay_parse, (const char *)fa_m->chunk, (uint32_t)got, each, ctx);
+    } while (lr == DESK_LAYOUT_OK && have < size);
+    *err = r;
+    *size_out = size;
+    *have_out = have;
+    if (r < 0)
+        return DESK_LAYOUT_OK;
+    if (big)
+        return DESK_LAYOUT_E_BIG;
+    if (lr == DESK_LAYOUT_OK && have == size)
+        lr = desk_layout_parse_end(&fa_d->lay_parse, each, ctx);
+    return lr;
+}
+
+/* The layout file read for folder f at the first reading (Q3: refused
+ * whole on a fault, the icons then packed): true if its places were
+ * taken (lay_want). No file: false, quietly. A file not read whole (a
+ * read error, a short read, not a regular file) is refused for this boot
+ * and never written over (review D); so is a later version's, however it
+ * is refused (F3, E); a damaged file of this version is replaced by the
+ * next save. */
+static bool fa_lay_load(const struct files_folder *f)
+{
+    char rb[24];
+    uint64_t size = 0, have = 0;
+    int r = 0;
+    bool later = false;
+    fa_d->lay_keep = FA_KEEP_NONE;
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_new[i] = (struct desk_place){ -1, -1 };
+    enum desk_layout_result lr = fa_lay_read(DESK_LAYOUT_FILE, fa_lay_each, (void *)f, &r, &later, &size, &have);
+    if (r == -FS_ENOENT || r == -FS_ENOTDIR)
+        return false;
+    if (r < 0 || (lr == DESK_LAYOUT_OK && have != size) || (lr == DESK_LAYOUT_E_BIG && have < FA_CHUNK)) {
+        fa_d->lay_keep = FA_KEEP_UNREAD;        /* review D; the third review: a too-big file's first chunk short */
+        if (r == -FS_EINVAL)
+            klogf("Files: desktop: the icon places file was refused (not a regular file): the icons arranged\n");
+        else if (r < 0)
+            klogf("Files: desktop: the icon places file was refused (%s): the icons arranged\n",
+                  fa_reason(r, rb, sizeof(rb)));
+        else
+            klogf("Files: desktop: the icon places file was refused (read %llu of %llu bytes): the icons arranged\n",
+                  (ull)have, (ull)size);
+        if (fa_env.logging)
+            kserialf("files: desk layout refused unread\n");
+        return false;
+    }
+    if (lr != DESK_LAYOUT_OK) {
+        klogf("Files: desktop: the icon places file was refused (%s): the icons arranged\n", desk_layout_reason(lr));
+        if (fa_env.logging)
+            kserialf("files: desk layout refused %s\n", desk_layout_reason(lr));
+        if (!desk_layout_may_save(lr, later))
+            fa_d->lay_keep = FA_KEEP_LATER;     /* review F3 and E: a later version's file kept */
+        return false;                   /* nothing of it kept: lay_new is never used */
+    }
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_want[i] = fa_d->lay_new[i];
+    klogf("Files: desktop: icon places read from " DESK_LAYOUT_FILE ": %u lines\n", fa_d->lay_parse.lines);
+    if (fa_env.logging)
+        kserialf("files: desk layout read %u\n", fa_d->lay_parse.lines);
+    return true;
+}
+
+/* Every icon's cell from the places (packed when none is used); with
+ * places in use (lay_on) every icon shown then holds its cell as its place,
+ * but one whose place lies off this screen (kept for a larger one). */
+static void fa_lay_arrange(void)
+{
+    struct desk_place *w = fa_d->lay_want;
+    uint32_t rows = fa_di.rows ? fa_di.rows : 1u;
+    desk_layout_arrange(w, fa_di.n, fa_di.cols, fa_di.rows, fa_d->lay_cell);
+    if (!fa_d->lay_on)
+        return;
+    for (uint32_t i = 0; i < fa_di.n; i++) {
+        uint16_t c = fa_d->lay_cell[i];
+        if (c == 0xFFFFu)
+            continue;
+        if (w[i].x >= 0) {
+            uint32_t uc, ur;            /* unclamped: on this screen? */
+            desk_layout_snap(w[i], DESK_LAYOUT_CELLS, DESK_LAYOUT_CELLS, &uc, &ur);
+            if (uc >= fa_di.cols || ur >= fa_di.rows)
+                continue;
+        }
+        w[i] = desk_layout_cell_place(c / rows, c % rows);
+    }
+}
+
+/* n bytes at offset off of the file being written (path), with the
+ * disk's retries; 0 or the error. */
+static int fa_lay_put(const char *path, uint64_t off, const uint8_t *buf, uint32_t n)
+{
+    int r = 0;
+    uint32_t tries = 0;
+    do {
+        struct vfs *v = vfs_root();
+        struct vnode *vn = 0;
+        int64_t put = 0;
+        fd_vfs_acquire();
+        r = fa_lookup_locked(path, &vn);
+        if (r == 0)
+            put = vfs_write(v, vn, off, buf, n);
+        fd_vfs_release();
+        if (r == 0 && put != (int64_t)n)
+            r = put < 0 ? (int)put : -FS_EIO;
+    } while (ext2_disk_retry(&r, &tries));
+    return r;
+}
+
+/* The places saved after a change (why: for the log), as the pins are
+ * (fa_pins_save_to): the folders made if missing, a left-over
+ * desktop-layout.new removed, desktop-layout.new written whole (chunk by
+ * chunk), read back with the reader's own checks (the owner's guard of 27
+ * Dec 2026: a file it would refuse never replaces the old one: removed,
+ * the old file kept), then renamed over desktop-layout: a power cut leaves
+ * the old file or the new one. The icons shown first, then those not
+ * shown; a place on another place already written is never written
+ * (review A: the reader would refuse the file). Nothing while places are
+ * not in use (never at a boot). While an action runs (a job, or its undo
+ * guard on) the save waits (lay_wait) and is made when it ends
+ * (files_app_poll; the third review: the action's guard never sees the
+ * layout file change). The error (logged; said once a boot) or 0. */
+static bool fa_lay_busy(void)
+{
+    return fa_m && (fa_job != FA_JOB_NONE || fa_u->gon);
+}
+
+static int fa_lay_save(const char *why)
+{
+    char rb[24];
+    bool waited = fa_d && fa_d->lay_wait;
+    if (fa_d)
+        fa_d->lay_wait = false;
+    if (!fa_m || !fa_d || !fa_d->lay_on)
+        return 0;
+    if (fa_lay_busy()) {
+        if (!waited)
+            klogf("Files: desktop: the icon places wait for the action to end (%s)\n", why);
+        if (fa_env.logging && !waited)
+            kserialf("files: desk layout wait\n");
+        fa_d->lay_wait = true;
+        return 0;
+    }
+    if (fa_d->lay_keep != FA_KEEP_NONE || !fa_d->lay_read) {
+        /* Review F3 and E (the owner's option (a)): a later version's file
+         * is never touched; review D: nor one not read whole; review F1:
+         * nothing written while the Desktop folder cannot be read (its
+         * places come from the file again). */
+        klogf("Files: desktop: the icon places not saved (%s): %s\n", why,
+              fa_d->lay_keep == FA_KEEP_LATER    ? "a later version's file is kept"
+              : fa_d->lay_keep == FA_KEEP_UNREAD ? "the file could not be read whole, it is kept"
+                                                 : "the Desktop folder could not be read");
+        if (fa_env.logging)
+            kserialf("files: desk layout not saved %s\n", fa_d->lay_keep == FA_KEEP_LATER    ? "later"
+                                                          : fa_d->lay_keep == FA_KEEP_UNREAD ? "unreadfile"
+                                                                                             : "unread");
+        return 0;
+    }
+    const struct files_folder *f = fa_dfolder();
+    struct desk_place *done = fa_d->lay_new;     /* the places written (lay_new is free here) */
+    uint32_t used = 0, places = 0, skipped = 0, longer = 0, crowded = 0;
+    uint64_t off = 0;
+    int r = fa_create(DESK_LAYOUT_DIR1, true);
+    if (r == -FS_EEXIST)
+        r = 0;
+    if (r == 0) {
+        r = fa_create(DESK_LAYOUT_DIR2, true);
+        if (r == -FS_EEXIST)
+            r = 0;
+    }
+    if (r == 0) {
+        r = fa_fs_unlink(0, DESK_LAYOUT_FILE_NEW);     /* left by a save cut short */
+        if (r == -FS_ENOENT)
+            r = 0;
+    }
+    if (r == 0)
+        r = fa_create(DESK_LAYOUT_FILE_NEW, false);
+    if (r == 0) {
+        const char *h = DESK_LAYOUT_HEAD "\n";
+        for (; *h; h++)
+            fa_m->chunk[used++] = (uint8_t)*h;
+    }
+    /* Every item's place, the hidden ones too (review F2), each snapped
+     * to its cell's top left (review F6), in icon order: the icons shown
+     * (0 to fa_di.n - 1) come first, so a place on one already written is
+     * one not shown (review A: left out, the reader's own overlap test). */
+    for (uint32_t i = 0; r == 0 && i < DESK_ICONS_MAX && i <= f->n; i++) {
+        struct desk_place p = desk_layout_snap_place(fa_d->lay_want[i]);
+        uint32_t len = 0;
+        const char *nm = fa_lay_name(f, i, &len);
+        if (p.x < 0)
+            continue;
+        if (i > 0 && !desk_layout_name_ok(nm, len)) {
+            if (len > DESK_LAYOUT_NAME_MAX)
+                longer++;               /* the third review: its own words */
+            else
+                skipped++;              /* the owner's Q4: never written */
+            continue;
+        }
+        bool on = false;
+        for (uint32_t k = 0; k < places && !on; k++)
+            on = desk_layout_overlap(done[k], p);
+        if (on) {
+            crowded++;                  /* review A: the reader's own overlap test */
+            continue;
+        }
+        uint32_t k = desk_layout_line((char *)fa_m->chunk + used, FA_CHUNK - used, p, nm, len);
+        if (k == 0) {                   /* the chunk full: written, then the line again */
+            r = fa_lay_put(DESK_LAYOUT_FILE_NEW, off, fa_m->chunk, used);
+            off += used;
+            used = 0;
+            if (r == 0)
+                k = desk_layout_line((char *)fa_m->chunk, FA_CHUNK, p, nm, len);
+        }
+        used += k;
+        if (k)
+            done[places++] = p;
+    }
+    if (r == 0 && used)
+        r = fa_lay_put(DESK_LAYOUT_FILE_NEW, off, fa_m->chunk, used);
+    off += used;
+    const char *bad = 0;                /* the owner's guard: why the new file failed its check */
+    if (r == 0) {
+        /* The owner's guard: the new file read back as the first reading
+         * reads it; refused, it never replaces the old one (removed; the
+         * third review: then the usual error path, its message and logs). */
+        int cr = 0;
+        bool later = false;
+        uint64_t sz = 0, hv = 0;
+        enum desk_layout_result lr = fa_lay_read(DESK_LAYOUT_FILE_NEW, 0, 0, &cr, &later, &sz, &hv);
+        if (cr != 0)
+            bad = fa_reason(cr, rb, sizeof(rb));
+        else if (lr != DESK_LAYOUT_OK)
+            bad = desk_layout_reason(lr);
+        else if (hv != sz)
+            bad = "not read whole";
+        else if (sz != off)
+            bad = "not the size written";
+        if (bad) {
+            (void)fa_fs_unlink(0, DESK_LAYOUT_FILE_NEW);
+            klogf("Files: desktop: layout not saved: the new file failed its check (%s)\n", bad);
+            if (fa_env.logging)
+                kserialf("files: desk layout not saved check\n");
+            r = -FS_EIO;
+        } else {
+            r = fa_rename(DESK_LAYOUT_FILE_NEW, DESK_LAYOUT_FILE);
+        }
+    }
+    if (skipped)
+        klogf("Files: desktop: %u icon place%s not saved (a control byte in the name): kept until the power-off\n",
+              skipped, skipped == 1 ? "" : "s");
+    if (longer)
+        klogf("Files: desktop: %u icon place%s not saved (a name too long): kept until the power-off\n", longer,
+              longer == 1 ? "" : "s");
+    if (crowded)
+        klogf("Files: desktop: %u icon place%s not saved (on another icon's place)\n", crowded,
+              crowded == 1 ? "" : "s");
+    if (r < 0) {
+        char rw[24];
+        const char *what = bad ? "the new file failed its check" : fa_reason(r, rw, sizeof(rw));
+        klogf("Files: desktop: the icon places not saved (%s): %s: kept until the power-off\n", why, what);
+        if (fa_env.logging)
+            kserialf("files: desk layout not saved\n");
+        if (!fa_d->lay_said) {
+            char msg[FA_STATUS_MAX];
+            fa_d->lay_said = true;
+            ksnprintf(msg, sizeof(msg), "Icon places not saved: %s.", what);
+            fa_dlg_message(msg);
+        }
+        return r;
+    }
+    klogf("Files: desktop: the icon places saved (%s): %u places, %llu bytes\n", why, places, (ull)off);
+    if (fa_env.logging)
+        kserialf("files: desk layout saved %u %llu\n", places, (ull)off);
+    return 0;
+}
+
+/* The places after a reading of the Desktop folder (of: the folder shown
+ * before, nf: the new one): the first reading takes the layout file's;
+ * later ones keep each icon's place by name (the Trash's as it was), a
+ * renamed item's to its new name, and give Files' items dropped on the
+ * desktop the place they were dropped at. */
+static void fa_lay_pending_clear(void)
+{
+    fa_d->lay_carry = false;            /* review C: no rename or drop outlives a failed reading */
+    fa_d->lay_drop = fa_d->lay_drop_end = fa_d->lay_drop_last = false;
+}
+
+static void fa_lay_remap(const struct files_folder *of, const struct files_folder *nf)
+{
+    struct desk_place *nw = fa_d->lay_new;
+    if (!fa_d->lay_read) {
+        /* Review B: no place of before (indexed by an older folder) kept
+         * when the file gives none; review C: nothing pending. */
+        for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+            fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
+        fa_lay_pending_clear();
+        fa_d->lay_read = true;
+        fa_d->lay_on = fa_lay_load(nf);
+        return;
+    }
+    uint16_t *from = fa_d->lay_out;     /* each new icon's old icon (0xFFFF: none); lay_out is free here */
+    bool was_on = fa_d->lay_on;
+    uint32_t rows = fa_di.rows ? fa_di.rows : 1u;
+    nw[0] = fa_d->lay_want[0];
+    from[0] = 0;
+    for (uint32_t j = 0; j + 1u < DESK_ICONS_MAX; j++) {
+        nw[j + 1u] = (struct desk_place){ -1, -1 };
+        from[j + 1u] = 0xFFFFu;
+        if (j >= nf->n)
+            continue;
+        const char *nm = files_entry_name(nf, j);
+        bool found = false;
+        for (uint32_t i = 0; i < of->n && i + 1u < DESK_ICONS_MAX && !found; i++)
+            if (fa_same(files_entry_name(of, i), nm)) {
+                nw[j + 1u] = fa_d->lay_want[i + 1u];
+                from[j + 1u] = (uint16_t)(i + 1u);
+                found = true;
+            }
+        if (found)
+            continue;
+        if (fa_d->lay_carry && fa_same(fa_d->lay_carry_name, nm))
+            nw[j + 1u] = fa_d->lay_carry_at;
+        else if (fa_d->lay_drop) {
+            nw[j + 1u] = fa_d->lay_drop_at;     /* each to the free cell nearest it */
+            fa_d->lay_on = true;
+        }
+    }
+    if (fa_d->lay_on && !was_on) {
+        /* Review F4: the first places come from a drop: every other icon
+         * shown keeps the cell it has now as its place (not packed again
+         * around the dropped items). */
+        for (uint32_t j = 0; j < DESK_ICONS_MAX; j++)
+            if (from[j] != 0xFFFFu && from[j] < fa_di.n && fa_d->lay_cell[from[j]] != 0xFFFFu)
+                nw[j] = desk_layout_cell_place(fa_d->lay_cell[from[j]] / rows, fa_d->lay_cell[from[j]] % rows);
+    }
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_want[i] = nw[i];
+    fa_d->lay_carry = false;
+    if (fa_d->lay_drop_last)
+        fa_d->lay_drop = fa_d->lay_drop_end = fa_d->lay_drop_last = false;
+}
+
+/* The cell (col, row) nearest a cell's top left at screen point (x, y)
+ * (either may lie off the grid; floor). */
+static void fa_lay_cell_at(int32_t x, int32_t y, int32_t *col, int32_t *row)
+{
+    uint32_t s = fa_env.scale;
+    int32_t px = ui_px(DESK_CELL_W_DP, s) + ui_px(DESK_GAP_DP, s), py = ui_px(DESK_CELL_H_DP, s) + ui_px(DESK_GAP_DP, s);
+    int32_t ox = x - fa_di.area.x - ui_px(DESK_MARGIN_X_DP, s) + px / 2;
+    int32_t oy = y - fa_di.area.y - ui_px(DESK_MARGIN_Y_DP, s) + py / 2;
+    *col = ox >= 0 ? ox / px : -((px - 1 - ox) / px);
+    *row = oy >= 0 ? oy / py : -((py - 1 - oy) / py);
+}
+
+/* A place's 4 bytes (x, y, low byte first) into p. */
+static void fa_lay_bytes(char *p, struct desk_place a)
+{
+    p[0] = (char)(a.x & 0xFF);
+    p[1] = (char)((a.x >> 8) & 0xFF);
+    p[2] = (char)(a.y & 0xFF);
+    p[3] = (char)((a.y >> 8) & 0xFF);
+}
+
+static struct desk_place fa_lay_unbytes(const char *p)
+{
+    return (struct desk_place){ (int16_t)((uint8_t)p[0] | ((uint32_t)(uint8_t)p[1] << 8)),
+                                (int16_t)((uint8_t)p[2] | ((uint32_t)(uint8_t)p[3] << 8)) };
+}
+
+/* The desktop's selected icons dropped on empty desktop space (or on one
+ * of themselves) at (x, y): their places moved (desk_layout_move: the
+ * group keeps its shape, never two in a cell), recorded for undo as one
+ * Move (UNDO_A_PLACE), saved. No file is touched (the owner's decision of
+ * 26 Dec 2026). */
+static void fa_lay_move(int32_t x, int32_t y)
+{
+    int32_t held = fa_d->lay_held;
+    const struct files_folder *f = fa_dfolder();
+    uint32_t rows = fa_di.rows ? fa_di.rows : 1u, moved = 0;
+    if (held < 0 || (uint32_t)held >= fa_di.n || !fa_di.sel[held])
+        return;
+    if (!fa_d->lay_read) {              /* review F1: the places wait for a reading that succeeds */
+        klogf("Files: desktop: the Desktop folder could not be read: nothing moved\n");
+        return;
+    }
+    int32_t tc, tr;
+    fa_lay_cell_at(x - fa_d->lay_grab_x, y - fa_d->lay_grab_y, &tc, &tr);
+    desk_layout_move(fa_d->lay_cell, fa_di.n, fa_di.sel, (uint32_t)held, tc, tr, fa_di.cols, fa_di.rows,
+                     fa_d->lay_out);
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        moved += fa_d->lay_out[i] != fa_d->lay_cell[i];
+    if (moved == 0) {
+        klogf("Files: desktop: icons dropped where they were: nothing moved\n");
+        if (fa_env.logging)
+            kserialf("files: desk place none\n");
+        return;
+    }
+    if (!fa_d->lay_on) {                /* the first move: every icon keeps its cell as its place */
+        fa_d->lay_on = true;
+        fa_lay_arrange();
+    }
+    if (fa_m && !fa_u->hist.building) {
+        fa_undo_begin(UNDO_A_PLACE, FA_DESKTOP, FA_DESKTOP);
+        for (uint32_t i = 0; i < fa_di.n; i++) {
+            if (fa_d->lay_out[i] == fa_d->lay_cell[i])
+                continue;
+            char b[UNDO_PLACE_BYTES];
+            uint32_t len = 0;
+            const char *nm = fa_lay_name(f, i, &len);
+            struct undo_ident none = { 0, 0, 0, 0, 0, 0, 0 };
+            struct undo_dropped d = { 0, 0, 0 };
+            fa_lay_bytes(b, fa_d->lay_want[i]);
+            fa_lay_bytes(b + 4, desk_layout_cell_place(fa_d->lay_out[i] / rows, fa_d->lay_out[i] % rows));
+            (void)undo_add(&fa_u->hist, nm, len, b, UNDO_PLACE_BYTES, &none, &d);
+            fa_undo_dropped(&d);
+        }
+        if (fa_undo_commit() == UNDO_C_TOO_LARGE)
+            fa_dlg_message(FA_MSG_TOO_LARGE);
+    }
+    for (uint32_t i = 0; i < fa_di.n; i++) {
+        uint16_t c = fa_d->lay_out[i];
+        if (c == fa_d->lay_cell[i])
+            continue;
+        fa_d->lay_want[i] = desk_layout_cell_place(c / rows, c % rows);
+        if (fa_env.logging)
+            kserialf("files: desk place %u %u %u\n", i, (uint32_t)(c / rows), (uint32_t)(c % rows));
+    }
+    fa_lay_arrange();
+    {
+        uint32_t len = 0;
+        const char *nm = fa_lay_name(f, (uint32_t)held, &len);
+        uint16_t c = fa_d->lay_cell[held];
+        klogf("Files: desktop: %u icon%s moved ('%s' to column %u, row %u); no file touched\n", moved,
+              moved == 1 ? "" : "s", held == 0 ? "Trash" : nm, (uint32_t)(c / rows), (uint32_t)(c % rows));
+    }
+    (void)fa_lay_save("a move");
+    fa_desk_changed();
+}
+
+/* Undo or redo (redo) of a move of places, record k, at once (no job):
+ * each icon still on the desktop goes back to its place before (redo: to
+ * its place after; a taken cell: the free cell nearest it); one no longer
+ * there is skipped ("removed since"); the record goes to the other list
+ * (undo_finish). No file is touched but the layout file. */
+static void fa_lay_undo(int32_t k, bool redo)
+{
+    const char *verb = redo ? "redo" : "undo";
+    struct undo_rec *r = undo_rec_at(&fa_u->hist, k);
+    const struct files_folder *f = fa_dfolder();
+    uint32_t done = 0, skipped = 0, left = 0;
+    bool kept = false;
+    struct undo_dropped d = { 0, 0, 0 };
+    if (!fa_d->lay_read) {              /* review F1: the places wait for a reading that succeeds */
+        klogf("Files: %s: the Desktop folder could not be read: nothing moved (the Move kept)\n", verb);
+        return;
+    }
+    undo_unmark(&fa_u->hist, k);
+    if (!fa_d->lay_on) {
+        fa_d->lay_on = true;
+        fa_lay_arrange();
+    }
+    for (uint32_t i = 0; r && i < r->n; i++) {
+        const struct undo_item *it = undo_item_at(r, i);
+        int32_t ic = it->after_len == UNDO_PLACE_BYTES ? fa_lay_find(f, undo_item_before(it), it->before_len) : -1;
+        if (ic < 0) {                   /* review G: one not shown is put back too */
+            klogf("Files: %s: an icon left out (removed since)\n", verb);
+            undo_mark(&fa_u->hist, k, i, false, 0);
+            continue;
+        }
+        fa_d->lay_want[ic] = fa_lay_unbytes(undo_item_after(it) + (redo ? 4 : 0));
+        undo_mark(&fa_u->hist, k, i, true, 0);
+    }
+    undo_finish(&fa_u->hist, k, &done, &skipped, &left, &kept, &d);
+    fa_undo_dropped(&d);
+    fa_lay_arrange();
+    klogf("Files: %s: Move of icons: %u put %s, %u left out; no file touched\n", verb, done,
+          redo ? "again" : "back", skipped);
+    if (fa_env.logging)
+        kserialf("files: %s place done=%u skipped=%u\n", verb, done, skipped);
+    (void)fa_lay_save(redo ? "a redo" : "an undo");
+    fa_desk_changed();
+}
 
 /* The reading's end: the new folder shown, the selection, the cursor and
  * the anchor kept by name (the Trash's as they were), a new item selected
@@ -7339,7 +8017,39 @@ static void fa_desk_read_done(int r)
         fa_d->ditems[j].icon = icon;
     }
     fa_trash_full = full;
+    bool first = !fa_d->lay_read, was_on = fa_d->lay_on;
+    if (first && r == 0) {
+        /* 1.6a D1: the icons as drawn before the first reading (the Trash
+         * in cell 0) repainted too: the places may move them elsewhere. */
+        struct rect was = ui_desk_bounds(&fa_di, fa_di.n);
+        fa_dlast = ui_rect_empty(fa_dlast) ? was : ui_rect_union(fa_dlast, was);
+    }
+    if (r != 0 && fa_d->lay_read) {
+        /* 1.6a D1 (review F1, the owner's decision of 27 Dec 2026): a
+         * failed reading leaves the places alone (no mapping, no
+         * arranging, no save); the next reading that succeeds takes them
+         * from the layout file again, which nothing wrote meanwhile. */
+        fa_d->lay_read = false;
+        fa_lay_pending_clear();
+        klogf("Files: desktop: the Desktop folder could not be read: the icon places kept (read again from the "
+              "file when it can be read)\n");
+        if (fa_env.logging)
+            kserialf("files: desk layout kept\n");
+    }
+    if (r == 0)
+        fa_lay_remap(of, nf);           /* 1.6a D1: the places follow the names */
     desk_icons_resize(&fa_di, nf->n);
+    if (r == 0) {
+        uint16_t before[DESK_ICONS_MAX];
+        for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+            before[i] = fa_d->lay_cell[i];
+        fa_lay_arrange();
+        for (uint32_t i = 0; i < fa_di.n; i++)
+            if (before[i] != fa_d->lay_cell[i])
+                changed = true;
+        if (fa_d->lay_on && !first && (changed || !was_on))
+            (void)fa_lay_save(was_on ? "the Desktop folder changed" : "items dropped on the desktop");
+    }
     if (fa_desk_cut_marks())            /* 1.6a R3: the folder read again, its cut items marked again */
         changed = true;
     for (uint32_t i = 0; i < fa_di.n; i++)
@@ -7391,6 +8101,13 @@ static void fa_desk_read_hold(void)
     int r = fa_lookup_locked(FA_DESKTOP, &dir);
     if (r == 0 && dir->type != VNODE_DIR)
         r = -FS_ENOTDIR;
+    if (r == 0 && fa_opt_deskfail) {    /* 1.6a D1 (review F1): the test option deskfail */
+        struct vnode *t = 0;
+        if (fa_lookup_locked(FA_DESKFAIL_FILE, &t) == 0) {
+            r = -FS_EIO;
+            klogf("Files: desktop: test option deskfail: the reading fails (" FA_DESKFAIL_FILE " exists)\n");
+        }
+    }
     if (r == 0) {
         uint32_t count = 0;
         struct vnode *e = vfs_entry_from(v, dir, fa_dcookie);
@@ -7831,6 +8548,14 @@ static void fa_desk_rename_submit(void)
         return;
     }
     klogf("Files: desktop: '%s' renamed to '%s'\n", old, name);
+    {                                   /* 1.6a D1: the new name keeps the item's place */
+        int32_t i = fa_lay_find(fa_dfolder(), old, fa_len(old));
+        if (i > 0 && fa_d->lay_on && fa_d->lay_want[i].x >= 0) {
+            fa_d->lay_carry = true;
+            fa_d->lay_carry_at = fa_d->lay_want[i];
+            fa_copy(fa_d->lay_carry_name, sizeof(fa_d->lay_carry_name), name);
+        }
+    }
     fa_undo_record1(UNDO_A_RENAME, FA_DESKTOP, old, name, true);   /* 1.6 stage 3 */
     fa_copy(fa_d->select_name, sizeof(fa_d->select_name), name);
     fa_desk_refresh();
@@ -8261,7 +8986,8 @@ void files_app_desk_over(bool over)
 static void fa_desk_drag_start(int32_t x, int32_t y)
 {
     uint32_t n = desk_icons_nitems(&fa_di);
-    if (!fa_d || !fa_m || n == 0)
+    bool trash = fa_di.n > 0 && fa_di.sel[0];  /* 1.6a D1: the Trash can be moved (to another place only) */
+    if (!fa_d || !fa_m || (n == 0 && !trash))
         return;
     if (fa_one_action_refused(true))        /* 1.5 stage 17 (note (20)) */
         return;
@@ -8277,23 +9003,39 @@ static void fa_desk_drag_start(int32_t x, int32_t y)
     for (uint32_t j = 0; j < f->n && j + 1u < fa_di.n && first < 0; j++)
         if (fa_di.sel[j + 1u])
             first = (int32_t)j;
-    if (first < 0)
+    if (first < 0 && !trash)
         return;
+    /* 1.6a D1: the icon pressed is held; where in its cell (its new place
+     * follows the pointer by that offset). */
+    {
+        int32_t held = fa_dpress_i >= 0 && (uint32_t)fa_dpress_i < fa_di.n && fa_di.sel[fa_dpress_i] ? fa_dpress_i
+                       : first >= 0 ? first + 1 : 0;
+        struct rect hc = desk_icons_cell(&fa_di, (uint32_t)held);
+        fa_d->lay_held = held;
+        fa_d->lay_grab_x = fa_dpress_x - hc.x;
+        fa_d->lay_grab_y = fa_dpress_y - hc.y;
+    }
     fa_drag = true;
     fa_drag_desk = true;
-    fa_drag_n = n;
+    fa_drag_n = n;                      /* 1.6a D1: 0 with the Trash alone (a move of its place only) */
     fa_m->drag_prot = fa_desk_protected(false, FILES_PROT_MOVE) != 0;     /* 1.5 stage 15d */
     fa_drag_ctrl = (fa_mods & KEY_CTRL) != 0;
     fa_drop = FILES_DROP_NO;
     fa_drop_why = FILES_DW_NOWHERE;
     fa_drop_kind = FILES_DT_NONE;
     fa_drop_item = fa_drop_place = -2;  /* the first target always computed */
-    fa_badge_icon = fa_d->items[first].icon;
-    if (n == 1)
-        fa_copy(fa_badge_text, sizeof(fa_badge_text), files_entry_name(f, (uint32_t)first));
-    else
-        ksnprintf(fa_badge_text, sizeof(fa_badge_text), "%u items", n);
-    klogf("Files: dragging %u item%s from " FA_DESKTOP "\n", n, n == 1 ? "" : "s");
+    if (first < 0) {                    /* 1.6a D1: the Trash alone */
+        fa_badge_icon = fa_trash_full ? UI_ICON_TRASH_FULL : UI_ICON_TRASH;
+        fa_copy(fa_badge_text, sizeof(fa_badge_text), "Trash");
+        klogf("Files: dragging the Trash icon (to another place only)\n");
+    } else {
+        fa_badge_icon = fa_d->items[first].icon;
+        if (n == 1)
+            fa_copy(fa_badge_text, sizeof(fa_badge_text), files_entry_name(f, (uint32_t)first));
+        else
+            ksnprintf(fa_badge_text, sizeof(fa_badge_text), "%u items", n);
+        klogf("Files: dragging %u item%s from " FA_DESKTOP "\n", n, n == 1 ? "" : "s");
+    }
     if (fa_env.logging)
         kserialf("files: drag start %u %s\n", n, fa_badge_text);
     fa_px = x;

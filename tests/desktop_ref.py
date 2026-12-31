@@ -7537,11 +7537,31 @@ def desk_layout(w, h, s, items):
     return {"s": s, "rows": rows, "cols": cols, "n": min(items + 1, rows * cols, DESK_ICONS_MAX)}
 
 
+def desk_cell_of(d, i):
+    """1.6a D1: icon i's cell number (col x rows + row): from the kernel's
+    "files: desk cells" lines while places are in use (d["cells"]), else i
+    (the packed grid); None if it has none."""
+    cells = d.get("cells")
+    if cells is None:
+        return i
+    c = cells[i] if i < len(cells) else 0xFFFF
+    return None if c == 0xFFFF else c
+
+
 def desk_cell(d, i):
     if not 0 <= i < d["n"]:
         return (0, 0, 0, 0)
+    c = desk_cell_of(d, i)
+    if c is None or c >= d["rows"] * d["cols"]:
+        return (0, 0, 0, 0)
     mx, my, cw, ch, g = desk_metrics(d["s"])
-    return (mx + (i // d["rows"]) * (cw + g), my + (i % d["rows"]) * (ch + g), cw, ch)
+    return (mx + (c // d["rows"]) * (cw + g), my + (c % d["rows"]) * (ch + g), cw, ch)
+
+
+def desk_cell_rect(d, col, row):
+    """1.6a D1: cell (col, row)'s rectangle (an icon there or not)."""
+    mx, my, cw, ch, g = desk_metrics(d["s"])
+    return (mx + col * (cw + g), my + row * (ch + g), cw, ch)
 
 
 def desk_at(d, x, y):
@@ -7553,8 +7573,13 @@ def desk_at(d, x, y):
     col, row = rx // (cw + g), ry // (ch + g)
     if col >= d["cols"] or row >= d["rows"] or rx % (cw + g) >= cw or ry % (ch + g) >= ch:
         return -1
-    i = col * d["rows"] + row
-    return i if i < d["n"] else -1
+    c = col * d["rows"] + row
+    if d.get("cells") is None:
+        return c if c < d["n"] else -1
+    for i in range(d["n"]):             # 1.6a D1: the icon in that cell
+        if desk_cell_of(d, i) == c:
+            return i
+    return -1
 
 
 def desk_field_rect(d, i):
@@ -7563,20 +7588,26 @@ def desk_field_rect(d, i):
 
 
 def desk_view(w, h, items=(), sel=(), cursor=-1, ring=False, drop=-1, renaming=-1, field=None, trash=False,
-              band=None):
+              band=None, cells=None):
     """The desktop's icons as drawn: items [(name bytes, colour icon)] of
     the Desktop folder (icon k + 1 is items[k]), the icons selected, the
     cursor and its ring, a drag's target icon, the icon renamed and its
-    Field, whether the Trash holds something, the band (x, y, w, h)."""
+    Field, whether the Trash holds something, the band (x, y, w, h);
+    1.6a D1: each icon's cell (None: packed)."""
     s = scale_of(w, h)
-    return {"layout": desk_layout(w, h, s, len(items)), "items": list(items), "sel": set(sel), "cursor": cursor,
+    lay = desk_layout(w, h, s, len(items))
+    if cells is not None:
+        lay["cells"] = list(cells)
+    return {"layout": lay, "items": list(items), "sel": set(sel), "cursor": cursor,
             "ring": ring, "drop": drop, "renaming": renaming, "field": field, "trash": trash, "band": band}
 
 
 def desk_key(v):
     f = v["field"]
+    cells = v["layout"].get("cells")
     return (v["layout"]["n"], tuple(v["items"]), tuple(sorted(v["sel"])), v["cursor"], v["ring"], v["drop"],
-            v["renaming"], (f.buf, f.pos, f.first, getattr(f, "sel", False)) if f else None, v["trash"], v["band"])
+            v["renaming"], (f.buf, f.pos, f.first, getattr(f, "sel", False)) if f else None, v["trash"], v["band"],
+            tuple(cells) if cells is not None else None)
 
 
 def desk_icon(scr, tok, name, x, y, p, s, cut=False):

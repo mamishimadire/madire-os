@@ -764,5 +764,17 @@
 # perf literals (25 operations) and its VirtualBox clock mask, part 5's
 # and tests/qemu-lib.sh's M panel size and power-dialog keys (Left, was
 # Up), part 6's moved tiles.
-1.6 129
-unit-suites 140
+# 1.6a D1 (the owner's GO on the D1 pre-code report, 27 Dec 2026; the
+# owner's decisions on D1's review, the same day: 3 more; on its second
+# review, the same day: 2 more): 16 more, all
+# part 10: session P1 (9: the Trash to a cell; the drop on the packed
+# desktop (review F4); the group's shape and a taken cell; undo, redo and
+# Undo Move; the keys by place; rename and the drop on a folder; Files to
+# the desktop and the file; the undo with the icon gone and the lines; a
+# failed reading of the Desktop folder, test option deskfail (review F1)),
+# P2 (2: the damaged file refused; the saves on the disk), P3 (1: read
+# back), P4 (3: more items than cells at 800x600; the save with items
+# not shown (review F2); a place under another icon's left out (review A))
+# and P5 (1: P4's last file read back). 1 unit suite (desk_layout).
+1.6 145
+unit-suites 141

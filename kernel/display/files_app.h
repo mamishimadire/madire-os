@@ -87,6 +87,12 @@ struct files_app_env {
  * filesystems holds after its start until the source's filesystem
  * changes; logged). */
 void files_app_options(bool nomem, bool fill, bool movehold);
+/* 1.6a D1 (review F1, the owner's choice of 27 Dec 2026): the test option
+ * deskfail (a test=desktop boot only): each reading of the Desktop folder
+ * fails with an I/O error while FA_DESKFAIL_FILE exists (logged), so that
+ * part 10 can show a failed reading leave the icons' places alone. */
+#define FA_DESKFAIL_FILE "/tmp/deskfail"
+void files_app_deskfail_option(bool on);
 void files_app_setup(const struct files_app_env *env);
 
 /* Live mode's home folders (vfs_live_home), logged; with filesfill, the

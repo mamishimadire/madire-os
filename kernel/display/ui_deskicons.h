@@ -40,6 +40,19 @@
  * is selected (DESK_KEY_OPEN; with nothing selected the key is not the
  * icons': DESK_KEY_NONE; since 1.6 stage 2 files_app.c takes it and opens
  * nothing, where before desktop.c opened the Console window).
+ *
+ * 1.6a D1 (docs/plans/1.6.md R-18): the icons can be moved, so an icon's
+ * cell comes from `cells` (null: icon i in cell i, everything above
+ * unchanged). Everything goes by the icons' cells: hit testing, the band,
+ * Shift's range (the icons whose cells lie from the anchor's cell to the
+ * clicked one's, in cell order: column by column), and the keys by place:
+ * Up and Down to the nearest icon above or below in the same column (none:
+ * the cursor stays); Left and Right to the nearest column that has an
+ * icon on that side, there to the icon whose row is nearest (ties: the
+ * upper one); Home to the icon in the first cell, End to the icon in the
+ * last; with no icon focused, an arrow focuses the icon in the first
+ * cell. With the icons packed (cell i) every rule gives what it gave
+ * before D1.
  */
 
 #include <stdbool.h>
@@ -63,6 +76,10 @@ struct desk_icons {
     int32_t cursor, anchor;             /* -1: none */
     bool ring;
     int32_t drop;                       /* a drag's target icon (drawn as Files' drop target), or -1 */
+    /* 1.6a D1: icon i's cell (col x rows + row, ui_desklayout.h's
+     * desk_layout_arrange; 0xFFFF: not shown), n of them, each icon its
+     * own cell; null: icon i in cell i (the packed grid). */
+    const uint16_t *cells;
 };
 
 /* d for the area at scale s with `items` items of the Desktop folder:

@@ -47,6 +47,15 @@ void desk_icons_init(struct desk_icons *d, struct rect area, uint32_t s, uint32_
     d->cursor = d->anchor = -1;
     d->ring = false;
     d->drop = -1;
+    d->cells = 0;
+}
+
+/* 1.6a D1: icon i's cell (cells, or i when packed); 0xFFFF: none. */
+static uint32_t di_cell_of(const struct desk_icons *d, uint32_t i)
+{
+    if (i >= d->n)
+        return 0xFFFFu;
+    return d->cells ? d->cells[i] : i;
 }
 
 void desk_icons_resize(struct desk_icons *d, uint32_t items)
@@ -67,10 +76,11 @@ void desk_icons_resize(struct desk_icons *d, uint32_t items)
 
 struct rect desk_icons_cell(const struct desk_icons *d, uint32_t i)
 {
-    if (i >= d->n || d->rows == 0)
+    uint32_t c = di_cell_of(d, i);
+    if (c == 0xFFFFu || d->rows == 0 || c >= d->rows * d->cols)
         return (struct rect){ 0, 0, 0, 0 };
     struct di_metrics k = di_metrics(d);
-    int64_t col = i / d->rows, row = i % d->rows;
+    int64_t col = c / d->rows, row = c % d->rows;
     return (struct rect){ (int32_t)(d->area.x + k.mx + col * (k.cw + k.g)),
                           (int32_t)(d->area.y + k.my + row * (k.ch + k.g)), k.cw, k.ch };
 }
@@ -84,16 +94,91 @@ int32_t desk_icons_at(const struct desk_icons *d, int32_t x, int32_t y)
     int64_t col = rx / (k.cw + k.g), row = ry / (k.ch + k.g);
     if (col >= d->cols || row >= d->rows || rx % (k.cw + k.g) >= k.cw || ry % (k.ch + k.g) >= k.ch)
         return -1;                      /* 1.6a R3: or in a gap */
-    int64_t i = col * d->rows + row;
-    return i < d->n ? (int32_t)i : -1;
+    int64_t c = col * d->rows + row;
+    if (!d->cells)
+        return c < d->n ? (int32_t)c : -1;
+    for (uint32_t i = 0; i < d->n; i++)     /* 1.6a D1: the icon in that cell */
+        if (d->cells[i] == c)
+            return (int32_t)i;
+    return -1;
 }
 
-/* Selects the icons from a to b (either order) and no other. */
+/* Selects the icons from a to b (either order; 1.6a D1: those whose cells
+ * lie from a's to b's, in cell order) and no other. */
 static void di_range(struct desk_icons *d, uint32_t a, uint32_t b)
 {
-    uint32_t lo = a < b ? a : b, hi = a < b ? b : a;
-    for (uint32_t i = 0; i < d->n; i++)
-        d->sel[i] = i >= lo && i <= hi ? 1u : 0u;
+    uint32_t ca = di_cell_of(d, a), cb = di_cell_of(d, b);
+    uint32_t lo = ca < cb ? ca : cb, hi = ca < cb ? cb : ca;
+    for (uint32_t i = 0; i < d->n; i++) {
+        uint32_t c = di_cell_of(d, i);
+        d->sel[i] = c != 0xFFFFu && c >= lo && c <= hi ? 1u : 0u;
+    }
+}
+
+/* 1.6a D1: the icon in the first (last: first false) cell, or 0. */
+static uint32_t di_end(const struct desk_icons *d, bool first)
+{
+    uint32_t best = 0, bc = 0;
+    bool any = false;
+    for (uint32_t i = 0; i < d->n; i++) {
+        uint32_t c = di_cell_of(d, i);
+        if (c == 0xFFFFu)
+            continue;
+        if (!any || (first ? c < bc : c > bc)) {
+            best = i;
+            bc = c;
+            any = true;
+        }
+    }
+    return best;
+}
+
+/* 1.6a D1: the key's target from icon cur by place (the rules in the header). */
+static uint32_t di_step(const struct desk_icons *d, uint32_t cur, uint8_t keycode)
+{
+    uint32_t rows = d->rows ? d->rows : 1u, cc = di_cell_of(d, cur);
+    if (cc == 0xFFFFu)
+        return cur;
+    int64_t col = cc / rows, row = cc % rows;
+    int64_t best_col = -1, best_d = 0;
+    uint32_t best = cur;
+    bool vertical = keycode == KEY_UP || keycode == KEY_DOWN;
+    if (!vertical) {                    /* the nearest column on that side with an icon */
+        for (uint32_t i = 0; i < d->n; i++) {
+            uint32_t c = di_cell_of(d, i);
+            if (c == 0xFFFFu)
+                continue;
+            int64_t ic = c / rows;
+            bool side = keycode == KEY_LEFT ? ic < col : ic > col;
+            if (side && (best_col < 0 || (keycode == KEY_LEFT ? ic > best_col : ic < best_col)))
+                best_col = ic;
+        }
+        if (best_col < 0)
+            return cur;
+    }
+    bool found = false;
+    for (uint32_t i = 0; i < d->n; i++) {
+        uint32_t c = di_cell_of(d, i);
+        if (c == 0xFFFFu || i == cur)
+            continue;
+        int64_t ic = c / rows, ir = c % rows, dist;
+        if (vertical) {
+            if (ic != col || (keycode == KEY_UP ? ir >= row : ir <= row))
+                continue;
+            dist = ir > row ? ir - row : row - ir;
+        } else {
+            if (ic != best_col)
+                continue;
+            dist = ir > row ? ir - row : row - ir;
+            dist = dist * 2 + (ir > row);   /* ties: the upper one */
+        }
+        if (!found || dist < best_d) {
+            best = i;
+            best_d = dist;
+            found = true;
+        }
+    }
+    return best;
 }
 
 bool desk_icons_click(struct desk_icons *d, int32_t i, uint8_t mods)
@@ -177,34 +262,21 @@ enum desk_key_result desk_icons_key(struct desk_icons *d, uint8_t keycode, uint8
     }
     if (flags & KEY_CTRL)
         return DESK_KEY_NONE;
-    uint32_t n = d->n, rows = d->rows ? d->rows : 1u, to;
+    uint32_t n = d->n, to;
     bool none = d->cursor < 0 || (uint32_t)d->cursor >= n;
     uint32_t cur = none ? 0u : (uint32_t)d->cursor;
-    switch (keycode) {
+    switch (keycode) {                  /* 1.6a D1: by place (packed: as before) */
     case KEY_UP:
-        to = none ? 0u : cur % rows ? cur - 1u : cur;
-        break;
     case KEY_DOWN:
-        to = none ? 0u : (cur + 1u) % rows && cur + 1u < n ? cur + 1u : cur;
-        break;
     case KEY_LEFT:
-        to = none ? 0u : cur >= rows ? cur - rows : cur;
-        break;
     case KEY_RIGHT:
-        if (none)
-            to = 0u;
-        else if (cur + rows < n)
-            to = cur + rows;
-        else if (cur / rows + 1u < (n + rows - 1u) / rows)
-            to = n - 1u;                /* the shorter last column: its last icon */
-        else
-            to = cur;
+        to = none ? di_end(d, true) : di_step(d, cur, keycode);
         break;
     case KEY_HOME:
-        to = 0u;
+        to = di_end(d, true);
         break;
     case KEY_END:
-        to = none ? 0u : n - 1u;
+        to = di_end(d, none);
         break;
     default:
         return DESK_KEY_NONE;

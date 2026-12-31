@@ -130,8 +130,9 @@ void desktop_options(bool wanted, bool default_path, bool log, bool nocache, boo
 /* 1.5 stage 12 (docs/plans/1.5.md, C5): livehome (Live mode's home folders
  * made when a test=desktop desktop starts, as on the default path),
  * filesnomem and filesfill (files_app.h's test options); 1.6a S3c:
- * test=move-hold (files_app.h). */
-void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold);
+ * test=move-hold (files_app.h); 1.6a D1 (review F1): deskfail, on a
+ * test=desktop boot only (files_app.h). */
+void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold, bool deskfail);
 
 /* 1.6a R0 (docs/plans/1.6.md, the R0 row): test=perf, a test option (the
  * desktop is then wanted as with test=desktop): once the desktop's first

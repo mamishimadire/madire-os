@@ -403,6 +403,46 @@ static int32_t uc_find(uint64_t ino)
     return -1;
 }
 
+/* 1.6a D1: a move of places: its items' places kept byte for byte (zero
+ * bytes included), undone at once item by item (one done, one gone), the
+ * done one on the redo list with the same bytes; the rows' labels. */
+static void test_place(void)
+{
+    struct undo_ident s = uc_id(1, 0, 10, 0), none = uc_id(0, 0, 0, 0);
+    struct undo_dropped dr = { 0, 0, 0 };
+    uint32_t cleared = 0, bytes = 0, done, skipped, left;
+    bool kept;
+    char out[64];
+    const char pa[UNDO_PLACE_BYTES] = { 20, 0, 22, 0, 0x44, 0x03, 0x3e, 0x02 };    /* (20, 22) -> (836, 574) */
+    const char pb[UNDO_PLACE_BYTES] = { 0, 0, 0, 0, 122, 0, 22, 0 };
+    undo_init(&uc_h, uc_arena, sizeof(uc_arena));
+    undo_begin(&uc_h, UNDO_A_PLACE, "/home/user/Desktop", 18, &s, "/home/user/Desktop", 18, &s, &dr);
+    CHECK(undo_add(&uc_h, "/trash", 6, pa, UNDO_PLACE_BYTES, &none, &dr));
+    CHECK(undo_add(&uc_h, "b.txt", 5, pb, UNDO_PLACE_BYTES, &none, &dr));
+    CHECK_EQ(undo_commit(&uc_h, &cleared, &bytes, &dr), UNDO_C_RECORDED);
+    int32_t k = undo_top(&uc_h, UNDO_L_UNDO);
+    struct undo_rec *r = undo_rec_at(&uc_h, k);
+    CHECK(r && r->action == UNDO_A_PLACE && r->n == 2);
+    struct undo_item *it = undo_item_at(r, 1);
+    CHECK(it && it->after_len == UNDO_PLACE_BYTES && memcmp(undo_item_after(it), pb, UNDO_PLACE_BYTES) == 0);
+    CHECK(memcmp(undo_item_before(it), "b.txt", 5) == 0);
+    undo_mark(&uc_h, k, 0, true, 0);
+    undo_mark(&uc_h, k, 1, false, 0);
+    undo_finish(&uc_h, k, &done, &skipped, &left, &kept, &dr);
+    CHECK(done == 1 && skipped == 1 && left == 0 && kept);
+    CHECK_EQ(undo_top(&uc_h, UNDO_L_UNDO), -1);
+    k = undo_top(&uc_h, UNDO_L_REDO);
+    r = undo_rec_at(&uc_h, k);
+    CHECK(r && r->action == UNDO_A_PLACE && r->n == 1 && r->list == UNDO_L_REDO);
+    it = undo_item_at(r, 0);
+    CHECK(it && memcmp(undo_item_before(it), "/trash", 6) == 0 &&
+          memcmp(undo_item_after(it), pa, UNDO_PLACE_BYTES) == 0);
+    CHECK_EQ(undo_row_label(UNDO_A_PLACE, false, out, sizeof(out)), 9);
+    CHECK(strcmp(out, "Undo Move") == 0);
+    undo_row_label(UNDO_A_PLACE, true, out, sizeof(out));
+    CHECK(strcmp(out, "Redo Move") == 0);
+}
+
 /* F4 (S3-m29): an undo when every slot is in use: the oldest record is
  * dropped first (never the one being undone, its index followed), then
  * its items done go to the redo list; the slots never overflow. Record 5,
@@ -553,5 +593,6 @@ int main(void)
     RUN(test_slots_full_commit);        /* F4 */
     RUN(test_slots_full_commit_direct); /* F4, S3-m28 */
     RUN(test_building_src);             /* 1.6a S3b */
+    RUN(test_place);                    /* 1.6a D1 */
     return unit_report("undo_core");
 }

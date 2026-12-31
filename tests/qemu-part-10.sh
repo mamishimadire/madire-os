@@ -1636,3 +1636,379 @@ else
     fail "[1.6] R4-3: N5: search off: $(grep -E '^desktop: (search off|menu M panel (search|closed)|App grid (search|closed|:))' "$R43N_L5" | head -n 6 | tr '\n' ' ') $(grep -E '^(WSCREEN|EVENTS|MENUS|qmp_desktop)' <<< "$R43N_O5" | tr '\n' ' ')"
 fi
 echo "      [1.6] R4-3: sessions N2, N4 and N5: $(( $(date +%s) - R43N_T0 )) s (report only)"
+
+# ---- 1.6a D1 (docs/plans/1.6.md R-18; the D1 pre-code report, the owner's decisions of 27 Dec 2026) ----
+
+section "[1.6] D1: movable desktop icons in the real kernel: dragged to a cell, a group, a taken cell, undo and redo, keys by place, rename, a drop on a folder, Files to the desktop (session P1, Live); the places file refused, saved, read back, at 800x600 (sessions P2-P5, Disk mode)"
+# Every screen against tests/desktop_ref.py: the icons drawn in the cells the
+# kernel's "files: desk cells" lines give (logged while places are in use,
+# after the first move). Cells: 9 columns x 7 rows at 1024x768, cell number
+# column x 7 + row; a place is its cell's top left in dp: x 20 + 102 x column,
+# y 22 + 92 x row (ui_desklayout.c). P1 (livehome): the Desktop folder holds
+# Box, a.txt, b.txt and c.txt, Documents d.txt. The Trash dragged to column 8,
+# row 6 (the only change; the others keep their cells: 62,1,2,3,4; the file
+# saved: the head (24 bytes) and 5 lines, 89 bytes); a.txt to c.txt (Shift
+# click) dragged by a.txt to (4, 2): the group keeps its shape (30,31,32); by
+# a.txt to (8, 4): c.txt's cell (8, 6) is the Trash's, so c.txt takes the free
+# cell nearest it, (7, 6) = 55 (never two icons in a cell); Ctrl+Z puts the
+# three back (30,31,32), Ctrl+Y again; the desktop menu then shows Undo Move
+# (the owner's Q5). Keys by place from Box (0, 1): Right goes to the nearest
+# column with icons (7: c.txt), Right again to column 8 at the nearest row
+# (the Trash, row 6), Up to b.txt (8, 5); Home to the first cell (Box), End
+# to the last (the Trash). F2 renames a.txt to z.txt: its place is kept
+# (8, 4). b.txt and the Trash (Ctrl click) dragged onto Box: b.txt moves into
+# Box as before, the Trash stays in its place (Q1). Files' d.txt dragged onto
+# the desktop's cell (0, 5) lands there. d.txt then dragged to (0, 6); the
+# places file read at the Console (cat): 91 bytes; d.txt removed at the
+# Console, Ctrl+Z on the desktop: the move's icon left out (removed since).
+# No file is ever touched by a move.
+D1_T0=$(date +%s)
+D1_W=$OUT/desk-d1
+rm -rf "${D1_W:?}" && mkdir -p "$D1_W"
+D1_D=/home/user/Desktop
+D1_DOC=/home/user/Documents
+D1_LAY=/home/user/.config/madire/desktop-layout
+D1_L1=$OUT/serial-d1-p1.log
+D1_L2=$OUT/serial-d1-p2.log
+D1_L3=$OUT/serial-d1-p3.log
+D1_L4=$OUT/serial-d1-p4.log
+D1_L5=$OUT/serial-d1-p5.log
+D1_SAVED="Files: desktop: the icon places saved"
+d1_read() { printf 'Files: desktop: %s read: %s items (%s shown), the Trash %s' "$D1_D" "$1" "$1" "$2"; }
+d1_moved() { printf "Files: desktop: %s moved ('%s' to column %s, row %s); no file touched" "$1" "$2" "$3" "$4"; }
+D1_SET="type:mkdir $D1_D/Box{ret}{wait:1}echo alpha > $D1_D/a.txt{ret}{wait:1}echo beta > $D1_D/b.txt{ret}{wait:1}"
+D1_SET="${D1_SET}echo gamma > $D1_D/c.txt{ret}{wait:1}echo delta > $D1_DOC/d.txt{ret}{wait:1}echo eps > $D1_DOC/e.txt{ret}{wait:1}echo phi > $D1_DOC/f.txt{ret}{wait:1}"
+D1_KEPT="Files: desktop: the Desktop folder could not be read: the icon places kept (read again from the file when it can be read)"
+desktop_iso "d1p1" "test=desktop livehome desktoplog mouselog deskfail" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$D1_L1" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$D1_SET" \
+        to:min@Console click "wait:$(d1_read 4 empty)" fsync to:dspace fsync wshot \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" \
+        to:fplace@2 click "wait:Files: read $D1_DOC: 3 entries in 1 holds of at most 16, 3 shown" \
+        to:fitem@1 click "kseq:shift:down" to:fitem@2 click "kseq:shift:up" \
+        to:fitem@1 press to:dcell@0,5 release "wait:Files: 2 items dropped into $D1_D (move)" \
+        "wait:$D1_SAVED (items dropped on the desktop): 7 places, 113 bytes" "wait:$(d1_read 6 empty)" fsync \
+        to:close@Files click fsync to:task@Console click "type:rm -y $D1_D/e.txt{ret}{wait:1}rm -y $D1_D/f.txt{ret}{wait:1}" \
+        to:min@Console click "wait:$D1_SAVED (the Desktop folder changed): 5 places, 87 bytes" \
+        "wait:$(d1_read 4 empty)" fsync to:dspace fsync \
+        to:dicon@0 press to:dcell@8,6 fsync wshot release "wait:$(d1_moved "1 icon" Trash 8 6)" \
+        "wait:$D1_SAVED (a move): 5 places, 89 bytes" fsync wshot \
+        to:dicon@2 click "kseq:shift:down" to:dicon@4 click "kseq:shift:up" \
+        to:dicon@2 press to:dcell@4,2 release "wait:$(d1_moved "3 icons" a.txt 4 2)" fsync wshot \
+        to:dicon@2 press to:dcell@8,4 release "wait:$(d1_moved "3 icons" a.txt 8 4)" fsync wshot \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move of icons: 3 put back, 0 left out; no file touched" fsync wshot \
+        "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Move of icons: 3 put again, 0 left out; no file touched" fsync \
+        "utop:Undo Move|" to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
+        to:dicon@1 click "kseq:right" "kseq:right" "kseq:up" fsync wshot "kseq:home" "kseq:end" fsync \
+        to:dicon@2 click "kseq:f2" fsync "type:z.txt{ret}" "wait:Files: desktop: 'a.txt' renamed to 'z.txt'" \
+        "wait:$(d1_read 4 empty)" fsync \
+        to:dspace click to:dicon@2 click "kseq:ctrl:down" to:dicon@0 click "kseq:ctrl:up" \
+        to:dicon@2 press to:dicon@1 release "wait:Files: 1 item dropped into $D1_D/Box (move)" "wait:$(d1_read 3 empty)" fsync wshot \
+        "kseq:meta_l:down,e,meta_l:up" "wait:Files: read /home/user: 7 entries in 1 holds of at most 16, 6 shown" \
+        to:fplace@2 click "wait:Files: read $D1_DOC: 1 entries in 1 holds of at most 16, 1 shown" \
+        to:fitem@0 press to:dcell@0,5 release "wait:Files: 1 item dropped into $D1_D (move)" "wait:$(d1_read 4 empty)" fsync wshot \
+        to:dicon@3 press to:dcell@0,6 release "wait:$(d1_moved "1 icon" d.txt 0 6)" fsync \
+        to:close@Files click fsync \
+        to:task@Console click "type:cat $D1_LAY{ret}{wait:2}rm -y $D1_D/d.txt{ret}{wait:1}" \
+        to:min@Console click "wait:$(d1_read 3 empty)" \
+        "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Move of icons: 0 put back, 1 left out; no file touched" fsync \
+        to:task@Console click "type:echo x > /tmp/deskfail{ret}{wait:1}" to:min@Console click \
+        "wait:Files: desktop: test option deskfail: the reading fails (/tmp/deskfail exists)" "wait:$D1_KEPT" \
+        "wait:Files: desktop: $D1_D not there: 0 items (0 shown), the Trash empty" fsync to:dspace fsync wshot \
+        to:task@Console click "type:rm -y /tmp/deskfail{ret}{wait:1}" to:min@Console click \
+        "wait:Files: desktop: icon places read from $D1_LAY: 4 lines" "wait:$(d1_read 3 empty)" fsync to:dspace fsync wshot \
+        to:task@Console click "type:cat $D1_LAY{ret}{wait:2}" fsync
+else : > "$D1_L1"; fi
+D1_O1=$DT_OUT
+grep -E "^(Files: (desktop: |undo: |redo: |dragging the Trash|1 item dropped)|files: desk (place|cells|trash|layout)|madire-desktop-layout|[0-9]+ [0-9]+ )" "$D1_L1" |
+    head -n 80 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D1_O1" | sed 's/^/      P1: /'
+if r3l_order "$D1_L1" "$(d1_read 4 empty)" "Files: dragging the Trash icon (to another place only)" \
+       "files: desk place 0 8 6" "$(d1_moved "1 icon" Trash 8 6)" "$D1_SAVED (a move): 5 places, 89 bytes" \
+       "files: desk cells 0 62,1,2,3,4" &&
+   ! awk -v m="Files: 2 items dropped into $D1_D (move)" '$0 == m { exit } /^files: desk cells / { bad = 1 } END { exit !bad }' "$D1_L1" &&
+   r3l_ws 1 1024x768 "$D1_O1" && r3l_ws 2 1024x768 "$D1_O1" && r3l_ws 3 1024x768 "$D1_O1"; then
+    pass "[1.6] D1: P1: the icons packed in a column as before D1 (no cells line before the first places); the Trash icon alone dragged (its badge, the move pointer) to the cell at column 8, row 6: only it moves, every other icon keeps its cell (62,1,2,3,4), the places saved (5 places, 89 bytes), no file touched; the three screens pixel for pixel"
+else
+    fail "[1.6] D1: P1: the Trash dragged to a cell: $(grep -E "^(Files: (dragging the Trash|desktop: .* moved)|files: desk (place|cells)|$D1_SAVED)" "$D1_L1" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN [123] |qmp_desktop)' <<< "$D1_O1" | tr '\n' ' ')"
+fi
+# Review F4 (the owner's decision of 27 Dec 2026): Files' e.txt and f.txt
+# dropped together on the packed desktop's free cell (0, 5), before any
+# place is in use: every other icon keeps the cell it had (0,1,2,3,4),
+# e.txt lands in (0, 5) = 5, f.txt in the free cell nearest it, (0, 6) = 6
+# (before the fix f.txt took c.txt's cell (0, 4), nearer at the same
+# distance and lower, and c.txt was packed again into 6: 0,1,2,3,6,5,4).
+if r3l_order "$D1_L1" "Files: 2 items dropped into $D1_D (move)" "$D1_SAVED (items dropped on the desktop): 7 places, 113 bytes" \
+       "$(d1_read 6 empty)" "files: desk cells 0 0,1,2,3,4,5,6" "$D1_SAVED (the Desktop folder changed): 5 places, 87 bytes" \
+       "$(d1_read 4 empty)" "files: desk cells 0 0,1,2,3,4" "$(d1_moved "1 icon" Trash 8 6)" &&
+   ! awk -v m="Files: 2 items dropped into $D1_D (move)" '$0 == m { exit } /^files: desk cells / { bad = 1 } END { exit !bad }' "$D1_L1"; then
+    pass "[1.6] D1: P1: Files' e.txt and f.txt dropped together on a free cell of the packed desktop (no places in use yet): every other icon keeps its cell (0,1,2,3,4), e.txt lands in the cell dropped on (0, 5), f.txt in the free cell nearest it (0, 6) (cells 0,1,2,3,4,5,6; 7 places saved); both removed at the Console: the others still in their cells"
+else
+    fail "[1.6] D1: P1: the drop on the packed desktop: $(grep -E "^(Files: 2 items dropped into $D1_D \(|files: desk cells |$D1_SAVED \((items|the Desktop))" "$D1_L1" | head -n 5 | tr '\n' ' ')"
+fi
+if r3l_order "$D1_L1" "$(d1_moved "3 icons" a.txt 4 2)" "files: desk cells 0 62,1,30,31,32" \
+       "files: desk place 4 7 6" "$(d1_moved "3 icons" a.txt 8 4)" "files: desk cells 0 62,1,60,61,55" &&
+   r3l_ws 4 1024x768 "$D1_O1" && r3l_ws 5 1024x768 "$D1_O1"; then
+    pass "[1.6] D1: P1: three selected icons dragged by one keep their shape (column 4, rows 2-4); dragged to column 8, row 4, c.txt's cell (8, 6) is the Trash's, so c.txt takes the free cell nearest it (7, 6): never two icons in a cell; both screens pixel for pixel"
+else
+    fail "[1.6] D1: P1: the group's moves: $(grep -E "^(Files: desktop: 3 icons moved|files: desk place [234] )" "$D1_L1" | head -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN [45] |qmp_desktop)' <<< "$D1_O1" | tr '\n' ' ')"
+fi
+if r3l_order "$D1_L1" "Files: undo: Move of icons: 3 put back, 0 left out; no file touched" "files: desk cells 0 62,1,30,31,32" \
+       "Files: redo: Move of icons: 3 put again, 0 left out; no file touched" "files: desk cells 0 62,1,60,61,55" &&
+   grep -qE "^desktop: menu desktop opened by the mouse at \([0-9]+, [0-9]+\) " "$D1_L1" &&
+   r3l_ws 6 1024x768 "$D1_O1" && r3l_ws 7 1024x768 "$D1_O1"; then
+    pass "[1.6] D1: P1: Ctrl+Z on the desktop puts the three icons back (one Move, 'Files: undo: Move of icons: 3 put back'), Ctrl+Y moves them again; the desktop menu's first row then reads Undo Move (the menu as the model draws it with 'Undo Move'); both screens pixel for pixel"
+else
+    fail "[1.6] D1: P1: undo and redo of a move: $(grep -E '^(Files: (undo|redo): |desktop: menu desktop opened)' "$D1_L1" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN [67] |MENUS|qmp_desktop)' <<< "$D1_O1" | tr '\n' ' ')"
+fi
+if awk 'BEGIN { split("^files: desk state n=5 sel=4 cursor=4 ring=1 |^files: desk state n=5 sel=0 cursor=0 ring=1 |^files: desk state n=5 sel=3 cursor=3 ring=1 |^files: desk state n=5 sel=1 cursor=1 ring=1 |^files: desk state n=5 sel=0 cursor=0 ring=1 ", w, "|"); k = 1 }
+        k <= 5 && $0 ~ w[k] { k++ } END { exit !(k > 5) }' "$D1_L1" && r3l_ws 8 1024x768 "$D1_O1"; then
+    pass "[1.6] D1: P1: the arrow keys go by place: from Box (0, 1) Right goes to the nearest column with icons (7: c.txt), Right again to column 8 at the nearest row (the Trash), Up to b.txt above it; Home to the first cell (Box), End to the last (the Trash); the screen pixel for pixel"
+else
+    fail "[1.6] D1: P1: the keys by place: $(grep -E '^files: desk state n=5 .* ring=1 ' "$D1_L1" | tail -n 6 | cut -d' ' -f4-7 | tr '\n' ' ') $(grep -E '^(WSCREEN 8 |qmp_desktop)' <<< "$D1_O1" | tr '\n' ' ')"
+fi
+if r3l_order "$D1_L1" "Files: desktop: 'a.txt' renamed to 'z.txt'" "files: desk item 4 F z.txt" "files: desk cells 0 62,1,61,55,60" \
+       "Files: desktop: the Trash icon stays in its place" "Files: 1 item dropped into $D1_D/Box (move)" \
+       "$(d1_read 3 empty)" "files: desk cells 0 62,1,55,60" && r3l_ws 9 1024x768 "$D1_O1"; then
+    pass "[1.6] D1: P1: a renamed icon keeps its place (z.txt at (8, 4)); b.txt and the Trash dragged onto the Box folder: b.txt moves into Box as before D1, the Trash icon stays in its place (logged; the owner's Q1); the screen pixel for pixel"
+else
+    fail "[1.6] D1: P1: rename, and the drop on a folder: $(grep -E "^(Files: (desktop: '|desktop: the Trash|1 item dropped)|files: desk cells )" "$D1_L1" | sed -n '4,10p' | tr '\n' ' ') $(grep -E '^(WSCREEN 9 |qmp_desktop)' <<< "$D1_O1" | tr '\n' ' ')"
+fi
+if r3l_order "$D1_L1" "$(d1_read 3 empty)" "Files: 1 item dropped into $D1_D (move)" "$(d1_read 4 empty)" "files: desk cells 0 62,1,55,5,60" \
+       "$(d1_moved "1 icon" d.txt 0 6)" "$D1_SAVED (a move): 5 places, 91 bytes" &&
+   r3l_order "$D1_L1" "madire-desktop-layout 1" "836 574 /trash" "20 114 Box" "734 574 c.txt" "20 574 d.txt" "836 390 z.txt" &&
+   r3l_ws 10 1024x768 "$D1_O1"; then
+    pass "[1.6] D1: P1: Files' d.txt dragged onto the desktop lands in the cell it was dropped on (0, 5) (the screen pixel for pixel), then moves to (0, 6); the places file read at the Console holds the version line and one line a place, \"<x> <y> <name>\", in dp, the Trash as /trash (91 bytes, as saved)"
+else
+    fail "[1.6] D1: P1: Files to the desktop, the file: $(grep -E "^(Files: 1 item dropped into $D1_D |files: desk cells 0 62,1,55,|$D1_SAVED .* 91 bytes|madire-desktop-layout|[0-9]+ [0-9]+ )" "$D1_L1" | head -n 10 | tr '\n' ' ') $(grep -E '^(WSCREEN 10 |qmp_desktop)' <<< "$D1_O1" | tr '\n' ' ')"
+fi
+if r3l_order "$D1_L1" "$(d1_read 3 empty)" "Files: undo: an icon left out (removed since)" \
+       "Files: undo: Move of icons: 0 put back, 1 left out; no file touched" "files: undo place done=0 skipped=1" &&
+   r3l_health "$D1_L1" "$D1_O1"; then
+    pass "[1.6] D1: P1: with d.txt removed at the Console, Ctrl+Z of its move leaves it out ('removed since', 0 put back, 1 left out); the model's window and menu lines equal the kernel's, every packet exact, no panic"
+else
+    fail "[1.6] D1: P1: undo with the icon gone, or the lines: $(grep -E '^(Files: undo: |files: undo place )' "$D1_L1" | tail -n 3 | tr '\n' ' ') $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$D1_O1" | tr '\n' ' ')"
+fi
+# Review F1 (the owner's decision of 27 Dec 2026, data safety; the owner's
+# choice of the same day: the Console cannot move the Desktop folder, a
+# system folder, so P1 boots with the test option deskfail): with
+# /tmp/deskfail made at the Console the reading of the Desktop folder
+# fails (an I/O error): the places are left alone (the Trash stays in
+# (8, 6), nothing saved); with it removed the next reading takes them from
+# the file again: every icon in its cell as before (62,1,55,60), the file
+# as it was (cat).
+if r3l_order "$D1_L1" "Files: undo: Move of icons: 0 put back, 1 left out; no file touched" \
+       "Files: desktop: test option deskfail: the reading fails (/tmp/deskfail exists)" "$D1_KEPT" "files: desk layout kept" \
+       "Files: desktop: $D1_D not there: 0 items (0 shown), the Trash empty" "files: desk cells 0 62" \
+       "Files: desktop: icon places read from $D1_LAY: 4 lines" "files: desk layout read 4" "$(d1_read 3 empty)" \
+       "files: desk cells 0 62,1,55,60" "madire-desktop-layout 1" "836 574 /trash" "20 114 Box" "734 574 c.txt" "836 390 z.txt" &&
+   ! awk -v m="$D1_KEPT" '$0 == m { on = 1 } on && /^Files: desktop: the icon places (saved|not saved)/ { bad = 1 } END { exit !bad }' "$D1_L1" &&
+   r3l_ws 11 1024x768 "$D1_O1" && r3l_ws 12 1024x768 "$D1_O1"; then
+    pass "[1.6] D1: P1: a reading of the Desktop folder that fails (the test option deskfail: an I/O error while /tmp/deskfail exists) leaves the icon places alone (the Trash stays at (8, 6), nothing saved; the screen pixel for pixel); the next reading takes them from the file again (4 lines): every icon in its cell as before (62,1,55,60; the screen pixel for pixel), the file as it was (cat)"
+else
+    fail "[1.6] D1: P1: a failed reading of the Desktop folder: $(grep -E "^(Files: desktop: (test option|the Desktop folder|$D1_D not there|icon places read|the icon places)|files: desk (layout|cells) )" "$D1_L1" | tail -n 8 | tr '\n' ' ') $(grep -E '^(WSCREEN 1[12] |qmp_desktop)' <<< "$D1_O1" | tr '\n' ' ')"
+fi
+# P2-P4: Disk mode, one disk. Its places file damaged (a good line, then a
+# bad one) and a desktop-layout.new left by a save cut short. P2: the file
+# refused whole (the good line not used: a.txt packed at (0, 2)); the Trash
+# to (8, 6) and a.txt to (3, 2), each saved (the left-over .new removed
+# first); Shut down. On the disk: the file as saved, no .new, the Desktop's
+# files unchanged, e2fsck -fn clean. P3: the same disk: the places read back
+# (4 lines), the same screen; Shut down. P4 (review F2, the owner's
+# decision of 27 Dec 2026): P3's disk with 33 more files on the Desktop,
+# f01.txt to f33.txt, and a place for f33.txt (836 114) added to the file
+# (debugfs -w, on this test image only), at 800x600x24 (7 x 5 = 35 cells,
+# 37 icons: f32 and f33 not shown): the Trash's place (8, 6) is off this
+# screen, so it takes the free cell nearest it, (6, 4) = 34; the others
+# fill every free cell; nothing saved at a boot. f01.txt removed at the
+# Console: the save keeps every item's place, f33.txt's (not shown) and the
+# Trash's (off the screen) too; f32.txt, shown now, the cell f01 left (0).
+# Review A (the owner's decision of 27 Dec 2026): a0.txt made at the
+# Console pushes f32.txt off the screen and takes its cell (0): the save
+# writes the icons shown first and leaves out f32.txt's place (20 22, under
+# a0.txt's), so the file is one the reader takes; Shut down, debugfs and
+# e2fsck -fn again. P5: the same disk at 800x600 again: the 36 places read
+# back (not refused), the same cells, nothing saved; Shut down, e2fsck -fn.
+D1_T=$D1_W/tree
+mkdir -p "$D1_T/user/Desktop/Box" "$D1_T/user/.config/madire"
+for d in Documents Downloads Pictures Music Videos; do mkdir -p "$D1_T/user/$d"; done
+printf 'alpha\n' > "$D1_T/user/Desktop/a.txt"
+printf 'beta\n' > "$D1_T/user/Desktop/b.txt"
+printf 'madire-desktop-layout 1\n326 22 a.txt\n20 b.txt\n' > "$D1_T/user/.config/madire/desktop-layout"
+printf 'half a save\n' > "$D1_T/user/.config/madire/desktop-layout.new"
+D1_OK=1
+disk_mkfs "$D1_W/fs.img" 4096 1024 256 256 "$D1_T" > "$D1_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$D1_W/fs.img" "$D1_W/disk.img" > /dev/null 2>&1 || D1_OK=0
+D1_FILE="madire-desktop-layout 1|836 574 /trash|20 114 Box|326 206 a.txt|20 298 b.txt|"
+d1_disk() {   # d1_disk: the places file, the .new entries, the Desktop's files, e2fsck (D1_ON, D1_NEW, D1_DESK, D1_FRC, D1_FX)
+    local p=$D1_W/part.img
+    disk_image extract "${D1_IMG:-$D1_W/disk.img}" "$p" > /dev/null 2>&1 || D1_OK=0
+    D1_ON=$(disk_debugfs "$p" "cat /user/.config/madire/desktop-layout" 2>/dev/null | tr '\n' '|')
+    D1_NEW=$(disk_debugfs "$p" "ls -p /user/.config/madire" 2>/dev/null | grep -c '/desktop-layout\.new/')
+    D1_DESK="$(disk_debugfs "$p" "ls -p /user/Desktop" | awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 }' | LC_ALL=C sort | tr '\n' ' ')"
+    D1_DESK="${D1_DESK}a.txt=$(disk_debugfs "$p" "cat /user/Desktop/a.txt") b.txt=$(disk_debugfs "$p" "cat /user/Desktop/b.txt")"
+    D1_FSCK=$(disk_fsck "$p"); D1_FRC=$?
+    D1_FX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$D1_FSCK")
+    echo "      on disk: [$D1_ON] .new entries $D1_NEW; Desktop: $(tr '\n' ' ' <<< "$D1_DESK"); e2fsck -fn exit $D1_FRC${D1_FX:+: $D1_FX}"
+}
+D1_DWANT="Box a.txt b.txt a.txt=alpha b.txt=beta"
+desktop_iso "d1disk" "test=desktop desktoplog mouselog" ""
+DT_OUT=""; DT_EXITED=no
+if [ -n "$DT_ISO" ] && [ "$D1_OK" -eq 1 ]; then
+    DT_DISK="$D1_W/disk.img" desktop_boot_end "$D1_L2" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:Files: desktop: the icon places file was refused (a bad line): the icons arranged" \
+        "wait:$(d1_read 3 empty)" fsync wshot \
+        to:dicon@0 press to:dcell@8,6 release "wait:$(d1_moved "1 icon" Trash 8 6)" \
+        "wait:$D1_SAVED (a move): 4 places, 76 bytes" \
+        to:dicon@2 press to:dcell@3,2 release "wait:$(d1_moved "1 icon" a.txt 3 2)" \
+        "wait:$D1_SAVED (a move): 4 places, 77 bytes" fsync wshot \
+        to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
+else : > "$D1_L2"; fi
+D1_O2=$DT_OUT
+grep -E "^(Files: desktop: |files: desk (place|cells|layout)|Power: )" "$D1_L2" | head -n 20 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D1_O2" | sed 's/^/      P2: /'
+d1_disk
+if [ "$D1_OK" -eq 1 ] && r3l_order "$D1_L2" "Files: desktop: the icon places file was refused (a bad line): the icons arranged" \
+       "files: desk layout refused a bad line" "$(d1_read 3 empty)" &&
+   ! grep -qE "^files: desk cells " <<< "$(sed -n "1,/^Files: desktop: 1 icon moved/p" "$D1_L2")" && r3l_ws 1 1024x768 "$D1_O2"; then
+    pass "[1.6] D1: P2: a damaged places file (a good line, then a bad one) is refused whole ('refused (a bad line): the icons arranged'): its good line is not used, the icons packed as before D1 (the screen pixel for pixel)"
+else
+    fail "[1.6] D1: P2: the damaged file: $(grep -E '^(files: desk layout|Files: desktop: (the icon places|/home))' "$D1_L2" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D1_O2" | tr '\n' ' ')"
+fi
+if [ "$D1_OK" -eq 1 ] && r3l_order "$D1_L2" "$(d1_moved "1 icon" Trash 8 6)" "$D1_SAVED (a move): 4 places, 76 bytes" \
+       "$(d1_moved "1 icon" a.txt 3 2)" "$D1_SAVED (a move): 4 places, 77 bytes" "files: desk cells 0 62,1,23,3" \
+       "Power: shutting down (Disk mode)" &&
+   [ "$D1_ON" = "$D1_FILE" ] && [ "$D1_NEW" -eq 0 ] && [ "$D1_DESK" = "$D1_DWANT" ] && [ "$D1_FRC" -eq 0 ] && [ -z "$D1_FX" ] &&
+   r3l_ws 2 1024x768 "$D1_O2" && r3l_health "$D1_L2" "$D1_O2"; then
+    pass "[1.6] D1: P2: in Disk mode each move is saved at once (the left-over desktop-layout.new removed, the new file written whole, then renamed): on the disk the file reads the version line and 4 places, no .new left; the Desktop's files unchanged (Box, a.txt 'alpha', b.txt 'beta'); e2fsck -fn clean after Shut down; the screen pixel for pixel; the lines equal the model's, no panic"
+else
+    fail "[1.6] D1: P2: the saves on the disk: [$D1_ON] .new $D1_NEW e2fsck $D1_FRC; $(grep -E "^($D1_SAVED|Files: desktop: the icon places not saved|Power: )" "$D1_L2" | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |EVENTS|MENUS|qmp_desktop)' <<< "$D1_O2" | tr '\n' ' ')"
+fi
+DT_OUT=""; DT_EXITED=no
+if [ -n "$DT_ISO" ] && [ "$D1_OK" -eq 1 ]; then
+    DT_DISK="$D1_W/disk.img" desktop_boot_end "$D1_L3" "$DT_ISO" 1024x768 ready rel:-1000,-1000 \
+        "wait:Files: desktop: icon places read from $D1_LAY: 4 lines" "wait:$(d1_read 3 empty)" fsync wshot \
+        to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
+else : > "$D1_L3"; fi
+D1_O3=$DT_OUT
+grep -E "^(Files: desktop: |files: desk (cells|layout))" "$D1_L3" | head -n 8 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D1_O3" | sed 's/^/      P3: /'
+if [ "$D1_OK" -eq 1 ] && r3l_order "$D1_L3" "Files: desktop: icon places read from $D1_LAY: 4 lines" "files: desk layout read 4" \
+       "$(d1_read 3 empty)" "files: desk cells 0 62,1,23,3" && ! grep -qF "$D1_SAVED" "$D1_L3" &&
+   r3l_ws 1 1024x768 "$D1_O3" && r3l_health "$D1_L3" "$D1_O3"; then
+    pass "[1.6] D1: P3: after the restart the places are read back from the disk (4 lines): every icon in the cell it was moved to (62,1,23,3; the screen pixel for pixel, as P2's last), nothing saved at the boot; the lines equal the model's, no panic"
+else
+    fail "[1.6] D1: P3: the places read back: $(grep -E '^(files: desk (layout|cells)|Files: desktop: (icon places|the icon places))' "$D1_L3" | head -n 3 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D1_O3" | tr '\n' ' ')"
+fi
+# P4's disk: P3's filesystem with f01.txt to f33.txt on the Desktop and
+# f33.txt's place appended to the places file.
+D1_P2=$D1_W/part2.img
+D1_F=$D1_W/f
+mkdir -p "$D1_F"
+printf 'f\n' > "$D1_F/one"
+{ printf '%s\n' "${D1_FILE//|/$'\n'}" | sed '/^$/d'; echo "836 114 f33.txt"; } > "$D1_F/layout"
+{ echo "cd /user/Desktop"; for i in $(seq -w 1 33); do echo "write $D1_F/one f$i.txt"; done
+  echo "cd /user/.config/madire"; echo "rm desktop-layout"; echo "write $D1_F/layout desktop-layout"; } > "$D1_F/d.cmd"
+[ "$D1_OK" -eq 1 ] && disk_image extract "$D1_W/disk.img" "$D1_P2" > /dev/null 2>&1 &&
+    LC_ALL=C "$(disk_tool debugfs)" -w -f "$D1_F/d.cmd" "$D1_P2" > "$D1_F/debugfs.txt" 2>&1 &&
+    disk_image mbr "$D1_P2" "$D1_W/disk2.img" > /dev/null 2>&1 || D1_OK=0
+echo "      P4's places file: $(wc -l < "$D1_F/layout") lines, the last: $(tail -n 1 "$D1_F/layout")"
+# The cells at the boot: the Trash 34, Box 1, a.txt 17, b.txt 3 (their
+# places), f01.txt to f31.txt every free cell in order; after f01.txt is
+# removed f02.txt to f31.txt keep theirs, f32.txt takes cell 0.
+D1_C4="34,1,17,3"; D1_FREE=""
+for k in $(seq 0 34); do case $k in 1|3|17|34) ;; *) D1_FREE="$D1_FREE $k";; esac; done
+for k in $D1_FREE; do D1_C4="$D1_C4,$k"; done
+D1_C4A="files: desk cells 0 $(cut -d, -f1-32 <<< "$D1_C4")"
+D1_C4B="files: desk cells 32 $(cut -d, -f33-35 <<< "$D1_C4")"
+D1_C5="34,1,17,3,$(cut -d, -f6-35 <<< "$D1_C4"),0"
+D1_C5A="files: desk cells 0 $(cut -d, -f1-32 <<< "$D1_C5")"
+D1_C5B="files: desk cells 32 $(cut -d, -f33-35 <<< "$D1_C5")"
+D1_WANT4="madire-desktop-layout 1|836 574 /trash|20 114 Box|326 206 a.txt|20 298 b.txt|"
+D1_I=2
+for k in $(cut -d, -f6-35 <<< "$D1_C4" | tr ',' ' ') 0; do
+    D1_WANT4="${D1_WANT4}$(( 20 + 102 * (k / 5) )) $(( 22 + 92 * (k % 5) )) f$(printf '%02d' $D1_I).txt|"
+    D1_I=$(( D1_I + 1 ))
+done
+D1_WANT4="${D1_WANT4}836 114 f33.txt|"
+# After a0.txt: the Trash 34, Box 1, a.txt 17, a0.txt 0, b.txt 3, f02.txt to
+# f31.txt as before; f32.txt and f33.txt not shown. The file: the icons
+# shown, then f33.txt (836 114, on no place written); f32.txt's left out.
+D1_C6="34,1,17,0,3,$(cut -d, -f6-35 <<< "$D1_C4")"
+D1_C6A="files: desk cells 0 $(cut -d, -f1-32 <<< "$D1_C6")"
+D1_C6B="files: desk cells 32 $(cut -d, -f33-35 <<< "$D1_C6")"
+D1_WANT6="madire-desktop-layout 1|836 574 /trash|20 114 Box|326 206 a.txt|20 22 a0.txt|20 298 b.txt|"
+D1_I=2
+for k in $(cut -d, -f6-35 <<< "$D1_C4" | tr ',' ' '); do
+    D1_WANT6="${D1_WANT6}$(( 20 + 102 * (k / 5) )) $(( 22 + 92 * (k % 5) )) f$(printf '%02d' $D1_I).txt|"
+    D1_I=$(( D1_I + 1 ))
+done
+D1_WANT6="${D1_WANT6}836 114 f33.txt|"
+D1_CROWD="Files: desktop: 1 icon place not saved (on another icon's place)"
+D1_DWANT4="Box a.txt a0.txt b.txt $(for i in $(seq -w 2 33); do printf 'f%s.txt ' "$i"; done)a.txt=alpha b.txt=beta"
+desktop_iso "d1disk6" "test=desktop desktoplog mouselog" "resolution: 800x600x24"
+DT_OUT=""; DT_EXITED=no
+if [ -n "$DT_ISO" ] && [ "$D1_OK" -eq 1 ]; then
+    DT_DISK="$D1_W/disk2.img" desktop_boot_end "$D1_L4" "$DT_ISO" 800x600 ready rel:-1000,-1000 \
+        "wait:Files: desktop: icon places read from $D1_LAY: 5 lines" "wait:Files: desktop: $D1_D read: 36 items (34 shown), the Trash empty" \
+        fsync wshot "type:{ctrl+alt+t}" "type:rm -y $D1_D/f01.txt{ret}{wait:1}" to:min@Console click \
+        "wait:Files: desktop: $D1_D read: 35 items (34 shown), the Trash empty" fsync to:dspace fsync wshot \
+        to:task@Console click "type:echo x > $D1_D/a0.txt{ret}{wait:1}" to:min@Console click \
+        "wait:Files: desktop: $D1_D read: 36 items (34 shown), the Trash empty" fsync to:dspace fsync wshot \
+        to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
+else : > "$D1_L4"; fi
+D1_O4=$DT_OUT
+grep -E "^(Display: framebuffer |Files: desktop: |files: desk (cells|layout))" "$D1_L4" | head -n 12 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D1_O4" | sed 's/^/      P4: /'
+D1_IMG=$D1_W/disk2.img d1_disk
+if [ "$D1_OK" -eq 1 ] && grep -qE "^Display: framebuffer 800x600x24 " "$D1_L4" &&
+   r3l_order "$D1_L4" "Files: desktop: icon places read from $D1_LAY: 5 lines" \
+       "Files: desktop: $D1_D read: 36 items (34 shown), the Trash empty" "$D1_C4A" "$D1_C4B" &&
+   ! awk -v m="$D1_C4B" -v s="$D1_SAVED" 'index($0, s) == 1 { bad = 1 } $0 == m { exit } END { exit !bad }' "$D1_L4" &&
+   r3l_ws 1 800x600 "$D1_O4"; then
+    pass "[1.6] D1: P4: a disk with more items than cells at 800x600x24 (7 x 5 cells, 37 icons): the Trash's place (column 8, row 6) is off this screen, so it shows in the free cell nearest it (6, 4); the icons with places in theirs, the others every free cell in order ($D1_C4; the screen pixel for pixel); nothing saved at the boot"
+else
+    fail "[1.6] D1: P4: 800x600: $(grep -E '^(Display: framebuffer |Files: desktop: (icon places|/home)|files: desk cells )' "$D1_L4" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |EVENTS|MENUS|qmp_desktop)' <<< "$D1_O4" | tr '\n' ' ')"
+fi
+if [ "$D1_OK" -eq 1 ] &&
+   r3l_order "$D1_L4" "$D1_SAVED (the Desktop folder changed): 36 places, ${#D1_WANT4} bytes" \
+       "Files: desktop: $D1_D read: 35 items (34 shown), the Trash empty" "$D1_C5A" "$D1_C5B" \
+       "$D1_SAVED (the Desktop folder changed): 36 places, ${#D1_WANT6} bytes" &&
+   ! awk -v m="$D1_C5B" -v s="$D1_CROWD" 'index($0, s) == 1 { bad = 1 } $0 == m { exit } END { exit !bad }' "$D1_L4" &&
+   [ "$(grep -cF "$D1_SAVED" "$D1_L4")" -eq 2 ] &&
+   [ "$D1_NEW" -eq 0 ] && [ "$D1_DESK" = "$D1_DWANT4" ] && [ "$D1_FRC" -eq 0 ] && [ -z "$D1_FX" ] &&
+   r3l_ws 2 800x600 "$D1_O4"; then
+    pass "[1.6] D1: P4: f01.txt removed at the Console: the save keeps every item's place, f33.txt's though it is not shown and the Trash's for the larger screen (36 places, ${#D1_WANT4} bytes, none left out); f32.txt, shown now, in the cell f01.txt left (the screen pixel for pixel); no .new left, e2fsck -fn clean"
+else
+    fail "[1.6] D1: P4: the save with items not shown: .new $D1_NEW e2fsck $D1_FRC; $(grep -E "^($D1_SAVED|Files: desktop: [0-9]+ icon place|files: desk cells )" "$D1_L4" | tail -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |EVENTS|MENUS|qmp_desktop)' <<< "$D1_O4" | tr '\n' ' ')"
+fi
+if [ "$D1_OK" -eq 1 ] &&
+   r3l_order "$D1_L4" "$D1_C5B" "$D1_CROWD" "$D1_SAVED (the Desktop folder changed): 36 places, ${#D1_WANT6} bytes" \
+       "Files: desktop: $D1_D read: 36 items (34 shown), the Trash empty" "$D1_C6A" "$D1_C6B" "Power: shutting down (Disk mode)" &&
+   [ "$(grep -cF "$D1_CROWD" "$D1_L4")" -eq 1 ] && ! grep -qF "layout not saved" "$D1_L4" && [ "$D1_ON" = "$D1_WANT6" ] &&
+   r3l_ws 3 800x600 "$D1_O4" && r3l_health "$D1_L4" "$D1_O4"; then
+    pass "[1.6] D1: P4: a0.txt made at the Console pushes f32.txt off the screen and takes its cell (0): the save writes the icons shown first and leaves out f32.txt's place, under a0.txt's ('1 icon place not saved (on another icon's place)', review A); on the disk 36 places, f33.txt's (836 114) and the Trash's (836 574) kept (the screen pixel for pixel); the lines equal the model's, no panic"
+else
+    fail "[1.6] D1: P4: the save with a place under another: [$D1_ON] $(grep -E "^($D1_SAVED|Files: desktop: ([0-9]+ icon place|layout not saved)|files: desk cells )" "$D1_L4" | tail -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 3 |EVENTS|MENUS|qmp_desktop)' <<< "$D1_O4" | tr '\n' ' ')"
+fi
+DT_OUT=""; DT_EXITED=no
+if [ -n "$DT_ISO" ] && [ "$D1_OK" -eq 1 ]; then
+    DT_DISK="$D1_W/disk2.img" desktop_boot_end "$D1_L5" "$DT_ISO" 800x600 ready rel:-1000,-1000 \
+        "wait:Files: desktop: icon places read from $D1_LAY: 36 lines" "wait:Files: desktop: $D1_D read: 36 items (34 shown), the Trash empty" \
+        fsync wshot to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)"
+else : > "$D1_L5"; fi
+D1_O5=$DT_OUT
+grep -E "^(Files: desktop: |files: desk (cells|layout))" "$D1_L5" | head -n 8 | sed 's/^/      /'
+grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D1_O5" | sed 's/^/      P5: /'
+D1_IMG=$D1_W/disk2.img d1_disk
+if [ "$D1_OK" -eq 1 ] && r3l_order "$D1_L5" "Files: desktop: icon places read from $D1_LAY: 36 lines" "files: desk layout read 36" \
+       "Files: desktop: $D1_D read: 36 items (34 shown), the Trash empty" "$D1_C6A" "$D1_C6B" "Power: shutting down (Disk mode)" &&
+   ! grep -qF "$D1_SAVED" "$D1_L5" && ! grep -qF "icon places file was refused" "$D1_L5" &&
+   [ "$D1_ON" = "$D1_WANT6" ] && [ "$D1_NEW" -eq 0 ] && [ "$D1_FRC" -eq 0 ] && [ -z "$D1_FX" ] &&
+   r3l_ws 1 800x600 "$D1_O5" && r3l_health "$D1_L5" "$D1_O5"; then
+    pass "[1.6] D1: P5: after the restart P4's last file is read back, not refused (36 lines): the same cells as P4's last ($D1_C6; the screen pixel for pixel), nothing saved at the boot, the file unchanged, e2fsck -fn clean; the lines equal the model's, no panic"
+else
+    fail "[1.6] D1: P5: the read-back: [$D1_ON] e2fsck $D1_FRC; $(grep -E '^(files: desk (layout|cells)|Files: desktop: (icon places|the icon places|/home))' "$D1_L5" | head -n 5 | tr '\n' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D1_O5" | tr '\n' ' ')"
+fi
+echo "      [1.6] D1: sessions P1-P5: $(( $(date +%s) - D1_T0 )) s (report only)"

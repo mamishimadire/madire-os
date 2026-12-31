@@ -457,6 +457,8 @@ const char *undo_action_name(enum undo_action a)
         return "New File";
     case UNDO_A_TRASH:
         return "Move to Trash";
+    case UNDO_A_PLACE:
+        return "Move";                  /* 1.6a D1: "Undo Move", the owner's Q5 */
     default:
         return "";
     }

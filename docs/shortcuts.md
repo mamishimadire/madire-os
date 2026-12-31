@@ -1,6 +1,6 @@
 # The Madire Keyboard Shortcuts Standard
 
-**Version:** v0.3 (Madire OS 1.6 stage 3): Ctrl+Z and Ctrl+Y, undo and redo of Files' and the desktop's actions (from section 7 into section 4); a rename field keeps them (nothing happens there). v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
+**Version:** v0.4 (Madire OS 1.6a D1): the desktop's arrows, Home and End go by the icons' places; Ctrl+Z and Ctrl+Y undo and redo a move of icons (section 4). v0.3 (Madire OS 1.6 stage 3): Ctrl+Z and Ctrl+Y, undo and redo of Files' and the desktop's actions (from section 7 into section 4); a rename field keeps them (nothing happens there). v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
 
 ## 1. Rules
 
@@ -47,14 +47,14 @@ With a menu open, a Super shortcut closes the menu first; with the dialog open, 
 | Keys | What they do | Since |
 |---|---|---|
 | Up, Down, Home, End, Page Up, Page Down (and Left, Right in the grid) | Files: move the focus and select the focused item; with Shift, select the range | 1.5 S12 |
-| The arrows, Home, End | the desktop's icons: move the focus and the selection (with nothing focused, the first press focuses the first icon) | 1.5 S15b |
+| The arrows, Home, End | the desktop's icons: move the focus and the selection (with nothing focused, the first press focuses the first icon); since 1.6a D1 by place, as the icons stand: Up and Down to the nearest icon above or below in the same column (none: it stays), Left and Right to the nearest column with icons at the nearest row (a tie: the upper icon), Home to the first cell (from the top left, down each column), End to the last | 1.5 S15b; by place 1.6a D1 |
 | Enter | opens the selected item (on the desktop: with an icon selected; with nothing selected it does nothing, 1.6 S2) | 1.5 S12, S15b |
 | A letter or a digit (no Ctrl, no Alt) | the desktop's icons, with no window focused: selects the next icon whose name starts with it (case ignored; the Trash as "Trash"), wrapping round; the same key again selects the next one; no match changes nothing; in a rename field the key is typed there | 1.6 S2 |
 | Ctrl+A | selects every item | 1.5 S13 |
 | Ctrl+X, Ctrl+C, Ctrl+V | cut, copy, paste | 1.5 S13 |
 | Ctrl+Shift+C | Copy as path (the selected items' paths to the text clipboard; not in the Trash) | 1.5 S15d |
 | F2 | renames the selected item (the rename field opens with the whole name selected) | 1.5 S13 |
-| Ctrl+Z | undoes the last move, rename, New Folder, New File or Move to Trash (one history for Files and the desktop, in memory only, empty at every start); an item changed, removed or whose place is taken since is skipped and named, never overwritten; Delete permanently and copies are not recorded; refused while another action runs or a question waits, or while /home is read-only; also the Undo row at the top of the desktop's and Files' space menus; in a rename field nothing happens | 1.6 S3 |
+| Ctrl+Z | undoes the last move, rename, New Folder, New File or Move to Trash, and since 1.6a D1 a move of desktop icons to other places ("Undo Move"; the icons go back, no file is touched; an icon removed since is left out) (one history for Files and the desktop, in memory only, empty at every start); an item changed, removed or whose place is taken since is skipped and named, never overwritten; Delete permanently and copies are not recorded; refused while another action runs or a question waits, or while /home is read-only; also the Undo row at the top of the desktop's and Files' space menus; in a rename field nothing happens | 1.6 S3 |
 | Ctrl+Y | redoes what Ctrl+Z undid (the same checks); the Redo row of the same menus; Ctrl+Shift+Z does nothing | 1.6 S3 |
 | Delete | moves the selected items to the Trash (in the Trash: Delete permanently, after asking) | 1.5 S13 |
 | Shift+Delete | deletes permanently, after asking | 1.5 S13 |

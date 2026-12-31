@@ -63,7 +63,14 @@
 #define UNDO_NAME_MAX     255u
 #define UNDO_PATH_MAX     4096u
 
-enum undo_action { UNDO_A_NONE, UNDO_A_MOVE, UNDO_A_RENAME, UNDO_A_NEW_FOLDER, UNDO_A_NEW_FILE, UNDO_A_TRASH };
+/* 1.6a D1: UNDO_A_PLACE, desktop icons moved to other places (no file
+ * touched): src and dst the Desktop folder, each item's name before (the
+ * Trash: "/trash") and as `after` UNDO_PLACE_BYTES bytes, its place before
+ * and after (x, y, x, y in dp, 16 bits each, low byte first); files_app.c
+ * undoes and redoes it at once, never through undo_check. */
+enum undo_action { UNDO_A_NONE, UNDO_A_MOVE, UNDO_A_RENAME, UNDO_A_NEW_FOLDER, UNDO_A_NEW_FILE, UNDO_A_TRASH,
+                   UNDO_A_PLACE };
+#define UNDO_PLACE_BYTES 8u
 enum undo_list { UNDO_L_UNDO, UNDO_L_REDO };
 
 /* files_core.h's enum files_kind values: 0 none (gone), 1 folder, 2 file,
@@ -228,7 +235,8 @@ void undo_finish(struct undo_hist *h, int32_t k, uint32_t *done, uint32_t *skipp
 enum undo_skip undo_check(enum undo_action a, bool redo, const struct undo_item *it,
                           const struct undo_ident *want_folder, const struct undo_seen *s);
 
-/* "Move", "Rename", "New Folder", "New File", "Move to Trash" ("" for none). */
+/* "Move", "Rename", "New Folder", "New File", "Move to Trash", and "Move"
+ * for UNDO_A_PLACE (1.6a D1) ("" for none). */
 const char *undo_action_name(enum undo_action a);
 /* A skip's reason for the log (L3): "changed or replaced since", "removed
  * since", "its place is taken", "its folder is gone", "not empty", "no

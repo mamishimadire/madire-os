@@ -146,6 +146,7 @@ static struct deskkeys desk_keys;
 static struct desk_window files_win, viewer_win;
 static bool desk_files_was_open, desk_viewer_was_open;
 static bool desk_livehome, desk_files_nomem, desk_files_fill, desk_files_movehold;
+static bool desk_files_deskfail;        /* 1.6a D1 (review F1): test=desktop deskfail */
 static bool desk_perf;                  /* 1.6a R0: test=perf (perf_probe.h) */
 static uint8_t desk_mods;
 static struct files_app_env desk_files_env;
@@ -186,12 +187,13 @@ void desktop_options(bool w, bool default_path, bool l, bool n, bool ns, bool ab
     desk_panic = panic_opt;
 }
 
-void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold)
+void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold, bool deskfail)
 {
     desk_livehome = livehome;
     desk_files_nomem = nomem;
     desk_files_fill = fill;
     desk_files_movehold = movehold;
+    desk_files_deskfail = deskfail;
 }
 
 void desktop_perf_option(bool on)
@@ -2259,6 +2261,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
      * folders on the default path and with livehome (decision 6). Field by
      * field (no struct copy the compiler could turn into a library call). */
     files_app_options(desk_files_nomem, desk_files_fill, desk_files_movehold);
+    files_app_deskfail_option(desk_files_deskfail);     /* 1.6a D1 (review F1) */
     desk_files_env.files = &files_win.w;
     desk_files_env.viewer = &viewer_win.w;
     desk_files_env.scale = scale;

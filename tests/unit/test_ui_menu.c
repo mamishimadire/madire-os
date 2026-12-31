@@ -1034,9 +1034,26 @@ static void test_s15c_menus(void)
     CHECK(!ui_menu_row_live(&m, 2) && ui_menu_row_live(&m, 1));
 }
 
+/* 1.6a D1: the Undo and Redo rows' labels by action (undo_core.h's enum
+ * undo_action): 6, UNDO_A_PLACE (desktop icons moved to other places),
+ * reads "Undo Move" and "Redo Move" (the owner's Q5; it read "Undo" before
+ * the table had its seventh entry); an action past the table: "Undo". */
+static void test_undo_rows(void)
+{
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 0, 0, 6, 0), "Undo Move") == 0);
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO_REDO, 0, 0, 6, 6), "Undo Move") == 0);
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO_REDO, 1, 0, 6, 6), "Redo Move") == 0);
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_FILES_SPACE_REDO, 0, 0, 0, 6), "Redo Move") == 0);
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 0, 0, 5, 0), "Undo Move to Trash") == 0);
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 0, 0, 1, 0), "Undo Move") == 0);
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 0, 0, 7, 0), "Undo") == 0);
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 1, 0, 6, 0), "New Folder") == 0);
+}
+
 int main(void)
 {
     printf("test_ui_menu\n");
+    RUN(test_undo_rows);            /* 1.6a D1 */
     RUN(test_more_menu);            /* 1.6a R3 */
     RUN(test_s15c_menus);           /* 1.5 stage 15c */
     RUN(test_files_menus);          /* 1.5 stage 13 */

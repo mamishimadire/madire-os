@@ -206,6 +206,10 @@ kernel's "desktop: menu desktop opened ..." line. More steps:
     to:dspace     a point of the desktop below its icons, outside every
                   window and icon;
     to:dbtn@LABEL the centre of the desktop's dialog's button LABEL;
+    to:dcell@C,R  1.6a D1: the centre of the desktop's grid cell (column
+                  C, row R), an icon there or not (the icons' cells from
+                  the kernel's "files: desk cells" lines while places are
+                  in use);
     fopen         Files opens now (the key or click just sent opened a
                   folder or the Trash from the desktop): as Super+E;
     fmenu:mouse, fmenu:key  also the desktop menu and a desktop icon's
@@ -376,11 +380,25 @@ def desk_from_lines(lines, w, h):
             field = desktop_ref.Field(rest.encode("latin-1"))
             field.pos, field.first = int(a), int(b)
             field.sel, field.anchor = field_sel_token(c)
+    # 1.6a D1: each icon's cell while places are in use: the "files: desk
+    # cells <first> c,c,..." lines after the state (and its field) line.
+    cells = None
+    if k >= 0:
+        m = k + 1
+        if m < len(lines) and lines[m].startswith("files: desk field "):
+            m += 1
+        while m < len(lines) and lines[m].startswith("files: desk cells "):
+            first, _, cl = lines[m][len("files: desk cells "):].partition(" ")
+            if cells is None:
+                cells = []
+            if int(first) == len(cells):
+                cells += [int(x) for x in cl.split(",") if x.isdigit()]
+            m += 1
     band = tuple(int(v) for v in st.get("band", "0,0,0,0").split(","))
     v = desktop_ref.desk_view(w, h, items, [int(x) for x in st.get("sel", "-").split(",") if x.isdigit()],
                               int(st.get("cursor", -1)), st.get("ring") == "1", int(st.get("drop", -1)),
                               int(st.get("cursor", -1)) if st.get("rename") == "1" else -1, field,
-                              st.get("trash") == "1", band if band[2] > 0 and band[3] > 0 else None)
+                              st.get("trash") == "1", band if band[2] > 0 and band[3] > 0 else None, cells)
     dlg = None
     j = len(lines) - 1
     while j >= 0 and not lines[j].startswith("files: dialog "):
@@ -795,10 +813,17 @@ class Windows:
                 b = v["list"].body()
                 r = (b[0] + d(200), b[1] + b[3] - d(16), 2, 2)
             return r[0] + r[2] // 2, r[1] + r[3] // 2
-        if where.split("@")[0] in ("dicon", "dname", "dfield", "dspace", "dbtn"):      # 1.5 stage 15b
+        if where.split("@")[0] in ("dicon", "dname", "dfield", "dspace", "dbtn", "dcell"):     # 1.5 stage 15b
             dv, dlg = self.desk_lines()
             lay = dv["layout"]
             part, _, arg = where.partition("@")
+            if part == "dcell":                 # 1.6a D1: the centre of grid cell (col, row)
+                col, _, row = arg.partition(",")
+                r = desktop_ref.desk_cell_rect(lay, int(col), int(row))
+                x, y = r[0] + r[2] // 2, r[1] + r[3] // 2
+                if self.wm.hit(x, y)[0] != "desktop":
+                    raise RuntimeError("%s is under a window (model)" % where)
+                return x, y
             if part == "dbtn":
                 if dlg is None:
                     raise RuntimeError("no desktop dialog (kernel lines)")
@@ -1143,7 +1168,8 @@ class Windows:
             if ln.startswith("files: drag start "):
                 n, _, text = ln[len("files: drag start "):].partition(" ")
                 desk = k > 0 and lines[k - 1].startswith("Files: dragging ") and \
-                    lines[k - 1].endswith(" from /home/user/Desktop")
+                    (lines[k - 1].endswith(" from /home/user/Desktop") or     # 1.6a D1: or the Trash alone
+                     lines[k - 1] == "Files: dragging the Trash icon (to another place only)")
                 return int(n), text.encode("latin-1"), desk
         return None
 
@@ -1441,6 +1467,8 @@ def wtake(qmp, serial, dump, win, pointer_at):
         icon = next((it[4] for it in rows if it[5]), None)
         if badge[2]:                    # 1.5 stage 15b: the desktop's first selected item's icon
             icon = next((desk["items"][i - 1][1] for i in sorted(desk["sel"]) if 0 < i <= len(desk["items"])), None)
+            if icon is None and 0 in desk["sel"]:   # 1.6a D1: the Trash alone (a move of its place)
+                icon = "trash_full" if desk["trash"] else "trash"
         scr = desktop_ref.Screen(w, h, 0)
         scr.pix = bytearray(want)
         br = desktop_ref.files_badge_rect(pointer_at[0], pointer_at[1], win.s, badge[1])

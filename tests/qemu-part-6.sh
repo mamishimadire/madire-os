@@ -594,7 +594,7 @@ if [ -n "$DT_ISO" ]; then
         to:dicon@2 press to:fplace@2 fsync wshot release "wait:Files: 1 item dropped into $D15_DOC (move)" \
         "wait:Files: dropped 1 items into $D15_DOC (move)" "wait:Files: read $D15_DOC: 2 entries in 1 holds of at most 16, 2 shown" \
         "wait:$(d15_read 2 empty)" fsync \
-        to:fitem@1 press to:dspace fsync wshot release "wait:Files: 1 item dropped into $D15_D (move)" \
+        to:fitem@1 press to:dcell@0,3 fsync wshot release "wait:Files: 1 item dropped into $D15_D (move)" \
         "wait:Files: dropped 1 items into $D15_D (move)" "wait:$(d15_read 3 empty)" fsync \
         to:dspace click to:dicon@2 press to:dicon@0 fsync wshot release "wait:Files: 1 item dropped on the Trash" \
         "wait:Files: 'b.txt' moved to the Trash as 'b.txt' (info file first)" "wait:$(d15_read 2 full)" fsync to:dspace fsync wshot \
@@ -611,6 +611,12 @@ D15_O2=$DT_OUT
 # 1.6a R4-2c (CHANGED): the work area ends above the floating taskbar (696
 # high, was 728), so Files opens at (152, 72) (was 88) and the desktop's
 # dialog is centred at y 262 (was 278); the same rules, the same facts.
+# 1.6a D1 (CHANGED): d.txt is dropped on the free cell (0, 3) (was the
+# desktop's space, to:dspace): with D1 an icon keeps the cell it is dropped
+# on, and to:dspace's cell (1, 6) is under the Files window, so the later
+# click on icon 2 could not reach it. The same fact: a Files item dropped
+# on the desktop is moved into the Desktop folder and shown as an icon; D1's
+# own checks (part 10) cover "a drop lands where you drop it".
 grep -E "^(Files: |Desktop: |files: (drag start|desk items))" "$D15_J2" | grep -vE '^Files: read /home/user: ' | head -n 60 | sed 's/^/      /'
 grep -E "^(WSCREEN|EVENTS|MENUS|PACKETS|qmp_desktop)" <<< "$D15_O2" | sed 's/^/      J2: /'
 if f14_order "$D15_J2" "desktop: menu M panel: Files chosen" "desktop: menu M panel closed (a row chosen)" "Desktop: the M menu opened Files" \

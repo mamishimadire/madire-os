@@ -183,6 +183,66 @@ static void test_keys(void)
     CHECK_EQ(desk_icons_key(&d, KEY_ENTER, 0), DESK_KEY_NONE);     /* focused but not selected */
 }
 
+/* 1.6a D1: moved icons (cells): drawing places, hit testing, the keys by
+ * place, Shift's range in cell order, the band. 9 x 7 cells. */
+static void test_cells(void)
+{
+    struct desk_icons d;
+    /* The Trash at the bottom right (8, 6); icons 1, 2, 4, 5 in column 0
+     * rows 0-3; icon 3 at (3, 3); icons 6 and 7 at (1, 2) and (1, 4). */
+    static const uint16_t cells[8] = { 62, 0, 1, 24, 2, 3, 9, 11 };
+    desk_icons_init(&d, area, 4, 7);
+    CHECK(d.cells == 0);
+    d.cells = cells;
+    CHECK(same_rect(desk_icons_cell(&d, 0), 836, 574, 92, 82));
+    CHECK(same_rect(desk_icons_cell(&d, 3), 326, 298, 92, 82));
+    CHECK(same_rect(desk_icons_cell(&d, 4), 20, 206, 92, 82));
+    CHECK_EQ(desk_icons_at(&d, 840, 580), 0);
+    CHECK_EQ(desk_icons_at(&d, 25, 27), 1);
+    CHECK_EQ(desk_icons_at(&d, 330, 300), 3);
+    CHECK_EQ(desk_icons_at(&d, 25, 22 + 4 * 92 + 5), -1);  /* cell 4: empty now */
+    CHECK_EQ(desk_icons_at(&d, 25, 22 + 6 * 92 + 5), -1);  /* cell 6: empty */
+    /* The keys by place. */
+    CHECK_EQ(desk_icons_key(&d, KEY_RIGHT, 0), DESK_KEY_MOVED);    /* none focused: the first cell's icon */
+    CHECK_EQ(d.cursor, 1);
+    desk_icons_key(&d, KEY_DOWN, 0);
+    CHECK_EQ(d.cursor, 2);
+    d.cursor = 5;
+    desk_icons_key(&d, KEY_DOWN, 0);                               /* nothing below in column 0: stays */
+    CHECK_EQ(d.cursor, 5);
+    desk_icons_key(&d, KEY_RIGHT, 0);                              /* column 1: rows 2 and 4 tie: the upper */
+    CHECK_EQ(d.cursor, 6);
+    desk_icons_key(&d, KEY_DOWN, 0);                               /* (1, 2) -> (1, 4), over the gap */
+    CHECK_EQ(d.cursor, 7);
+    desk_icons_key(&d, KEY_RIGHT, 0);                              /* column 3 */
+    CHECK_EQ(d.cursor, 3);
+    desk_icons_key(&d, KEY_RIGHT, 0);                              /* columns 4-7 empty: column 8, the Trash */
+    CHECK_EQ(d.cursor, 0);
+    desk_icons_key(&d, KEY_RIGHT, 0);                              /* the last column: stays */
+    CHECK_EQ(d.cursor, 0);
+    desk_icons_key(&d, KEY_UP, 0);                                 /* nothing above the Trash: stays */
+    CHECK_EQ(d.cursor, 0);
+    desk_icons_key(&d, KEY_LEFT, 0);
+    CHECK_EQ(d.cursor, 3);
+    d.cursor = 1;
+    desk_icons_key(&d, KEY_LEFT, 0);                               /* column 0: stays */
+    CHECK_EQ(d.cursor, 1);
+    desk_icons_key(&d, KEY_END, 0);                                /* the last cell: the Trash */
+    CHECK_EQ(d.cursor, 0);
+    desk_icons_key(&d, KEY_HOME, 0);                               /* the first cell: icon 1 */
+    CHECK(d.cursor == 1 && d.anchor == 1);
+    /* Shift's range in cell order: cells 0 to 24, every icon but the Trash. */
+    desk_icons_click(&d, 3, KEY_SHIFT);
+    CHECK(d.sel[1] && d.sel[2] && d.sel[3] && d.sel[4] && d.sel[5] && d.sel[6] && d.sel[7] && !d.sel[0]);
+    CHECK_EQ(desk_icons_nsel(&d), 7);
+    desk_icons_click(&d, 6, 0);
+    desk_icons_click(&d, 3, KEY_SHIFT);                            /* cells 9 to 24: icons 6, 7, 3 */
+    CHECK(d.sel[6] && d.sel[7] && d.sel[3] && desk_icons_nsel(&d) == 3);
+    /* The band meets the Trash's new cell only. */
+    desk_icons_band(&d, 800, 560, 1000, 700, 0, false);
+    CHECK(d.sel[0] && desk_icons_nsel(&d) == 1);
+}
+
 static void test_resize(void)
 {
     struct desk_icons d;
@@ -312,5 +372,6 @@ int main(void)
     RUN(test_resize);
     RUN(test_type_key);             /* 1.6 stage 2 */
     RUN(test_type_select);          /* 1.6 stage 2 */
+    RUN(test_cells);                /* 1.6a D1 */
     return unit_report("test_desktop_icons");
 }
