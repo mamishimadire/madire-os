@@ -319,6 +319,7 @@ The owner's complete feature list of 18 Dec 2026 (1.6a S3c's docs commit), one r
 | Firewall | after v1.9 | networking (v1.9) | later |
 | Vault (its scope to be written with the owner) | later | disk encryption's cipher; accounts | later |
 | Madire Defender: see section 6, "The Madire Security Platform: Madire Defender" | after v2.0 | as written there | later |
+| Drivers/updates: any downloaded driver or program must be signature-checked before loading; no program may write driver files (Security platform / Store) (the owner, 2026-12-31; [research/picoos-v2.2-compatibility.md](research/picoos-v2.2-compatibility.md), finding S5) | with the Madire Store and Updates | the Madire Security Platform; the Madire Store; a signing system | later |
 
 ### 8.3 Display
 
@@ -359,6 +360,7 @@ The owner's complete feature list of 18 Dec 2026 (1.6a S3c's docs commit), one r
 | Item | Target | Depends on | Status |
 |---|---|---|---|
 | Networking (lwIP behind Madire's own socket layer): see section 5, row "v1.9: Networking" | v1.9 | v1.8; lwIP's approval | planned |
+| v1.9/TLS: PicoOS findings become required tests (certificate and key-exchange signature checked; strong randomness for keys; unpredictable DNS IDs and TCP sequence numbers) (the owner, 2026-12-31; [research/picoos-v2.2-compatibility.md](research/picoos-v2.2-compatibility.md), findings S1, S2, S6 and S7) | v1.9; TLS | networking (v1.9); TLS (Mbed TLS, with approval) | planned |
 | Ethernet (a wired network card driver) | v1.9 | networking | planned |
 | Wi-Fi: see section 6, row "USB, Wi-Fi, Bluetooth" | later | networking (v1.9); a Wi-Fi driver and its firmware | later |
 | Bluetooth: see the same row | later | USB (most adapters); a Bluetooth stack | later |
