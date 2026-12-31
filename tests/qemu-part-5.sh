@@ -22,7 +22,8 @@
 # end (docs/plans/1.5.md note (16)). In 1.5 stage 15e the handover's rule
 # on the references with the VirtualBox desktop group's plan and
 # references (1.3 stage 8) moved unchanged to part 3, at its end (note
-# (16): part 5 at 925 s after the 640 dp M panel). Each
+# (16): part 5 at 925 s after the 640 dp M panel). In 1.6a D2 the menus
+# at 800x600x24 moved unchanged to part 11 (docs/plans/1.6.md R-20). Each
 # section boots or builds what it reads itself (no file or variable from
 # another part).
 
@@ -555,13 +556,6 @@ expect_next "$LOG" "[1.1] console keys boot: the session ran to its end" \
     '^madire> echo end-of-conskeys-test$' '^end-of-conskeys-test$'
 reject "$LOG" 'PANIC|events dropped|Keyboard lights: not acknowledged' \
     "[1.1] console keys boot: no panic, nothing dropped, no light failure"
-
-# ---- 1.3 stage 5: the menus at 800x600x24 (moved unchanged from part 3 in 1.5 stage 10, A3) ----
-
-section "[1.3] The menus at 800x600x24: the M button and menu, the right-click menu, the Restart dialog, the Super key, no mouse (stage 5)"
-# desktop_menu_case (tests/qemu-lib.sh): 18 checks, three boots (the mouse,
-# ending with Restart; the decision 20 key session; test=mousefail=4).
-desktop_menu_case 800 800x600x24 100 "menus at 800x600x24" "resolution: 800x600x24"
 
 section "[0.10] SMEP and SMAP enforced: the kernel touches a user page (test=smep, test=smap)"
 UVA=0x0000000000400000

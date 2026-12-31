@@ -23,8 +23,10 @@ export PYTHONDONTWRITEBYTECODE=1
 # eleventh shard, part 6's first section moved there with R3's sessions
 # (docs/plans/1.6.md R-9). 1.6a R4-4: part unit, a twelfth shard, holds no
 # check: its job runs only the unit tests (make test-shard SHARD=unit),
-# taken out of part static's job for its headroom.
-PARTS="static unit 1 2 3 4 5 6 7 8 10 final"
+# taken out of part static's job for its headroom. 1.6a D2: part 11, a
+# thirteenth shard, whole sections moved there from parts 2 and 5 with D2's
+# sessions (docs/plans/1.6.md R-20).
+PARTS="static unit 1 2 3 4 5 6 7 8 10 11 final"
 # 0.12 stage 2b: parts run only on request (--shard <part>), never in a full
 # or a normal sharded run, and not listed by --list-parts. Their checks are
 # tagged by part ([stress]) and kept out of the agreed per-tag counts.

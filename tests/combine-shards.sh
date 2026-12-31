@@ -37,7 +37,8 @@ main() {
     # 1.6 stage 1 parts 8 and 9 with tests/qemu-part-8.sh and
     # tests/qemu-part-9.sh, and since 1.6a R3 part 10 with
     # tests/qemu-part-10.sh, and since 1.6a R4-4 part unit with
-    # tests/qemu-part-unit.sh.
+    # tests/qemu-part-unit.sh, and since 1.6a D2 part 11 with
+    # tests/qemu-part-11.sh.
     # A skip is accepted only when this commit has no such part file.
     for f in "$dir"/shard-*/skipped.txt; do
         [ -f "$f" ] || continue
@@ -73,8 +74,8 @@ main() {
             # commit must have built one (6 with part 5; 7 with part 6,
             # since 1.5 stage 14a; 8 with part 7, since 1.5 stage 15a; 9
             # with part 8, since 1.6 stage 1b; 10 with part 10, since 1.6a
-            # R3; 11 with part unit, since 1.6a R4-4; 12 with part 9 as
-            # well, from 1.6 stage 4b).
+            # R3; 11 with part unit, since 1.6a R4-4; 12 with part 11,
+            # since 1.6a D2; 13 with part 9 as well, from 1.6 stage 4b).
             if [ "$n" -eq "$(wc -w <<< "$shards")" ] && [ "$(wc -l <<< "$sums")" -eq 1 ]; then echo "ISO_IDENTICAL_IN_ALL_JOBS=yes ($n builds, $sums)"
             else
                 echo "ISO_IDENTICAL_IN_ALL_JOBS=no ($(wc -l <<< "$sums") different in $n builds; required since 1.5)"
