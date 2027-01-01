@@ -272,9 +272,15 @@ static void test_probe_menu(void)
     ui_menu_panel_search(&m, 0);
     m.field = false;
     struct ui_menu d;
-    ui_menu_init(&d, UI_MENU_DESKTOP, 4, (struct rect){ 700, 100, 264, 242 });
+    ui_menu_init(&d, UI_MENU_DESKTOP, 4, (struct rect){ 700, 100, 264, 278 });     /* 1.6a D2 (CHANGED): was 242 */
     d.sel = 0;
     d.ring = true;
+    CHECK(ui_menu_draw(&cv, &d, &f, scratch, UI_ABOUT_SCRATCH));
+    ui_menu_init(&d, UI_MENU_SUB_VIEW, 4, (struct rect){ 700, 400, 264, 233 });    /* 1.6a D2: the dot, the check */
+    d.ticked = 0x32;
+    d.greyed = 0x01;
+    CHECK(ui_menu_draw(&cv, &d, &f, scratch, UI_ABOUT_SCRATCH));
+    d.ticked = 0x01;                                /* the dot of a greyed row */
     CHECK(ui_menu_draw(&cv, &d, &f, scratch, UI_ABOUT_SCRATCH));
     PROBE_CHECK("ui_menu.c");
     probe_end();

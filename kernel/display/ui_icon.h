@@ -73,7 +73,7 @@ enum ui_cicon_id {
 #define UI_CICON_COUNT (UI_CICON_END - UI_CICON_FIRST)
 
 #define UI_ICON_NONE   (-1)
-#define UI_ICON_MAX_PX 104      /* 52 dp at 200 % (1.6a R3: the grid's icons; 96, 48 dp, before) */
+#define UI_ICON_MAX_PX 112      /* 56 dp at 200 % (1.6a D2: the desktop's Large icons, 55 dp; 104, the grid's 52 dp, before) */
 
 /* Draws icon `icon` in the px x px box at (x, y) in colour rgb (1.5 stage
  * 12: a colour icon, UI_CICON_FIRST on, in its own colours). False

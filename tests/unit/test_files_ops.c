@@ -190,16 +190,21 @@ static void fo_greyed(void)
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_SPACE, &st), 0x03);
     st = (struct files_ops_state){ 0, 0, 3, false, false, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_TRASH_SPACE, &st), 0x03);
-    /* 1.5 stage 15b: Files space's Refresh (row 3) never greyed; the
-     * desktop menu (New Folder, New File, Paste, Refresh, Open Console,
-     * About Madire OS) as Files space; the Trash icon's Empty Trash. */
+    /* 1.5 stage 15b: Files space's Refresh (row 3) never greyed; the Trash
+     * icon's Empty Trash. 1.6a D2 (CHANGED): the desktop menu (View, Sort
+     * by, Refresh, Paste, New, Open Console, About Madire OS): Paste alone;
+     * its New child menu (Folder, File). */
     st = (struct files_ops_state){ 0, 0, 0, false, false, false, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_SPACE, &st) & 0x18, 0);
-    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x07);
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x08);
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_NEW, &st), 0x03);
+    st = (struct files_ops_state){ 0, 0, 0, false, true, true, 0 };     /* a read-only Desktop folder: no Paste */
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x08);
     st = (struct files_ops_state){ 0, 0, 0, true, true, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0);
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_NEW, &st), 0);
     st.clip = false;            /* no clipboard: Paste */
-    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x04);
+    CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st), 0x08);
     st = (struct files_ops_state){ 3, 0, 2, true, false, true, 0 };
     CHECK_EQ(files_ops_greyed(FILES_OPS_MENU_DESK_TRASH, &st), 0);
     st.in_trash = 0;            /* an empty Trash: Empty Trash; Open never */

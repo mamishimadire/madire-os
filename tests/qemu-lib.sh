@@ -1056,9 +1056,11 @@ desktop_menu_case() {
     else
         fail "[1.3] $label: Console from the M menu: $(grep -E '^(WSCREEN 6|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
-    if grep -qE "^desktop: menu desktop opened by the mouse at \([0-9]+, [0-9]+\) $(( (264 * s + 2) / 4 ))x$(( (242 * s + 2) / 4 )), greyed 111000 ticked 000000$" "$log" &&
+    # 1.6a D2 (CHANGED): 264x242 -> 264x278, 6 -> 7 bits (View, Sort by, Refresh, Paste, New, Open Console, About);
+    # the same fact: with no Desktop folder Paste and New (its Folder and File) are greyed.
+    if grep -qE "^desktop: menu desktop opened by the mouse at \([0-9]+, [0-9]+\) $(( (264 * s + 2) / 4 ))x$(( (278 * s + 2) / 4 )), greyed 0001100 ticked 0000000$" "$log" &&
        grep -qxF "desktop: menu desktop closed (Esc)" "$log" && ws 7 && ws 8; then
-        pass "[1.3] $label: a right click on the desktop opens the desktop menu at the pointer (264x242 dp since 1.5 stage 15b, its greyed and ticked rows logged: New Folder, New File and Paste greyed: no Desktop folder on this boot (no livehome)); Esc closes it; both screens pixel for pixel"
+        pass "[1.3] $label: a right click on the desktop opens the desktop menu at the pointer (264x278 dp since 1.6a D2, its greyed and ticked rows logged: Paste and New greyed: no Desktop folder on this boot (no livehome)); Esc closes it; both screens pixel for pixel"
     else
         fail "[1.3] $label: the right-click menu and Esc: $(grep -E '^(WSCREEN [78]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi

@@ -141,7 +141,10 @@ state, an open menu and the dialog, and at the end the kernel's menu lines
 More steps:
     to:m          the M button's centre;
     to:row@LABEL  the centre of the open menu's row LABEL (1.5 stage 15e: the
-                  M panel's tile or Power... LABEL);
+                  M panel's tile or Power... LABEL); 1.6a D2: with a child
+                  menu open its row, else its parent's; a to: or rel: that
+                  ends on a row with a child menu waits for the child the
+                  rest opens (a click right after opens nothing more);
     utop:U|R      (1.6 stage 3) the undo and redo lists' top rows the session
                   expects from now on ("Undo Rename|", "|Redo Move", "|" for
                   none): the model's desktop and empty-space menus get them;
@@ -394,11 +397,26 @@ def desk_from_lines(lines, w, h):
             if int(first) == len(cells):
                 cells += [int(x) for x in cl.split(",") if x.isdigit()]
             m += 1
+    # 1.6a D2: then, once the View settings are in use, "files: desk view",
+    # and with Align icons to grid off in effect the icons' places in dp.
+    view, at = {}, None
+    if k >= 0 and m < len(lines) and lines[m].startswith("files: desk view "):
+        view = {a: int(b) for a, b in parse_state(lines[m][len("files: desk view "):]).items()}
+        m += 1
+        while view.get("free") and m < len(lines) and lines[m].startswith("files: desk at "):
+            first, _, pl = lines[m][len("files: desk at "):].partition(" ")
+            if at is None:
+                at = []
+            if int(first) == len(at):
+                at += [None if p == "-" else tuple(int(v) for v in p.split(",")) for p in pl.split()]
+            m += 1
     band = tuple(int(v) for v in st.get("band", "0,0,0,0").split(","))
     v = desktop_ref.desk_view(w, h, items, [int(x) for x in st.get("sel", "-").split(",") if x.isdigit()],
                               int(st.get("cursor", -1)), st.get("ring") == "1", int(st.get("drop", -1)),
                               int(st.get("cursor", -1)) if st.get("rename") == "1" else -1, field,
-                              st.get("trash") == "1", band if band[2] > 0 and band[3] > 0 else None, cells)
+                              st.get("trash") == "1", band if band[2] > 0 and band[3] > 0 else None, cells,
+                              view.get("size", 0), view.get("show", 1) == 0, at)
+    v["settings"] = {**{"size": 0, "auto": 0, "align": 1, "show": 1}, **view}       # 1.6a D2: the View menu's ticks
     dlg = None
     j = len(lines) - 1
     while j >= 0 and not lines[j].startswith("files: dialog "):
@@ -560,6 +578,7 @@ class Windows:
         self.viewer_bytes = b""
         self.click_t = None                                 # 1.5 stage 8: when the last title click ended
         self.menus.desk_greyed = self.desk_greyed           # 1.5 stage 15b
+        self.menus.child_bits = self.child_bits             # 1.6a D2
         self.menus.icon_at = self.desk_icon_at
         self.dmenu_at = 0                                   # the line after the last desktop menu's "opened"
         self.menus.panel_pins = self.panel_pins             # 1.5 stage 15e
@@ -593,7 +612,8 @@ class Windows:
         that opened it has been sent). With no serial log (tests/
         screen_ref.py's VirtualBox desktop group: one normal boot of the
         real ISO, the default path in Live mode, the resting empty disk):
-        Paste alone (0x04, "001000"): the default path makes the Live home
+        Paste alone (0x08, "0001000"; 1.6a D2, CHANGED: row 3, it was row
+        2): the default path makes the Live home
         folders when the desktop starts (files_app_live_home), so
         /home/user/Desktop exists and can change, and its first reading
         ends in the desktop loop's first passes, long before the session's
@@ -601,7 +621,7 @@ class Windows:
         is empty; Refresh, Open Console and About Madire OS are never
         greyed (files_ops_greyed, FILES_OPS_MENU_DESKTOP)."""
         if not self.serial:
-            return 0x04
+            return 0x08
         i = self.serial.wait(lambda l: l.startswith("desktop: menu desktop opened by the mouse "), 20,
                              max(self.dmenu_at, self.sync))
         if i is None:
@@ -609,6 +629,22 @@ class Windows:
         self.dmenu_at = i + 1
         g = FILES_MENU_OPEN.match(self.serial.lines[i]).groups()
         return sum(1 << k for k, c in enumerate(g[6]) if c == "1")
+
+    def child_bits(self, kind):
+        """1.6a D2 (files_app_desk_child): (greyed, ticked) of a desktop
+        child menu's rows, predicted from the settings the icons show: the
+        size's dot, the three ticks, Align greyed while Auto arrange is on;
+        nothing to sort while the icons are hidden. New's rows need the
+        Desktop folder's state: they are live unless the kernel's last
+        "desktop: menu desktop" line greys New (a boot with no Desktop
+        folder)."""
+        st = self.desk_lines()[0].get("settings", {"size": 0, "auto": 0, "align": 1, "show": 1})
+        if kind == "View":
+            size = {1: 1, 0: 2, 2: 4}[st["size"]]
+            return 0x10 if st["auto"] else 0, size | st["auto"] << 3 | st["align"] << 4 | st["show"] << 5
+        if kind == "Sort by":
+            return 0 if st["show"] else 0xF, 0
+        return 0, 0
 
     def panel_pins(self):
         """1.5 stage 15e: the M panel's pins as the kernel opened it: the
@@ -697,6 +733,8 @@ class Windows:
             return True
         if plain and shift and qcode == "f10":
             return True
+        if ctrl and shift and qcode in ("2", "3", "4"):         # 1.6a D2: the icons' sizes
+            return True
         if qcode in ("ret", "kp_enter"):
             if alt:
                 return True
@@ -749,7 +787,10 @@ class Windows:
             if not mn.menu:
                 raise RuntimeError("no open menu (model)")
             labels = desktop_ref.menu_labels(mn.menu)  # 1.5 stage 15e: the M panel's tiles too
-            r = desktop_ref.menu_row_rect(mn.menu, labels.index(where[4:].encode("latin-1")))
+            lab, of = where[4:].encode("latin-1"), mn.menu
+            if lab not in labels and mn.parent is not None:     # 1.6a D2: the parent's row
+                labels, of = desktop_ref.menu_labels(mn.parent), mn.parent
+            r = desktop_ref.menu_row_rect(of, labels.index(lab))
             return r[0] + r[2] // 2, r[1] + r[3] // 2
         if where.startswith("btn@") or where == "dlgclose":
             if not mn.dlg:
@@ -834,7 +875,10 @@ class Windows:
                     raise RuntimeError("no desktop rename field (kernel lines)")
                 r = desktop_ref.desk_field_rect(lay, dv["renaming"])
             elif part == "dspace":
-                c = desktop_ref.desk_cell(lay, lay["n"] - 1)
+                if lay["n"] == 0 or lay.get("at") is not None:  # 1.6a D2: hidden, or free places: the right half
+                    c = (self.w // 2, 0, 0, 0)
+                else:
+                    c = desktop_ref.desk_cell(lay, lay["n"] - 1)
                 x, y = c[0] + c[2] + d(24), self.wm.bar - d(24)
                 if self.wm.hit(x, y)[0] != "desktop" or desktop_ref.desk_at(lay, x, y) >= 0:
                     raise RuntimeError("the desktop's space at (%d, %d) is not free (model)" % (x, y))
@@ -1398,10 +1442,24 @@ def packet(m, win, serial, dx, dy, button=None, which="left", double=False):
 
 
 def rel(m, win, serial, dx, dy):
+    """1.6a D2: a move that ends on a row where a child menu opens (or
+    gives way to another row) after 200 ms waits for the kernel's lines of
+    it; a longer move that would only pass over such a row between two
+    packets is refused: whether the wait ends there depends on the host.
+    A move that stays on the row to its end is not one: the same child
+    opens, by the same line, whenever the wait ends."""
     while dx or dy:
         sx, sy = max(-127, min(127, dx)), max(-127, min(127, dy))
         packet(m, win, serial, sx, sy)
         dx, dy = dx - sx, dy - sy
+        mn = win.menus
+        if mn.rest and (dx or dy) and desktop_ref.menu_row_at(mn.parent or mn.menu, m.x + dx, m.y + dy) != mn.rest_row:
+            raise RuntimeError("the move passes over a row with a child menu's wait at (%d, %d): take another path"
+                               % (m.x, m.y))
+    if win.menus.rest:
+        mbefore = len(win.menus.events)
+        win.menus.rested()
+        wait_events(serial, win, len(win.wm.events), mbefore)
 
 
 def wtake(qmp, serial, dump, win, pointer_at):

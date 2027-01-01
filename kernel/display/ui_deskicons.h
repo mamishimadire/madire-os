@@ -53,6 +53,29 @@
  * last; with no icon focused, an arrow focuses the icon in the first
  * cell. With the icons packed (cell i) every rule gives what it gave
  * before D1.
+ *
+ * 1.6a D2 (docs/plans/1.6.md R-18; the owner's GO on D2's pre-code report,
+ * 31 Dec 2026): the icons have a size (desk_size_def; Medium, every rule
+ * and picture above, the default):
+ *   Large:  cells 115 x 102 dp, the icon 55 dp, 8 dp down, its name 70 dp;
+ *   Medium: cells  92 x  82 dp, the icon 44 dp, 6 dp down, its name 56 dp;
+ *   Small:  cells  74 x  66 dp, the icon 35 dp, 5 dp down, its name 45 dp;
+ * the gap (10 dp) and the margins are every size's. While `hidden` is set
+ * (Show desktop icons off) no icon is shown, the Trash neither (n is 0),
+ * so none is hit, selected or moved to.
+ * With `at` (Align icons to grid off) icon i's cell lies where at[i] says,
+ * in dp from the area's top left (x < 0: not shown), and everything goes
+ * by the cells' places instead of the grid: hit testing and the band by
+ * their rectangles; "in cell order" is by the grid column nearest the
+ * place, then from the top, then from the left; Up and Down go to the
+ * nearest icon above or below whose cell overlaps the cursor's across
+ * (ties: the nearer across, then the lower number); Left and Right to the
+ * icon at least half a cell on that side with the smallest distance across
+ * plus twice that down (ties: the upper one, then the lower number).
+ * A place's pixel (desk_icons_px, down with `down`): whole grid steps as
+ * the grid's own pixels, the rest through di_px, so a place on the grid is
+ * on the grid's pixel at every scale; desk_icons_dp is its inverse (the
+ * nearest dp).
  */
 
 #include <stdbool.h>
@@ -60,11 +83,25 @@
 #include "kernel/display/surface_core.h"
 
 #define DESK_ICONS_MAX     128u         /* the Trash and at most 127 items of the Desktop folder */
+/* 1.6a D2: Medium's cell (the other sizes': desk_size_def) */
 #define DESK_CELL_W_DP     92           /* 1.6a R3: 96 x 88, touching, 8 dp in, before */
 #define DESK_CELL_H_DP     82
 #define DESK_GAP_DP        10
 #define DESK_MARGIN_X_DP   20
 #define DESK_MARGIN_Y_DP   22
+
+/* 1.6a D2: the icons' sizes (Medium 0: what a zeroed state means). */
+enum desk_size { DESK_SIZE_MEDIUM, DESK_SIZE_LARGE, DESK_SIZE_SMALL, DESK_SIZES };
+struct desk_size_def {
+    int16_t cell_w, cell_h, icon, icon_y, label_y;     /* dp */
+};
+/* Size z's measures (Medium's for an unknown one). */
+const struct desk_size_def *desk_size_def(uint32_t z);
+
+/* A place in dp from the area's top left; x < 0: no place (1.6a D1). */
+struct desk_place {
+    int16_t x, y;
+};
 
 struct desk_icons {
     uint32_t scale;
@@ -80,14 +117,29 @@ struct desk_icons {
      * desk_layout_arrange; 0xFFFF: not shown), n of them, each icon its
      * own cell; null: icon i in cell i (the packed grid). */
     const uint16_t *cells;
+    /* 1.6a D2: the size (enum desk_size), Show desktop icons off, and with
+     * Align icons to grid off each icon's place (null: the cells above). */
+    uint8_t size;
+    bool hidden;
+    const struct desk_place *at;
 };
 
+/* 1.6a D2: the pixel, from the area's left (down: top) edge, of a place's
+ * x (y) in dp at size z and scale s, and the place nearest a pixel. */
+int32_t desk_icons_px(uint32_t z, uint32_t s, bool down, int32_t dp);
+int32_t desk_icons_dp(uint32_t z, uint32_t s, bool down, int32_t px);
+/* The largest place whose cell still lies inside an area `px` pixels wide
+ * (tall with `down`); 0 if none does. */
+int32_t desk_icons_max(uint32_t z, uint32_t s, bool down, int32_t px);
+
 /* d for the area at scale s with `items` items of the Desktop folder:
- * its cells, the icons shown, nothing selected, no cursor, no drop. */
+ * its cells, the icons shown, nothing selected, no cursor, no drop (1.6a
+ * D2: Medium, shown, on the grid). */
 void desk_icons_init(struct desk_icons *d, struct rect area, uint32_t s, uint32_t items);
 
 /* The same icons again after the folder was read again with `items`
- * items: the cells and the count follow; the selection of icons that no
+ * items (1.6a D2: or another size, or hidden or shown): the cells and the
+ * count follow; the selection of icons that no
  * longer exist is dropped; the cursor and the anchor stay if they still
  * exist (else -1). */
 void desk_icons_resize(struct desk_icons *d, uint32_t items);

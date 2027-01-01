@@ -189,6 +189,23 @@ struct fa_dmem {
     char lay_carry_name[FILES_NAME_MAX + 1];
     int32_t lay_grab_x, lay_grab_y;         /* a drag: the pointer's offset in the held icon's cell */
     int32_t lay_held;                       /* the icon pressed (-1: none) */
+    /* 1.6a D2 (R-18): the desktop's View settings, whether they are saved
+     * even with no place in use (a setting changed, or a version 2 file
+     * read), the icons' places as drawn while Align is off (fa_di.at), a
+     * waited save's reason, and each item's identity (by its name's offset
+     * in the folder's names: the sort moves the entries), so an item
+     * renamed anywhere keeps its place. */
+    struct desk_settings lay_set;
+    bool lay_set_on;
+    struct desk_place lay_at[DESK_ICONS_MAX];
+    const char *lay_why;
+    const char *pins_why[2];                /* the pins' saves that wait (0 the M panel's, 1 the taskbar's): why, or null */
+    struct fa_lay_id {
+        uint64_t ino;
+        uint32_t gen, name_off;
+        uint16_t fs_id;
+        uint8_t kind;                       /* enum files_kind; 0: none */
+    } lay_id[2][FA_DESK_ITEMS];
 };
 
 /* The Text Viewer's memory (at VM_VIEWER_BASE while it is open). */
@@ -5446,7 +5463,9 @@ void files_app_start(void)
     for (uint32_t i = 0; i < DESK_ICONS_MAX; i++) {     /* 1.6a D1: no place yet: packed */
         fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
         fa_d->lay_cell[i] = (uint16_t)i;
+        fa_d->lay_at[i] = (struct desk_place){ -1, -1 };
     }
+    desk_settings_default(&fa_d->lay_set);              /* 1.6a D2 */
     fa_d->lay_held = -1;
     fa_di.cells = fa_d->lay_cell;
     fa_dcur = 0;
@@ -5976,6 +5995,7 @@ static void fa_desk_poll(void);             /* 1.5 stage 15b: the desktop's icon
 
 static bool fa_lay_busy(void);          /* 1.6a D1: the places, below */
 static int fa_lay_save(const char *why);
+static void fa_pins_waited(void);       /* 1.6a D2: the pins' saves that waited, below */
 
 void files_app_poll(uint64_t now)
 {
@@ -5993,8 +6013,12 @@ void files_app_poll(uint64_t now)
         if (fa_m->view.mode == UI_FILES_ASK || fa_reading)
             fa_changed();
     } else {
-        if (fa_d && fa_d->lay_wait && !fa_lay_busy() && !fa_dreading && !fa_dwant)
-            (void)fa_lay_save("after the action");     /* 1.6a D1, the third review: the save that waited */
+        /* 1.6a D1, the third review: the save that waited; 1.6a D2: not
+         * under an open dialog (its message would replace it), with its
+         * first reason; the pins' saves likewise. */
+        if (fa_d && fa_d->lay_wait && !fa_lay_busy() && !fa_dreading && !fa_dwant && fa_dlg == FA_DLG_NONE)
+            (void)fa_lay_save(fa_d->lay_why);
+        fa_pins_waited();
         fa_desk_poll();                 /* 1.5 stage 15b: a hold of the desktop's reading (one hold a pass) */
     }
     if (fa_v && fa_vreading)
@@ -6271,17 +6295,24 @@ static const char *fa_desk_protected(bool say, enum files_prot_act a);     /* 1.
 
 /* 1.6a D1 (R-18): a release now would move the desktop's dragged icons to
  * another place: a desktop drag over the desktop itself (no window), on
- * no icon or on one of the dragged ones. */
+ * no icon or on one of the dragged ones. 1.6a D2: with Auto arrange on (no
+ * cell is free, so the order could not be changed) or Align icons to grid
+ * off (the free spot beside it), on a file's icon too: it takes no drop. A
+ * folder's and the Trash's still do. */
 static bool fa_lay_place_drop(int32_t x, int32_t y)
 {
     if (!fa_d || !fa_drag || !fa_drag_desk || !fa_over_desk || fa_drag_on)
         return false;
     int32_t i = desk_icons_at(&fa_di, x, y);
-    return i < 0 || fa_di.sel[i];
+    if (i < 0 || fa_di.sel[i])
+        return true;
+    const struct files_folder *f = &fa_d->folder[fa_dcur];
+    return (fa_d->lay_set.automatic || !fa_d->lay_set.align) && i > 0 && (uint32_t)i - 1u < f->n &&
+           f->e[i - 1].kind != FILES_K_DIR;
 }
 
 static void fa_lay_move(int32_t x, int32_t y);
-static void fa_lay_cell_at(int32_t x, int32_t y, int32_t *col, int32_t *row);
+static struct desk_place fa_lay_drop_place(int32_t x, int32_t y);
 
 static void fa_drop_go(void)
 {
@@ -6349,10 +6380,7 @@ static void fa_drop_go(void)
     if (to_desk && !desk && fa_d && fa_same(fa_m->jdir, FA_DESKTOP)) {
         /* 1.6a D1: Files' items dropped on the desktop land in the free
          * cells nearest the drop point (their reading's places). */
-        int32_t c, r;
-        uint32_t s = fa_env.scale;
-        fa_lay_cell_at(fa_px - ui_px(DESK_CELL_W_DP, s) / 2, fa_py - ui_px(DESK_CELL_H_DP, s) / 2, &c, &r);
-        fa_d->lay_drop_at = desk_layout_cell_place(c < 0 ? 0u : (uint32_t)c, r < 0 ? 0u : (uint32_t)r);
+        fa_d->lay_drop_at = fa_lay_drop_place(fa_px, fa_py);
         fa_d->lay_drop = true;
         fa_d->lay_drop_end = false;
     }
@@ -7313,6 +7341,22 @@ static void fa_desk_log(void)
             kserialf("files: desk cells %u %s\n", s0, cl);
         }
     }
+    if (fa_d && (fa_d->lay_set_on || fa_di.at)) {
+        /* 1.6a D2: the View settings, then with Align off in effect each
+         * icon's place ("-": not shown), 8 a line. */
+        const struct desk_settings *st = &fa_d->lay_set;
+        kserialf("files: desk view size=%u auto=%u align=%u show=%u free=%u\n", (uint32_t)st->size,
+                 st->automatic ? 1u : 0u, st->align ? 1u : 0u, st->show ? 1u : 0u, fa_di.at ? 1u : 0u);
+        for (uint32_t s0 = 0; fa_di.at && s0 < fa_di.n; s0 += 8u) {
+            char cl[128];
+            uint32_t ck = 0;
+            for (uint32_t i = s0; i < fa_di.n && i < s0 + 8u; i++)
+                ck += fa_di.at[i].x < 0 ? (uint32_t)ksnprintf(cl + ck, sizeof(cl) - ck, "%s-", ck ? " " : "")
+                                        : (uint32_t)ksnprintf(cl + ck, sizeof(cl) - ck, "%s%d,%d", ck ? " " : "",
+                                                              (int)fa_di.at[i].x, (int)fa_di.at[i].y);
+            kserialf("files: desk at %u %s\n", s0, cl);
+        }
+    }
 }
 
 /* The icons changed: their cells (now and as last drawn) and the band redrawn, logged. */
@@ -7539,33 +7583,91 @@ static bool fa_lay_load(const struct files_folder *f)
     }
     for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
         fa_d->lay_want[i] = fa_d->lay_new[i];
+    /* 1.6a D2: the file's settings (a version 1 file's: the defaults); a
+     * version 2 file with no icon line may leave the icons packed. */
+    struct desk_settings *st = &fa_d->lay_set;
+    st->size = fa_d->lay_parse.set.size;
+    st->automatic = fa_d->lay_parse.set.automatic;
+    st->align = fa_d->lay_parse.set.align;
+    st->show = fa_d->lay_parse.set.show;
+    fa_d->lay_set_on = fa_d->lay_parse.version == 2;
+    fa_di.size = st->size;
+    fa_di.hidden = !st->show;
     klogf("Files: desktop: icon places read from " DESK_LAYOUT_FILE ": %u lines\n", fa_d->lay_parse.lines);
     if (fa_env.logging)
         kserialf("files: desk layout read %u\n", fa_d->lay_parse.lines);
-    return true;
+    return fa_d->lay_parse.version == 1 || fa_d->lay_parse.lines > 0 || st->automatic || !st->align;
+}
+
+/* 1.6a D2: the icons that have a cell: those shown, and while the icons
+ * are hidden (Show desktop icons off) those that would be. */
+static uint32_t fa_lay_n(void)
+{
+    uint64_t fit = (uint64_t)fa_di.rows * fa_di.cols, n = (uint64_t)fa_di.items + 1u;
+    n = n < fit ? n : fit;
+    return n < DESK_ICONS_MAX ? (uint32_t)n : DESK_ICONS_MAX;
+}
+
+/* 1.6a D2: Align icons to grid off, and in effect. */
+static bool fa_lay_free(void)
+{
+    return fa_d->lay_on && !fa_d->lay_set.align && !fa_d->lay_set.automatic;
+}
+
+/* 1.6a D2: where icon i is now (its cell's place, or its free one). */
+static struct desk_place fa_lay_here(uint32_t i)
+{
+    uint32_t rows = fa_di.rows ? fa_di.rows : 1u, c = fa_d->lay_cell[i];
+    if (fa_di.at)
+        return fa_d->lay_at[i];
+    return c == 0xFFFFu ? (struct desk_place){ -1, -1 } : desk_layout_cell_place(fa_di.size, c / rows, c % rows);
+}
+
+/* 1.6a D2: the largest free place on this screen. */
+static struct desk_place fa_lay_max(void)
+{
+    return (struct desk_place){ (int16_t)desk_icons_max(fa_di.size, fa_di.scale, false, fa_di.area.w),
+                                (int16_t)desk_icons_max(fa_di.size, fa_di.scale, true, fa_di.area.h) };
 }
 
 /* Every icon's cell from the places (packed when none is used); with
  * places in use (lay_on) every icon shown then holds its cell as its place,
- * but one whose place lies off this screen (kept for a larger one). */
+ * but one whose place lies off this screen (kept for a larger one).
+ * 1.6a D2: with Align off, its place as it is (lay_at); with Auto arrange,
+ * the cells in the places' order, with no holes (while some icons do not
+ * fit, their places are kept, so a smaller size shows them in order). */
 static void fa_lay_arrange(void)
 {
     struct desk_place *w = fa_d->lay_want;
-    uint32_t rows = fa_di.rows ? fa_di.rows : 1u;
-    desk_layout_arrange(w, fa_di.n, fa_di.cols, fa_di.rows, fa_d->lay_cell);
-    if (!fa_d->lay_on)
+    uint32_t rows = fa_di.rows ? fa_di.rows : 1u, n = fa_lay_n(), z = fa_di.size;
+    bool automatic = fa_d->lay_on && fa_d->lay_set.automatic;
+    fa_di.at = 0;
+    if (fa_lay_free()) {
+        struct desk_place m = fa_lay_max();
+        bool room = desk_layout_free(z, w, n, m.x, m.y, fa_di.cols, fa_di.rows, fa_d->lay_at);
+        fa_di.at = fa_d->lay_at;
+        for (uint32_t i = 0; i < n && room; i++)        /* no room for one: shown on the grid, the places kept */
+            if (fa_d->lay_at[i].x >= 0 && w[i].x <= m.x && (w[i].x < 0 || w[i].y <= m.y))
+                w[i] = fa_d->lay_at[i];
         return;
-    for (uint32_t i = 0; i < fa_di.n; i++) {
+    }
+    if (automatic)
+        desk_layout_auto(z, w, n, fa_di.cols, fa_di.rows, fa_d->lay_cell);
+    else
+        desk_layout_arrange(z, w, n, fa_di.cols, fa_di.rows, fa_d->lay_cell);
+    if (!fa_d->lay_on || (automatic && n < fa_di.items + 1u))
+        return;
+    for (uint32_t i = 0; i < n; i++) {
         uint16_t c = fa_d->lay_cell[i];
         if (c == 0xFFFFu)
             continue;
-        if (w[i].x >= 0) {
+        if (w[i].x >= 0 && !automatic) {
             uint32_t uc, ur;            /* unclamped: on this screen? */
-            desk_layout_snap(w[i], DESK_LAYOUT_CELLS, DESK_LAYOUT_CELLS, &uc, &ur);
+            desk_layout_snap(z, w[i], DESK_LAYOUT_CELLS, DESK_LAYOUT_CELLS, &uc, &ur);
             if (uc >= fa_di.cols || ur >= fa_di.rows)
                 continue;
         }
-        w[i] = desk_layout_cell_place(c / rows, c % rows);
+        w[i] = desk_layout_cell_place(z, c / rows, c % rows);
     }
 }
 
@@ -7602,7 +7704,9 @@ static int fa_lay_put(const char *path, uint64_t off, const uint8_t *buf, uint32
  * not in use (never at a boot). While an action runs (a job, or its undo
  * guard on) the save waits (lay_wait) and is made when it ends
  * (files_app_poll; the third review: the action's guard never sees the
- * layout file change). The error (logged; said once a boot) or 0. */
+ * layout file change). 1.6a D2: version 2, the View settings first, saved
+ * with no place in use too once a setting is (lay_set_on); the places as
+ * they are while Align is off. The error (logged; said once a boot) or 0. */
 static bool fa_lay_busy(void)
 {
     return fa_m && (fa_job != FA_JOB_NONE || fa_u->gon);
@@ -7614,9 +7718,11 @@ static int fa_lay_save(const char *why)
     bool waited = fa_d && fa_d->lay_wait;
     if (fa_d)
         fa_d->lay_wait = false;
-    if (!fa_m || !fa_d || !fa_d->lay_on)
+    if (!fa_m || !fa_d || (!fa_d->lay_on && !fa_d->lay_set_on))
         return 0;
     if (fa_lay_busy()) {
+        if (!waited)
+            fa_d->lay_why = why;        /* 1.6a D2: the first reason, for the save's own log line */
         if (!waited)
             klogf("Files: desktop: the icon places wait for the action to end (%s)\n", why);
         if (fa_env.logging && !waited)
@@ -7659,16 +7765,17 @@ static int fa_lay_save(const char *why)
     if (r == 0)
         r = fa_create(DESK_LAYOUT_FILE_NEW, false);
     if (r == 0) {
-        const char *h = DESK_LAYOUT_HEAD "\n";
+        const char *h = DESK_LAYOUT_HEAD2 "\n";
         for (; *h; h++)
             fa_m->chunk[used++] = (uint8_t)*h;
+        used += desk_layout_settings_line((char *)fa_m->chunk + used, FA_CHUNK - used, &fa_d->lay_set);
     }
     /* Every item's place, the hidden ones too (review F2), each snapped
      * to its cell's top left (review F6), in icon order: the icons shown
      * (0 to fa_di.n - 1) come first, so a place on one already written is
      * one not shown (review A: left out, the reader's own overlap test). */
     for (uint32_t i = 0; r == 0 && i < DESK_ICONS_MAX && i <= f->n; i++) {
-        struct desk_place p = desk_layout_snap_place(fa_d->lay_want[i]);
+        struct desk_place p = fa_lay_free() ? fa_d->lay_want[i] : desk_layout_snap_place(fa_di.size, fa_d->lay_want[i]);
         uint32_t len = 0;
         const char *nm = fa_lay_name(f, i, &len);
         if (p.x < 0)
@@ -7682,7 +7789,7 @@ static int fa_lay_save(const char *why)
         }
         bool on = false;
         for (uint32_t k = 0; k < places && !on; k++)
-            on = desk_layout_overlap(done[k], p);
+            on = desk_layout_overlap(fa_di.size, done[k], p);
         if (on) {
             crowded++;                  /* review A: the reader's own overlap test */
             continue;
@@ -7762,11 +7869,39 @@ static int fa_lay_save(const char *why)
  * before, nf: the new one): the first reading takes the layout file's;
  * later ones keep each icon's place by name (the Trash's as it was), a
  * renamed item's to its new name, and give Files' items dropped on the
- * desktop the place they were dropped at. */
+ * desktop the place they were dropped at. 1.6a D2: a new name whose
+ * identity (filesystem, inode, generation, kind) is that of an item whose
+ * name is gone is that item, renamed anywhere (Files, `mv`, an undo or
+ * redo): it keeps its place. */
 static void fa_lay_pending_clear(void)
 {
     fa_d->lay_carry = false;            /* review C: no rename or drop outlives a failed reading */
     fa_d->lay_drop = fa_d->lay_drop_end = fa_d->lay_drop_last = false;
+}
+
+/* 1.6a D2: the identity of entry j of folder f (of the two in fa_d), or null. */
+static const struct fa_lay_id *fa_lay_ident(const struct files_folder *f, uint32_t j)
+{
+    const struct fa_lay_id *id = fa_d->lay_id[f == &fa_d->folder[1] ? 1 : 0];
+    for (uint32_t i = 0; i < f->n && i < FA_DESK_ITEMS; i++)
+        if (id[i].kind != FILES_K_NONE && id[i].name_off == f->e[j].name_off)
+            return &id[i];
+    return 0;
+}
+
+/* 1.6a D2: the old folder's entry that new entry j is, renamed: its name
+ * gone from the new folder, its identity the same; or -1. */
+static int32_t fa_lay_renamed(const struct files_folder *of, const struct files_folder *nf, uint32_t j)
+{
+    const struct fa_lay_id *a = fa_lay_ident(nf, j);
+    for (uint32_t i = 0; a && i < of->n && i + 1u < DESK_ICONS_MAX; i++) {
+        const struct fa_lay_id *b = fa_lay_ident(of, i);
+        if (!b || a->ino != b->ino || a->gen != b->gen || a->fs_id != b->fs_id || a->kind != b->kind)
+            continue;
+        if (fa_lay_find(nf, files_entry_name(of, i), of->e[i].name_len) < 0)
+            return (int32_t)i;
+    }
+    return -1;
 }
 
 static void fa_lay_remap(const struct files_folder *of, const struct files_folder *nf)
@@ -7780,16 +7915,21 @@ static void fa_lay_remap(const struct files_folder *of, const struct files_folde
         fa_lay_pending_clear();
         fa_d->lay_read = true;
         fa_d->lay_on = fa_lay_load(nf);
+        if (fa_d->lay_set.automatic || !fa_d->lay_set.align)
+            fa_d->lay_on = true;        /* 1.6a D2: a setting of before, no file */
         return;
     }
     uint16_t *from = fa_d->lay_out;     /* each new icon's old icon (0xFFFF: none); lay_out is free here */
     bool was_on = fa_d->lay_on;
-    uint32_t rows = fa_di.rows ? fa_di.rows : 1u;
+    uint32_t shown = fa_lay_n();        /* 1.6a D2: of the folder before, hidden or not */
+    uint8_t dropped[DESK_ICONS_MAX];
+    dropped[0] = 0;
     nw[0] = fa_d->lay_want[0];
     from[0] = 0;
     for (uint32_t j = 0; j + 1u < DESK_ICONS_MAX; j++) {
         nw[j + 1u] = (struct desk_place){ -1, -1 };
         from[j + 1u] = 0xFFFFu;
+        dropped[j + 1u] = 0;
         if (j >= nf->n)
             continue;
         const char *nm = files_entry_name(nf, j);
@@ -7802,10 +7942,17 @@ static void fa_lay_remap(const struct files_folder *of, const struct files_folde
             }
         if (found)
             continue;
-        if (fa_d->lay_carry && fa_same(fa_d->lay_carry_name, nm))
+        int32_t old = fa_lay_renamed(of, nf, j);        /* 1.6a D2 */
+        if (old >= 0) {
+            nw[j + 1u] = fa_d->lay_want[old + 1];
+            from[j + 1u] = (uint16_t)(old + 1);
+            if (fa_env.logging && was_on)
+                kserialf("files: desk place kept %u\n", j + 1u);
+        } else if (fa_d->lay_carry && fa_same(fa_d->lay_carry_name, nm)) {
             nw[j + 1u] = fa_d->lay_carry_at;
-        else if (fa_d->lay_drop) {
+        } else if (fa_d->lay_drop) {
             nw[j + 1u] = fa_d->lay_drop_at;     /* each to the free cell nearest it */
+            dropped[j + 1u] = 1;
             fa_d->lay_on = true;
         }
     }
@@ -7814,8 +7961,20 @@ static void fa_lay_remap(const struct files_folder *of, const struct files_folde
          * shown keeps the cell it has now as its place (not packed again
          * around the dropped items). */
         for (uint32_t j = 0; j < DESK_ICONS_MAX; j++)
-            if (from[j] != 0xFFFFu && from[j] < fa_di.n && fa_d->lay_cell[from[j]] != 0xFFFFu)
-                nw[j] = desk_layout_cell_place(fa_d->lay_cell[from[j]] / rows, fa_d->lay_cell[from[j]] % rows);
+            if (from[j] != 0xFFFFu && from[j] < shown && fa_lay_here(from[j]).x >= 0)
+                nw[j] = fa_lay_here(from[j]);
+    }
+    if (fa_lay_free()) {
+        /* 1.6a D2: Align off: the items there stay exactly where they are:
+         * each dropped one goes to the free spot nearest the drop point. */
+        struct desk_place m = fa_lay_max();
+        uint32_t n = nf->n + 1u < DESK_ICONS_MAX ? nf->n + 1u : DESK_ICONS_MAX;
+        for (uint32_t j = 0; j < n; j++)
+            if (dropped[j])
+                nw[j].x = -1;
+        for (uint32_t j = 0; j < n; j++)
+            if (dropped[j])
+                nw[j] = desk_layout_spot(fa_di.size, nw, n, fa_d->lay_drop_at, m, fa_di.cols, fa_di.rows);
     }
     for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
         fa_d->lay_want[i] = nw[i];
@@ -7825,37 +7984,132 @@ static void fa_lay_remap(const struct files_folder *of, const struct files_folde
 }
 
 /* The cell (col, row) nearest a cell's top left at screen point (x, y)
- * (either may lie off the grid; floor). */
+ * (either may lie off the grid; floor). 1.6a D2: at the icons' size. */
 static void fa_lay_cell_at(int32_t x, int32_t y, int32_t *col, int32_t *row)
 {
     uint32_t s = fa_env.scale;
-    int32_t px = ui_px(DESK_CELL_W_DP, s) + ui_px(DESK_GAP_DP, s), py = ui_px(DESK_CELL_H_DP, s) + ui_px(DESK_GAP_DP, s);
+    const struct desk_size_def *z = desk_size_def(fa_di.size);
+    int32_t px = ui_px(z->cell_w, s) + ui_px(DESK_GAP_DP, s), py = ui_px(z->cell_h, s) + ui_px(DESK_GAP_DP, s);
     int32_t ox = x - fa_di.area.x - ui_px(DESK_MARGIN_X_DP, s) + px / 2;
     int32_t oy = y - fa_di.area.y - ui_px(DESK_MARGIN_Y_DP, s) + py / 2;
     *col = ox >= 0 ? ox / px : -((px - 1 - ox) / px);
     *row = oy >= 0 ? oy / py : -((py - 1 - oy) / py);
 }
 
-/* A place's 4 bytes (x, y, low byte first) into p. */
+/* 1.6a D2: the free place of a cell whose top left is at screen point
+ * (x, y), moved inside the area. */
+static struct desk_place fa_lay_free_at(int32_t x, int32_t y)
+{
+    struct desk_place m = fa_lay_max();
+    int32_t px = desk_icons_dp(fa_di.size, fa_di.scale, false, x - fa_di.area.x);
+    int32_t py = desk_icons_dp(fa_di.size, fa_di.scale, true, y - fa_di.area.y);
+    return (struct desk_place){ (int16_t)(px < 0 ? 0 : px > m.x ? m.x : px), (int16_t)(py < 0 ? 0 : py > m.y ? m.y : py) };
+}
+
+/* The place of Files' items dropped on the desktop at (x, y): the cell
+ * nearest one centred there (1.6a D2: Align off: that place itself). */
+static struct desk_place fa_lay_drop_place(int32_t x, int32_t y)
+{
+    const struct desk_size_def *z = desk_size_def(fa_di.size);
+    int32_t c, r;
+    x -= ui_px(z->cell_w, fa_env.scale) / 2;
+    y -= ui_px(z->cell_h, fa_env.scale) / 2;
+    if (!fa_d->lay_set.align && !fa_d->lay_set.automatic)
+        return fa_lay_free_at(x, y);
+    fa_lay_cell_at(x, y, &c, &r);
+    return desk_layout_cell_place(fa_di.size, c < 0 ? 0u : (uint32_t)c, r < 0 ? 0u : (uint32_t)r);
+}
+
+/* A place's 4 bytes (x, y, low byte first) into p. 1.6a D2: the icons'
+ * size now in their top bits (dp never reach them; Medium 0, as D1's), so
+ * an undo after a change of size puts the icon at the same cell; no place:
+ * all ones. */
 static void fa_lay_bytes(char *p, struct desk_place a)
 {
-    p[0] = (char)(a.x & 0xFF);
-    p[1] = (char)((a.x >> 8) & 0xFF);
-    p[2] = (char)(a.y & 0xFF);
-    p[3] = (char)((a.y >> 8) & 0xFF);
+    uint32_t x = 0xFFFFu, y = 0xFFFFu;
+    if (a.x >= 0) {
+        x = (uint32_t)a.x | ((uint32_t)fa_di.size & 1u) << 15;
+        y = (uint32_t)a.y | ((uint32_t)fa_di.size >> 1 & 1u) << 15;
+    }
+    p[0] = (char)(x & 0xFF);
+    p[1] = (char)(x >> 8);
+    p[2] = (char)(y & 0xFF);
+    p[3] = (char)(y >> 8);
 }
 
 static struct desk_place fa_lay_unbytes(const char *p)
 {
-    return (struct desk_place){ (int16_t)((uint8_t)p[0] | ((uint32_t)(uint8_t)p[1] << 8)),
-                                (int16_t)((uint8_t)p[2] | ((uint32_t)(uint8_t)p[3] << 8)) };
+    uint32_t x = (uint8_t)p[0] | ((uint32_t)(uint8_t)p[1] << 8), y = (uint8_t)p[2] | ((uint32_t)(uint8_t)p[3] << 8);
+    if (x == 0xFFFFu && y == 0xFFFFu)
+        return (struct desk_place){ -1, -1 };
+    return desk_layout_convert((struct desk_place){ (int16_t)(x & 0x7FFFu), (int16_t)(y & 0x7FFFu) },
+                               x >> 15 | (y >> 15) << 1, fa_di.size);
+}
+
+/* 1.6a D2: the first m icons' new places (lay_new) taken: those that change
+ * recorded for undo as one Move (UNDO_A_PLACE); how many changed. */
+static uint32_t fa_lay_take(uint32_t m)
+{
+    const struct files_folder *f = fa_dfolder();
+    struct desk_place *w = fa_d->lay_want, *nw = fa_d->lay_new;
+    uint32_t changed = 0;
+    for (uint32_t i = 0; i < m; i++)
+        changed += nw[i].x != w[i].x || nw[i].y != w[i].y;
+    if (changed && fa_m && !fa_u->hist.building) {
+        fa_undo_begin(UNDO_A_PLACE, FA_DESKTOP, FA_DESKTOP);
+        for (uint32_t i = 0; i < m; i++) {
+            if (nw[i].x == w[i].x && nw[i].y == w[i].y)
+                continue;
+            char b[UNDO_PLACE_BYTES];
+            uint32_t len = 0;
+            const char *nm = fa_lay_name(f, i, &len);
+            struct undo_ident none = { 0, 0, 0, 0, 0, 0, 0 };
+            struct undo_dropped d = { 0, 0, 0 };
+            fa_lay_bytes(b, w[i]);
+            fa_lay_bytes(b + 4, nw[i]);
+            (void)undo_add(&fa_u->hist, nm, len, b, UNDO_PLACE_BYTES, &none, &d);
+            fa_undo_dropped(&d);
+        }
+        if (fa_undo_commit() == UNDO_C_TOO_LARGE)
+            fa_dlg_message(FA_MSG_TOO_LARGE);
+    }
+    for (uint32_t i = 0; i < m; i++)
+        w[i] = nw[i];
+    return changed;
+}
+
+/* 1.6a D2: places in use from now on: every icon keeps where it is now as
+ * its place. */
+static void fa_lay_use(void)
+{
+    if (fa_d->lay_on)
+        return;
+    uint32_t n = fa_lay_n();
+    for (uint32_t i = 0; i < n; i++)
+        fa_d->lay_want[i] = fa_lay_here(i);
+    fa_d->lay_on = true;
+    fa_lay_arrange();
+}
+
+/* 1.6a D2 (D1's second review, item K): a move of icons, or its undo or
+ * redo, refused while the Desktop folder cannot be read: said in the
+ * dialog too. */
+static bool fa_lay_unread(const char *what, const char *tail)
+{
+    if (fa_d->lay_read)
+        return false;
+    klogf("Files: %s: the Desktop folder could not be read: nothing moved%s\n", what, tail);
+    fa_dlg_message("Icons not moved: the Desktop folder can't be read.");
+    return true;
 }
 
 /* The desktop's selected icons dropped on empty desktop space (or on one
  * of themselves) at (x, y): their places moved (desk_layout_move: the
  * group keeps its shape, never two in a cell), recorded for undo as one
  * Move (UNDO_A_PLACE), saved. No file is touched (the owner's decision of
- * 26 Dec 2026). */
+ * 26 Dec 2026). 1.6a D2: with Align off they stay exactly where they are
+ * dropped (desk_layout_free_move); with Auto arrange they go into the row
+ * of icons there (desk_layout_auto_move). */
 static void fa_lay_move(int32_t x, int32_t y)
 {
     int32_t held = fa_d->lay_held;
@@ -7863,59 +8117,67 @@ static void fa_lay_move(int32_t x, int32_t y)
     uint32_t rows = fa_di.rows ? fa_di.rows : 1u, moved = 0;
     if (held < 0 || (uint32_t)held >= fa_di.n || !fa_di.sel[held])
         return;
-    if (!fa_d->lay_read) {              /* review F1: the places wait for a reading that succeeds */
-        klogf("Files: desktop: the Desktop folder could not be read: nothing moved\n");
+    if (fa_lay_unread("desktop", ""))   /* review F1: the places wait for a reading that succeeds */
         return;
-    }
     int32_t tc, tr;
-    fa_lay_cell_at(x - fa_d->lay_grab_x, y - fa_d->lay_grab_y, &tc, &tr);
-    desk_layout_move(fa_d->lay_cell, fa_di.n, fa_di.sel, (uint32_t)held, tc, tr, fa_di.cols, fa_di.rows,
-                     fa_d->lay_out);
-    for (uint32_t i = 0; i < fa_di.n; i++)
-        moved += fa_d->lay_out[i] != fa_d->lay_cell[i];
+    bool free = fa_lay_free(), automatic = fa_d->lay_set.automatic;
+    x -= fa_d->lay_grab_x;
+    y -= fa_d->lay_grab_y;
+    if (free) {                         /* 1.6a D2 */
+        struct desk_place t = fa_lay_free_at(x, y), m = fa_lay_max();
+        if (!desk_layout_free_move(fa_di.size, fa_d->lay_at, fa_di.n, fa_di.sel, (uint32_t)held, t.x, t.y, m.x, m.y,
+                                   fa_di.cols, fa_di.rows, fa_d->lay_new))
+            klogf("Files: desktop: no free spot for the icons there\n");
+        for (uint32_t i = 0; i < fa_di.n; i++)
+            moved += fa_d->lay_new[i].x != fa_d->lay_at[i].x || fa_d->lay_new[i].y != fa_d->lay_at[i].y;
+    } else {
+        fa_lay_cell_at(x, y, &tc, &tr);
+        if (automatic)
+            desk_layout_auto_move(fa_d->lay_cell, fa_di.n, fa_di.sel, (uint32_t)held, tc, tr, fa_di.cols, fa_di.rows,
+                                  fa_d->lay_out);
+        else
+            desk_layout_move(fa_di.size, fa_d->lay_cell, fa_di.n, fa_di.sel, (uint32_t)held, tc, tr, fa_di.cols,
+                             fa_di.rows, fa_d->lay_out);
+        for (uint32_t i = 0; i < fa_di.n; i++)
+            moved += fa_d->lay_out[i] != fa_d->lay_cell[i];
+    }
     if (moved == 0) {
         klogf("Files: desktop: icons dropped where they were: nothing moved\n");
         if (fa_env.logging)
             kserialf("files: desk place none\n");
         return;
     }
-    if (!fa_d->lay_on) {                /* the first move: every icon keeps its cell as its place */
-        fa_d->lay_on = true;
-        fa_lay_arrange();
-    }
-    if (fa_m && !fa_u->hist.building) {
-        fa_undo_begin(UNDO_A_PLACE, FA_DESKTOP, FA_DESKTOP);
-        for (uint32_t i = 0; i < fa_di.n; i++) {
-            if (fa_d->lay_out[i] == fa_d->lay_cell[i])
-                continue;
-            char b[UNDO_PLACE_BYTES];
-            uint32_t len = 0;
-            const char *nm = fa_lay_name(f, i, &len);
-            struct undo_ident none = { 0, 0, 0, 0, 0, 0, 0 };
-            struct undo_dropped d = { 0, 0, 0 };
-            fa_lay_bytes(b, fa_d->lay_want[i]);
-            fa_lay_bytes(b + 4, desk_layout_cell_place(fa_d->lay_out[i] / rows, fa_d->lay_out[i] % rows));
-            (void)undo_add(&fa_u->hist, nm, len, b, UNDO_PLACE_BYTES, &none, &d);
-            fa_undo_dropped(&d);
-        }
-        if (fa_undo_commit() == UNDO_C_TOO_LARGE)
-            fa_dlg_message(FA_MSG_TOO_LARGE);
-    }
+    fa_lay_use();                       /* the first move: every icon keeps its cell as its place */
     for (uint32_t i = 0; i < fa_di.n; i++) {
-        uint16_t c = fa_d->lay_out[i];
-        if (c == fa_d->lay_cell[i])
-            continue;
-        fa_d->lay_want[i] = desk_layout_cell_place(c / rows, c % rows);
-        if (fa_env.logging)
-            kserialf("files: desk place %u %u %u\n", i, (uint32_t)(c / rows), (uint32_t)(c % rows));
+        /* The new places (lay_new): an icon not moved keeps its own (one off
+         * this screen its place there); with Auto arrange every icon's cell
+         * is its place, so their order is the one shown. */
+        uint32_t c = fa_d->lay_out[i];
+        bool stays = free ? fa_d->lay_new[i].x == fa_d->lay_at[i].x && fa_d->lay_new[i].y == fa_d->lay_at[i].y
+                          : c == fa_d->lay_cell[i];
+        if (fa_env.logging && !stays && free)
+            kserialf("files: desk place %u at %d %d\n", i, (int)fa_d->lay_new[i].x, (int)fa_d->lay_new[i].y);
+        if (fa_env.logging && !stays && !free)
+            kserialf("files: desk place %u %u %u\n", i, c / rows, c % rows);
+        if (!free)
+            fa_d->lay_new[i] = desk_layout_cell_place(fa_di.size, c / rows, c % rows);
+        /* With Align off an icon on this screen keeps the place it is shown
+         * at (its own, unless there was no room for all: fa_lay_arrange). */
+        struct desk_place w = fa_d->lay_want[i], m = fa_lay_max();
+        if (stays && !(automatic && c != 0xFFFFu) && (!free || w.x > m.x || w.y > m.y))
+            fa_d->lay_new[i] = w;
     }
+    (void)fa_lay_take(fa_di.n);
     fa_lay_arrange();
     {
-        uint32_t len = 0;
-        const char *nm = fa_lay_name(f, (uint32_t)held, &len);
-        uint16_t c = fa_d->lay_cell[held];
-        klogf("Files: desktop: %u icon%s moved ('%s' to column %u, row %u); no file touched\n", moved,
-              moved == 1 ? "" : "s", held == 0 ? "Trash" : nm, (uint32_t)(c / rows), (uint32_t)(c % rows));
+        uint32_t len = 0, c = fa_d->lay_cell[held];
+        const char *nm = held == 0 ? "Trash" : fa_lay_name(f, (uint32_t)held, &len);
+        if (free)
+            klogf("Files: desktop: %u icon%s moved ('%s' to %d, %d); no file touched\n", moved, moved == 1 ? "" : "s", nm,
+                  (int)fa_d->lay_at[held].x, (int)fa_d->lay_at[held].y);
+        else
+            klogf("Files: desktop: %u icon%s moved ('%s' to column %u, row %u); no file touched\n", moved,
+                  moved == 1 ? "" : "s", nm, c / rows, c % rows);
     }
     (void)fa_lay_save("a move");
     fa_desk_changed();
@@ -7934,15 +8196,10 @@ static void fa_lay_undo(int32_t k, bool redo)
     uint32_t done = 0, skipped = 0, left = 0;
     bool kept = false;
     struct undo_dropped d = { 0, 0, 0 };
-    if (!fa_d->lay_read) {              /* review F1: the places wait for a reading that succeeds */
-        klogf("Files: %s: the Desktop folder could not be read: nothing moved (the Move kept)\n", verb);
+    if (fa_lay_unread(verb, " (the Move kept)"))       /* review F1: the places wait for a reading that succeeds */
         return;
-    }
     undo_unmark(&fa_u->hist, k);
-    if (!fa_d->lay_on) {
-        fa_d->lay_on = true;
-        fa_lay_arrange();
-    }
+    fa_lay_use();
     for (uint32_t i = 0; r && i < r->n; i++) {
         const struct undo_item *it = undo_item_at(r, i);
         int32_t ic = it->after_len == UNDO_PLACE_BYTES ? fa_lay_find(f, undo_item_before(it), it->before_len) : -1;
@@ -7963,6 +8220,139 @@ static void fa_lay_undo(int32_t k, bool redo)
         kserialf("files: %s place done=%u skipped=%u\n", verb, done, skipped);
     (void)fa_lay_save(redo ? "a redo" : "an undo");
     fa_desk_changed();
+}
+
+/* ---- 1.6a D2 (R-18): the desktop menu's View and Sort by ---- */
+
+/* The View settings changed (why: for the log): the icons laid out again
+ * and saved. */
+static void fa_view_apply(const char *why)
+{
+    fa_di.size = fa_d->lay_set.size;
+    fa_di.hidden = !fa_d->lay_set.show;
+    desk_icons_resize(&fa_di, fa_di.items);
+    fa_lay_arrange();
+    fa_d->lay_set_on = true;
+    if (fa_di.cursor < 1)
+        fa_drenaming = false;           /* no field on an icon not shown (hidden, or off this size's cells) */
+    else if (fa_drenaming)
+        ui_textfield_fit_font(&fa_d->field, ui_desk_field_rect(&fa_di, (uint32_t)fa_di.cursor), fa_env.scale,
+                              fa_env.fonts->regular);
+    klogf("Files: desktop: %s: %s icons, Auto arrange %s, Align to grid %s, icons %s\n", why,
+          fa_di.size == DESK_SIZE_LARGE ? "Large" : fa_di.size == DESK_SIZE_SMALL ? "Small" : "Medium",
+          fa_d->lay_set.automatic ? "on" : "off", fa_d->lay_set.align ? "on" : "off",
+          fa_d->lay_set.show ? "shown" : "hidden");
+    (void)fa_lay_save(why);
+}
+
+/* A size chosen: every place the same cell (or the same way between two)
+ * of the new grid. */
+static void fa_view_size(uint32_t z)
+{
+    uint32_t was = fa_di.size;
+    if (z == was)
+        return;
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_want[i] = desk_layout_convert(fa_d->lay_want[i], was, z);
+    fa_d->lay_carry_at = desk_layout_convert(fa_d->lay_carry_at, was, z);
+    fa_d->lay_drop_at = desk_layout_convert(fa_d->lay_drop_at, was, z);
+    fa_d->lay_set.size = (uint8_t)z;
+    fa_view_apply("the icons' size");
+}
+
+/* A View row: a size, or a switch turned over. Refused, and said, while the
+ * Desktop folder cannot be read (D2's review): the next reading takes the
+ * settings from the places file again, so a change would be lost. */
+static void fa_view_do(enum ui_menu_action a)
+{
+    struct desk_settings *st = &fa_d->lay_set;
+    if (!fa_d->lay_read) {
+        klogf("Files: desktop: the Desktop folder could not be read: the View settings unchanged\n");
+        fa_dlg_message("View not changed: the Desktop folder can't be read.");
+        return;
+    }
+    switch (a) {
+    case UI_MENU_D_LARGE:
+        fa_view_size(DESK_SIZE_LARGE);
+        break;
+    case UI_MENU_D_MEDIUM:
+        fa_view_size(DESK_SIZE_MEDIUM);
+        break;
+    case UI_MENU_D_SMALL:
+        fa_view_size(DESK_SIZE_SMALL);
+        break;
+    case UI_MENU_D_AUTO:
+        fa_lay_use();
+        /* Off: the icons stay where they are (the places of before Auto
+         * arrange were kept if some icons did not fit). */
+        for (uint32_t i = 0; st->automatic && i < fa_lay_n(); i++)
+            fa_d->lay_want[i] = fa_lay_here(i);
+        st->automatic = !st->automatic;
+        fa_view_apply("Auto arrange");
+        break;
+    case UI_MENU_D_ALIGN:
+        if (st->automatic)              /* greyed: Auto arrange keeps the grid */
+            break;
+        fa_lay_use();
+        st->align = !st->align;
+        fa_view_apply("Align to grid");
+        break;
+    case UI_MENU_D_SHOW:
+        st->show = !st->show;
+        fa_view_apply("Show desktop icons");
+        break;
+    default:
+        break;
+    }
+}
+
+/* desk_layout_sort's item: icon i's entry of the folder shown. */
+static void fa_sort_item(void *ctx, uint32_t i, struct desk_sort_item *it)
+{
+    const struct files_folder *f = ctx;
+    const struct files_entry *e = &f->e[i - 1u];
+    it->name = files_entry_name(f, i - 1u);
+    it->len = e->name_len;
+    it->folder = e->kind == FILES_K_DIR;
+    it->size = e->size;
+    it->mtime = e->mtime;
+}
+
+/* Sort by, once (the owner's Q1 A of 31 Dec 2026): the icons shown put in
+ * the first cells in that order (the Trash, folders, files), in place of
+ * the places they had; one undoable Move. */
+static void fa_view_sort(enum desk_sort by)
+{
+    static const char *const names[] = { "name", "size", "type", "date" };
+    struct files_folder *f = fa_dfolder();
+    uint32_t n = f->n + 1u < DESK_ICONS_MAX ? f->n + 1u : DESK_ICONS_MAX;
+    uint32_t shown = fa_lay_n(), rows = fa_di.rows ? fa_di.rows : 1u, at = 0, moved = 0;
+    uint8_t order[DESK_ICONS_MAX];
+    if (fa_lay_unread("desktop", ""))
+        return;
+    desk_layout_sort(by, n, fa_sort_item, f, order);
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t i = order[k];
+        struct desk_place p = { -1, -1 }, now = fa_d->lay_on ? fa_d->lay_want[i] : fa_lay_here(i);
+        if (i < shown) {
+            p = desk_layout_cell_place(fa_di.size, at / rows, at % rows);
+            at++;
+        } else if (!fa_d->lay_on) {
+            now = p;                    /* packed: it has no place */
+        }
+        fa_d->lay_new[i] = p;
+        moved += p.x != now.x || p.y != now.y;
+    }
+    klogf("Files: desktop: icons sorted by %s: %u moved; no file touched\n", names[by], moved);
+    if (fa_env.logging)
+        kserialf("files: desk sort %s %u\n", names[by], moved);
+    if (moved == 0)
+        return;
+    /* fa_lay_use keeps lay_new: it only sets the places and arranges. */
+    fa_lay_use();
+    (void)fa_lay_take(n);
+    fa_lay_arrange();
+    (void)fa_lay_save("a sort");
 }
 
 /* The reading's end: the new folder shown, the selection, the cursor and
@@ -8040,13 +8430,15 @@ static void fa_desk_read_done(int r)
         fa_lay_remap(of, nf);           /* 1.6a D1: the places follow the names */
     desk_icons_resize(&fa_di, nf->n);
     if (r == 0) {
-        uint16_t before[DESK_ICONS_MAX];
+        struct desk_place before[DESK_ICONS_MAX];       /* 1.6a D2: cells or free places */
         for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
-            before[i] = fa_d->lay_cell[i];
+            before[i] = fa_lay_here(i);
         fa_lay_arrange();
-        for (uint32_t i = 0; i < fa_di.n; i++)
-            if (before[i] != fa_d->lay_cell[i])
+        for (uint32_t i = 0; i < fa_di.n; i++) {
+            struct desk_place now = fa_lay_here(i);
+            if (before[i].x != now.x || before[i].y != now.y)
                 changed = true;
+        }
         if (fa_d->lay_on && !first && (changed || !was_on))
             (void)fa_lay_save(was_on ? "the Desktop folder changed" : "items dropped on the desktop");
     }
@@ -8075,10 +8467,11 @@ static void fa_desk_read_done(int r)
     fa_drename_after = false;
     if (!changed)
         return;
+    uint32_t shown = fa_di.n ? fa_di.n - 1u : 0u;       /* without the Trash; 1.6a D2: none while hidden */
     klogf("Files: desktop: " FA_DESKTOP " %s: %u items (%u shown), the Trash %s\n",
-          r == 0 ? "read" : "not there", nf->n, fa_di.n - 1u, fa_trash_full ? "full" : "empty");
+          r == 0 ? "read" : "not there", nf->n, shown, fa_trash_full ? "full" : "empty");
     if (fa_env.logging) {
-        kserialf("files: desk items %u %u exists=%u writable=%u trash=%u\n", nf->n, fa_di.n - 1u, fa_dexists ? 1u : 0u,
+        kserialf("files: desk items %u %u exists=%u writable=%u trash=%u\n", nf->n, shown, fa_dexists ? 1u : 0u,
                  fa_dwritable ? 1u : 0u, fa_trash_full ? 1u : 0u);
         for (uint32_t j = 0; j < nf->n; j++)
             kserialf("files: desk item %u %c %s\n", j + 1u, nf->e[j].kind == FILES_K_DIR ? 'D'
@@ -8117,8 +8510,18 @@ static void fa_desk_read_hold(void)
             struct vnode *in = vfs_enter(v, e);
             enum files_kind kind = vnode_is_link(e) ? FILES_K_LINK : in->type == VNODE_DIR ? FILES_K_DIR
                                                                                            : FILES_K_FILE;
+            uint32_t before = f->n;
             enum files_add a = files_folder_add(f, name, (uint32_t)len, kind, kind == FILES_K_DIR ? 0 : in->size,
                                                 in->mtime);
+            if (f->n > before) {        /* 1.6a D2: its identity (fa_lay_renamed), as fa_ident_locked's */
+                struct fa_lay_id *id = &fa_d->lay_id[k][before];
+                const struct mount *m = mount_of(&v->mounts, in);
+                id->ino = in->ino;
+                id->gen = m && m->ops == &ext2_vfs_ops ? ext2_vfs_generation(in) : 0u;
+                id->fs_id = in->fs_id;
+                id->kind = (uint8_t)kind;
+                id->name_off = f->e[before].name_off;
+            }
             fa_dcookie = vfs_entry_pos(v, e) + 1;
             fa_dseen++;
             count++;
@@ -8683,8 +9086,27 @@ uint8_t files_app_desk_greyed(void)
     struct files_ops_state st = fa_desk_state();
     uint8_t g = files_ops_greyed(FILES_OPS_MENU_DESKTOP, &st);
     if (!fa_d)
-        g = (uint8_t)(g | (1u << 3));   /* no memory: nothing to read again */
+        g = (uint8_t)(g | (1u << 2));   /* no memory: nothing to read again (Refresh, 1.6a D2: row 2) */
     return g;
+}
+
+uint16_t files_app_desk_child(enum ui_menu_kind k, uint16_t *ticked)
+{
+    *ticked = 0;
+    if (k == UI_MENU_SUB_NEW) {
+        struct files_ops_state st = fa_desk_state();
+        return files_ops_greyed(FILES_OPS_MENU_DESK_NEW, &st);
+    }
+    if (k == UI_MENU_SUB_SORT)
+        return !fa_d || fa_di.hidden ? 0xFu : 0u;       /* no icon shown: nothing to sort */
+    if (k != UI_MENU_SUB_VIEW)
+        return 0;
+    if (!fa_d)
+        return 0x3Fu;
+    const struct desk_settings *st = &fa_d->lay_set;
+    *ticked = (uint16_t)((st->size == DESK_SIZE_LARGE ? 1u : st->size == DESK_SIZE_SMALL ? 4u : 2u) |
+                         (st->automatic ? 1u << 3 : 0u) | (st->align ? 1u << 4 : 0u) | (st->show ? 1u << 5 : 0u));
+    return st->automatic ? 1u << 4 : 0u;        /* Auto arrange keeps the grid: Align greyed */
 }
 
 /* Icon i's menu at (x, y): the Trash icon's, or a desktop icon's (on the
@@ -8733,7 +9155,10 @@ static int32_t fa_desk_menu_icon(void)
 static void fa_desk_menu(enum ui_menu_action a)
 {
     int32_t icon = fa_desk_menu_icon();
-    if (fa_job == FA_JOB_NONE || a == UI_MENU_F_REFRESH) {
+    if (a >= UI_MENU_D_LARGE && a <= UI_MENU_D_SHOW) {
+        if (fa_d)                       /* 1.6a D2: View: no file touched, so also while an action runs */
+            fa_view_do(a);
+    } else if (fa_job == FA_JOB_NONE || a == UI_MENU_F_REFRESH) {
         switch (a) {
         case UI_MENU_F_OPEN:
             fa_desk_open(icon);
@@ -8778,6 +9203,16 @@ static void fa_desk_menu(enum ui_menu_action a)
         case UI_MENU_TPIN:              /* 1.5 stage 15f */
         case UI_MENU_TUNPIN:
             fa_tpin_do(a == UI_MENU_TUNPIN, true);
+            break;
+        case UI_MENU_D_SORT_NAME:       /* 1.6a D2 */
+        case UI_MENU_D_SORT_SIZE:
+        case UI_MENU_D_SORT_TYPE:
+        case UI_MENU_D_SORT_DATE:
+            if (fa_d)
+                fa_view_sort(a == UI_MENU_D_SORT_NAME   ? DESK_SORT_NAME
+                             : a == UI_MENU_D_SORT_SIZE ? DESK_SORT_SIZE
+                             : a == UI_MENU_D_SORT_TYPE ? DESK_SORT_TYPE
+                                                        : DESK_SORT_DATE);
             break;
         default:
             break;
@@ -8858,6 +9293,27 @@ static const char *fa_desk_name(void *ctx, uint32_t i)
     return fa_d->ditems[i - 1u].name;
 }
 
+/* 1.6a D2: a key that acts on the desktop's icons (those that do nothing
+ * while the icons are hidden): the arrows, Home, End, Enter, F2, Delete,
+ * Ctrl+C, X and A, Copy as path, a letter or a digit. */
+static bool fa_desk_icon_key(const struct key_event *e)
+{
+    uint8_t k = e->keycode;
+    char c = e->ascii;
+    if (k == KEY_UP || k == KEY_DOWN || k == KEY_LEFT || k == KEY_RIGHT || k == KEY_HOME || k == KEY_END ||
+        k == KEY_ENTER || k == KEY_KP_ENTER || k == KEY_F2 || k == KEY_DELETE)
+        return true;
+    if (k != KEY_CHAR || (e->flags & KEY_ALT))
+        return false;
+    if (!(e->flags & KEY_CTRL))
+        return desk_icons_type_key(k, c, e->flags) != 0;
+    if (c >= 1 && c <= 26)
+        c = (char)(c + 'a' - 1);
+    if (c >= 'A' && c <= 'Z')
+        c = (char)(c + 'a' - 'A');
+    return c == 'c' || c == 'x' || c == 'a';
+}
+
 bool files_app_desk_key(const struct key_event *e)
 {
     uint8_t k = e->keycode;
@@ -8895,6 +9351,20 @@ bool files_app_desk_key(const struct key_event *e)
     }
     if (!pressed)
         return false;
+    /* 1.6a D2: Ctrl+Shift+2, 3, 4: View's Large, Medium, Small icons (the
+     * key's character with Shift, or the digit). */
+    if (ctrl && shift && k == KEY_CHAR && fa_d) {
+        char c = e->ascii;
+        enum ui_menu_action a = c == '2' || c == '@' ? UI_MENU_D_LARGE : c == '3' || c == '#' ? UI_MENU_D_MEDIUM
+                                : c == '4' || c == '$' ? UI_MENU_D_SMALL : UI_MENU_NONE;
+        if (a != UI_MENU_NONE) {
+            fa_view_do(a);
+            fa_desk_changed();
+            return true;
+        }
+    }
+    if (fa_di.hidden && fa_desk_icon_key(e))
+        return true;                    /* 1.6a D2 (the owner's Q6): no icon shown: the icons' keys do nothing */
     /* 1.6 stage 2 (C2 item 1): type-to-select, a letter or a digit with no
      * Ctrl and no Alt (after the gesture and the rename field above). */
     char tc = desk_icons_type_key(k, e->ascii, e->flags);
@@ -9318,11 +9788,22 @@ static int fa_pins_save(const char *why)
     return fa_pins_save_to(&fa_m->pins, PINS_FILE, PINS_FILE_NEW, "M panel", why);
 }
 
-/* 1.5 stage 15f: the M panel's or the taskbar's (who) pins saved to file. */
+/* 1.5 stage 15f: the M panel's or the taskbar's (who) pins saved to file.
+ * 1.6a D2: while an action runs (fa_lay_busy) the save waits, as the icon
+ * places' does (fa_pins_waited, when it ends): the action's guard never
+ * sees the pins file change. */
 static int fa_pins_save_to(const struct pins *pp, const char *file, const char *file_new, const char *who,
                            const char *why)
 {
     char rb[24];
+    if (fa_d && fa_lay_busy()) {
+        const char **w = &fa_d->pins_why[pp == &fa_m->tpins];
+        if (!*w) {
+            *w = why;                   /* the first reason */
+            klogf("%s: the pins wait for the action to end (%s)\n", who, why);
+        }
+        return 0;
+    }
     uint32_t len = pins_format(pp, (char *)fa_m->chunk, FA_CHUNK);
     int r = fa_create(PINS_DIR1, true);
     if (r == -FS_EEXIST)
@@ -9646,6 +10127,23 @@ static int fa_tpins_save(const char *why)
     return fa_pins_save_to(&fa_m->tpins, TPINS_FILE, TPINS_FILE_NEW, "Taskbar", why);
 }
 
+/* 1.6a D2: the pins' saves that waited for an action, once it has ended
+ * and no dialog is open (files_app_poll). */
+static void fa_pins_waited(void)
+{
+    if (!fa_d || fa_lay_busy() || fa_dlg != FA_DLG_NONE)
+        return;
+    for (uint32_t k = 0; k < 2u; k++) {
+        const char *why = fa_d->pins_why[k];
+        if (!why)
+            continue;
+        fa_d->pins_why[k] = 0;
+        int r = k ? fa_tpins_save(why) : fa_pins_save(why);
+        if (r < 0)
+            fa_pins_unsaved_who(r, true, k ? "Taskbar" : "M panel");
+    }
+}
+
 void files_app_taskbar_layout(void)
 {
     if (!fa_m) {
@@ -9789,7 +10287,10 @@ void files_app_tpin_key(const char *key, bool unpin)
         if (i >= 0 && pins_remove(&fa_m->tpins, (uint32_t)i))
             done++;
     } else if (i < 0) {
-        bad = pins_add(&fa_m->tpins, fa_m->pin_path, l);
+        /* 1.6a D2: Files and Console have fixed tiles (1.6a R4-2c): never
+         * pinned (their names alone; a file so named is a path). */
+        int app = pins_app(fa_m->pin_path, l);
+        bad = app == 0 || app == 1 ? PINS_E_PLACE : pins_add(&fa_m->tpins, fa_m->pin_path, l);
         if (bad == PINS_OK)
             done++;
     }

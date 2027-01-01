@@ -16,11 +16,58 @@ struct di_metrics {
     int32_t mx, my, cw, ch, g;
 };
 
+/* 1.6a D2: the sizes (ui_deskicons.h), Medium first (enum desk_size). */
+static const struct desk_size_def di_sizes[DESK_SIZES] = {
+    { DESK_CELL_W_DP, DESK_CELL_H_DP, 44, 6, 56 },
+    { 115, 102, 55, 8, 70 },
+    { 74, 66, 35, 5, 45 },
+};
+
+const struct desk_size_def *desk_size_def(uint32_t z)
+{
+    return &di_sizes[z < DESK_SIZES ? z : 0u];
+}
+
 static struct di_metrics di_metrics(const struct desk_icons *d)
 {
+    const struct desk_size_def *z = desk_size_def(d->size);
     return (struct di_metrics){ di_px(DESK_MARGIN_X_DP, d->scale), di_px(DESK_MARGIN_Y_DP, d->scale),
-                                di_px(DESK_CELL_W_DP, d->scale), di_px(DESK_CELL_H_DP, d->scale),
+                                di_px(z->cell_w, d->scale), di_px(z->cell_h, d->scale),
                                 di_px(DESK_GAP_DP, d->scale) };
+}
+
+int32_t desk_icons_px(uint32_t z, uint32_t s, bool down, int32_t dp)
+{
+    int32_t m = down ? DESK_MARGIN_Y_DP : DESK_MARGIN_X_DP;
+    int32_t c = down ? desk_size_def(z)->cell_h : desk_size_def(z)->cell_w;
+    if (dp < m)
+        return di_px(dp, s);
+    int32_t k = (dp - m) / (c + DESK_GAP_DP), rest = (dp - m) % (c + DESK_GAP_DP);
+    return di_px(m, s) + k * (di_px(c, s) + di_px(DESK_GAP_DP, s)) + di_px(rest, s);
+}
+
+int32_t desk_icons_dp(uint32_t z, uint32_t s, bool down, int32_t px)
+{
+    int32_t m = down ? DESK_MARGIN_Y_DP : DESK_MARGIN_X_DP;
+    int32_t c = down ? desk_size_def(z)->cell_h : desk_size_def(z)->cell_w, mp = di_px(m, s);
+    if (s == 0)
+        return 0;
+    if (px < mp)                        /* rounded down for a pixel left of the area too */
+        return px >= 0 ? (px * 4 + (int32_t)s / 2) / (int32_t)s : -((-px * 4 + (int32_t)s / 2) / (int32_t)s);
+    int32_t step = di_px(c, s) + di_px(DESK_GAP_DP, s), k = (px - mp) / step, rest = (px - mp) % step;
+    int32_t r = (int32_t)(((int64_t)rest * 4 + s / 2) / s);
+    return m + k * (c + DESK_GAP_DP) + r;
+}
+
+int32_t desk_icons_max(uint32_t z, uint32_t s, bool down, int32_t px)
+{
+    int32_t last = px - di_px(down ? desk_size_def(z)->cell_h : desk_size_def(z)->cell_w, s);
+    if (last <= 0)
+        return 0;
+    int32_t v = desk_icons_dp(z, s, down, last) + 1;
+    while (v > 0 && desk_icons_px(z, s, down, v) > last)
+        v--;
+    return v;
 }
 
 static void di_cells(struct desk_icons *d)
@@ -33,7 +80,7 @@ static void di_cells(struct desk_icons *d)
     uint64_t fit = (uint64_t)d->rows * d->cols, want = (uint64_t)d->items + 1u;
     if (fit > DESK_ICONS_MAX)
         fit = DESK_ICONS_MAX;
-    d->n = (uint32_t)(want < fit ? want : fit);
+    d->n = d->hidden ? 0u : (uint32_t)(want < fit ? want : fit);     /* 1.6a D2: hidden: none */
 }
 
 void desk_icons_init(struct desk_icons *d, struct rect area, uint32_t s, uint32_t items)
@@ -41,6 +88,9 @@ void desk_icons_init(struct desk_icons *d, struct rect area, uint32_t s, uint32_
     d->scale = s;
     d->area = area;
     d->items = items;
+    d->size = DESK_SIZE_MEDIUM;         /* 1.6a D2 */
+    d->hidden = false;
+    d->at = 0;
     di_cells(d);
     for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
         d->sel[i] = 0;
@@ -50,12 +100,25 @@ void desk_icons_init(struct desk_icons *d, struct rect area, uint32_t s, uint32_
     d->cells = 0;
 }
 
-/* 1.6a D1: icon i's cell (cells, or i when packed); 0xFFFF: none. */
+#define DI_NONE 0xFFFFFFFFu
+
+/* 1.6a D1: icon i's cell (cells, or i when packed), DI_NONE: not shown;
+ * 1.6a D2: with free places its order (the nearest grid column, then from
+ * the top, then from the left). */
 static uint32_t di_cell_of(const struct desk_icons *d, uint32_t i)
 {
     if (i >= d->n)
-        return 0xFFFFu;
-    return d->cells ? d->cells[i] : i;
+        return DI_NONE;
+    if (d->at) {
+        if (d->at[i].x < 0)
+            return DI_NONE;
+        uint32_t p = (uint32_t)desk_size_def(d->size)->cell_w + DESK_GAP_DP;
+        uint32_t x = (uint32_t)d->at[i].x + p / 2u;
+        x = x > DESK_MARGIN_X_DP ? x - DESK_MARGIN_X_DP : 0u;
+        return ((x / p) << 22) | (((uint32_t)d->at[i].y & 0x7FFFu) << 7) | (x % p);
+    }
+    uint32_t c = d->cells ? d->cells[i] : i;
+    return c == 0xFFFFu ? DI_NONE : c;
 }
 
 void desk_icons_resize(struct desk_icons *d, uint32_t items)
@@ -77,9 +140,12 @@ void desk_icons_resize(struct desk_icons *d, uint32_t items)
 struct rect desk_icons_cell(const struct desk_icons *d, uint32_t i)
 {
     uint32_t c = di_cell_of(d, i);
-    if (c == 0xFFFFu || d->rows == 0 || c >= d->rows * d->cols)
-        return (struct rect){ 0, 0, 0, 0 };
     struct di_metrics k = di_metrics(d);
+    if (c != DI_NONE && d->at)          /* 1.6a D2: a free place */
+        return (struct rect){ d->area.x + desk_icons_px(d->size, d->scale, false, d->at[i].x),
+                              d->area.y + desk_icons_px(d->size, d->scale, true, d->at[i].y), k.cw, k.ch };
+    if (c == DI_NONE || d->rows == 0 || c >= d->rows * d->cols)
+        return (struct rect){ 0, 0, 0, 0 };
     int64_t col = c / d->rows, row = c % d->rows;
     return (struct rect){ (int32_t)(d->area.x + k.mx + col * (k.cw + k.g)),
                           (int32_t)(d->area.y + k.my + row * (k.ch + k.g)), k.cw, k.ch };
@@ -88,6 +154,14 @@ struct rect desk_icons_cell(const struct desk_icons *d, uint32_t i)
 int32_t desk_icons_at(const struct desk_icons *d, int32_t x, int32_t y)
 {
     struct di_metrics k = di_metrics(d);
+    if (d->at) {                        /* 1.6a D2: free places */
+        for (uint32_t i = 0; i < d->n; i++) {
+            struct rect r = desk_icons_cell(d, i);
+            if (x >= r.x && x < (int64_t)r.x + r.w && y >= r.y && y < (int64_t)r.y + r.h)
+                return (int32_t)i;
+        }
+        return -1;
+    }
     int64_t rx = (int64_t)x - d->area.x - k.mx, ry = (int64_t)y - d->area.y - k.my;
     if (rx < 0 || ry < 0 || k.cw <= 0 || k.ch <= 0)
         return -1;
@@ -111,7 +185,7 @@ static void di_range(struct desk_icons *d, uint32_t a, uint32_t b)
     uint32_t lo = ca < cb ? ca : cb, hi = ca < cb ? cb : ca;
     for (uint32_t i = 0; i < d->n; i++) {
         uint32_t c = di_cell_of(d, i);
-        d->sel[i] = c != 0xFFFFu && c >= lo && c <= hi ? 1u : 0u;
+        d->sel[i] = c != DI_NONE && c >= lo && c <= hi ? 1u : 0u;
     }
 }
 
@@ -122,7 +196,7 @@ static uint32_t di_end(const struct desk_icons *d, bool first)
     bool any = false;
     for (uint32_t i = 0; i < d->n; i++) {
         uint32_t c = di_cell_of(d, i);
-        if (c == 0xFFFFu)
+        if (c == DI_NONE)
             continue;
         if (!any || (first ? c < bc : c > bc)) {
             best = i;
@@ -133,12 +207,45 @@ static uint32_t di_end(const struct desk_icons *d, bool first)
     return best;
 }
 
+/* 1.6a D2: the same with free places (the rules in the header). */
+static uint32_t di_step_free(const struct desk_icons *d, uint32_t cur, uint8_t keycode)
+{
+    int64_t w = desk_size_def(d->size)->cell_w, bd = 0, bt = 0;
+    uint32_t best = cur;
+    bool vertical = keycode == KEY_UP || keycode == KEY_DOWN, back = keycode == KEY_UP || keycode == KEY_LEFT;
+    for (uint32_t i = 0; i < d->n; i++) {
+        if (i == cur || d->at[i].x < 0)
+            continue;
+        int64_t dx = (int64_t)d->at[i].x - d->at[cur].x, dy = (int64_t)d->at[i].y - d->at[cur].y;
+        int64_t ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, dist, tie;
+        if (vertical) {
+            if (ax >= w || (back ? dy >= 0 : dy <= 0))
+                continue;
+            dist = ay;
+            tie = ax;
+        } else {
+            if ((back ? -dx : dx) * 2 < w)
+                continue;
+            dist = ax + 2 * ay;
+            tie = dy > 0;
+        }
+        if (best == cur || dist < bd || (dist == bd && tie < bt)) {
+            best = i;
+            bd = dist;
+            bt = tie;
+        }
+    }
+    return best;
+}
+
 /* 1.6a D1: the key's target from icon cur by place (the rules in the header). */
 static uint32_t di_step(const struct desk_icons *d, uint32_t cur, uint8_t keycode)
 {
     uint32_t rows = d->rows ? d->rows : 1u, cc = di_cell_of(d, cur);
-    if (cc == 0xFFFFu)
+    if (cc == DI_NONE)
         return cur;
+    if (d->at)
+        return di_step_free(d, cur, keycode);
     int64_t col = cc / rows, row = cc % rows;
     int64_t best_col = -1, best_d = 0;
     uint32_t best = cur;
@@ -146,7 +253,7 @@ static uint32_t di_step(const struct desk_icons *d, uint32_t cur, uint8_t keycod
     if (!vertical) {                    /* the nearest column on that side with an icon */
         for (uint32_t i = 0; i < d->n; i++) {
             uint32_t c = di_cell_of(d, i);
-            if (c == 0xFFFFu)
+            if (c == DI_NONE)
                 continue;
             int64_t ic = c / rows;
             bool side = keycode == KEY_LEFT ? ic < col : ic > col;
@@ -159,7 +266,7 @@ static uint32_t di_step(const struct desk_icons *d, uint32_t cur, uint8_t keycod
     bool found = false;
     for (uint32_t i = 0; i < d->n; i++) {
         uint32_t c = di_cell_of(d, i);
-        if (c == 0xFFFFu || i == cur)
+        if (c == DI_NONE || i == cur)
             continue;
         int64_t ic = c / rows, ir = c % rows, dist;
         if (vertical) {

@@ -543,6 +543,8 @@ static void desk_overlay_layer(void *ctx, struct surface *b, struct rect r)
     if (desk_menus.menu_open && desk_menus.panel_under)     /* 1.5 stage 15e: the panel under a tile's menu */
         ui_menu_draw_tiles(&c, &desk_menus.panel, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
                            files_app_panel_tiles());
+    if (desk_menus.menu_open && desk_menus.sub_open)        /* 1.6a D2: the menu whose child is open */
+        ui_menu_draw(&c, &desk_menus.parent, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH);
     if (desk_menus.menu_open)           /* 1.5 stage 15e: the M panel's pins from files_app */
         ui_menu_draw_tiles(&c, &desk_menus.menu, &fonts, desk_menu_scratch, UI_ABOUT_SCRATCH,
                            desk_menus.menu.kind == UI_MENU_M ? files_app_panel_tiles() : 0);
@@ -838,15 +840,18 @@ static const char *const desk_menu_names[] = { "M panel", "desktop", "Files item
                                                              * Redo rows keep their menu's name */
                                                             "desktop", "desktop", "desktop", "Files space",
                                                             "Files space", "Files space",
-                                                            "Files more" };     /* 1.6a R3: the header's "..." */
+                                                            "Files more",       /* 1.6a R3: the header's "..." */
+                                                            "View", "Sort by", "New" };     /* 1.6a D2: child menus */
 _Static_assert(sizeof(desk_menu_names) / sizeof(desk_menu_names[0]) == UI_MENU_KINDS,
                "desk_menu_names: one name per kind (1.6 stage 3)");
 static const char *const desk_whys[] = { "the mouse", "the Super key", "Esc", "a click outside", "the Super key",
                                          "the M button", "a row chosen", "Cancel", "the close button",
                                          "the keyboard",       /* 1.5 stage 13: UI_WHY_KEYBOARD */
                                          "a tile's menu",      /* 1.5 stage 15e: UI_WHY_TILE_MENU (unused) */
-                                         "the App grid button" };     /* 1.6a R4-3: UI_WHY_APPS_BUTTON */
-_Static_assert(sizeof(desk_whys) / sizeof(desk_whys[0]) == UI_WHY_APPS_BUTTON + 1, "desk_whys: one per reason");
+                                         "the App grid button",       /* 1.6a R4-3: UI_WHY_APPS_BUTTON */
+                                         /* 1.6a D2: UI_WHY_REST, _LEFT, _ANOTHER_ROW, _CHILD */
+                                         "a rest on its row", "Left", "another row", "its child menu closing" };
+_Static_assert(sizeof(desk_whys) / sizeof(desk_whys[0]) == UI_WHY_CHILD + 1, "desk_whys: one per reason");
 
 /* 1.5 stage 13: a Files menu's rows as one '0' or '1' each (row k bit k). */
 static void desk_row_flags(uint16_t bits, int rows, char out[UI_MENU_ROWS_MAX + 1])
@@ -902,12 +907,12 @@ static void desk_log_menus(void)
                 desk_row_flags(e->greyed, rows, grey);
                 desk_row_flags(e->ticked, rows, tick);
                 desk_row_flags(e->alt, rows, alt);  /* 1.5 stage 15e: " alt <bits>" only when a row shows Unpin */
+                bool named = e->why == UI_WHY_KEYBOARD || e->why == UI_WHY_CHILD;     /* 1.6a D2: the row selected */
                 kserialf("desktop: menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s%s%s%s%s\n", menu,
                          desk_whys[e->why], e->r.x, e->r.y, e->r.w, e->r.h, grey, tick, e->alt ? " alt " : "",
                          e->alt ? alt : "",
-                         e->why != UI_WHY_KEYBOARD ? "" : e->row >= 0 ? ", " : ", no row selected",
-                         e->why == UI_WHY_KEYBOARD && e->row >= 0 ? desk_row_label(e) : "",
-                         e->why == UI_WHY_KEYBOARD && e->row >= 0 ? " selected" : "");
+                         !named ? "" : e->row >= 0 ? ", " : ", no row selected",
+                         named && e->row >= 0 ? desk_row_label(e) : "", named && e->row >= 0 ? " selected" : "");
                 break;
             }
             /* 1.5 stage 15e: the M panel shown again after a tile's menu (Esc, a press on the panel, Unpin) */
@@ -2249,6 +2254,7 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
     desk_menus.panel_tiles = files_app_panel_count;     /* 1.5 stage 15e: the M panel's tiles, its pins checked */
     desk_menus.tile_key = files_app_tile_key;           /* 1.5 stage 15f: a pinned tile's path */
     desk_menus.undo_acts = files_app_undo_acts;         /* 1.6 stage 3: the Undo and Redo rows */
+    desk_menus.child_bits = files_app_desk_child;       /* 1.6a D2: View's, Sort by's and New's greyed, ticked rows */
     desk_menus.mpanel_size = (uint8_t)desk_mpanel_size; /* 1.6a R4-3 */
     if (desk_mpanel_size != UI_MPANEL_MEDIUM)
         klogf("Desktop: M panel %s (test option)\n", desk_mpanel_size == UI_MPANEL_SMALL ? "Small" : "Large");
@@ -2327,7 +2333,11 @@ void desktop_poll(void)
     /* 1.5 stage 15f: the taskbar's tooltip after the pointer rested (none while a menu or a dialog is open) */
     ui_wm_tip_poll(&wm, timer_ticks(), !desk_menus.menu_open && !desk_menus.dlg_open && !desk_menus.grid_open &&
                                            !files_app_dialog_open());     /* 1.6a R4-3: none over the App grid */
-    if (wm.n_ev)
+    /* 1.6a D2: a child menu after a rest on its row (never under Files' or the desktop's dialog) */
+    if (files_app_dialog_open())
+        ui_menus_rest_end(&desk_menus);
+    ui_menus_poll(&desk_menus, timer_ticks());
+    if (wm.n_ev || desk_menus.n_ev)
         log_events();
     compose();
 }

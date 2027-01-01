@@ -106,33 +106,40 @@ static void test_sizes_and_rows(void)
     CHECK(st->h_dp[0] == 80 && st->h_dp[1] == 40 && st->h_dp[2] == 0 && st->h_dp[3] == 40 && st->h_dp[4] == 64);
     CHECK(ui_mpanel_style_def(9) == st && ui_mpanel_style_def(-1) == st);
     ui_menu_size(UI_MENU_DESKTOP, 8, &w, &h);
-    CHECK(w == 528 && h == 484);
+    CHECK(w == 528 && h == 556);                    /* 1.6a D2 (CHANGED): 264 x 278 dp (was 242) */
     CHECK_EQ(ui_menu_rows(UI_MENU_M), 4);
-    CHECK_EQ(ui_menu_rows(UI_MENU_DESKTOP), 6);
+    CHECK_EQ(ui_menu_rows(UI_MENU_DESKTOP), 7);     /* 1.6a D2 (CHANGED): View, Sort by, Refresh, Paste, New, ... */
     /* 1.5 stage 15e (CHANGED): the apps Files, Console, About (was About, Console, Files), then Power... */
     CHECK(strcmp(ui_menu_label(UI_MENU_M, 0), "Files") == 0 && strcmp(ui_menu_label(UI_MENU_M, 3), "Power...") == 0);
     CHECK(strcmp(ui_menu_label(UI_MENU_M, 2), "About") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 0), "New Folder") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 3), "Refresh") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 4), "Open Console") == 0);
-    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 5), "About Madire OS") == 0);
+    /* 1.6a D2 (CHANGED): New Folder and New File are in New now; Refresh is row 2. */
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 0), "View") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 1), "Sort by") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 2), "Refresh") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 3), "Paste") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 4), "New") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 5), "Open Console") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 6), "About Madire OS") == 0);
     CHECK_EQ(ui_menu_action(UI_MENU_M, 0), UI_MENU_FILES);     /* 1.5 stage 15e (CHANGED): Files first */
     CHECK_EQ(ui_menu_action(UI_MENU_M, 1), UI_MENU_CONSOLE);
     CHECK_EQ(ui_menu_action(UI_MENU_M, 2), UI_MENU_ABOUT);
     CHECK_EQ(ui_menu_action(UI_MENU_M, 3), UI_MENU_POWER);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 0), UI_MENU_F_NEW_FOLDER);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 2), UI_MENU_F_PASTE);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 3), UI_MENU_F_REFRESH);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 4), UI_MENU_CONSOLE);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 5), UI_MENU_ABOUT);
-    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 6), UI_MENU_NONE);
+    /* 1.6a D2 (CHANGED): the submenus' rows, the others moved. */
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 0), UI_MENU_S_VIEW);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 1), UI_MENU_S_SORT);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 2), UI_MENU_F_REFRESH);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 3), UI_MENU_F_PASTE);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 4), UI_MENU_S_NEW);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 5), UI_MENU_CONSOLE);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 6), UI_MENU_ABOUT);
+    CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 7), UI_MENU_NONE);
     CHECK_EQ(ui_menu_icon(UI_MENU_M, 0), UI_ICON_OPEN);       /* 1.5 stage 15e (CHANGED): Files first */
     CHECK_EQ(ui_menu_icon(UI_MENU_M, 3), UI_ICON_POWER);
-    CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 4), UI_ICON_CONSOLE);
-    CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 3), UI_ICON_NONE);
+    CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 5), UI_ICON_CONSOLE);   /* 1.6a D2 (CHANGED): row 5, Refresh row 2 */
+    CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 2), UI_ICON_NONE);
     CHECK_EQ(ui_menu_icon(UI_MENU_M, 5), UI_ICON_NONE);
-    CHECK(strcmp(ui_menu_hint(UI_MENU_DESKTOP, 2), "Ctrl+V") == 0 && strcmp(ui_menu_hint(UI_MENU_DESKTOP, 3), "F5") == 0);
-    CHECK(ui_menu_hint(UI_MENU_DESKTOP, 4) == 0 && ui_menu_hint(UI_MENU_M, 2) == 0);
+    CHECK(strcmp(ui_menu_hint(UI_MENU_DESKTOP, 3), "Ctrl+V") == 0 && strcmp(ui_menu_hint(UI_MENU_DESKTOP, 2), "F5") == 0);
+    CHECK(ui_menu_hint(UI_MENU_DESKTOP, 5) == 0 && ui_menu_hint(UI_MENU_M, 2) == 0);
     /* 1.5 stage 15e: the M panel's rows (its tiles, then Power...), each
      * row's action; the tiles as drawn without the caller's. */
     /* 1.6a R4-3 (CHANGED): All apps is the row after Power... (tiles + 1):
@@ -223,12 +230,13 @@ static void test_placement(void)
     CHECK(same_rect(ui_menu_place_panel(4, 570, 560, UI_MPANEL_MEDIUM), 8, 8, 560, 544));     /* 8 dp from the left */
     CHECK(same_rect(ui_menu_place_panel(4, 400, 560, UI_MPANEL_MEDIUM), 8, 8, 560, 544));     /* wider than the screen */
     CHECK(same_rect(ui_menu_place_panel(4, 600, 560, UI_MPANEL_MEDIUM), 20, 8, 560, 544));
-    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 20), 10, 20, 264, 242));
-    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 900, 20), 760, 20, 264, 242));  /* moved left */
-    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 700), 10, 486, 264, 242));  /* moved up, above the taskbar */
-    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 1023, 727), 760, 486, 264, 242));
-    CHECK(same_rect(ui_menu_place_at(4, 200, 60, 150, 50), 0, 0, 264, 242));      /* never past 0 */
-    CHECK(same_rect(ui_menu_place_at(5, 800, 550, 700, 500), 470, 247, 330, 303));
+    /* 1.6a D2 (CHANGED): 278 dp high (was 242). */
+    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 20), 10, 20, 264, 278));
+    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 900, 20), 760, 20, 264, 278));  /* moved left */
+    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 10, 700), 10, 450, 264, 278));  /* moved up, above the taskbar */
+    CHECK(same_rect(ui_menu_place_at(4, 1024, 728, 1023, 727), 760, 450, 264, 278));
+    CHECK(same_rect(ui_menu_place_at(4, 200, 60, 150, 50), 0, 0, 264, 278));      /* never past 0 */
+    CHECK(same_rect(ui_menu_place_at(5, 800, 550, 700, 500), 470, 202, 330, 348));
 }
 
 static void test_rows_hit(void)
@@ -394,13 +402,13 @@ static void test_keyboard(void)
     CHECK_EQ(ui_menu_grid_move(&m, 0, -1), 9);      /* Up from Power...: the last, as before */
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 4, ui_menu_place_at(4, 1024, 728, 0, 0));
-    d.sel = 5;
+    d.sel = 6;                                      /* 1.6a D2 (CHANGED): 7 rows (was 6) */
     CHECK_EQ(ui_menu_next(&d, 1), 0);               /* wraps */
-    CHECK_EQ(ui_menu_next(&d, -1), 4);
-    d.greyed = 0x07;                                /* New Folder, New File and Paste greyed */
+    CHECK_EQ(ui_menu_next(&d, -1), 5);
+    d.greyed = 0x07;                                /* the first three rows greyed */
     d.sel = -1;
     CHECK_EQ(ui_menu_next(&d, 1), 3);
-    CHECK_EQ(ui_menu_next(&d, -1), 5);
+    CHECK_EQ(ui_menu_next(&d, -1), 6);
 }
 
 /* 1.6a R4-3: the M panel's search (the owner's GO: app names only,
@@ -582,7 +590,7 @@ static void test_picture(void)
     ui_canvas_init(&cu, &u);
     struct ui_menu d;
     ui_menu_init(&d, UI_MENU_DESKTOP, 6, ui_menu_place_at(6, 1280, 740, 1270, 730));
-    CHECK(same_rect(d.r, 1280 - 396, 740 - 363, 396, 363));      /* 1.5 stage 15b (CHANGED): 264 x 242 dp */
+    CHECK(same_rect(d.r, 1280 - 396, 740 - 417, 396, 417));      /* 1.6a D2 (CHANGED): 264 x 278 dp (was 242) */
     CHECK(ui_menu_draw(&cu, &d, &f6, scratch, UI_ABOUT_SCRATCH));
     CHECK_EQ(surface_get(&u, (uint32_t)d.r.x + 300, (uint32_t)d.r.y + 20), UI_SURFACE);
     CHECK_EQ(surface_get(&u, (uint32_t)d.r.x + 300, (uint32_t)d.r.y), UI_BORDER_PANEL);
@@ -1047,7 +1055,7 @@ static void test_undo_rows(void)
     CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 0, 0, 5, 0), "Undo Move to Trash") == 0);
     CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 0, 0, 1, 0), "Undo Move") == 0);
     CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 0, 0, 7, 0), "Undo") == 0);
-    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 1, 0, 6, 0), "New Folder") == 0);
+    CHECK(strcmp(ui_menu_label_top(UI_MENU_DESKTOP_UNDO, 1, 0, 6, 0), "View") == 0);   /* 1.6a D2 (CHANGED): was New Folder */
 }
 
 int main(void)

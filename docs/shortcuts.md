@@ -1,6 +1,6 @@
 # The Madire Keyboard Shortcuts Standard
 
-**Version:** v0.4 (Madire OS 1.6a D1): the desktop's arrows, Home and End go by the icons' places; Ctrl+Z and Ctrl+Y undo and redo a move of icons (section 4). v0.3 (Madire OS 1.6 stage 3): Ctrl+Z and Ctrl+Y, undo and redo of Files' and the desktop's actions (from section 7 into section 4); a rename field keeps them (nothing happens there). v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
+**Version:** v0.5 (Madire OS 1.6a D2): Ctrl+Shift+2, 3 and 4, the desktop icons' sizes; Right, Left and Esc in a menu with child menus; the icons' keys while the icons are hidden (section 4). v0.4 (Madire OS 1.6a D1): the desktop's arrows, Home and End go by the icons' places; Ctrl+Z and Ctrl+Y undo and redo a move of icons (section 4). v0.3 (Madire OS 1.6 stage 3): Ctrl+Z and Ctrl+Y, undo and redo of Files' and the desktop's actions (from section 7 into section 4); a rename field keeps them (nothing happens there). v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
 
 ## 1. Rules
 
@@ -60,11 +60,13 @@ With a menu open, a Super shortcut closes the menu first; with the dialog open, 
 | Shift+Delete | deletes permanently, after asking | 1.5 S13 |
 | Alt+Enter | Properties (the info panel) | 1.5 S13 |
 | F5 | Refresh | 1.5 S15b |
+| Ctrl+Shift+2, Ctrl+Shift+3, Ctrl+Shift+4 | the desktop, with no window focused: Large, Medium, Small icons (View's rows) | 1.6a D2 |
+| Right or Enter; Left or Esc | in a menu, on a row with ›: opens its child menu with the first row selected; in the child: closes it alone (Esc again closes the menu) | 1.6a D2 |
 | Alt+Left, Alt+Right, Alt+Up | Back, Forward, Up (Files) | 1.5 S12 |
 | Backspace | Up (Files) | 1.5 S12 |
 | Esc | in Files: cancels the rename, else closes the info panel, else closes the window; cancels a drag or a box selection (the selection put back); answers Cancel in the question panel | 1.5 S12, S13 |
 
-With no window focused, any other key on the desktop does nothing (since 1.6 S2; in 1.5 it opened the Console window, which now opens with Ctrl+Alt+T, section 2).
+With no window focused, any other key on the desktop does nothing (since 1.6 S2; in 1.5 it opened the Console window, which now opens with Ctrl+Alt+T, section 2). While the desktop's icons are hidden (View, Show desktop icons off; 1.6a D2) the keys that act on them do nothing: the arrows, Home, End, Enter, F2, Delete, Ctrl+A, Ctrl+C, Ctrl+X, Copy as path, a letter or a digit.
 
 ## 5. Text fields, the Text Viewer and the Console window (1.5)
 

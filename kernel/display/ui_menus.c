@@ -52,6 +52,12 @@ void ui_menus_init(struct ui_menus *m, struct ui_wm *wm, struct ui_window *about
     m->grid_query_cap = 0;
     m->apps_cell = (struct rect){ 0, 0, 0, 0 };
     m->apps_state = UI_M_NORMAL;
+    m->sub_open = false;                /* 1.6a D2 */
+    m->rest = 0;
+    m->rest_row = -1;
+    m->rest_at = 0;
+    m->child_bits = 0;
+    ui_menu_init(&m->parent, UI_MENU_DESKTOP, wm->scale, (struct rect){ 0, 0, 0, 0 });
     m->n_ev = 0;
     m->lost_ev = 0;
 }
@@ -323,6 +329,25 @@ static enum ui_menu_kind menus_undo_kind(const struct ui_menus *m, enum ui_menu_
     return u;
 }
 
+/* 1.6a D2: a menu just opened: no child open, no wait; its parent rows
+ * whose child has no live row greyed. */
+static void menus_opened(struct ui_menus *m)
+{
+    m->sub_open = false;
+    m->rest = 0;
+    m->rest_row = -1;
+    if (m->menu.kind == UI_MENU_M || !m->child_bits)
+        return;
+    for (int i = 0; i < ui_menu_count(&m->menu) && i < 16; i++) {
+        enum ui_menu_kind k = ui_menu_child(ui_menu_row_action(&m->menu, i));
+        if (k == UI_MENU_KINDS)
+            continue;
+        uint16_t ticked = 0, all = (uint16_t)((1u << ui_menu_rows(k)) - 1u);
+        if ((m->child_bits(k, &ticked) & all) == all)
+            m->menu.greyed = (uint16_t)(m->menu.greyed | (1u << i));
+    }
+}
+
 static void menus_open(struct ui_menus *m, enum ui_menu_kind k, bool by_key)
 {
     uint8_t undo = 0, redo = 0;
@@ -351,6 +376,7 @@ static void menus_open(struct ui_menus *m, enum ui_menu_kind k, bool by_key)
         m->menu.undo_act = undo;
         m->menu.redo_act = redo;
     }
+    menus_opened(m);                    /* 1.6a D2 */
     if (by_key) {
         m->menu.sel = 0;
         m->menu.ring = true;
@@ -391,6 +417,63 @@ static void menus_copy_menu(struct ui_menu *dst, const struct ui_menu *src)
     dst->field = src->field;
 }
 
+/* 1.6a D2: the open child closed: its parent is `menu` again, as it was. */
+static void menus_sub_drop(struct ui_menus *m, enum ui_menus_why why)
+{
+    menus_damage(m, m->menu.r);
+    struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_CLOSE);
+    if (e)
+        e->why = why;
+    m->sub_open = false;
+    m->rest = 0;
+    menus_copy_menu(&m->menu, &m->parent);
+    menus_damage(m, m->menu.r);
+}
+
+/* 1.6a D2: the child closed alone, its parent shown with row `row`
+ * selected (ring: by the keyboard). */
+static void menus_sub_back(struct ui_menus *m, enum ui_menus_why why, int row, bool ring)
+{
+    menus_sub_drop(m, why);
+    m->menu.sel = row;
+    m->menu.ring = ring;
+    struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_OPEN);
+    if (e)
+        e->why = UI_WHY_CHILD;
+}
+
+/* 1.6a D2: the child of row `row` of the open menu opens beside it; false
+ * (nothing changes) if the row has none or is greyed, or a child is open. */
+static bool menus_open_child(struct ui_menus *m, int row, bool by_key, enum ui_menus_why why)
+{
+    if (!m->menu_open || m->sub_open || m->menu.kind == UI_MENU_M || !ui_menu_row_live(&m->menu, row))
+        return false;
+    enum ui_menu_kind k = ui_menu_child(ui_menu_row_action(&m->menu, row));
+    if (k == UI_MENU_KINDS)
+        return false;
+    uint32_t s = m->wm->scale;
+    struct rect r = ui_menu_place_child(k, s, m->wm->width, m->wm->bar_y, m->menu.r, ui_menu_row_rect(&m->menu, row));
+    menus_damage(m, m->menu.r);
+    menus_copy_menu(&m->parent, &m->menu);
+    m->parent.sel = row;
+    m->parent.ring = false;
+    ui_menu_init(&m->menu, k, s, r);
+    if (m->child_bits)
+        m->menu.greyed = m->child_bits(k, &m->menu.ticked);
+    if (by_key) {
+        m->menu.sel = ui_menu_next(&m->menu, 1);
+        m->menu.ring = true;
+    }
+    m->sub_open = true;
+    m->rest = 0;
+    m->rest_row = (int16_t)row;         /* the pointer must leave the row before it opens again by resting */
+    menus_damage(m, r);
+    struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_OPEN);
+    if (e)
+        e->why = why;
+    return true;
+}
+
 /* The open menu closed; 1.5 stage 15e: a tile's menu over the panel
  * closes alone with `back` (the panel shown again, an "opened" event with
  * UI_WHY_TILE_MENU), else the panel closes with it. */
@@ -398,6 +481,9 @@ static void menus_close_to(struct ui_menus *m, enum ui_menus_why why, bool back)
 {
     if (!m->menu_open)
         return;
+    if (m->sub_open)
+        menus_sub_drop(m, why);         /* 1.6a D2: the child, then its parent */
+    m->rest = 0;
     m->menu_open = false;
     menus_damage(m, m->menu.r);
     struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_CLOSE);
@@ -424,6 +510,10 @@ static void menus_close_to(struct ui_menus *m, enum ui_menus_why why, bool back)
 
 static void menus_close(struct ui_menus *m, enum ui_menus_why why)
 {
+    if (m->menu_open && m->sub_open && why == UI_WHY_ESC) {
+        menus_sub_back(m, why, m->parent.sel, true);    /* 1.6a D2: Esc closes the child alone */
+        return;
+    }
     menus_close_to(m, why, why == UI_WHY_ESC);  /* 1.5 stage 15e: Esc on a tile's menu: back to the panel */
 }
 
@@ -499,6 +589,10 @@ static void menus_choose(struct ui_menus *m, int row, bool by_key)
 {
     enum ui_menu_action a = ui_menu_row_action(&m->menu, row);    /* 1.5 stage 15e: its alternative's too */
     enum ui_menu_kind kind = m->menu.kind;
+    if (ui_menu_child(a) != UI_MENU_KINDS) {
+        (void)menus_open_child(m, row, by_key, by_key ? UI_WHY_KEYBOARD : UI_WHY_MOUSE);   /* 1.6a D2: the menu stays */
+        return;
+    }
     int tile = m->menu_tile;            /* 1.5 stage 15e: a tile's menu's tile (the close clears it) */
     struct ui_menus_event *e = menus_event(m, UI_MEV_MENU_CHOSEN);
     if (e)
@@ -616,6 +710,7 @@ static void menus_open_kind(struct ui_menus *m, enum ui_menu_kind k, int32_t x, 
     m->menu.greyed = greyed;
     m->menu.ticked = ticked;
     m->menu.alt = alt;                  /* 1.5 stage 15e */
+    menus_opened(m);                    /* 1.6a D2 */
     if (by_key) {
         m->menu.sel = ui_menu_next(&m->menu, 1);
         m->menu.ring = true;
@@ -948,11 +1043,86 @@ void ui_menus_panel_refresh(struct ui_menus *m, int removed)
     menus_update_m(m);
 }
 
+/* 1.6a D2: the pointer moved onto row `row` (-1: none that waits): the wait
+ * for its child starts at the next poll, once for each time it is entered. */
+static void menus_rest_on(struct ui_menus *m, int row)
+{
+    if (row == m->rest_row)
+        return;
+    m->rest_row = (int16_t)row;
+    m->rest = row >= 0 ? 1 : 0;
+}
+
+/* 1.6a D2: the child gives way to row `row` of its parent. */
+static void menus_sub_switch(struct ui_menus *m, int row)
+{
+    menus_sub_back(m, UI_WHY_ANOTHER_ROW, row, false);
+}
+
+/* 1.6a D2: a packet with a child open and the pointer on its parent, beside
+ * the child (the rules in ui_menus.h). */
+static void menus_parent_pointer(struct ui_menus *m, bool down, bool up)
+{
+    int row = ui_menu_row_at(&m->parent, m->x, m->y);
+    if (row == m->parent.sel || !ui_menu_row_live(&m->parent, row))
+        row = -1;
+    if (!m->menu.ring)
+        menus_select(m, -1, false);
+    if (m->moved && !m->left)
+        menus_rest_on(m, row);
+    if (down && !m->left) {
+        m->left = true;
+        m->press = UI_MPRESS_MENU;
+        m->rest = 0;
+        if (row >= 0)
+            menus_sub_switch(m, row);
+    }
+    if (up && m->left)
+        menus_release(m);
+}
+
+void ui_menus_rest_end(struct ui_menus *m)
+{
+    m->rest = 0;
+}
+
+void ui_menus_poll(struct ui_menus *m, uint64_t now)
+{
+    if (!m->rest)
+        return;
+    if (!m->menu_open || m->dlg_open || m->left) {
+        m->rest = 0;
+        return;
+    }
+    if (m->rest == 1) {
+        m->rest = 2;
+        m->rest_at = now;
+        return;
+    }
+    if (now - m->rest_at < UI_MENU_REST_TICKS)
+        return;
+    int row = m->rest_row;
+    m->rest = 0;
+    if (m->sub_open)
+        menus_sub_switch(m, row);
+    (void)menus_open_child(m, row, false, UI_WHY_REST);
+    menus_update_m(m);
+}
+
 static void menus_menu_pointer(struct ui_menus *m, bool down, bool up, bool right)
 {
+    if (m->sub_open && !ui_rect_contains(m->menu.r, m->x, m->y) && ui_rect_contains(m->parent.r, m->x, m->y)) {
+        menus_parent_pointer(m, down, up);
+        return;
+    }
     int row = ui_menu_row_at(&m->menu, m->x, m->y);
     if (row >= 0 && !ui_menu_row_live(&m->menu, row))
         row = -1;                       /* 1.5 stage 13: a greyed row is as no row */
+    if (down)
+        m->rest = 0;                    /* 1.6a D2: a press ends the wait */
+    else if (m->moved && !m->left && m->menu.kind != UI_MENU_M)
+        menus_rest_on(m, !m->sub_open && row >= 0 && ui_menu_child(ui_menu_row_action(&m->menu, row)) != UI_MENU_KINDS
+                             ? row : -1);
     /* 1.6a R4-3: in the M panel only a move changes the selection ("what
      * is highlighted is what Enter opens; typing wins", the owner's rule) */
     bool rests = m->menu.kind == UI_MENU_M && !m->moved;
@@ -1262,8 +1432,16 @@ enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool p
             menus_tile_menu(m, m->menu.sel, true);
         }
     } else if (m->menu_open) {
+        if (pressed)
+            m->rest = 0;                /* 1.6a D2: a key ends the wait for a child menu */
         if (pressed && (k == UI_MKEY_UP || k == UI_MKEY_DOWN))
             menus_select(m, ui_menu_next(&m->menu, k == UI_MKEY_DOWN ? 1 : -1), true);
+        else if (pressed && k == UI_MKEY_RIGHT && m->sub_open && m->menu.sel < 0)
+            menus_select(m, ui_menu_next(&m->menu, 1), true);   /* 1.6a D2: into the child opened by the pointer */
+        else if (pressed && k == UI_MKEY_RIGHT)
+            (void)menus_open_child(m, m->menu.sel, true, UI_WHY_KEYBOARD);
+        else if (pressed && k == UI_MKEY_LEFT && m->sub_open)
+            menus_sub_back(m, UI_WHY_LEFT, m->parent.sel, true);
         else if (pressed && k == UI_MKEY_ENTER && m->menu.sel >= 0)
             menus_choose(m, m->menu.sel, true);
         else if (pressed && k == UI_MKEY_ESC)

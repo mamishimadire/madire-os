@@ -15,10 +15,8 @@
 /* 1.6a R3 (the concept, report G20-G23): a 44 dp icon 6 dp down the 92 x 82
  * cell, its name 56 dp down over a 1 dp black shadow at 0.50, the selected
  * plate accent at 0.28 with a 1 dp accent.2 edge at 0.75 (the owner; 0.60
- * planned), radius 10. */
-#define DD_ICON_DP   44
-#define DD_ICON_Y_DP 6
-#define DD_LABEL_DP  56
+ * planned), radius 10. 1.6a D2: these are Medium's measures; every size's
+ * icon and name lie where desk_size_def (ui_deskicons.h) says. */
 #define DD_RADIUS_DP 10
 #define DD_PLATE_A   72
 #define DD_EDGE_A    192                /* 1.6a R3: 0.75 (the owner, 0.60 was 2.68:1 at worst) */
@@ -42,8 +40,9 @@ struct rect ui_desk_field_rect(const struct desk_icons *d, uint32_t i)
 {
     uint32_t s = d->scale;
     struct rect it = desk_icons_cell(d, i);
-    /* 1.6a R3: on the 82 dp cell, its text where the name is (DD_LABEL_DP). */
-    return (struct rect){ it.x + ui_px(2, s), it.y + ui_px(DD_LABEL_DP - 6, s), it.w - ui_px(4, s), ui_px(26, s) };
+    /* 1.6a R3: on the 82 dp cell, its text where the name is (label_y). */
+    return (struct rect){ it.x + ui_px(2, s), it.y + ui_px(desk_size_def(d->size)->label_y - 6, s), it.w - ui_px(4, s),
+                          ui_px(26, s) };
 }
 
 struct rect ui_desk_bounds(const struct desk_icons *d, uint32_t n)
@@ -98,7 +97,7 @@ static void dd_icon(const struct ui_canvas *c, int icon, int32_t x, int32_t y, i
     ui_cicon_draw_on_dim(c, icon, x, y, px, ui_col(UI_C_BG_DEEP), DD_CUT_A);
 }
 
-/* Icon i's name, centred DD_LABEL_DP down its cell, over its shadow (1.6a
+/* Icon i's name, centred label_y down its cell, over its shadow (1.6a
  * R3: no plate). */
 static void dd_name(const struct ui_canvas *c, const struct desk_icons *d, struct rect cell, const char *name,
                     const struct font *f)
@@ -109,7 +108,8 @@ static void dd_name(const struct ui_canvas *c, const struct desk_icons *d, struc
         return;
     ui_name_shown(name, shown, sizeof(shown));
     ui_text_fit(f, shown, cell.w - 4 * ui_px(2, s), cut, sizeof(cut));
-    int32_t tw = ui_text_width(f, cut), tx = cell.x + (cell.w - tw) / 2, ty = cell.y + ui_px(DD_LABEL_DP, s);
+    int32_t tw = ui_text_width(f, cut), tx = cell.x + (cell.w - tw) / 2;
+    int32_t ty = cell.y + ui_px(desk_size_def(d->size)->label_y, s);
     /* The trace (ui_trace.h): the shadow on bg.deep stands for bg.deep (it
      * only darkens), so the name's pixels on it are judged on bg.deep; every
      * shade of it (the interface font's shadow is anti-aliased: bg.deep
@@ -135,7 +135,8 @@ void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const
     uint32_t s = d->scale;
     if (ui_rect_empty(c->clip))
         return;
-    int32_t ip = ui_px(DD_ICON_DP, s);
+    const struct desk_size_def *z = desk_size_def(d->size);     /* 1.6a D2 */
+    int32_t ip = ui_px(z->icon, s);
     for (uint32_t i = 0; i < d->n; i++) {
         struct rect cell = desk_icons_cell(d, i);
         struct ui_canvas cc = { c->s, ui_rect_intersect(c->clip, cell) };
@@ -145,7 +146,7 @@ void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const
         int icon = i == 0 ? (v->trash_full ? UI_ICON_TRASH_FULL : UI_ICON_TRASH) : v->items[i - 1u].icon;
         const char *name = i == 0 ? UI_DESK_TRASH_NAME : v->items[i - 1u].name;
         if (icon != UI_ICON_NONE)
-            dd_icon(&cc, icon, cell.x + (cell.w - ip) / 2, cell.y + ui_px(DD_ICON_Y_DP, s), ip, s,
+            dd_icon(&cc, icon, cell.x + (cell.w - ip) / 2, cell.y + ui_px(z->icon_y, s), ip, s,
                     i > 0 && v->items[i - 1u].cut);
         if (v->renaming >= 0 && (uint32_t)v->renaming == i && v->field)
             ui_textfield_draw(&cc, v->field, ui_desk_field_rect(d, i), s, f, true);

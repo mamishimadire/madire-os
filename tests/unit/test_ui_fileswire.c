@@ -334,16 +334,17 @@ static bool fw_wdrop;
 static int64_t fw_write(void *fs, struct vnode *file, uint64_t off, const void *buf, uint64_t len)
 {
     static char over[8192];
-    static const char start[] = DESK_LAYOUT_HEAD "\n20 22 /trash\n20 22 ";
+    /* 1.6a D2: version 2's head and settings line (was version 1's head). */
+    static const char start[] = DESK_LAYOUT_HEAD2 "\nsize=medium auto=0 align=1 show=1\n20 22 /trash\n20 22 ";
     if (fw_wover && off == 0 && len > sizeof(start) && len <= sizeof(over) &&
-        memcmp(buf, DESK_LAYOUT_HEAD "\n", sizeof(DESK_LAYOUT_HEAD)) == 0) {
+        memcmp(buf, DESK_LAYOUT_HEAD2 "\n", sizeof(DESK_LAYOUT_HEAD2)) == 0) {
         memcpy(over, start, sizeof(start) - 1u);
         memset(over + sizeof(start) - 1u, 'x', len - sizeof(start));
         over[len - 1u] = '\n';
         buf = over;
     }
-    if (fw_wdrop && off == 0 && len > sizeof(DESK_LAYOUT_HEAD) &&
-        memcmp(buf, DESK_LAYOUT_HEAD "\n", sizeof(DESK_LAYOUT_HEAD)) == 0) {
+    if (fw_wdrop && off == 0 && len > sizeof(DESK_LAYOUT_HEAD2) &&
+        memcmp(buf, DESK_LAYOUT_HEAD2 "\n", sizeof(DESK_LAYOUT_HEAD2)) == 0) {
         uint64_t cut = len - 1u;
         while (cut > 0 && ((const char *)buf)[cut - 1u] != '\n')
             cut--;
@@ -526,6 +527,7 @@ static void fw_setup(void)
                                      .h = 433 };
     ui_menus_init(&fw_mn, &fw_wm, &fw_about, &fw_console, (struct rect){ 0, 728, 40, 40 }, &fw_fonts);
     fw_mn.undo_acts = files_app_undo_acts;  /* 1.6 stage 3: as desktop.c connects it */
+    fw_mn.child_bits = files_app_desk_child;        /* 1.6a D2: likewise */
     /* Files, field by field as desktop.c sets it up. */
     files_app_options(false, false, false);
     fw_env.files = &fw_files_win;
@@ -1537,16 +1539,27 @@ static void test_tpins_wired(void)
     CHECK_EQ(fa_m->tpins.n, 0);
     CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 0);
     CHECK_EQ(fw_tb_n, 0);
-    /* An app by its name. */
-    files_app_tpin_key("Console", false);
+    /* An app by its name (1.6a D2, CHANGED: About; was Console, which has a
+     * fixed tile and is refused now, as Files is). */
+    files_app_tpin_key("About", false);
     CHECK_EQ(fa_m->tpins.n, 1);
-    CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 8);
-    CHECK(strcmp(buf, "Console\n") == 0);
-    CHECK(fw_tb_n == 1 && strcmp(fw_tb_key0, "Console") == 0);
-    files_app_tpin_key("Console", false);       /* already pinned: nothing */
+    CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 6);
+    CHECK(strcmp(buf, "About\n") == 0);
+    CHECK(fw_tb_n == 1 && strcmp(fw_tb_key0, "About") == 0);
+    files_app_tpin_key("About", false);         /* already pinned: nothing */
     CHECK_EQ(fa_m->tpins.n, 1);
-    files_app_tpin_key("Console", true);
+    files_app_tpin_key("About", true);
     CHECK_EQ(fa_m->tpins.n, 0);
+    static const char *const fixed[2] = { "Files", "Console" };
+    for (int f = 0; f < 2; f++) {
+        files_app_tpin_key(fixed[f], false);
+        CHECK_EQ(fa_m->tpins.n, 0);
+        CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 0);
+        CHECK(files_app_dialog_open());         /* "Some items can't be pinned." */
+        files_app_dialog_key(KEY_ENTER, true);
+        files_app_dialog_key(KEY_ENTER, false);
+        CHECK(!files_app_dialog_open());
+    }
     /* A pinned tile's key: its path; none for an app tile or past the pins. */
     CHECK(files_app_tile_key(0) == 0 && files_app_tile_key(UI_MENU_APPS) == 0);
     /* A pin whose item is gone: dropped when laid out, the file saved again. */
@@ -4344,14 +4357,14 @@ static void test_desk_places_kept(void)
     CHECK(n0 >= 3 && cols > 1 && rows > 1);
     /* Places in use: the Trash at the bottom right, saved. */
     fa_d->lay_on = true;
-    fa_d->lay_want[0] = desk_layout_cell_place(cols - 1u, rows - 1u);
+    fa_d->lay_want[0] = desk_layout_cell_place(fa_di.size, cols - 1u, rows - 1u);
     fa_lay_arrange();
     CHECK_EQ(fa_d->lay_cell[0], (cols - 1u) * rows + rows - 1u);
     fw_klog_clear();
     CHECK_EQ(fa_lay_save("a test"), 0);
     CHECK(fw_klog_has("Files: desktop: the icon places saved (a test): "));
     int64_t lw = fw_cat(DESK_LAYOUT_FILE, was, sizeof(was));
-    CHECK(lw > 24 && strncmp(was, DESK_LAYOUT_HEAD "\n", 24) == 0);
+    CHECK(lw > 24 && strncmp(was, DESK_LAYOUT_HEAD2 "\n", 24) == 0);       /* 1.6a D2: version 2 (was 1) */
     for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
         cells[i] = fa_d->lay_cell[i];
     /* The folder renamed away (here through the filesystem; the Console
@@ -4376,6 +4389,8 @@ static void test_desk_places_kept(void)
     fa_d->lay_grab_x = fa_d->lay_grab_y = 0;
     fa_lay_move(fa_di.area.x + 30, fa_di.area.y + 30);
     CHECK(fw_klog_has("Files: desktop: the Desktop folder could not be read: nothing moved"));
+    CHECK(fw_dlg_says("Icons not moved: the Desktop folder can't be read."));      /* 1.6a D2 (item K) */
+    CHECK(files_app_dialog_open() && files_app_dialog_key(KEY_ESC, true));
     CHECK_EQ(fa_d->lay_cell[0], cells[0]);
     fa_di.sel[0] = 0;
     fa_d->lay_held = -1;
@@ -4435,7 +4450,7 @@ static void test_desk_places_kept(void)
     /* F1: the Trash moved, then Ctrl+Z while a reading fails: nothing
      * moves, the Move stays the newest record; after a good reading the
      * undo puts the Trash back. */
-    struct desk_place to = desk_layout_cell_place(cols - 2u, rows - 1u);
+    struct desk_place to = desk_layout_cell_place(fa_di.size, cols - 2u, rows - 1u);
     fa_di.sel[0] = 1;
     fa_d->lay_held = 0;
     fa_d->lay_grab_x = fa_d->lay_grab_y = 0;
@@ -4455,6 +4470,8 @@ static void test_desk_places_kept(void)
     fw_klog_clear();
     fa_undo_start(false, true);
     CHECK(fw_klog_has("Files: undo: the Desktop folder could not be read: nothing moved (the Move kept)"));
+    CHECK(fw_dlg_says("Icons not moved: the Desktop folder can't be read."));      /* 1.6a D2 (item K) */
+    CHECK(files_app_dialog_open() && files_app_dialog_key(KEY_ESC, true));
     CHECK_EQ(undo_top(&fa_u->hist, UNDO_L_UNDO), top);
     CHECK_EQ(fa_d->lay_cell[0], moved_cell);
     CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, FA_DESKFAIL_FILE), 0);
@@ -4531,7 +4548,7 @@ static void test_desk_places_kept(void)
      * one, then a new item: packed, never at the old drop's place. */
     fa_d->lay_drop = true;
     fa_d->lay_drop_end = fa_d->lay_drop_last = false;
-    fa_d->lay_drop_at = desk_layout_cell_place(cols - 1u, 0);
+    fa_d->lay_drop_at = desk_layout_cell_place(fa_di.size, cols - 1u, 0);
     fw_file(FA_DESKFAIL_FILE, "x\n");
     files_app_desk_focus();
     fw_desk_settle();
@@ -4586,7 +4603,7 @@ static void test_desk_places_kept(void)
     for (int k = 0; k < 2; k++) {
         memset(e_file, 'x', sizeof(e_file) - 1u);
         e_file[sizeof(e_file) - 1u] = '\0';
-        memcpy(e_file, k == 0 ? "madire-desktop-layout 2\n" : DESK_LAYOUT_HEAD "\n", 24);
+        memcpy(e_file, k == 0 ? "madire-desktop-layout 3\n" : DESK_LAYOUT_HEAD "\n", 24);       /* 1.6a D2: 3 (was 2) */
         struct vnode *en = NULL;                /* written in pieces: one write takes 12 KiB at most */
         CHECK_EQ(vfs_create(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, VNODE_FILE, 0644, &en), 0);
         for (uint64_t o = 0; en && o < sizeof(e_file) - 1u; o += 4096u) {
@@ -4616,7 +4633,7 @@ static void test_desk_places_kept(void)
     /* F3: a later version's file, read at the next first reading: refused,
      * kept; a save then touches nothing. */
     CHECK(!fw_exists(DESK_LAYOUT_FILE));        /* removed by review E's case */
-    fw_file(DESK_LAYOUT_FILE, "madire-desktop-layout 2\nanything at all\n");
+    fw_file(DESK_LAYOUT_FILE, "madire-desktop-layout 3\nanything at all\n");
     fa_d->lay_read = false;
     fw_klog_clear();
     files_app_desk_focus();
@@ -4628,7 +4645,7 @@ static void test_desk_places_kept(void)
     CHECK_EQ(fa_lay_save("a move"), 0);
     CHECK(fw_klog_has("Files: desktop: the icon places not saved (a move): a later version's file is kept"));
     CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0);
-    CHECK(strcmp(now, "madire-desktop-layout 2\nanything at all\n") == 0);
+    CHECK(strcmp(now, "madire-desktop-layout 3\nanything at all\n") == 0);
     CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW));
     /* The places as the earlier cases found them: none, no file. */
     CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
@@ -4658,8 +4675,8 @@ static void test_desk_full(void)
     CHECK(z > 0 && !fa_d->lay_on && fa_di.n < cells);
     if (z <= 0)
         return;
-    struct desk_place before = desk_layout_cell_place(fa_d->lay_cell[z] / rows, fa_d->lay_cell[z] % rows);
-    struct desk_place to = desk_layout_cell_place(cols - 1u, 0);
+    struct desk_place before = desk_layout_cell_place(fa_di.size, fa_d->lay_cell[z] / rows, fa_d->lay_cell[z] % rows);
+    struct desk_place to = desk_layout_cell_place(fa_di.size, cols - 1u, 0);
     fa_di.sel[z] = 1;
     fa_d->lay_held = z;
     fa_d->lay_grab_x = fa_d->lay_grab_y = 0;
@@ -4743,7 +4760,7 @@ static void test_desk_third(void)
     fw_desk_fresh();
     uint32_t cols = fa_di.cols, rows = fa_di.rows;
     CHECK(fa_d->lay_read && !fa_d->lay_on && !fw_exists(DESK_LAYOUT_FILE) && fa_di.n >= 2);
-    struct desk_place to = desk_layout_cell_place(cols - 1u, rows - 1u);
+    struct desk_place to = desk_layout_cell_place(fa_di.size, cols - 1u, rows - 1u);
     fa_di.sel[0] = 1;
     fa_d->lay_held = 0;
     fa_d->lay_grab_x = fa_d->lay_grab_y = 0;
@@ -4774,8 +4791,8 @@ static void test_desk_third(void)
         CHECK(fw_klog_has("Files: desktop: the icon places not saved (a test): the new file failed its check: kept "
                           "until the power-off"));
         CHECK(fw_dlg_says("Icon places not saved: the new file failed its check."));
-        if (files_app_dialog_open())
-            CHECK(files_app_dialog_key(KEY_ESC, true));
+        CHECK(files_app_dialog_open());         /* 1.6a D2: checked (was closed only if open) */
+        CHECK(files_app_dialog_key(KEY_ESC, true));
         CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)), lg);
         CHECK(strcmp(now, was) == 0);
         CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW));
@@ -4812,7 +4829,7 @@ static void test_desk_third(void)
         CHECK_EQ(fw_cat(DESK_LAYOUT_FILE, was, sizeof(was)), fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)));
         for (uint32_t i = 0; i < fa_di.n; i++)
             fa_di.sel[i] = 0;
-        to = desk_layout_cell_place(cols - 2u, rows - 1u);
+        to = desk_layout_cell_place(fa_di.size, cols - 2u, rows - 1u);
         fa_di.sel[0] = 1;
         fa_d->lay_held = 0;
         fw_klog_clear();
@@ -4840,13 +4857,13 @@ static void test_desk_third(void)
     fw_klog_clear();
     files_app_poll(++fw_now);
     CHECK(!fa_d->lay_wait);
-    CHECK(fw_klog_has("Files: desktop: the icon places saved (after the action): "));
+    CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): "));     /* 1.6a D2: its first reason */
     /* A later version's file too big, its first chunk short (10 bytes, no
      * whole version line): refused as not read whole, kept. */
     CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
     memset(big, 'x', sizeof(big) - 1u);
     big[sizeof(big) - 1u] = '\0';
-    memcpy(big, "madire-desktop-layout 2\n", 24);
+    memcpy(big, "madire-desktop-layout 3\n", 24);       /* 1.6a D2: 3 (was 2) */
     fw_lay_file(big, sizeof(big) - 1u);
     fa_d->lay_read = false;
     fw_rmax = 10;
@@ -4873,8 +4890,10 @@ static void test_desk_third(void)
         const char *head, *reason;
         uint8_t keep;
     } vc[] = {
-        { "madire-desktop-layout 2", "not a layout file", FA_KEEP_LATER },   /* followed by 300 bytes */
-        { "madire-desktop-layout 2\r", "a later version", FA_KEEP_LATER },
+        { "madire-desktop-layout 3", "not a layout file", FA_KEEP_LATER },   /* followed by 300 bytes; 1.6a D2: 3 (was 2) */
+        { "madire-desktop-layout 3\r", "a later version", FA_KEEP_LATER },
+        { "madire-desktop-layout 2\r", "not a layout file", FA_KEEP_NONE },  /* 1.6a D2: ours, damaged */
+        { "madire-desktop-layout 2", "a bad line", FA_KEEP_NONE },   /* 1.6a D2: no settings line */
         { "madire-desktop-layout 1\r", "not a layout file", FA_KEEP_NONE },
         { "madire-desktop-layout 1 ", "not a layout file", FA_KEEP_NONE },
     };
@@ -4905,7 +4924,7 @@ static void test_desk_third(void)
             CHECK(got == (int64_t)n && memcmp(now, big, n) == 0);
         } else {
             CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): "));
-            CHECK(got >= 24 && memcmp(now, DESK_LAYOUT_HEAD "\n", 24) == 0);   /* replaced (no place in use) */
+            CHECK(got >= 24 && memcmp(now, DESK_LAYOUT_HEAD2 "\n", 24) == 0);  /* replaced (no place in use) */
             CHECK(got != (int64_t)n || memcmp(now, big, n) != 0);
         }
         fa_d->lay_on = false;
@@ -4918,6 +4937,883 @@ static void test_desk_third(void)
         fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
     files_app_desk_focus();
     fw_desk_settle();
+}
+
+/* ---- 1.6a D2 (docs/plans/1.6.md R-18): View, Sort by and the D1 rows, on
+ * the real functions behind the desktop's menus and keys ---- */
+
+/* The desktop as a first boot leaves it (no layout file, no places, the
+ * settings the defaults) with four items of known sizes: the folder
+ * d2-dir, d2-a.txt (2 bytes), d2-b.bin (40), d2-c.txt (9). */
+static const char *const fw_d2_items[4] = { "d2-dir", "d2-a.txt", "d2-b.bin", "d2-c.txt" };
+
+static void fw_d2_clean(void)
+{
+    if (files_app_dialog_open())
+        (void)files_app_dialog_key(KEY_ESC, true);
+    if (fw_exists(DESK_LAYOUT_FILE))
+        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    fa_d->lay_on = fa_d->lay_set_on = fa_d->lay_said = false;
+    fa_d->lay_keep = FA_KEEP_NONE;
+    desk_settings_default(&fa_d->lay_set);
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
+    fa_di.size = DESK_SIZE_MEDIUM;
+    fa_di.hidden = false;
+    desk_icons_resize(&fa_di, fa_di.items);
+    fa_lay_arrange();
+    fw_undo_empty();
+}
+
+static void fw_d2_begin(void)
+{
+    /* The earlier cases (1.6 stage 3 on) leave the event lists full. */
+    fw_mn.lost_ev = fw_wm.lost_ev = 0;
+    fw_clear();
+    fw_dir("/home/user/Desktop/d2-dir");
+    fw_file("/home/user/Desktop/d2-a.txt", "a\n");
+    fw_file("/home/user/Desktop/d2-b.bin", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n");
+    fw_file("/home/user/Desktop/d2-c.txt", "cccccccc\n");
+    fw_desk_fresh();
+    fw_d2_clean();
+    fw_desk_fresh();
+    CHECK(fa_d->lay_read && !fa_d->lay_on && !fa_d->lay_set_on && fa_di.at == 0);
+    CHECK_EQ(fa_di.rows, 7);
+    CHECK_EQ(fa_di.cols, 9);
+    for (int k = 0; k < 4; k++)
+        CHECK(fw_desk_icon(fw_d2_items[k]) > 0);
+}
+
+static void fw_d2_end(void)
+{
+    for (int k = 0; k < 4; k++) {
+        char p[64];
+        ksnprintf(p, sizeof(p), "/home/user/Desktop/%s", fw_d2_items[k]);
+        if (fw_exists(p))
+            CHECK_EQ(k ? vfs_unlink(&fw_vfs, fw_vfs.root, p) : vfs_rmdir(&fw_vfs, fw_vfs.root, p), 0);
+    }
+    fw_d2_clean();
+    fw_desk_fresh();
+}
+
+/* The row of the open menu that holds action a, clicked. */
+static void fw_row_click(enum ui_menu_action a)
+{
+    int row = -1;
+    for (int i = 0; i < ui_menu_count(&fw_mn.menu); i++)
+        if (ui_menu_row_action(&fw_mn.menu, i) == a)
+            row = i;
+    CHECK(row >= 0);
+    struct rect r = ui_menu_row_rect(&fw_mn.menu, row);
+    ui_menus_pointer(&fw_mn, r.x + 50, r.y + 10, true, false, false);
+    ui_menus_pointer(&fw_mn, r.x + 50, r.y + 10, false, true, false);
+}
+
+/* The desktop's menu (the Menu key, no icon selected), its row `parent`,
+ * then row a of the child, chosen as desktop.c chooses it. */
+static void fw_desk_sub(enum ui_menu_action parent, enum ui_menu_action a)
+{
+    files_app_desk_space();
+    fa_di.cursor = -1;
+    fw_clear();
+    CHECK(fw_desk_key(KEY_MENU, 0, 0));
+    CHECK(fw_mn.menu_open && !fw_mn.sub_open);
+    fw_row_click(parent);
+    CHECK(fw_mn.menu_open && fw_mn.sub_open);
+    fw_row_click(a);
+    CHECK(!fw_mn.menu_open && !fw_mn.sub_open);
+    files_app_menu(ui_menus_take_done(&fw_mn));
+    fw_desk_settle();
+    fw_clear();
+}
+
+/* Icon i dragged so that its cell's top left comes to (x, y), in dp from
+ * the area's (100 %: pixels); the pointer at its middle, 20 down. */
+static void fw_desk_drop(int32_t i, int32_t x, int32_t y)
+{
+    struct rect a = desk_icons_cell(&fa_di, (uint32_t)i);
+    int32_t gx = a.w / 2, gy = 20;
+    files_app_desk_space();
+    fw_now += 100;
+    fw_desk_ptr(a.x + gx, a.y + gy, true, false, 0);
+    fw_desk_ptr(a.x + gx + 12, a.y + gy + 12, false, false, 0);
+    fw_desk_ptr(fa_di.area.x + x + gx, fa_di.area.y + y + gy, false, false, 0);
+    fw_desk_ptr(fa_di.area.x + x + gx, fa_di.area.y + y + gy, false, true, 0);
+    fw_desk_settle();
+    files_app_desk_space();
+}
+
+/* The layout file read again as at a boot (the settings forgotten first). */
+static void fw_lay_again(void)
+{
+    desk_settings_default(&fa_d->lay_set);
+    fa_d->lay_on = fa_d->lay_set_on = false;
+    fa_di.size = DESK_SIZE_MEDIUM;
+    fa_di.hidden = false;
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        fa_d->lay_want[i] = (struct desk_place){ -1, -1 };
+    fa_d->lay_read = false;
+    fw_desk_fresh();
+    CHECK(fa_d->lay_read);
+}
+
+static bool fw_at(int32_t i, int32_t x, int32_t y)
+{
+    return i >= 0 && fa_lay_here((uint32_t)i).x == x && fa_lay_here((uint32_t)i).y == y;
+}
+
+static bool fw_in_cell(int32_t i, uint32_t col, uint32_t row)
+{
+    return i >= 0 && !fa_di.at && fa_d->lay_cell[i] == col * fa_di.rows + row;
+}
+
+static void fw_ctrl_desk(char c)
+{
+    files_app_desk_space();
+    CHECK(fw_desk_key(KEY_CHAR, c, KEY_CTRL));
+    fw_desk_settle();
+}
+
+/* View: the child menus' bits; a size through the real menus and by the
+ * keys, saved with no place in use and read back; every place the same
+ * cell at every size, one that does not fit kept for a size that does. */
+static void test_d2_sizes(void)
+{
+    static char now[8192];
+    uint16_t t = 0xFFFF;
+    fw_d2_begin();
+    CHECK(files_app_desk_child(UI_MENU_SUB_VIEW, &t) == 0 && t == 0x32);
+    CHECK(files_app_desk_child(UI_MENU_SUB_SORT, &t) == 0 && t == 0);
+    CHECK(files_app_desk_child(UI_MENU_SUB_NEW, &t) == 0 && t == 0);
+    fw_klog_clear();
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_SMALL);
+    CHECK(fw_klog_has("Files: desktop: the icons' size: Small icons, Auto arrange off, Align to grid on, icons shown"));
+    CHECK(files_app_desk_child(UI_MENU_SUB_VIEW, &t) == 0 && t == 0x34);
+    CHECK(fa_di.size == DESK_SIZE_SMALL && fa_di.rows == 9 && fa_di.cols == 11 && !fa_d->lay_on);
+    CHECK(desk_icons_cell(&fa_di, 0).w == 74 && desk_icons_cell(&fa_di, 0).h == 66);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0);
+    CHECK(strcmp(now, "madire-desktop-layout 2\nsize=small auto=0 align=1 show=1\n") == 0);
+    fw_lay_again();
+    CHECK(fa_di.size == DESK_SIZE_SMALL && fa_d->lay_set_on && !fa_d->lay_on);     /* still packed */
+    CHECK_EQ(fa_d->lay_cell[1], 1);
+    /* The keys: Ctrl+Shift+2, 3, 4, the shifted character or the digit. */
+    CHECK(fw_desk_key(KEY_CHAR, '@', KEY_CTRL | KEY_SHIFT) && fa_di.size == DESK_SIZE_LARGE);
+    CHECK(files_app_desk_child(UI_MENU_SUB_VIEW, &t) == 0 && t == 0x31);
+    CHECK(fw_desk_key(KEY_CHAR, '4', KEY_CTRL | KEY_SHIFT) && fa_di.size == DESK_SIZE_SMALL);
+    CHECK(fw_desk_key(KEY_CHAR, '#', KEY_CTRL | KEY_SHIFT) && fa_di.size == DESK_SIZE_MEDIUM);
+    CHECK(fw_desk_key(KEY_CHAR, '2', KEY_CTRL | KEY_SHIFT) && fa_di.size == DESK_SIZE_LARGE);
+    CHECK(fw_desk_key(KEY_CHAR, '3', KEY_CTRL | KEY_SHIFT) && fa_di.size == DESK_SIZE_MEDIUM);
+    fw_desk_settle();
+    /* The size already there: nothing written. */
+    int w0 = fw_writes;
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_MEDIUM);
+    CHECK_EQ(fw_writes, w0);
+    /* Places: the Trash in the last cell (8, 6), d2-c.txt in (5, 5). */
+    fw_desk_drop(0, 20 + 8 * 102, 22 + 6 * 92);
+    int32_t c = fw_desk_icon("d2-c.txt");
+    fw_desk_drop(c, 20 + 5 * 102, 22 + 5 * 92);
+    CHECK(fw_in_cell(0, 8, 6) && fw_in_cell(c, 5, 5));
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_SMALL);
+    CHECK(fw_in_cell(0, 8, 6) && fw_in_cell(c, 5, 5));
+    CHECK(fw_at(0, 20 + 8 * 84, 22 + 6 * 76));
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strstr(now, "\n692 478 /trash\n"));
+    CHECK(strstr(now, "\n440 402 d2-c.txt\n") != NULL);
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_LARGE);           /* 7 x 6: the Trash's cell is off it */
+    CHECK(fa_di.cols == 7 && fa_di.rows == 6 && fw_in_cell(c, 5, 5));
+    CHECK(fa_d->lay_cell[0] != 0xFFFFu && !fw_in_cell(0, 8, 6));
+    fw_lay_again();                                         /* kept in the file too */
+    CHECK_EQ(fa_di.size, DESK_SIZE_LARGE);
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_MEDIUM);
+    c = fw_desk_icon("d2-c.txt");
+    CHECK(fw_in_cell(0, 8, 6) && fw_in_cell(c, 5, 5));
+    /* An undo after a change of size: the same cell of the new grid. */
+    fw_desk_drop(c, 20 + 6 * 102, 22 + 2 * 92);
+    CHECK(fw_in_cell(c, 6, 2));
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_SMALL);
+    CHECK(fw_in_cell(c, 6, 2));
+    fw_ctrl_desk('z');
+    CHECK(fw_in_cell(c, 5, 5) && fw_in_cell(0, 8, 6));
+    fw_d2_end();
+}
+
+/* Align icons to grid off: icons stay exactly where dropped, never one
+ * over another, saved and read back, undone; a new item takes a spot of
+ * its own; Align on again: the nearest cells. */
+static void test_d2_free(void)
+{
+    static char now[8192];
+    uint16_t t = 0;
+    fw_d2_begin();
+    fw_klog_clear();
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_ALIGN);
+    CHECK(fw_klog_has("Files: desktop: Align to grid: Medium icons, Auto arrange off, Align to grid off, icons shown"));
+    CHECK(files_app_desk_child(UI_MENU_SUB_VIEW, &t) == 0 && t == 0x22);
+    CHECK(fa_di.at == fa_d->lay_at && fw_at(0, 20, 22) && fw_at(1, 20, 114));      /* where they were */
+    int32_t a = fw_desk_icon("d2-a.txt"), b = fw_desk_icon("d2-b.bin");
+    struct desk_place b0 = fa_lay_here((uint32_t)b), a0 = fa_lay_here((uint32_t)a);
+    fw_klog_clear();
+    fw_desk_drop(a, 503, 333);
+    CHECK(fw_at(a, 503, 333) && fw_at(b, b0.x, b0.y) && fw_at(0, 20, 22));
+    CHECK(fw_klog_has("Files: desktop: 1 icon moved ('d2-a.txt' to 503, 333); no file touched"));
+    CHECK(desk_icons_at(&fa_di, fa_di.area.x + 503 + 40, fa_di.area.y + 333 + 20) == a);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0);
+    CHECK(strstr(now, "\nsize=medium auto=0 align=0 show=1\n") && strstr(now, "\n503 333 d2-a.txt\n"));
+    /* Dropped so that it would lie over a's right part: beside it. */
+    fw_desk_drop(0, 503 + 60, 333 + 30);
+    CHECK(!fw_at(0, 20, 22) && !fw_at(0, 563, 363));
+    CHECK(!desk_layout_overlap(fa_di.size, fa_lay_here(0), fa_lay_here((uint32_t)a)));
+    CHECK(fw_at(a, 503, 333));
+    /* Read back as at a boot: the same places to the pixel. */
+    struct desk_place t0 = fa_lay_here(0);
+    fw_lay_again();
+    CHECK(fa_di.at && fw_at(0, t0.x, t0.y) && fw_at(a, 503, 333) && fw_at(b, b0.x, b0.y));
+    /* One undo a move; a redo. */
+    fw_ctrl_desk('z');
+    CHECK(fw_at(0, 20, 22) && fw_at(a, 503, 333));
+    fw_ctrl_desk('z');
+    CHECK(fw_at(a, a0.x, a0.y));
+    fw_ctrl_desk('y');
+    CHECK(fw_at(a, 503, 333));
+    /* A new item: a spot of its own, no other icon moved. */
+    fw_file("/home/user/Desktop/d2-n.txt", "n\n");
+    fw_desk_fresh();
+    a = fw_desk_icon("d2-a.txt");
+    int32_t n = fw_desk_icon("d2-n.txt");
+    CHECK(n > 0 && fw_at(a, 503, 333) && fw_at(0, 20, 22));
+    for (int32_t i = 0; n > 0 && i < (int32_t)fa_di.n; i++)
+        CHECK(i == n || !desk_layout_overlap(fa_di.size, fa_lay_here((uint32_t)i), fa_lay_here((uint32_t)n)));
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-n.txt"), 0);
+    fw_desk_fresh();
+    /* Off the right and bottom edges: moved inside (1024 x 728, 92 x 82). */
+    a = fw_desk_icon("d2-a.txt");
+    fw_desk_drop(a, 970, 690);
+    CHECK(fw_at(a, 1024 - 92, 728 - 82));
+    fw_ctrl_desk('z');
+    CHECK(fw_at(a, 503, 333));
+    /* The pointer on a file's icon: it takes no drop, so b goes to the free
+     * spot beside it (with Align on, as D1: nothing moves). */
+    b = fw_desk_icon("d2-b.bin");
+    fw_desk_drop(b, 503 + 5, 333 + 4);
+    CHECK(!fw_at(b, b0.x, b0.y) && fw_at(a, 503, 333));
+    CHECK(!desk_layout_overlap(fa_di.size, fa_lay_here((uint32_t)a), fa_lay_here((uint32_t)b)));
+    fw_ctrl_desk('z');
+    CHECK(fw_at(b, b0.x, b0.y));
+    /* On again: (503, 333) is nearest column 5 (530), row 3 (298). */
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_ALIGN);
+    CHECK(fa_di.at == 0 && fw_in_cell(a, 5, 3));
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strstr(now, "\n530 298 d2-a.txt\n"));
+    fw_d2_end();
+}
+
+/* The cells of the n icons shown are the first n, one each. */
+static bool fw_no_holes(void)
+{
+    uint8_t used[DESK_ICONS_MAX] = { 0 };
+    for (uint32_t i = 0; i < fa_di.n; i++) {
+        if (fa_d->lay_cell[i] >= fa_di.n || used[fa_d->lay_cell[i]])
+            return false;
+        used[fa_d->lay_cell[i]] = 1;
+    }
+    return true;
+}
+
+/* Auto arrange: no holes, a drag changes the order only, Align greyed and
+ * its row without effect, an item gone leaves no hole; off: they stay. */
+static void test_d2_auto(void)
+{
+    static char now[8192];
+    uint16_t t = 0;
+    fw_d2_begin();
+    int32_t c = fw_desk_icon("d2-c.txt");
+    fw_desk_drop(c, 20 + 6 * 102, 22 + 3 * 92);
+    CHECK(fw_in_cell(c, 6, 3) && !fw_no_holes());
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_AUTO);
+    CHECK(fw_no_holes() && fa_d->lay_cell[c] == fa_di.n - 1u);      /* the last place, so the last cell */
+    CHECK(files_app_desk_child(UI_MENU_SUB_VIEW, &t) == 0x10 && t == 0x3A);
+    files_app_menu(UI_MENU_D_ALIGN);
+    CHECK(fa_d->lay_set.align && fa_d->lay_set.automatic);
+    /* The Trash dropped far away: the last, the others one up, in order. */
+    uint16_t was[DESK_ICONS_MAX];
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        was[i] = fa_d->lay_cell[i];
+    fw_desk_drop(0, 20 + 7 * 102, 22 + 5 * 92);
+    CHECK(fw_no_holes() && fa_d->lay_cell[0] == fa_di.n - 1u);
+    for (uint32_t i = 1; i < fa_di.n; i++)
+        CHECK_EQ(fa_d->lay_cell[i], was[i] - 1u);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strstr(now, "\nsize=medium auto=1 align=1 show=1\n"));
+    fw_lay_again();
+    CHECK(fw_no_holes() && fa_d->lay_cell[0] == fa_di.n - 1u);
+    fw_ctrl_desk('z');
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        CHECK_EQ(fa_d->lay_cell[i], was[i]);
+    /* Dropped on a file's icon (every cell is taken): it takes that cell,
+     * those from there on one down; a folder's icon still takes the drop. */
+    int32_t b = fw_desk_icon("d2-b.bin");
+    CHECK(was[b] < was[c]);
+    fw_desk_drop(c, fa_lay_here((uint32_t)b).x, fa_lay_here((uint32_t)b).y);
+    CHECK(fw_no_holes() && fa_d->lay_cell[c] == was[b]);
+    for (int32_t i = 0; i < (int32_t)fa_di.n; i++)
+        CHECK(i == c || fa_d->lay_cell[i] == was[i] + (was[i] >= was[b] && was[i] < was[c] ? 1u : 0u));
+    fw_ctrl_desk('z');
+    CHECK_EQ(fa_d->lay_cell[c], was[c]);
+    int32_t dir = fw_desk_icon("d2-dir");
+    fw_desk_drop(fw_desk_icon("d2-a.txt"), fa_lay_here((uint32_t)dir).x, fa_lay_here((uint32_t)dir).y);
+    CHECK(fw_exists("/home/user/Desktop/d2-dir/d2-a.txt") && !fw_exists("/home/user/Desktop/d2-a.txt"));
+    fw_desk_fresh();
+    CHECK(fw_no_holes());
+    fw_ctrl_desk('z');                          /* the file's move undone */
+    CHECK(!fw_exists("/home/user/Desktop/d2-dir/d2-a.txt"));
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-a.txt"), 0);
+    fw_desk_fresh();
+    CHECK(fw_no_holes());
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_AUTO);
+    CHECK(fw_no_holes() && !fa_d->lay_set.automatic);
+    CHECK(files_app_desk_child(UI_MENU_SUB_VIEW, &t) == 0 && t == 0x32);
+    c = fw_desk_icon("d2-c.txt");
+    fw_desk_drop(c, 20 + 6 * 102, 22 + 3 * 92);     /* and it may leave holes again */
+    CHECK(fw_in_cell(c, 6, 3));
+    fw_d2_end();
+}
+
+/* The icons in the order of their cells: the Trash, the folders, then the
+ * files, two files a and b in order by `by`; no hole. */
+static void fw_sorted(enum desk_sort by)
+{
+    const struct files_folder *f = fa_dfolder();
+    int32_t at[DESK_ICONS_MAX];
+    for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
+        at[i] = 1;
+    CHECK(fw_no_holes());
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        at[fa_d->lay_cell[i] < DESK_ICONS_MAX ? fa_d->lay_cell[i] : 0] = (int32_t)i;
+    CHECK_EQ(at[0], 0);
+    for (uint32_t k = 2; k < fa_di.n; k++) {
+        const struct files_entry *p = &f->e[at[k - 1] - 1], *q = &f->e[at[k] - 1];
+        bool pd = p->kind == FILES_K_DIR, qd = q->kind == FILES_K_DIR;
+        CHECK(pd || !qd);
+        if (by == DESK_SORT_SIZE && !pd && !qd)
+            CHECK(p->size >= q->size);
+        if (by == DESK_SORT_DATE && pd == qd)
+            CHECK(p->mtime >= q->mtime);
+        if (by == DESK_SORT_NAME && pd == qd)
+            CHECK(at[k - 1] < at[k]);           /* Files' order */
+    }
+}
+
+/* Sort by: once, in place of the places there were; one Ctrl+Z puts them
+ * all back (the owner's Q1 A); the settings stay. */
+static void test_d2_sort(void)
+{
+    fw_d2_begin();
+    int32_t a = fw_desk_icon("d2-a.txt"), b = fw_desk_icon("d2-b.bin"), c = fw_desk_icon("d2-c.txt");
+    fw_desk_drop(0, 20 + 8 * 102, 22 + 6 * 92);
+    fw_desk_drop(c, 20 + 5 * 102, 22 + 5 * 92);
+    struct desk_place was[DESK_ICONS_MAX];
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        was[i] = fa_lay_here(i);
+    int32_t top = undo_top(&fa_u->hist, UNDO_L_UNDO);
+    fw_klog_clear();
+    fw_desk_sub(UI_MENU_S_SORT, UI_MENU_D_SORT_SIZE);
+    CHECK(fw_klog_has("Files: desktop: icons sorted by size: "));
+    CHECK(fw_klog_has("Files: desktop: the icon places saved (a sort): "));
+    fw_sorted(DESK_SORT_SIZE);
+    CHECK(fa_d->lay_cell[b] < fa_d->lay_cell[c] && fa_d->lay_cell[c] < fa_d->lay_cell[a]);
+    CHECK(fa_d->lay_set.align && !fa_d->lay_set.automatic);
+    CHECK(undo_top(&fa_u->hist, UNDO_L_UNDO) != top);
+    fw_ctrl_desk('z');                          /* one undo: all of them */
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        CHECK(fw_at((int32_t)i, was[i].x, was[i].y));
+    CHECK_EQ(undo_top(&fa_u->hist, UNDO_L_UNDO), top);
+    fw_ctrl_desk('y');
+    fw_sorted(DESK_SORT_SIZE);
+    fw_desk_sub(UI_MENU_S_SORT, UI_MENU_D_SORT_NAME);
+    fw_sorted(DESK_SORT_NAME);
+    /* The type: .bin before .txt; a and c by name. */
+    fw_desk_sub(UI_MENU_S_SORT, UI_MENU_D_SORT_TYPE);
+    fw_sorted(DESK_SORT_TYPE);
+    CHECK(fa_d->lay_cell[b] < fa_d->lay_cell[a] && fa_d->lay_cell[a] < fa_d->lay_cell[c]);
+    fw_desk_sub(UI_MENU_S_SORT, UI_MENU_D_SORT_DATE);
+    fw_sorted(DESK_SORT_DATE);
+    /* Sorted as they are: nothing recorded or written. */
+    top = undo_top(&fa_u->hist, UNDO_L_UNDO);
+    int w0 = fw_writes;
+    fw_desk_sub(UI_MENU_S_SORT, UI_MENU_D_SORT_DATE);
+    CHECK(fw_writes == w0 && undo_top(&fa_u->hist, UNDO_L_UNDO) == top);
+    /* With Align off: the first cells' places, then free as before. */
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_ALIGN);
+    fw_desk_drop(a, 503, 333);
+    fw_desk_sub(UI_MENU_S_SORT, UI_MENU_D_SORT_NAME);
+    CHECK(fa_di.at && fw_at(0, 20, 22) && fw_at(1, 20, 114) && fw_at(2, 20, 206));
+    fw_ctrl_desk('z');
+    CHECK(fw_at(a, 503, 333));
+    /* While the Desktop folder cannot be read: said, nothing moved. */
+    fa_d->lay_read = false;
+    files_app_menu(UI_MENU_D_SORT_NAME);
+    CHECK(fw_dlg_says("Icons not moved: the Desktop folder can't be read."));
+    CHECK(files_app_dialog_key(KEY_ESC, true) && fw_at(a, 503, 333));
+    fa_d->lay_read = true;
+    fw_d2_end();
+}
+
+/* Show desktop icons off: no icon, no key acts on one (the owner's Q6; the
+ * selection of before never reaches Delete), the desktop's menu and the
+ * other keys work, a new folder is made with no field; on again: every
+ * icon where it was. */
+static void test_d2_hidden(void)
+{
+    static char now[8192];
+    uint16_t t = 0;
+    fw_d2_begin();
+    int32_t a = fw_desk_icon("d2-a.txt");
+    fw_desk_drop(a, 20 + 5 * 102, 22 + 5 * 92);
+    fw_desk_click(a);
+    CHECK(fa_di.sel[a] && fa_di.cursor == a);
+    files_app_menu(UI_MENU_D_SHOW);             /* with a selection */
+    CHECK(fa_di.n == 0 && fa_di.hidden && desk_icons_nsel(&fa_di) == 0);
+    CHECK(desk_icons_at(&fa_di, fa_di.area.x + 20 + 5 * 102 + 40, fa_di.area.y + 22 + 5 * 92 + 20) == -1);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strstr(now, "\nsize=medium auto=0 align=1 show=0\n"));
+    CHECK(strstr(now, "\n530 482 d2-a.txt\n") != NULL);
+    static const uint8_t keys[] = { KEY_DELETE, KEY_ENTER, KEY_KP_ENTER, KEY_F2, KEY_UP, KEY_DOWN, KEY_LEFT,
+                                    KEY_RIGHT, KEY_HOME, KEY_END };
+    fw_clear();
+    for (uint32_t k = 0; k < sizeof(keys); k++) {
+        CHECK(fw_desk_key(keys[k], 0, 0));
+        CHECK(fa_job == FA_JOB_NONE && !fa_drenaming && !files_app_dialog_open() && fa_di.cursor <= 0);
+    }
+    CHECK(fw_desk_key(KEY_DELETE, 0, KEY_SHIFT));       /* Delete permanently: no question */
+    CHECK(!files_app_dialog_open() && fa_job == FA_JOB_NONE);
+    CHECK(fw_desk_key(KEY_CHAR, 'a', KEY_CTRL) && fw_desk_key(KEY_CHAR, 'x', KEY_CTRL));
+    CHECK(fw_desk_key(KEY_CHAR, 'd', 0) && fa_di.cursor <= 0);
+    fw_desk_settle();
+    CHECK(fw_exists("/home/user/Desktop/d2-a.txt"));
+    /* The guards apart: the keys are icons' keys; Ctrl+V and F5 are not. */
+    struct key_event e = { KEY_DELETE, 0, KEY_PRESSED, 0 };
+    CHECK(fa_desk_icon_key(&e));
+    e = (struct key_event){ KEY_CHAR, 'v', KEY_PRESSED | KEY_CTRL, 0 };
+    CHECK(!fa_desk_icon_key(&e));
+    e = (struct key_event){ KEY_F5, 0, KEY_PRESSED, 0 };
+    CHECK(!fa_desk_icon_key(&e));
+    /* Sort by has nothing to sort: greyed whole; View and New live. */
+    CHECK_EQ(files_app_desk_child(UI_MENU_SUB_SORT, &t), 0xF);
+    CHECK(files_app_desk_child(UI_MENU_SUB_VIEW, &t) == 0 && t == 0x12);
+    fw_klog_clear();
+    fw_desk_sub(UI_MENU_S_NEW, UI_MENU_F_NEW_FOLDER);
+    CHECK(fw_exists("/home/user/Desktop/New Folder"));
+    CHECK(!fa_drenaming && !fa_drename_after && fa_di.n == 0);
+    CHECK(fw_klog_has(" items (0 shown), the Trash "));
+    /* A boot with the icons hidden, then shown: a where it was. */
+    fw_lay_again();
+    CHECK(fa_di.hidden && fa_di.n == 0);
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_SHOW);
+    a = fw_desk_icon("d2-a.txt");
+    CHECK(!fa_di.hidden && fa_di.n > 4 && fw_in_cell(a, 5, 5) && !fa_drenaming);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/Desktop/New Folder"), 0);
+    fw_d2_end();
+}
+
+/* D2's fresh-eyes review (1 Jan 2027). MEDIUM 1: a rename open on an icon
+ * that the new size has no cell for ends (its keys would go on into a
+ * field nobody sees); on one still shown it stays. LOW 4: a View row while
+ * the Desktop folder cannot be read is refused and said, nothing changed.
+ * LOW 5: Auto arrange off with more icons than cells: they stay where they
+ * are. MEDIUM 2: with Align off and no room for one more icon, the places
+ * are kept in memory and in the file, and shown again when there is room. */
+static void fw_view(enum ui_menu_action a)      /* a row of the desktop menu's View, by the pointer: the icons as they are */
+{
+    fa_menu_src = FA_MSRC_DESKTOP;
+    files_app_menu(a);
+}
+
+/* "r" typed over a selected name, then Enter: what a field nobody sees
+ * would take as the new name "r". */
+static void fw_type_r_enter(void)
+{
+    (void)fw_desk_key(KEY_CHAR, 'r', 0);
+    (void)fw_desk_key(KEY_ENTER, 0, 0);
+    fw_desk_settle();
+    CHECK(!fw_exists("/home/user/Desktop/r") && !fw_exists("/home/user/Desktop/r.txt"));
+}
+
+static void test_d2_review(void)
+{
+    static char now[8192], was[8192];
+    char p[64];
+    fw_d2_begin();
+    for (uint32_t i = 0; i < 60; i++) {
+        ksnprintf(p, sizeof(p), "/home/user/Desktop/e%02u.txt", i);
+        fw_file(p, "");
+    }
+    fw_desk_fresh();
+    CHECK(fa_di.n == fa_di.rows * fa_di.cols && fa_di.items + 1u > fa_di.n);
+    int32_t last = (int32_t)fa_di.n - 1, a = fw_desk_icon("d2-a.txt");
+    fw_desk_click(last);
+    CHECK(fw_desk_key(KEY_F2, 0, 0) && fa_drenaming && fa_di.cursor == last);
+    fw_view(UI_MENU_D_LARGE);
+    CHECK((int32_t)fa_di.n <= last && fa_di.cursor == -1 && !fa_drenaming);
+    fw_type_r_enter();                          /* typed unseen: no file renamed */
+    for (uint32_t i = 0; i < 60; i++) {
+        ksnprintf(p, sizeof(p), "/home/user/Desktop/e%02u.txt", i);
+        CHECK(fw_exists(p));
+    }
+    fw_desk_settle();
+    fw_desk_click(a);
+    CHECK(fw_desk_key(KEY_F2, 0, 0) && fa_drenaming);
+    fw_view(UI_MENU_D_MEDIUM);
+    CHECK(fa_di.size == DESK_SIZE_MEDIUM && fa_drenaming && fa_di.cursor == a);
+    CHECK(fw_desk_key(KEY_ESC, 0, 0) && !fa_drenaming);
+    /* The same with the icons hidden while the field is open. */
+    fw_desk_settle();
+    fw_desk_click(a);
+    CHECK(fw_desk_key(KEY_F2, 0, 0) && fa_drenaming);
+    fw_view(UI_MENU_D_SHOW);
+    CHECK(fa_di.hidden && !fa_drenaming);
+    fw_type_r_enter();
+    CHECK(fw_exists("/home/user/Desktop/d2-a.txt"));
+    fw_view(UI_MENU_D_SHOW);
+    CHECK(!fa_di.hidden);
+    /* LOW 4. */
+    fw_desk_settle();
+    struct desk_settings st = fa_d->lay_set;
+    CHECK(fw_cat(DESK_LAYOUT_FILE, was, sizeof(was)) > 0);
+    fa_d->lay_read = false;                     /* as after a failed reading */
+    static const enum ui_menu_action rows[] = { UI_MENU_D_LARGE, UI_MENU_D_AUTO, UI_MENU_D_ALIGN, UI_MENU_D_SHOW };
+    for (uint32_t k = 0; k < 4; k++) {
+        fw_view(rows[k]);
+        CHECK(fw_dlg_says("View not changed: the Desktop folder can't be read."));
+        CHECK(files_app_dialog_open() && files_app_dialog_key(KEY_ESC, true));
+        CHECK(fa_d->lay_set.size == st.size && fa_d->lay_set.automatic == st.automatic && fa_d->lay_set.align == st.align &&
+              fa_d->lay_set.show == st.show && fa_di.size == st.size && !fa_di.hidden);
+    }
+    fa_d->lay_read = true;
+    /* LOW 5: a in the last cell, then Auto arrange on and off. */
+    a = fw_desk_icon("d2-a.txt");
+    uint32_t rows5 = fa_di.rows;
+    fw_desk_drop(a, 20 + 102 * (int32_t)(fa_di.cols - 1u), 22 + 92 * (int32_t)(rows5 - 1u));
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_AUTO);
+    CHECK(fa_d->lay_set.automatic && fw_no_holes());
+    struct desk_place at[DESK_ICONS_MAX];
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        at[i] = fa_lay_here(i);
+    fa_d->lay_want[a] = (struct desk_place){ 20, 22 + 92 };     /* a place kept from before */
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_AUTO);
+    CHECK(!fa_d->lay_set.automatic);
+    for (uint32_t i = 0; i < fa_di.n; i++)
+        CHECK(fw_at((int32_t)i, at[i].x, at[i].y));
+    for (uint32_t i = 0; i < 60; i++) {
+        ksnprintf(p, sizeof(p), "/home/user/Desktop/e%02u.txt", i);
+        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, p), 0);
+    }
+    fw_desk_fresh();
+    /* MEDIUM 2: an area of two cells' width and one's height, one icon in
+     * its middle; the second icon's place is off, so it finds no gap. */
+    fw_desk_sub(UI_MENU_S_VIEW, UI_MENU_D_ALIGN);
+    CHECK(fa_di.at != 0);
+    struct rect area = fa_di.area;
+    uint32_t items = fa_di.items;
+    fa_di.area.w = 20 + 102 + 92 + 20;
+    fa_di.area.h = 22 + 82 + 22;
+    desk_icons_resize(&fa_di, 1);
+    CHECK(fa_di.n == 2 && fa_lay_n() == 2);
+    fa_d->lay_want[0] = (struct desk_place){ 70, 11 };
+    fa_d->lay_want[1] = (struct desk_place){ 65, 15 };
+    fa_lay_arrange();
+    CHECK(fw_at(0, 20, 22) && fw_at(1, 122, 22));               /* shown on the grid, */
+    CHECK(fa_d->lay_want[0].x == 70 && fa_d->lay_want[0].y == 11);      /* the places kept */
+    CHECK(fa_d->lay_want[1].x == 65 && fa_d->lay_want[1].y == 15);
+    CHECK_EQ(fa_lay_save("a test"), 0);         /* and saved as they are, not the grid's */
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strstr(now, "\n70 11 /trash\n"));
+    desk_icons_resize(&fa_di, 0);
+    fa_lay_arrange();
+    CHECK(fw_at(0, 70, 11));                                    /* room again */
+    fa_di.area = area;
+    desk_icons_resize(&fa_di, items);
+    fa_lay_arrange();
+    /* MEDIUM 2 through a real reading: the first 20 icons spread so that
+     * every cell of the 9 x 7 grid touches one (the earlier cases' other
+     * icons in the gaps between); a new file on the desktop: no other icon
+     * moves, in memory or in the file, and it lies on none of them. */
+    fw_file("/home/user/Desktop/d2-e.txt", ""); /* the 20th */
+    fw_desk_fresh();
+    int32_t n = (int32_t)fa_di.n;
+    CHECK(n >= 20 && n <= 36);
+    for (int32_t i = 0; i < n; i++) {
+        at[i] = (struct desk_place){ (int16_t)((i < 20 ? 71 : 173 - 5 * 204) + 204 * (i / 4)),
+                                     (int16_t)(68 + 184 * (i % 4)) };
+        fa_d->lay_want[i] = at[i];
+    }
+    fa_lay_arrange();
+    for (int32_t i = 0; i < n; i++)
+        CHECK(fw_at(i, at[i].x, at[i].y));
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    ksnprintf(p, sizeof(p), "\n887 620 %s\n", fa_d->ditems[19 - 1].name);
+    fw_file("/home/user/Desktop/zz-new.txt", "");
+    fw_desk_fresh();
+    int32_t z = fw_desk_icon("zz-new.txt");
+    CHECK((int32_t)fa_di.n == n + 1 && z > 0);
+    for (int32_t i = 0; i < n; i++) {
+        int32_t k = i < z ? i : i + 1;          /* past the new one: one further */
+        CHECK(fw_at(k, at[i].x, at[i].y));
+        CHECK(!desk_layout_overlap(fa_di.size, fa_lay_here((uint32_t)k), fa_lay_here((uint32_t)z)));
+    }
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0);
+    CHECK(strstr(now, "\n71 68 /trash\n") && strstr(now, p) && strstr(now, " zz-new.txt\n"));
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/zz-new.txt"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-e.txt"), 0);
+    fw_d2_end();
+}
+
+/* Every icon's place as a layout file's lines (icon order, the Trash first). */
+static uint32_t fw_lay_lines(char *out, uint32_t size, const struct desk_place *at)
+{
+    uint32_t used = 0;
+    for (uint32_t i = 0; i < fa_di.n && used < size; i++)
+        used += (uint32_t)ksnprintf(out + used, size - used, "%d %d %s\n", at[i].x, at[i].y,
+                                    i == 0 ? "/trash" : fa_d->ditems[i - 1].name);
+    return used;
+}
+
+/* The owner's condition (1 Jan 2027): a layout file of version 1 (D1's) is
+ * read and upgraded: every icon at its place, the file not written by the
+ * reading alone; a new file that fails its check never replaces it; the
+ * next save writes version 2 with the same places, read back the same. */
+static void test_d2_upgrade(void)
+{
+    static char v1[8192], v2[8192], now[8192];
+    static struct desk_place at[DESK_ICONS_MAX];
+    fw_d2_begin();
+    uint32_t n = fa_di.n, cells = fa_di.rows * fa_di.cols;
+    CHECK(cells == 63 && n >= 5 && n < cells);
+    for (uint32_t i = 0; i < n; i++) {          /* scattered: no two in one cell (5 and 63 share no factor) */
+        uint32_t c = (i * 5u + 3u) % cells;
+        at[i] = desk_layout_cell_place(DESK_SIZE_MEDIUM, c / fa_di.rows, c % fa_di.rows);
+    }
+    uint32_t h1 = (uint32_t)ksnprintf(v1, sizeof(v1), "madire-desktop-layout 1\n");
+    uint32_t h2 = (uint32_t)ksnprintf(v2, sizeof(v2), "madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n");
+    CHECK(h1 == 24 && h2 == 58);
+    CHECK(fw_lay_lines(v1 + h1, sizeof(v1) - h1, at) == fw_lay_lines(v2 + h2, sizeof(v2) - h2, at));
+    /* Read as at a boot: neither refused nor kept as a later version's. */
+    fw_file(DESK_LAYOUT_FILE, v1);
+    fw_klog_clear();
+    fw_lay_again();
+    CHECK(fw_klog_has("Files: desktop: icon places read from "));
+    CHECK(!fw_klog_has("the icon places file was refused"));
+    CHECK(fa_d->lay_on && fa_d->lay_keep == FA_KEEP_NONE && fa_di.n == n);
+    CHECK(fa_d->lay_set.size == DESK_SIZE_MEDIUM && !fa_d->lay_set.automatic && fa_d->lay_set.align && fa_d->lay_set.show);
+    for (uint32_t i = 0; i < n; i++)
+        CHECK(fw_at((int32_t)i, at[i].x, at[i].y));
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strcmp(now, v1) == 0);
+    /* The check before the replace: each fault leaves the version 1 file. */
+    for (int k = 0; k < 4; k++) {
+        fa_d->lay_said = false;
+        fw_wover = k == 0;
+        fw_reio = k == 1;
+        fw_rzero = k == 2;
+        fw_wdrop = k == 3;
+        int r = fa_lay_save("a test");
+        fw_wover = fw_reio = fw_rzero = fw_wdrop = false;
+        CHECK(r != 0 && fw_dlg_says("Icon places not saved: the new file failed its check."));
+        CHECK(files_app_dialog_open() && files_app_dialog_key(KEY_ESC, true));
+        CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strcmp(now, v1) == 0);
+        CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW));
+    }
+    /* Saved: version 2, every place's line the same; read back the same. */
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strcmp(now, v2) == 0);
+    CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW));
+    fw_lay_again();
+    CHECK(fa_d->lay_on && fa_d->lay_set_on && fa_d->lay_keep == FA_KEEP_NONE && fa_di.n == n);
+    for (uint32_t i = 0; i < n; i++)
+        CHECK(fw_at((int32_t)i, at[i].x, at[i].y));
+    /* The upgrade a user makes: the version 1 file again, one icon dragged
+     * to a free cell; its line alone differs. */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    fw_file(DESK_LAYOUT_FILE, v1);
+    fw_lay_again();
+    int32_t a = fw_desk_icon("d2-a.txt");
+    uint32_t c = (n * 5u + 3u) % cells;
+    at[a] = desk_layout_cell_place(DESK_SIZE_MEDIUM, c / fa_di.rows, c % fa_di.rows);
+    fw_desk_drop(a, at[a].x, at[a].y);
+    (void)fw_lay_lines(v2 + h2, sizeof(v2) - h2, at);
+    for (uint32_t i = 0; i < n; i++)
+        CHECK(fw_at((int32_t)i, at[i].x, at[i].y));
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strcmp(now, v2) == 0);
+    fw_d2_end();
+}
+
+static bool fw_kept_at(const char *name, uint32_t col, uint32_t row)
+{
+    return fw_in_cell(fw_desk_icon(name), col, row);
+}
+
+/* A placed icon keeps its place when it is renamed anywhere (backlog, the
+ * owner, 27 Dec 2026): through the filesystem (the Console's mv), in
+ * Files, and by the rename's undo and redo; not another file of the same
+ * inode number (another generation or kind), nor one whose old name is
+ * still there (a copy, a hard link). */
+static void test_d2_renamed(void)
+{
+    fw_d2_begin();
+    fw_desk_drop(fw_desk_icon("d2-a.txt"), 20 + 5 * 102, 22 + 4 * 92);
+    CHECK(fw_kept_at("d2-a.txt", 5, 4));
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-a.txt", fw_vfs.root,
+                        "/home/user/Desktop/zz-moved.txt"), 0);
+    fw_desk_fresh();
+    CHECK(fw_kept_at("zz-moved.txt", 5, 4));
+    CHECK(fw_kept_at("d2-b.bin", 0, (uint32_t)fw_desk_icon("d2-b.bin") + 1u));     /* no other moved */
+    static char now[8192];
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strstr(now, "\n530 390 zz-moved.txt\n"));
+    CHECK(strstr(now, "d2-a.txt") == NULL);
+    /* In Files, then Ctrl+Z and Ctrl+Y there. */
+    fw_files_home();
+    fw_go("/home/user/Desktop");
+    fw_key(KEY_END, 0, 0);                      /* the last item in view */
+    CHECK(fw_select("zz-moved.txt"));
+    fw_rename_files("d2-a.txt");
+    fw_desk_settle();
+    CHECK(fw_exists("/home/user/Desktop/d2-a.txt"));
+    CHECK(fw_kept_at("d2-a.txt", 5, 4));
+    fw_ctrl('z');
+    fw_desk_settle();
+    CHECK(fw_kept_at("zz-moved.txt", 5, 4));
+    fw_ctrl('y');
+    fw_desk_settle();
+    CHECK(fw_kept_at("d2-a.txt", 5, 4));
+    fw_go("/home/user");
+    /* The folder likewise. */
+    fw_desk_drop(fw_desk_icon("d2-dir"), 20 + 7 * 102, 22 + 1 * 92);
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-dir", fw_vfs.root,
+                        "/home/user/Desktop/a-dir"), 0);
+    fw_desk_fresh();
+    CHECK(fw_kept_at("a-dir", 7, 1));
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/Desktop/a-dir", fw_vfs.root,
+                        "/home/user/Desktop/d2-dir"), 0);
+    fw_desk_fresh();
+    CHECK(fw_kept_at("d2-dir", 7, 1));
+    /* The same inode number with another generation, kind or filesystem (as
+     * a file made after another was deleted): not that item. */
+    for (int k = 0; k < 4; k++) {
+        const char *from = k & 1 ? "/home/user/Desktop/zz-moved.txt" : "/home/user/Desktop/d2-a.txt";
+        const char *to = k & 1 ? "/home/user/Desktop/d2-a.txt" : "/home/user/Desktop/zz-moved.txt";
+        fw_desk_drop(fw_desk_icon(from + 19), 20 + 5 * 102, 22 + 4 * 92);
+        CHECK(fw_kept_at(from + 19, 5, 4));
+        struct files_folder *f = fa_dfolder();
+        struct fa_lay_id *id = fa_d->lay_id[f == &fa_d->folder[1] ? 1 : 0];
+        int32_t at = -1;
+        for (uint32_t i = 0; i < f->n; i++)
+            if (id[i].name_off == f->e[fw_desk_icon(from + 19) - 1].name_off)
+                at = (int32_t)i;
+        CHECK(at >= 0);
+        if (at < 0)
+            break;
+        if (k == 0)
+            id[at].gen ^= 1u;
+        else if (k == 1)
+            id[at].kind = FILES_K_DIR;
+        else if (k == 2)
+            id[at].fs_id ^= 1u;
+        else
+            id[at].ino ^= 0x10000u;
+        CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, from, fw_vfs.root, to), 0);
+        fw_desk_fresh();
+        CHECK(fw_desk_icon(to + 19) > 0 && !fw_kept_at(to + 19, 5, 4));
+    }
+    /* Two items' names exchanged between two readings: each name's own
+     * place stays with the name (the layout file goes by names). */
+    fw_desk_drop(fw_desk_icon("d2-a.txt"), 20 + 5 * 102, 22 + 4 * 92);
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-a.txt", fw_vfs.root, "/home/user/d2-x"), 0);
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-c.txt", fw_vfs.root,
+                        "/home/user/Desktop/d2-a.txt"), 0);
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/d2-x", fw_vfs.root, "/home/user/Desktop/d2-c.txt"), 0);
+    fw_desk_fresh();
+    CHECK(fw_kept_at("d2-a.txt", 5, 4));
+    fw_d2_end();
+}
+
+/* The saves that wait (backlog, the owner, 27 Dec 2026): a pin added while
+ * a copy runs is saved at its end, the copy whole; View works then, Sort
+ * by is refused; a waiting places save is not made while a reading is
+ * wanted, nor under an open dialog. */
+static void test_d2_waits(void)
+{
+    static char big[FW_BIG + 1], was[8192], now[8192];
+    char buf[256];
+    fw_d2_begin();
+    memset(big, 'p', FW_BIG);
+    fw_file("/home/user/Desktop/d2-big.bin", big);
+    fw_desk_fresh();
+    fw_desk_drop(fw_desk_icon("d2-c.txt"), 20 + 5 * 102, 22 + 5 * 92);
+    CHECK_EQ(fa_m->tpins.n, 0);
+    CHECK_EQ(fa_m->pins.n, 0);
+    fw_desk_click(fw_desk_icon("d2-big.bin"));
+    CHECK(fw_desk_key(KEY_CHAR, 'c', KEY_CTRL) && fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+    files_app_poll(++fw_now);
+    files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_PASTE);
+    fw_klog_clear();
+    files_app_tpin_key("/home/user/Desktop/d2-c.txt", false);
+    files_app_tpin_key("/home/user/Desktop/d2-dir", false);
+    CHECK(fa_m->tpins.n == 2 && fw_tb_n == 2);          /* shown at once */
+    CHECK_EQ(fw_cat(TPINS_FILE, buf, sizeof(buf)), 0);
+    CHECK(fw_klog_has("Taskbar: the pins wait for the action to end (pinned)"));
+    CHECK_EQ(pins_add(&fa_m->pins, "/home/user/Desktop/d2-a.txt", 27), PINS_OK);
+    CHECK_EQ(fa_pins_save("pinned"), 0);
+    CHECK(fw_klog_has("M panel: the pins wait for the action to end (pinned)"));
+    /* View while it runs: at once, its save after; Sort by: refused. */
+    CHECK(fw_cat(DESK_LAYOUT_FILE, was, sizeof(was)) > 0);
+    files_app_menu(UI_MENU_D_SMALL);
+    CHECK(fa_di.size == DESK_SIZE_SMALL && fa_d->lay_wait && fa_job == FA_JOB_PASTE);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strcmp(now, was) == 0);
+    uint16_t cell0 = fa_d->lay_cell[0];
+    files_app_menu(UI_MENU_D_SORT_SIZE);
+    CHECK(fa_d->lay_cell[0] == cell0 && !fw_klog_has("icons sorted"));
+    if (files_app_dialog_open())
+        CHECK(fw_dlg_says(FW_BUSY) && files_app_dialog_key(KEY_ESC, true));
+    fw_desk_settle();
+    CHECK_EQ(fw_size("/home/user/Desktop/d2-big 2.bin"), FW_BIG);       /* the copy whole */
+    CHECK(!fw_klog_has("action stopped"));
+    CHECK(!fa_d->pins_why[0] && !fa_d->pins_why[1]);
+    CHECK(fw_cat(TPINS_FILE, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "/home/user/Desktop/d2-c.txt\n/home/user/Desktop/d2-dir\n") == 0);
+    CHECK(fw_cat(PINS_FILE, buf, sizeof(buf)) > 0 && strcmp(buf, "/home/user/Desktop/d2-a.txt\n") == 0);
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strstr(now, "\nsize=small auto=0 align=1 show=1\n"));
+    CHECK(fw_klog_has("Files: desktop: the icon places wait for the action to end (the icons' size)"));
+    CHECK(fw_klog_has("Files: desktop: the icon places saved ("));      /* by the copy's reading, or by the poll */
+    files_app_tpin_key("/home/user/Desktop/d2-c.txt", true);
+    files_app_tpin_key("/home/user/Desktop/d2-dir", true);
+    CHECK(pins_remove(&fa_m->pins, 0) && fa_pins_save("unpinned") == 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-big.bin"), 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/d2-big 2.bin"), 0);
+    fw_desk_fresh();
+    /* A save waiting while a reading is wanted: not in that pass. */
+    fa_d->lay_wait = true;
+    fa_dwant = true;
+    fw_klog_clear();
+    files_app_poll(++fw_now);
+    CHECK(fa_d->lay_wait && !fw_klog_has("the icon places saved"));
+    fw_desk_settle();
+    CHECK(!fa_d->lay_wait && fw_klog_has("the icon places saved"));
+    /* Under an open dialog: after it is closed; the pins' likewise. */
+    fa_dlg_message("A test message.");
+    fa_d->lay_wait = true;
+    fa_d->pins_why[1] = "pinned";
+    fw_klog_clear();
+    files_app_poll(++fw_now);
+    files_app_poll(++fw_now);
+    CHECK(fa_d->lay_wait && fa_d->pins_why[1] && !fw_klog_has("saved"));
+    CHECK(fw_dlg_says("A test message."));
+    CHECK(files_app_dialog_key(KEY_ESC, true));
+    fw_desk_settle();
+    CHECK(!fa_d->lay_wait && !fa_d->pins_why[1] && fw_klog_has("the icon places saved"));
+    /* A file named as an app is pinned (its path), the app is not. */
+    fw_file("/home/user/Desktop/Console", "x\n");
+    files_app_tpin_key("/home/user/Desktop/Console", false);
+    CHECK_EQ(fa_m->tpins.n, 1);
+    CHECK(fw_cat(TPINS_FILE, buf, sizeof(buf)) > 0 && strcmp(buf, "/home/user/Desktop/Console\n") == 0);
+    files_app_tpin_key("/home/user/Desktop/Console", true);
+    CHECK_EQ(fa_m->tpins.n, 0);
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, "/home/user/Desktop/Console"), 0);
+    fw_d2_end();
 }
 
 int main(void)
@@ -4973,5 +5869,14 @@ int main(void)
     RUN(test_desk_places_kept);         /* 1.6a D1: review F1 and F3 */
     RUN(test_desk_full);                /* 1.6a D1: the second review's A and G */
     RUN(test_desk_third);               /* 1.6a D1: the third review's fixes */
+    RUN(test_d2_sizes);                 /* 1.6a D2: View, Sort by, and the D1 rows */
+    RUN(test_d2_free);
+    RUN(test_d2_auto);
+    RUN(test_d2_sort);
+    RUN(test_d2_hidden);
+    RUN(test_d2_review);
+    RUN(test_d2_upgrade);
+    RUN(test_d2_renamed);
+    RUN(test_d2_waits);
     return unit_report("test_ui_fileswire");
 }

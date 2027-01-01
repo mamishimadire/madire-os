@@ -77,7 +77,7 @@ static bool same_rect(struct rect a, int32_t x, int32_t y, int32_t w, int32_t h)
  * 512 x 40 (search on only): points in them Files (300, 200), Console
  * (380, 200), About (470, 200), Power... (700, 688), All apps (700, 140),
  * the field (400, 90);
- * the desktop menu 264 x 242 (1.5 stage 15b: CHANGED from 224 x 80); the About
+ * the desktop menu 264 x 278 (1.6a D2: CHANGED from 264 x 242); the About
  * window opens at (336, 175) 352 x 377, the Console window at (191, 147)
  * 642 x 433; the dialog at (332, 278) 360 x 172 (1.5 stage 6: the power
  * dialog): Cancel's centre (412, 410), Restart's (516, 410), Shut down's
@@ -305,7 +305,7 @@ static void test_desktop_menu(void)
     setup();
     right(900, 700);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_DESKTOP && mn.menu.sel == -1);
-    CHECK(same_rect(mn.menu.r, 760, 486, 264, 242));
+    CHECK(same_rect(mn.menu.r, 760, 450, 264, 278));   /* 1.6a D2 (CHANGED): 278 dp high */
     CHECK_EQ(mn.m_state, UI_M_NORMAL);
     CHECK_EQ(key(UI_MKEY_OTHER), UI_MENUS_TAKEN);   /* every key kept while it is open */
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
@@ -324,29 +324,29 @@ static void test_desktop_menu(void)
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
     CHECK(!mn.menu_open);
     right(100, 100);
-    CHECK(same_rect(mn.menu.r, 100, 100, 264, 242));
+    CHECK(same_rect(mn.menu.r, 100, 100, 264, 278));
     CHECK_EQ(mn.menu.greyed, 0);
     move(150, 120);
     CHECK_EQ(mn.menu.sel, 0);
-    /* 1.5 stage 15b (CHANGED): Open Console and About Madire OS are rows 4
-     * and 5 (from 166 and 202 dp). */
-    click(150, 284);
+    /* 1.6a D2 (CHANGED): Open Console and About Madire OS are rows 5 and 6
+     * (from 202 and 238 dp; were rows 4 and 5). */
+    click(150, 320);
     CHECK(!mn.menu_open && console.open && wm.focus == &console);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_CONSOLE);
     clear();
     right(100, 100);
-    click(150, 320);
+    click(150, 356);
     CHECK(wm.focus == &about);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_ABOUT);
     clear();
     /* 1.5 stage 15b: the caller's greyed rows (desk_greyed); a greyed row is never chosen. */
-    mn.desk_greyed = 0x07;
+    mn.desk_greyed = 0x08;                          /* 1.6a D2 (CHANGED): Paste is row 3, Refresh row 2 */
     right(100, 100);
-    CHECK(mn.menu_open && mn.menu.greyed == 0x07);
-    click(150, 120);                                /* New Folder, greyed: nothing */
+    CHECK(mn.menu_open && mn.menu.greyed == 0x08);
+    click(150, 239);                                /* Paste, greyed: nothing */
     CHECK(mn.menu_open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_NONE);
-    click(150, 139 + 100);                          /* Refresh, live */
+    click(150, 194);                                /* Refresh, live */
     CHECK(!mn.menu_open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_F_REFRESH);
     mn.desk_greyed = 0;

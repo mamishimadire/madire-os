@@ -1088,6 +1088,59 @@ static int scene_taskglass(struct surface *s, const struct fbcon_layout *cl, int
 /* ---- 1.3 stage 5: the menus, the M button and the Restart dialog ---- */
 
 static uint16_t menu_scratch[UI_ABOUT_SCRATCH];
+
+/* 1.6a D2: the desktop menu with a child menu open beside its row, on
+ * bg.deep: submenu_view (the menu at the bottom right corner, so View opens
+ * at its left and is moved up; Small, Auto arrange, Align (greyed, ticked)
+ * and Show ticked; Small's row selected by the pointer), submenu_sort (at
+ * (40, 30) dp, by the keyboard: Name selected, the ring), submenu_new (the
+ * same place, New greyed for its Folder; nothing selected);
+ * desktop_ref.py's scene_submenu draws the same. */
+static int scene_submenu(struct surface *s, const struct fbcon_layout *cl, const char *name)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    uint32_t sc = cl->scale;
+    int32_t W = (int32_t)s->width, x = ui_px(40, sc), y = ui_px(30, sc);
+    enum ui_menu_kind k = UI_MENU_SUB_SORT;
+    int row = 1;
+    if (strcmp(name, "submenu_view") == 0) {
+        k = UI_MENU_SUB_VIEW;
+        row = 0;
+        x = W - ui_px(10, sc);
+        y = l.bar.y - ui_px(10, sc);
+    } else if (strcmp(name, "submenu_new") == 0) {
+        k = UI_MENU_SUB_NEW;
+        row = 4;
+    } else if (strcmp(name, "submenu_sort") != 0) {
+        return 2;
+    }
+    static struct ui_menu menu, child;
+    ui_menu_init(&menu, UI_MENU_DESKTOP, sc, ui_menu_place_at(sc, W, l.bar.y, x, y));
+    menu.sel = row;
+    ui_menu_init(&child, k, sc, ui_menu_place_child(k, sc, W, l.bar.y, menu.r, ui_menu_row_rect(&menu, row)));
+    if (k == UI_MENU_SUB_VIEW) {
+        child.ticked = 0x3C;
+        child.greyed = 0x10;
+        child.sel = 2;
+    } else if (k == UI_MENU_SUB_SORT) {
+        child.sel = 0;
+        child.ring = true;
+    } else {
+        child.greyed = 0x1;
+    }
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    desktop_draw_taskbar_m(s, &l, (struct rect){ 0, 0, W, (int32_t)s->height }, "09:41", UI_M_NORMAL);
+    bool whole = ui_menu_draw(&c, &menu, &f, menu_scratch, UI_ABOUT_SCRATCH);
+    whole &= ui_menu_draw(&c, &child, &f, menu_scratch, UI_ABOUT_SCRATCH);
+    printf("SCENE %s: scale %u %%, the child menu at (%d, %d) %dx%d beside (%d, %d)\n", name, sc * 25, child.r.x,
+           child.r.y, child.r.w, child.r.h, menu.r.x, menu.r.y);
+    return whole ? 0 : 1;
+}
+
 static struct ui_dialog dump_dialog;            /* its window paints it: not copied */
 
 static int scene_menus(struct surface *s, const struct fbcon_layout *cl, const char *name)
@@ -1889,6 +1942,12 @@ static int scene_storageicons(struct ui_canvas *c, int32_t W)
  * message); desktop_ref.py's scene_desk draws the same views. */
 static const char *const desk_names[8] = { "desk_icons", "desk_selected", "desk_band", "desk_drop", "desk_rename",
                                            "desk_full", "desk_ask", "desk_message" };
+/* 1.6a D2: the same six items at another size or with Align icons to grid
+ * off, icons 1 and 2 selected, the ring on 2: desk_large, desk_small,
+ * desk_free (Medium, at dsize_at's places in dp, off the grid). */
+static const char *const dsize_names[3] = { "desk_large", "desk_small", "desk_free" };
+static const struct desk_place dsize_at[7] = { { 0, 0 },     { 131, 7 },   { 233, 101 }, { 37, 190 },
+                                               { 340, 55 },  { 338, 243 }, { 501, 333 } };
 
 static int scene_desk(struct ui_canvas *c, int32_t W, int32_t H, int variant)
 {
@@ -1947,9 +2006,19 @@ static int scene_desk(struct ui_canvas *c, int32_t W, int32_t H, int variant)
         di.sel[0] = 1;
         di.cursor = 0;
         di.ring = true;
+    } else if (variant < 0) {           /* 1.6a D2: dsize_names[-1 - variant] */
+        if (variant == -3)
+            di.at = dsize_at;
+        else
+            di.size = variant == -1 ? DESK_SIZE_LARGE : DESK_SIZE_SMALL;
+        desk_icons_resize(&di, 6);
+        di.sel[1] = di.sel[2] = 1;
+        di.cursor = 2;
+        di.ring = true;
     }
     ui_desk_draw(c, &v, &fonts);
-    printf("SCENE %s: scale %u %%, %u rows x %u columns, %u icons, %u selected\n", desk_names[variant], S * 25,
+    printf("SCENE %s: scale %u %%, %u rows x %u columns, %u icons, %u selected\n",
+           variant < 0 ? dsize_names[-1 - variant] : desk_names[variant], S * 25,
            di.rows, di.cols, di.n, desk_icons_nsel(&di));
     return 0;
 }
@@ -2289,11 +2358,20 @@ int main(int argc, char **argv)
             fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
             return 1;
         }
+    } else if (strncmp(argv[4], "submenu_", 8) == 0) {            /* 1.6a D2 */
+        rc = scene_submenu(&s, &cl, argv[4]);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
     } else if (strncmp(argv[4], "desk_", 5) == 0) {               /* 1.5 stage 15b */
         rc = 2;
         for (int k = 0; k < 8; k++)
             if (strcmp(argv[4], desk_names[k]) == 0)
                 rc = scene_desk(&c, (int32_t)w, (int32_t)h, k);
+        for (int k = 0; k < 3; k++)                               /* 1.6a D2 */
+            if (strcmp(argv[4], dsize_names[k]) == 0)
+                rc = scene_desk(&c, (int32_t)w, (int32_t)h, -1 - k);
         if (rc == 2) {
             fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
             return 1;

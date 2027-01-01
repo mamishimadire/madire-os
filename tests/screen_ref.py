@@ -218,7 +218,10 @@ VBOX_DESKTOP = [
     # Files again, its Trash place, Empty Trash and the question's Empty
     # Trash; Files closed. Each step waits for the kernel's line (UNTIL).
     "chord:meta_l+e", "until:Files: opened at /home/user: ", "to:close@Files", "click",
-    "to:desktop", "rpress", "rrelease", "to:row@New File", "click",
+    # 1.6a D2 (CHANGED): New File is New's File: a click on New opens the
+    # child menu (a rest may have opened it already: the same state), then
+    # across to Folder and down to File (never over another row's wait).
+    "to:desktop", "rpress", "rrelease", "to:row@New", "click", "to:row@Folder", "to:row@File", "click",
     "until:Files: desktop: file 'New File.txt' made in /home/user/Desktop", "desk:newfile",
     "type:x.txt", "key:ret", "until:Files: desktop: 'New File.txt' renamed to 'x.txt'", "desk:x",
     "to:dicon@1", "click", "key:delete", "until:Files: 'x.txt' moved to the Trash as 'x.txt' (info file first)",

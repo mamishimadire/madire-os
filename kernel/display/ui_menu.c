@@ -34,11 +34,13 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { UI_ICON_OPEN, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_POWER },
       { UI_MENU_FILES, UI_MENU_CONSOLE, UI_MENU_ABOUT, UI_MENU_POWER }, { 0 } },
     /* 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features. */
-    { 264, 242, false, 6, 2, { 4, 40, 85, 121, 166, 202 }, { 80, 161 },
-      { "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
-      { UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_CONSOLE, UI_ICON_ABOUT },
-      { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE, UI_MENU_ABOUT },
-      { 0, 0, "Ctrl+V", "F5", 0, 0 } },
+    /* 1.6a D2 (R-18): View, Sort by and New open child menus; New Folder and New File moved into New. */
+    { 264, 278, false, 7, 2, { 4, 40, 76, 121, 157, 202, 238 }, { 116, 197 },
+      { "View", "Sort by", "Refresh", "Paste", "New", "Open Console", "About Madire OS" },
+      { UI_ICON_GRID, UI_ICON_LIST, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_PLUS, UI_ICON_CONSOLE, UI_ICON_ABOUT },
+      { UI_MENU_S_VIEW, UI_MENU_S_SORT, UI_MENU_F_REFRESH, UI_MENU_F_PASTE, UI_MENU_S_NEW, UI_MENU_CONSOLE,
+        UI_MENU_ABOUT },
+      { 0, 0, "F5", "Ctrl+V", 0, 0, 0 } },
     /* 1.5 stage 13 (note (13)): the Files menus; 1.5 stage 15d (note (17)(c)): Copy as path; 1.5 stage 15e
      * (note (17)(d)): Pin to M panel; 1.5 stage 15f (note (17)(e)): Pin to taskbar. */
     { 264, 404, false, 10, 4, { 4, 49, 85, 121, 157, 202, 238, 283, 328, 364 }, { 44, 197, 278, 323 },
@@ -156,27 +158,28 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
      * at the top (each row 36 dp, then a divider 4 dp below it and the menu's own rows 5 dp below that: the
      * rows and dividers of UI_MENU_DESKTOP and UI_MENU_FILES_SPACE 45 dp lower for one row, 81 dp for two;
      * the labels are the menu's undo_act and redo_act: ui_menu_label_top). */
-    { 264, 287, false, 7, 3, { 4, 49, 85, 130, 166, 211, 247 }, { 44, 125, 206 },
-      { "Undo", "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
-      { UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_CONSOLE,
+    /* 1.6a D2: the desktop menu's rows as above (278 dp), 45 or 81 dp lower. */
+    { 264, 323, false, 8, 3, { 4, 49, 85, 121, 166, 202, 247, 283 }, { 44, 161, 242 },
+      { "Undo", "View", "Sort by", "Refresh", "Paste", "New", "Open Console", "About Madire OS" },
+      { UI_ICON_NONE, UI_ICON_GRID, UI_ICON_LIST, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_PLUS, UI_ICON_CONSOLE,
         UI_ICON_ABOUT },
-      { UI_MENU_F_UNDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE,
-        UI_MENU_ABOUT },
-      { "Ctrl+Z", 0, 0, "Ctrl+V", "F5", 0, 0 } },
-    { 264, 287, false, 7, 3, { 4, 49, 85, 130, 166, 211, 247 }, { 44, 125, 206 },
-      { "Redo", "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
-      { UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_CONSOLE,
-        UI_ICON_ABOUT },
-      { UI_MENU_F_REDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH, UI_MENU_CONSOLE,
-        UI_MENU_ABOUT },
-      { "Ctrl+Y", 0, 0, "Ctrl+V", "F5", 0, 0 } },
-    { 264, 323, false, 8, 3, { 4, 40, 85, 121, 166, 202, 247, 283 }, { 80, 161, 242 },
-      { "Undo", "Redo", "New Folder", "New File", "Paste", "Refresh", "Open Console", "About Madire OS" },
-      { UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE,
-        UI_ICON_CONSOLE, UI_ICON_ABOUT },
-      { UI_MENU_F_UNDO, UI_MENU_F_REDO, UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE, UI_MENU_F_PASTE, UI_MENU_F_REFRESH,
+      { UI_MENU_F_UNDO, UI_MENU_S_VIEW, UI_MENU_S_SORT, UI_MENU_F_REFRESH, UI_MENU_F_PASTE, UI_MENU_S_NEW,
         UI_MENU_CONSOLE, UI_MENU_ABOUT },
-      { "Ctrl+Z", "Ctrl+Y", 0, 0, "Ctrl+V", "F5", 0, 0 } },
+      { "Ctrl+Z", 0, 0, "F5", "Ctrl+V", 0, 0, 0 } },
+    { 264, 323, false, 8, 3, { 4, 49, 85, 121, 166, 202, 247, 283 }, { 44, 161, 242 },
+      { "Redo", "View", "Sort by", "Refresh", "Paste", "New", "Open Console", "About Madire OS" },
+      { UI_ICON_NONE, UI_ICON_GRID, UI_ICON_LIST, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_PLUS, UI_ICON_CONSOLE,
+        UI_ICON_ABOUT },
+      { UI_MENU_F_REDO, UI_MENU_S_VIEW, UI_MENU_S_SORT, UI_MENU_F_REFRESH, UI_MENU_F_PASTE, UI_MENU_S_NEW,
+        UI_MENU_CONSOLE, UI_MENU_ABOUT },
+      { "Ctrl+Y", 0, 0, "F5", "Ctrl+V", 0, 0, 0 } },
+    { 264, 359, false, 9, 3, { 4, 40, 85, 121, 157, 202, 238, 283, 319 }, { 80, 197, 278 },
+      { "Undo", "Redo", "View", "Sort by", "Refresh", "Paste", "New", "Open Console", "About Madire OS" },
+      { UI_ICON_NONE, UI_ICON_NONE, UI_ICON_GRID, UI_ICON_LIST, UI_ICON_NONE, UI_ICON_PASTE, UI_ICON_PLUS,
+        UI_ICON_CONSOLE, UI_ICON_ABOUT },
+      { UI_MENU_F_UNDO, UI_MENU_F_REDO, UI_MENU_S_VIEW, UI_MENU_S_SORT, UI_MENU_F_REFRESH, UI_MENU_F_PASTE,
+        UI_MENU_S_NEW, UI_MENU_CONSOLE, UI_MENU_ABOUT },
+      { "Ctrl+Z", "Ctrl+Y", 0, 0, "F5", "Ctrl+V", 0, 0, 0 } },
     { 264, 251, false, 6, 3, { 4, 49, 85, 130, 166, 211 }, { 44, 125, 206 },
       { "Undo", "New Folder", "New File", "Paste", "Refresh", "Show hidden files" },
       { UI_ICON_NONE, UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE, UI_ICON_PASTE, UI_ICON_NONE, UI_ICON_NONE },
@@ -198,7 +201,42 @@ static const struct menu_def menu_defs[UI_MENU_KINDS] = {
       { "Ctrl+Z", "Ctrl+Y", 0, 0, "Ctrl+V", "F5", 0 } },
     /* 1.6a R3: the Files header's "..." menu: its rows are menu_more's (ui_menu_more_set) */
     { 264, 8, false, 0, 0, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 } },
+    /* 1.6a D2: the desktop menu's child menus: View, Sort by, New (ui_menu.h). */
+    { 264, 233, false, 6, 1, { 4, 40, 76, 121, 157, 193 }, { 116 },
+      { "Large icons", "Medium icons", "Small icons", "Auto arrange icons", "Align icons to grid",
+        "Show desktop icons" },
+      { UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NONE },
+      { UI_MENU_D_LARGE, UI_MENU_D_MEDIUM, UI_MENU_D_SMALL, UI_MENU_D_AUTO, UI_MENU_D_ALIGN, UI_MENU_D_SHOW },
+      { "Ctrl+Shift+2", "Ctrl+Shift+3", "Ctrl+Shift+4", 0, 0, 0 } },
+    { 264, 152, false, 4, 0, { 4, 40, 76, 112 }, { 0 }, { "Name", "Size", "Item type", "Date modified" },
+      { UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NONE, UI_ICON_NONE },
+      { UI_MENU_D_SORT_NAME, UI_MENU_D_SORT_SIZE, UI_MENU_D_SORT_TYPE, UI_MENU_D_SORT_DATE }, { 0 } },
+    { 264, 80, false, 2, 0, { 4, 40 }, { 0 }, { "Folder", "File" }, { UI_ICON_NEW_FOLDER, UI_ICON_NEW_FILE },
+      { UI_MENU_F_NEW_FOLDER, UI_MENU_F_NEW_FILE }, { 0 } },
 };
+
+/* 1.6a D2: the actions that open a child menu, and the child's kind. */
+static const struct {
+    enum ui_menu_action act;
+    enum ui_menu_kind child;
+} menu_children[] = {
+    { UI_MENU_S_VIEW, UI_MENU_SUB_VIEW },
+    { UI_MENU_S_SORT, UI_MENU_SUB_SORT },
+    { UI_MENU_S_NEW, UI_MENU_SUB_NEW },
+};
+
+enum ui_menu_kind ui_menu_child(enum ui_menu_action a)
+{
+    for (uint32_t i = 0; i < sizeof(menu_children) / sizeof(menu_children[0]); i++)
+        if (menu_children[i].act == a)
+            return menu_children[i].child;
+    return UI_MENU_KINDS;
+}
+
+bool ui_menu_radio(enum ui_menu_action a)
+{
+    return a == UI_MENU_D_LARGE || a == UI_MENU_D_MEDIUM || a == UI_MENU_D_SMALL;
+}
 
 /* 1.6a R3: the "..." menu as last set (menu_def returns it for its kind). */
 static struct menu_def menu_more = { 264, 8, false, 0, 0, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 } };
@@ -746,6 +784,21 @@ struct rect ui_menu_place_kind(enum ui_menu_kind k, uint32_t s, int32_t width, i
     return (struct rect){ x < 0 ? 0 : x, y < 0 ? 0 : y, w, h };
 }
 
+struct rect ui_menu_place_child(enum ui_menu_kind k, uint32_t s, int32_t width, int32_t bar_y, struct rect parent,
+                                struct rect row)
+{
+    int32_t w, h;
+    ui_menu_size(k, s, &w, &h);
+    int32_t x = parent.x + parent.w, y = row.y - ui_px(menu_def(k)->row_dp[0], s);
+    if (x > width - w && parent.x - w >= 0)
+        x = parent.x - w;               /* no room at the right: to the left */
+    if (x > width - w)
+        x = width - w;
+    if (y > bar_y - h)
+        y = bar_y - h;
+    return (struct rect){ x < 0 ? 0 : x, y < 0 ? 0 : y, w, h };
+}
+
 void ui_menu_init(struct ui_menu *m, enum ui_menu_kind k, uint32_t s, struct rect r)
 {
     m->kind = k;
@@ -1041,12 +1094,23 @@ bool ui_menu_draw(const struct ui_canvas *c, const struct ui_menu *m, const stru
         int32_t ip = ui_px(16, s), ty = row.y + (row.h - (int32_t)f->regular->height) / 2;
         bool grey = (m->greyed >> i) & 1u, tick = (m->ticked >> i) & 1u;      /* 1.5 stage 13 */
         uint32_t fg = grey ? ui_col(UI_C_TEXT_MUTED) : ui_col(UI_C_TEXT);
-        ui_icon_draw(c, tick ? UI_ICON_CHECK : ui_menu_icon_alt(m->kind, i, m->alt), r.x + ui_px(16, s),  /* 15f */
-                     row.y + (row.h - ip) / 2, ip, fg);
+        if (tick && ui_menu_radio(d->act[i])) {     /* 1.6a D2: one of a radio group: the dot */
+            int32_t dx = r.x + ui_px(20, s), dd = r.x + ui_px(28, s) - dx;
+            struct rect dot = { dx, row.y + (row.h - dd) / 2, dd, dd };
+            uint32_t rgb = grey ? ui_col(UI_C_TEXT_MUTED) : ui_col(UI_C_ACCENT);
+            menu_trace(c, UI_TRACE_STATE, rgb, (int64_t)dot.x + dot.w / 2, (int64_t)dot.y + dot.h / 2);
+            ui_fill_round_aa(c, dot, ui_px(4, s), rgb, 256);
+        } else {
+            ui_icon_draw(c, tick ? UI_ICON_CHECK : ui_menu_icon_alt(m->kind, i, m->alt), r.x + ui_px(16, s), /* 15f */
+                         row.y + (row.h - ip) / 2, ip, fg);
+        }
         ui_text(c, f->regular, r.x + ui_px(44, s), ty, ui_menu_row_label(m, i), fg);  /* 15e; 1.6 stage 3: Undo, Redo */
         if (d->hint[i])
             ui_text(c, f->regular, r.x + ui_px(d->w_dp - 16, s) - ui_text_width(f->regular, d->hint[i]), ty,
                     d->hint[i], ui_col(UI_C_TEXT_MUTED));
+        if (ui_menu_child(d->act[i]) != UI_MENU_KINDS)     /* 1.6a D2: it opens a child menu */
+            ui_icon_draw(c, UI_ICON_CHEVRON, r.x + ui_px(d->w_dp - 16, s) - ip, row.y + (row.h - ip) / 2, ip,
+                         ui_col(UI_C_TEXT_MUTED));
     }
     ui_frame_round(c, r, R, e, UI_CORNERS_ALL, ui_col(UI_C_BORDER_PANEL));
     return whole;

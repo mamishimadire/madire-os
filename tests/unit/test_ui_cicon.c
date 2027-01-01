@@ -146,7 +146,8 @@ static void test_refusals(void)
     CHECK(!ui_cicon_draw(&cv, UI_ICON_FOLDER, 0, 0, 0));
     CHECK(!ui_cicon_draw(&cv, UI_ICON_FOLDER, 0, 0, UI_ICON_MAX_PX + 1));
     /* 1.6a R3: the grid's 52 dp icons at 200 % (104 px) are drawn (96 was the limit). */
-    CHECK_EQ(UI_ICON_MAX_PX, 104);
+    CHECK_EQ(UI_ICON_MAX_PX, 112);      /* 1.6a D2 (CHANGED from 104): the desktop's Large icons, 110 px at 200 % */
+    CHECK(ui_cicon_draw(&cv, UI_ICON_FOLDER, -500, -500, 110));
     CHECK(ui_cicon_draw(&cv, UI_ICON_FOLDER, -500, -500, 104));
     CHECK(ui_cicon_draw(&cv, UI_ICON_TEXTFILE, -500, -500, 104));
     CHECK(!ui_icon_draw(&cv, UI_CICON_END, 0, 0, 16, 0));

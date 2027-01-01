@@ -627,14 +627,15 @@ test: unit user elfcheck splashdump desktopdump pointerdump toolkit ext2core $(I
 # stress part's power cuts need the host tool ext2write (their model).
 # 1.5 stage 15a: part 7 holds the 1.4 storage sections moved from part
 # static, so it needs the ext2 host tools (ext2core) too. 1.6a R3: part 10
-# compares R3's scenes with the model, as part 8 does (splashdump desktopdump).
+# compares R3's scenes with the model, as part 8 does (splashdump desktopdump);
+# 1.6a D2: part 11 D2's.
 # 1.6a R4-4 (the owner's decision on R4-3c's runs, 27 Dec 2026): the unit
 # tests run only with SHARD=unit, a job of their own (part unit holds no
 # check); make repro stays with SHARD=static, which now builds filesdump
 # itself (tests/files_ref.py's host tools; make unit built them before).
 SHARD ?= static
 test-shard: user elfcheck $(ISO) $(BUILD)/limine.conf $(BUILD)/wallpaper.png $(if $(filter static,$(SHARD)),repro isorepro splashdump desktopdump pointerdump toolkit ext2core filesdump) $(if $(filter unit,$(SHARD)),unit) \
-            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter 7,$(SHARD)),ext2core) $(if $(filter 8,$(SHARD)),splashdump desktopdump) $(if $(filter 10,$(SHARD)),splashdump desktopdump) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
+            $(if $(filter 4,$(SHARD)),padkernel) $(if $(filter 7,$(SHARD)),ext2core) $(if $(filter 8,$(SHARD)),splashdump desktopdump) $(if $(filter 10 11,$(SHARD)),splashdump desktopdump) $(if $(filter stress,$(SHARD)),$(EXT2WRITE))
 	bash tests/qemu-tests.sh $(KERNEL) $(ISO) --shard $(SHARD)
 
 run: $(ISO)

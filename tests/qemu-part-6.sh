@@ -456,7 +456,8 @@ section "[1.5] The desktop's icons, menus and dialog: Live boots J1-J3, K (no me
 # Paste with Files closed; Shift+F10 and the desktop menu's Refresh.
 # K (filesnomem, D1): no memory for
 # Files when the desktop starts: only the Trash icon; the desktop menu's
-# New Folder, New File, Paste and Refresh greyed; Files shows its message.
+# View, Sort by, Refresh, Paste and New greyed (1.6a D2, CHANGED: New
+# Folder, New File, Paste and Refresh before); Files shows its message.
 # L (Disk mode, a marked read-write disk): New Folder renamed Kept, New
 # File renamed plan.txt, F2,
 # a drag into Files' Documents, Delete to the Trash (stage 17: plan.txt
@@ -469,6 +470,8 @@ section "[1.5] The desktop's icons, menus and dialog: Live boots J1-J3, K (no me
 # the field is 88 px since the R3 icon column (its 92 dp cell less 4 dp):
 # "New File.txt" no longer fits, first 1 (desktop_ref.py field_fit_font
 # gives 1); "New Folder" and "b.txt" still first 0.
+# 1.6a D2 (CHANGED): New Folder and New File are the Folder and File rows of
+# the desktop menu's New (a child menu, opened by resting on New).
 D15_T0=$(date +%s)
 D15_D=/home/user/Desktop
 D15_DOC=/home/user/Documents
@@ -492,7 +495,7 @@ if [ -n "$DT_ISO" ]; then
         "utop:Undo Rename|" "wait:$(d15_read 3 empty)" fsync \
         to:dicon@3 rpress rrelease fmenu:mouse fsync wshot "kseq:esc" fsync \
         to:dicon@0 rpress rrelease fmenu:mouse fsync "kseq:esc" fsync \
-        to:dspace rpress rrelease fsync wshot "to:row@New Folder" click \
+        to:dspace rpress rrelease fsync wshot to:row@New to:row@Folder click \
         "wait:Files: desktop: folder 'New Folder' made in $D15_D" "wait:files: desk field 10 0 1 New Folder" \
         "type:Work{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Work'" "wait:$(d15_read 4 empty)" fsync \
         to:dicon@4 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: desktop: 1 items copied from $D15_D" \
@@ -555,13 +558,13 @@ if grep -qE "^desktop: menu Desktop item opened by the mouse at \(([0-9]+), ([0-
 else
     fail "[1.5] Desktop: the icons' menus: $(grep -E '^desktop: menu (Desktop item|Trash icon) ' "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 6 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
-if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x287, greyed 0001000 ticked 0000000$" "$D15_J1" &&
-   f14_order "$D15_J1" "desktop: menu desktop: New Folder chosen" "Files: desktop: folder 'New Folder' made in $D15_D" \
+if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x323, greyed 00001000 ticked 00000000$" "$D15_J1" &&
+   f14_order "$D15_J1" "desktop: menu New: Folder chosen" "Files: desktop: folder 'New Folder' made in $D15_D" \
        "files: desk field 10 0 1 New Folder" "Files: desktop: 'New Folder' renamed to 'Work'" "$(d15_read 4 empty)" \
        "files: desk item 2 D Work" && f14_ws 7 "$D15_O1"; then
-    pass "[1.5] Desktop (C6b): a right press on the desktop's space opens the desktop menu (New Folder, New File, Paste, Refresh, Open Console, About Madire OS; Paste greyed with nothing cut or copied; 1.6 S3: after the rename above, Undo Rename on top: the screen pixel for pixel); New Folder makes 'New Folder' in the Desktop folder with its rename field open; Work and Enter rename it"
+    pass "[1.5] Desktop (C6b): a right press on the desktop's space opens the desktop menu (View, Sort by, Refresh, Paste, New, Open Console, About Madire OS; Paste greyed with nothing cut or copied; 1.6 S3: after the rename above, Undo Rename on top: the screen pixel for pixel); New's Folder makes 'New Folder' in the Desktop folder with its rename field open; Work and Enter rename it"
 else
-    fail "[1.5] Desktop: the desktop menu's New Folder: $(grep -E "^(desktop: menu desktop|Files: desktop: (folder|'New))" "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 7 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
+    fail "[1.5] Desktop: the desktop menu's New Folder: $(grep -E "^(desktop: menu (desktop|New)|Files: desktop: (folder|'New))" "$D15_J1" | head -n 4 | tr '\n' ' ') $(grep -E '^(WSCREEN 7 |qmp_desktop)' <<< "$D15_O1" | tr '\n' ' ')"
 fi
 if f14_order "$D15_J1" "Files: desktop: 1 items copied from $D15_D" "Files: pasted 1 items into $D15_DOC (copy)" \
        "Files: read $D15_DOC: 1 entries in 1 holds of at most 16, 1 shown" &&
@@ -771,7 +774,7 @@ if f14_order "$D15_J3" "Files: 1 items copied from $D15_DOC" "Files: pasted 1 it
 else
     fail "[1.5] Desktop: Paste with Files closed: $(grep -E '^(Files: 1 items copied|Files: closed|Files: pasted .*Desktop)' "$D15_J3" | tr '\n' ' ')"
 fi
-if grep -qE '^desktop: menu desktop opened by the keyboard at \(8, 8\) 264x287, greyed 0000000 ticked 0000000, ' "$D15_J3" &&
+if grep -qE '^desktop: menu desktop opened by the keyboard at \(8, 8\) 264x323, greyed 00000000 ticked 00000000, ' "$D15_J3" &&
    grep -qxF "desktop: menu desktop: Refresh chosen" "$D15_J3" && f14_ws 6 "$D15_O3"; then
     pass "[1.5] Desktop (D6): Shift+F10 with no icon selected opens the desktop menu at the area's top left (8, 8), Paste live with an item copied (1.6 S3: after the move into Documents, Undo Move on top, selected first: the screen pixel for pixel); its Refresh row reads the folder again"
 else
@@ -801,9 +804,9 @@ else
 ' ' ') $(grep -E '^(WSCREEN 1 |qmp_desktop)' <<< "$D15_OK" | tr '
 ' ' ')"
 fi
-if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x242, greyed 111100 ticked 000000$" "$D15_K" &&
+if grep -qE "^desktop: menu desktop opened by the mouse at $D15_XY 264x278, greyed 1111100 ticked 0000000$" "$D15_K" &&
    grep -qE "^desktop: menu Trash icon opened by the mouse at $D15_XY 264x80, greyed 01 ticked 00$" "$D15_K" && f14_ws 2 "$D15_OK"; then
-    pass "[1.5] Desktop (D1): with no memory the desktop menu's New Folder, New File, Paste and Refresh are greyed (Open Console and About Madire OS live: the screen pixel for pixel); the Trash icon's Empty Trash greyed"
+    pass "[1.5] Desktop (D1): with no memory the desktop menu's View, Sort by, Refresh, Paste and New are greyed (Open Console and About Madire OS live: the screen pixel for pixel); the Trash icon's Empty Trash greyed"
 else
     fail "[1.5] Desktop: the menus with no memory: $(grep -E '^desktop: menu (desktop|Trash icon) opened' "$D15_K" | tr '\n' ' ') $(grep -E '^(WSCREEN 2 |qmp_desktop)' <<< "$D15_OK" | tr '\n' ' ')"
 fi
@@ -833,10 +836,10 @@ DT_OUT=""; DT_EXITED=no
 if [ -n "${F14_DISO:-}" ] && [ "$D15_LOK" -eq 1 ]; then
     DT_DISK="$D15_W/disk.img" desktop_boot_end "$D15_L" "$F14_DISO" 1024x768 ready rel:-1000,-1000 \
         "wait:$(d15_read 2 empty)" fsync to:dspace fsync wshot \
-        to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $D15_D" \
+        to:dspace rpress rrelease to:row@New to:row@Folder click "wait:Files: desktop: folder 'New Folder' made in $D15_D" \
         "wait:files: desk field 10 0 1 New Folder" "type:Kept{ret}" "wait:Files: desktop: 'New Folder' renamed to 'Kept'" \
         "utop:Undo Rename|" "wait:$(d15_read 3 empty)" fsync \
-        to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
+        to:dspace rpress rrelease to:row@New to:row@Folder to:row@File click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
         "wait:files: desk field 12 1 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
         "wait:$(d15_read 4 empty)" fsync \
         to:dicon@2 click "kseq:f2" fsync "type:memo.txt{ret}" "wait:Files: desktop: 'note.txt' renamed to 'memo.txt'" \
@@ -967,7 +970,7 @@ DT_OUT=""
 if [ -n "$DT_ISO" ]; then
     DT_UNTIL="" desktop_boot "$D17_N" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" "$D17_SET" \
         to:min@Console click "wait:$(d15_read 5 empty)" fsync to:task@Console click fsync \
-        to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
+        to:dspace rpress rrelease to:row@New to:row@Folder to:row@File click "wait:Files: desktop: file 'New File.txt' made in $D15_D" \
         "wait:files: desk field 12 1 1 New File.txt" "type:plan.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'plan.txt'" \
         "wait:$(d15_read 6 empty)" fsync \
         to:task@Console click fsync \
@@ -1143,7 +1146,7 @@ if [ -n "${F14_DISO:-}" ] && [ "$D18_OK" -eq 1 ]; then
         to:fitem@0 click "kseq:shift:down,delete,shift:up" "trywait:30:$D18_ASKR" fsync \
         to:close@Files click "trywait:30:$D18_CAN" fsync \
         "kseq:meta_l:down,e,meta_l:up" "trywait:30:Files: read /home/user: 6 entries in 1 holds of at most 16, 6 shown" fsync \
-        to:dspace rpress rrelease "to:row@New Folder" click "trywait:30:$D18_NF" "trywait:30:$(d15_read 5 empty)" fsync \
+        to:dspace rpress rrelease to:row@New to:row@Folder click "trywait:30:$D18_NF" "trywait:30:$(d15_read 5 empty)" fsync \
         "type:plan17{ret}" "trywait:30:$D18_RN" "trywait:30:$(d15_read 5 empty)" fsync \
         "kseq:shift:down,delete,shift:up" "trywait:30:Files: the desktop asks 'Delete 'plan17' permanently?' (Delete, Cancel)" fsync \
         "to:dbtn@Delete" click "trywait:30:$(d15_read 4 empty)" fsync \

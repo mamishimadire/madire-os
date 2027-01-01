@@ -3537,6 +3537,8 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
         pg = (backdrop, alpha) if backdrop is not None else (None, 256)
         if shell.get("panel") is not None:              # 1.5 stage 15e: the panel under a tile's menu
             menu_draw(scr, tok, shell["panel"], *pg)
+        if shell.get("parent") is not None:             # 1.6a D2: the menu whose child is open
+            menu_draw(scr, tok, shell["parent"], *pg)
         if shell["menu"] is not None:
             menu_draw(scr, tok, shell["menu"], *pg)
         if shell["dialog"] is not None:
@@ -5235,11 +5237,23 @@ MENU_DEFS = {
           "labels": [b"Files", b"Console", b"About", b"Power..."], "icons": ["open", "console", "about", "power"],
           "actions": ["files", "console", "about", "power"]},
     # 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features.
-    "desktop": {"w": 264, "h": 242, "header": False, "rows": [4, 40, 85, 121, 166, 202], "dividers": [80, 161],
-                "labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Open Console", b"About Madire OS"],
-                "icons": ["new_folder", "new_file", "paste", None, "console", "about"],
-                "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "console", "about"],
-                "hints": [None, None, b"Ctrl+V", b"F5", None, None]},
+    # 1.6a D2 (R-18; CHANGED from 264 x 242 with New Folder and New File): View, Sort by and New open the
+    # child menus below (MENU_CHILD).
+    "desktop": {"w": 264, "h": 278, "header": False, "rows": [4, 40, 76, 121, 157, 202, 238], "dividers": [116, 197],
+                "labels": [b"View", b"Sort by", b"Refresh", b"Paste", b"New", b"Open Console", b"About Madire OS"],
+                "icons": ["grid", "list", None, "paste", "plus", "console", "about"],
+                "actions": ["s_view", "s_sort", "f_refresh", "f_paste", "s_new", "console", "about"],
+                "hints": [None, None, b"F5", b"Ctrl+V", None, None, None]},
+    "View": {"w": 264, "h": 233, "header": False, "rows": [4, 40, 76, 121, 157, 193], "dividers": [116],
+             "labels": [b"Large icons", b"Medium icons", b"Small icons", b"Auto arrange icons",
+                        b"Align icons to grid", b"Show desktop icons"],
+             "icons": [None] * 6, "actions": ["d_large", "d_medium", "d_small", "d_auto", "d_align", "d_show"],
+             "hints": [b"Ctrl+Shift+2", b"Ctrl+Shift+3", b"Ctrl+Shift+4", None, None, None]},
+    "Sort by": {"w": 264, "h": 152, "header": False, "rows": [4, 40, 76, 112], "dividers": [],
+                "labels": [b"Name", b"Size", b"Item type", b"Date modified"], "icons": [None] * 4,
+                "actions": ["d_sort_name", "d_sort_size", "d_sort_type", "d_sort_date"], "hints": [None] * 4},
+    "New": {"w": 264, "h": 80, "header": False, "rows": [4, 40], "dividers": [], "labels": [b"Folder", b"File"],
+            "icons": ["new_folder", "new_file"], "actions": ["f_new_folder", "f_new_file"], "hints": [None, None]},
     # 1.5 stage 13 (note (13)): the Files menus (ui_menu.h), with key hints.
     # 1.5 stage 15d (note (17)(c)): Copy as path, row 3.
     # 1.5 stage 15e (note (17)(d)): Pin to M panel, row 8 (its alternative in MENU_ALTS).
@@ -5265,24 +5279,29 @@ MENU_DEFS = {
     **{k: {"w": 264, "h": h, "header": False, "rows": rows, "dividers": dv,
            "labels": top + base["labels"], "icons": [None] * len(top) + base["icons"],
            "actions": acts + base["actions"], "hints": hints + base["hints"]}
-       for base in ({"labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Open Console", b"About Madire OS"],
-                     "icons": ["new_folder", "new_file", "paste", None, "console", "about"],
-                     "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "console", "about"],
-                     "hints": [None, None, b"Ctrl+V", b"F5", None, None], "name": "desktop"},
+       # 1.6a D2 (CHANGED): the desktop menu's rows as above, 45 or 81 dp lower
+       for base in ({"labels": [b"View", b"Sort by", b"Refresh", b"Paste", b"New", b"Open Console",
+                                b"About Madire OS"],
+                     "icons": ["grid", "list", None, "paste", "plus", "console", "about"],
+                     "actions": ["s_view", "s_sort", "f_refresh", "f_paste", "s_new", "console", "about"],
+                     "hints": [None, None, b"F5", b"Ctrl+V", None, None, None], "name": "desktop"},
                     {"labels": [b"New Folder", b"New File", b"Paste", b"Refresh", b"Show hidden files"],
                      "icons": ["new_folder", "new_file", "paste", None, None],
                      "actions": ["f_new_folder", "f_new_file", "f_paste", "f_refresh", "f_hidden"],
                      "hints": [None, None, b"Ctrl+V", b"F5", None], "name": "Files space"})
        for k, h, rows, dv, top, acts, hints in (
-           (base["name"] + " undo", 287 if base["name"] == "desktop" else 251,
-            [4, 49, 85, 130, 166, 211, 247][:len(base["labels"]) + 1], [44, 125, 206], [b"Undo"], ["f_undo"],
-            [b"Ctrl+Z"]),
-           (base["name"] + " redo", 287 if base["name"] == "desktop" else 251,
-            [4, 49, 85, 130, 166, 211, 247][:len(base["labels"]) + 1], [44, 125, 206], [b"Redo"], ["f_redo"],
-            [b"Ctrl+Y"]),
-           (base["name"] + " undo redo", 323 if base["name"] == "desktop" else 287,
-            [4, 40, 85, 121, 166, 202, 247, 283][:len(base["labels"]) + 2], [80, 161, 242], [b"Undo", b"Redo"],
-            ["f_undo", "f_redo"], [b"Ctrl+Z", b"Ctrl+Y"]))},
+           (base["name"] + " undo",) + ((323, [4, 49, 85, 121, 166, 202, 247, 283], [44, 161, 242])
+                                        if base["name"] == "desktop" else
+                                        (251, [4, 49, 85, 130, 166, 211], [44, 125, 206])) +
+           ([b"Undo"], ["f_undo"], [b"Ctrl+Z"]),
+           (base["name"] + " redo",) + ((323, [4, 49, 85, 121, 166, 202, 247, 283], [44, 161, 242])
+                                        if base["name"] == "desktop" else
+                                        (251, [4, 49, 85, 130, 166, 211], [44, 125, 206])) +
+           ([b"Redo"], ["f_redo"], [b"Ctrl+Y"]),
+           (base["name"] + " undo redo",) + ((359, [4, 40, 85, 121, 157, 202, 238, 283, 319], [80, 197, 278])
+                                             if base["name"] == "desktop" else
+                                             (287, [4, 40, 85, 121, 166, 202, 247], [80, 161, 242])) +
+           ([b"Undo", b"Redo"], ["f_undo", "f_redo"], [b"Ctrl+Z", b"Ctrl+Y"]))},
     "Trash item": {"w": 264, "h": 134, "header": False, "rows": [4, 49, 94], "dividers": [44, 89],
                    "labels": [b"Restore", b"Delete permanently", b"Properties"],
                    "icons": ["restore", "place_trash", "about"],
@@ -5754,6 +5773,29 @@ def menu_place_at(s, width, bar, x, y, kind="desktop"):
     return (max(min(x, width - w), 0), max(min(y, bar - h), 0), w, h)
 
 
+# 1.6a D2 (ui_menu.h): the rows that open a child menu (by action), and the radio group whose ticked row
+# shows a dot.
+MENU_CHILD = {"s_view": "View", "s_sort": "Sort by", "s_new": "New"}
+MENU_RADIO = ("d_large", "d_medium", "d_small")
+
+
+def menu_place_child(kind, s, width, bar, parent, row):
+    """1.6a D2 (ui_menu.h): child menu `kind` beside its parent (rectangle
+    `parent`), its first row level with the parent's row: at the right if
+    it fits there, else at the left if it fits there, else at the screen's
+    right edge; moved up to end at the taskbar's top; never past 0."""
+    d = MENU_DEFS[kind]
+    w, h = px(d["w"], s), px(d["h"], s)
+    right_of, left_of = parent[0] + parent[2], parent[0] - w
+    if right_of + w <= width:
+        x = right_of
+    elif left_of >= 0:
+        x = left_of
+    else:
+        x = width - w
+    return max(x, 0), max(min(row[1] - px(d["rows"][0], s), bar - h), 0), w, h
+
+
 def menu_new(kind, s, r, greyed=0, ticked=0, alt=0, pins=None):
     """1.5 stage 15e: alt (the rows showing their alternative); the M
     panel's pins [(name, icon)], its tiles the apps and the pins."""
@@ -5818,7 +5860,11 @@ def menu_labels(m):
 def files_menu_line(m, by_key):
     """1.5 stage 13: a Files menu's "opened" line (desktop.c's), without
     "desktop: ": the greyed and ticked rows as one 0/1 per row; by the
-    keyboard, the row selected."""
+    keyboard, the row selected. 1.6a D2: by_key may be the reason itself
+    (a key of WHY); the parent shown again after its child names its row
+    too."""
+    why = by_key if isinstance(by_key, str) else "keyboard" if by_key else "mouse"
+    by_key = why in ("keyboard", "child")
     d = MENU_DEFS[m["kind"]]
     n = len(d["rows"])
     flags = lambda v: "".join("1" if (v >> k) & 1 else "0" for k in range(n))  # noqa: E731
@@ -5827,8 +5873,8 @@ def files_menu_line(m, by_key):
         tail = ", %s selected" % menu_label(m, m["sel"]).decode() if m["sel"] >= 0 else ", no row selected"
     alt = " alt " + flags(m["alt"]) if m.get("alt") else ""        # 1.5 stage 15e: only when a row shows Unpin
     return "menu %s opened by %s at (%d, %d) %dx%d, greyed %s ticked %s%s%s" % (
-        (MENU_NAMES.get(m["kind"], m["kind"]), WHY["keyboard" if by_key else "mouse"]) + tuple(m["r"]) + (flags(m["greyed"]), flags(m["ticked"]),
-                                                                              alt, tail))
+        (MENU_NAMES.get(m["kind"], m["kind"]), WHY[why]) + tuple(m["r"]) + (flags(m["greyed"]), flags(m["ticked"]), alt,
+                                                                            tail))
 
 
 def menu_live(m, row):
@@ -6043,6 +6089,14 @@ def menu_draw(scr, tok, m, backdrop=None, glass=256):
         a = MENU_ALTS.get((m["kind"], i))                   # 1.5 stage 15f: its alternative's icon
         if not tick and a and (m.get("alt", 0) >> i) & 1:
             ic = a[2]
+        act = d["actions"][i]
+        if tick and act in MENU_RADIO:      # 1.6a D2: a disc 8 dp across, centred in the icon's 16 dp
+            x0, x1 = r[0] + px(20, s), r[0] + px(28, s)
+            fill_round_aa(scr, (x0, row[1] + (row[3] - (x1 - x0)) // 2, x1 - x0, x1 - x0), px(4, s),
+                          tok["text.muted" if grey else "accent"], 256)
+            ic = None
+        if act in MENU_CHILD:               # 1.6a D2: the chevron where a hint would end
+            icon(scr, "chevron", r[0] + px(d["w"] - 16, s) - ip, row[1] + (row[3] - ip) // 2, ip, tok["text.muted"])
         if ic:
             icon(scr, ic, r[0] + px(16, s), row[1] + (row[3] - ip) // 2, ip, fg)
         ty = row[1] + (row[3] - fheight(f)) // 2
@@ -6125,6 +6179,7 @@ MENU_NAMES = {"M": "M panel", "desktop": "desktop", "Files item": "Files item", 
               **{k: k for k in ("Taskbar button", "Taskbar button maximised", "Taskbar button min only",
                                 "Taskbar button close only", "Taskbar pin")},      # 1.5 stage 15f
               "Files more": "Files more",                                           # 1.6a R3: the header's "..."
+              **{k: k for k in ("View", "Sort by", "New")},                         # 1.6a D2: the child menus
               **{b + t: b for b in ("desktop", "Files space")                       # 1.6 stage 3: logged as
                  for t in (" undo", " redo", " undo redo")}}                       # the menu without the rows
 
@@ -6139,7 +6194,9 @@ def undo_menu_kind(kind, top):
 WHY = {"keyboard": "the keyboard",      # 1.5 stage 13: a Files menu by the Menu key or Shift+F10
        "mouse": "the mouse", "key": "the Super key", "esc": "Esc", "outside": "a click outside",
        "windows": "the Super key", "m": "the M button", "chosen": "a row chosen", "cancel": "Cancel",
-       "close": "the close button", "apps": "the App grid button"}     # 1.6a R4-3: the last
+       "close": "the close button", "apps": "the App grid button",     # 1.6a R4-3: the last
+       # 1.6a D2: a child menu opened by a rest, closed by Left or for another row; its parent shown again
+       "rest": "a rest on its row", "left": "Left", "another": "another row", "child": "its child menu closing"}
 KEYS = {"up": "up", "down": "down", "ret": "enter", "kp_enter": "enter", "tab": "tab", "esc": "esc",
         "meta_l": "windows", "meta_r": "windows",
         "left": "left", "right": "right",             # 1.5 stage 15e: the M panel's grid (the Menu key: key())
@@ -6282,6 +6339,81 @@ class Menus:
         # (desktop.c keeps that packet from the window manager and Files).
         self.grid_open, self.grid, self.grid_press, self.grid_search = False, None, -1, b""
         self.apps_state, self.grid_was = "normal", False
+        # 1.6a D2 (ui_menus.h's child menus): the menu whose child is open
+        # (`menu` is the child then), or None; the parent row the pointer
+        # last came to (-1), and whether its child waits for the rest (the
+        # caller says when it is over: rested()); (greyed, ticked) of a
+        # child's rows (the caller's; here: Medium, aligned, shown).
+        self.parent, self.rest_row, self.rest = None, -1, False
+        self.child_bits = lambda kind: (0, 0x32 if kind == "View" else 0)
+
+    # ---- 1.6a D2: the child menus ----
+
+    def grey_parents(self):
+        """A menu opened: a row whose child has no live row is greyed."""
+        for i, act in enumerate(MENU_DEFS[self.menu["kind"]]["actions"] if self.menu["kind"] != "M" else ()):
+            if act in MENU_CHILD:
+                live = (1 << len(MENU_DEFS[MENU_CHILD[act]]["rows"])) - 1
+                if self.child_bits(MENU_CHILD[act])[0] & live == live:
+                    self.menu["greyed"] |= 1 << i
+
+    def child_open(self, row, why):
+        """Row `row`'s child opens; by the keyboard its first live row is
+        selected. True if it did."""
+        m = self.menu
+        kind = MENU_CHILD.get(menu_action(m, row)) if m["kind"] != "M" and row >= 0 else None
+        if kind is None or self.parent is not None or not menu_live(m, row):
+            return False
+        r = menu_place_child(kind, m["s"], self.wm.w, self.wm.bar, m["r"], menu_row_rect(m, row))
+        m["sel"], m["ring"] = row, False
+        greyed, ticked = self.child_bits(kind)
+        self.parent, self.menu = m, menu_new(kind, m["s"], r, greyed, ticked)
+        if why == "keyboard":
+            self.menu["sel"], self.menu["ring"] = menu_next(self.menu, 1), True
+        self.rest, self.rest_row = False, row
+        self.ev(files_menu_line(self.menu, why))
+        return True
+
+    def child_drop(self, why):
+        """The child closed: its parent is the menu again."""
+        self.ev("menu %s closed (%s)" % (self.name(), WHY[why]))
+        self.menu, self.parent, self.rest = self.parent, None, False
+
+    def child_back(self, why, row, ring):
+        """The child closed alone, the parent's row `row` selected."""
+        self.child_drop(why)
+        self.menu["sel"], self.menu["ring"] = row, ring
+        self.ev(files_menu_line(self.menu, "child"))
+
+    def rest_on(self, row):
+        """A move: onto row `row` of a menu, if it waits (else -1). Moves
+        on the same row change nothing."""
+        if row != self.rest_row:
+            self.rest_row, self.rest = row, row >= 0
+
+    def rested(self):
+        """The pointer has rested on rest_row for 200 ms."""
+        self.rest = False
+        if self.parent is not None:
+            self.child_back("another", self.rest_row, False)
+        self.child_open(self.rest_row, "rest")
+        self.update_m()
+
+    def parent_pointer(self, down, up):
+        """The pointer on the parent, beside its open child."""
+        row = menu_row_at(self.parent, self.x, self.y)
+        if row == self.parent["sel"] or not menu_live(self.parent, row):
+            row = -1                                    # its open row, a greyed one, a divider: nothing
+        if not self.menu["ring"]:
+            self.select(-1, False)
+        if self.moved and not self.left:
+            self.rest_on(row)
+        if down and not self.left:
+            self.left, self.press, self.rest = True, "menu", False
+            if row >= 0:
+                self.child_back("another", row, False)
+        if up and self.left:
+            self.release()
 
     # 1.6a R4-2c: the M button's cell and the clock's box where the dock
     # last put them (desktop.c's desk_dock_moved tells the menus).
@@ -6472,6 +6604,7 @@ class Menus:
                 "grid": dict(self.grid) if self.grid_open else None, "apps": self.apps_state,    # 1.6a R4-3
                 "dock": self.wm.dock_layout(),                  # 1.6a R4-2c: the taskbar's layout
                 "panel": dict(self.panel) if self.panel else None,     # 1.5 stage 15e
+                "parent": dict(self.parent) if self.parent else None,  # 1.6a D2
                 "dialog": {**self.dlg, "btn": list(self.dlg["btn"])} if self.dlg else None,
                 "task": self.wm.task_view(),                    # 1.5 stage 8
                 "tip": self.wm.tip}                             # 1.5 stage 15f
@@ -6481,6 +6614,7 @@ class Menus:
         d = self.dlg
         return (self.m_state, (m["kind"], m["r"], m["sel"], m["ring"], m["tiles"]) if m else None,
                 (self.panel["sel"], self.panel["tiles"]) if self.panel else None,
+                (self.parent["kind"], self.parent["sel"]) if self.parent else None,      # 1.6a D2
                 (d["focus"], d["ring"], tuple(d["btn"]), d["close"]) if d else None,
                 # 1.6a R4-3: the App grid and its button
                 self.apps_state, (self.grid["sel"], self.grid["by_key"], self.grid["field"], self.grid["page"],
@@ -6493,6 +6627,7 @@ class Menus:
         return MENU_NAMES[self.menu["kind"]]
 
     def open_menu(self, kind, by_key):
+        self.parent, self.rest_row, self.rest = None, -1, False         # 1.6a D2
         s = self.wm.s
         if kind == "M":
             # 1.5 stage 15e: the M panel with the pins the caller gives (the kernel drops the gone ones first).
@@ -6514,6 +6649,7 @@ class Menus:
         if kind == "desktop":
             # 1.5 stage 15b: its greyed rows, logged as a Files menu's are (desktop.c).
             self.menu["greyed"] = self.desk_greyed()
+            self.grey_parents()                 # 1.6a D2
             self.ev(files_menu_line(self.menu, False))
             return
         self.ev("menu %s opened by %s at (%d, %d) %dx%d, %d tiles%s" % (
@@ -6532,11 +6668,13 @@ class Menus:
     def open_kind(self, kind, x, y, by_key, greyed, ticked, alt):
         """ui_menus.c's menus_open_kind (1.5 stage 15e: also over the panel, a tile's menu)."""
         self.menu_win = None                    # 1.5 stage 15c: window_menu sets it after
+        self.parent, self.rest_row, self.rest = None, -1, False         # 1.6a D2
         s = self.wm.s
         kind = undo_menu_kind(kind, self.utop)  # 1.6 stage 3: the Undo/Redo rows on top
         r = menu_place_at(s, self.wm.w, self.wm.bar, x, y, kind)
         self.menu = menu_new(kind, s, r, greyed, ticked, alt)
         self.menu["top"] = self.utop
+        self.grey_parents()                     # 1.6a D2
         if by_key:
             self.menu["sel"], self.menu["ring"] = menu_next(self.menu, 1), True
         self.ev(files_menu_line(self.menu, by_key))
@@ -6614,6 +6752,12 @@ class Menus:
         else the panel closes with it."""
         if not self.menu:
             return
+        if self.parent is not None:             # 1.6a D2: Esc closes the child alone, all else both
+            if why == "esc":
+                self.child_back("esc", self.parent["sel"], True)
+                return
+            self.child_drop(why)
+        self.rest = False
         if back is None:
             back = why == "esc"
         self.ev("menu %s closed (%s)" % (self.name(), WHY[why]))
@@ -6808,6 +6952,9 @@ class Menus:
     def choose(self, row, by_key):
         m = self.menu
         kind, action, tile = m["kind"], menu_action(m, row), self.menu_tile
+        if action in MENU_CHILD:                        # 1.6a D2: its child opens, the menu stays
+            self.child_open(row, "keyboard" if by_key else "mouse")
+            return
         self.ev("menu %s: %s chosen" % (self.name(), menu_label(m, row).decode()))
         # 1.5 stage 15e: Unpin from M panel leaves the panel open; every other row closes both.
         self.close_menu("chosen", kind == "M pinned tile" and action == "unpin")
@@ -6859,8 +7006,8 @@ class Menus:
         if action in ("about", "console"):
             self.wm_open("About" if action == "about" else "Console")
             self.done = action
-        elif action.startswith("f_") or action.startswith("e_") or action in ("files", "pin", "unpin", "tpin",
-                                                                              "tunpin"):
+        elif action[:2] in ("f_", "e_", "d_") or action in ("files", "pin", "unpin", "tpin", "tunpin"):
+            # 1.6a D2: "d_", View's and Sort by's rows (files_app.c)
             # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files; 15d: a text menu's row;
             # 15e: the item menus' Pin row (desktop.c or files_app.c acts on it; nothing here)
             self.done = action
@@ -6975,10 +7122,18 @@ class Menus:
                     self.do_shutdown()
             if not closed:
                 self.dlg_states()
+        elif self.menu and self.parent is not None and not WM.inside(self.menu["r"], x, y) and \
+                WM.inside(self.parent["r"], x, y):
+            self.parent_pointer(down, up)               # 1.6a D2
         elif self.menu:
             row = menu_row_at(self.menu, x, y)
             if row >= 0 and not menu_live(self.menu, row):
                 row = -1                                # 1.5 stage 13: a greyed row is as no row
+            if down:                                    # 1.6a D2: a press ends the wait for a child
+                self.rest = False
+            elif self.moved and not self.left and self.menu["kind"] != "M":
+                self.rest_on(row if self.parent is None and row >= 0 and
+                             menu_action(self.menu, row) in MENU_CHILD else -1)
             rests = self.menu["kind"] == "M" and not self.moved     # 1.6a R4-3: the owner's rule
             if not rests and row >= 0:
                 self.select(row, False)
@@ -7131,7 +7286,15 @@ class Menus:
             elif pressed and k == "menu":
                 self.tile_menu(self.menu["sel"], True)
         elif self.menu:
-            if pressed and k in ("up", "down"):
+            if pressed:
+                self.rest = False                       # 1.6a D2: a key ends the wait for a child
+            if pressed and k == "right" and self.parent is not None and self.menu["sel"] < 0:
+                self.select(menu_next(self.menu, 1), True)      # 1.6a D2: into the child opened by the pointer
+            elif pressed and k == "right":
+                self.child_open(self.menu["sel"], "keyboard")
+            elif pressed and k == "left" and self.parent is not None:
+                self.child_back("left", self.parent["sel"], True)
+            elif pressed and k in ("up", "down"):
                 self.select(menu_next(self.menu, 1 if k == "down" else -1), True)
             elif pressed and k == "enter" and self.menu["sel"] >= 0:
                 self.choose(self.menu["sel"], True)
@@ -7192,6 +7355,25 @@ def scene_menus(scr, tok, s, name):
     return desc
 
 
+def scene_submenu(scr, tok, s, name):
+    """1.6a D2: tests/desktopdump.c's scene_submenu: the desktop menu with
+    a child menu open beside its row (submenu_view, _sort, _new)."""
+    W, bar = scr.w, work_h(scr.h, s)
+    kind, row = {"submenu_view": ("View", 0), "submenu_sort": ("Sort by", 1), "submenu_new": ("New", 4)}[name]
+    at = (W - px(10, s), bar - px(10, s)) if kind == "View" else (px(40, s), px(30, s))
+    menu = menu_new("desktop", s, menu_place_at(s, W, bar, *at))
+    menu["sel"] = row
+    r = menu_place_child(kind, s, W, bar, menu["r"], menu_row_rect(menu, row))
+    child = menu_new(kind, s, r, *{"View": (0x10, 0x3C), "Sort by": (0, 0), "New": (1, 0)}[kind])
+    child["sel"] = {"View": 2, "Sort by": 0, "New": -1}[kind]
+    child["ring"] = kind == "Sort by"
+    taskbar(scr, tok, FIXED_CLOCK, "normal")
+    menu_draw(scr, tok, menu)
+    menu_draw(scr, tok, child)
+    return "the %s menu at (%d, %d) %dx%d beside (%d, %d)" % ((kind,) + r + menu["r"][:2])
+
+
+SUBMENU_SCENES = ("submenu_view", "submenu_sort", "submenu_new")
 MENU_SCENES = ("mbutton_hover", "mbutton_pressed", "menu_mouse", "menu_key", "menu_hover", "menu_desktop", "dialog",
                "dialog_key", "dialog_tab", "dialog_pressed_cancel", "dialog_pressed_restart",
                "dialog_pressed_shutdown")
@@ -7509,14 +7691,28 @@ DESK_DLG_TITLE = b"Desktop"
 DESK_AROUND = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
 
 
-DESK_CELL_W, DESK_CELL_H, DESK_GAP, DESK_MARGIN_X, DESK_MARGIN_Y = 92, 82, 10, 20, 22
-DESK_ICON, DESK_ICON_Y, DESK_LABEL, DESK_RADIUS = 44, 6, 56, 10
+# 1.6a D2 (ui_deskicons.h): each size's cell w and h, icon, icon's top and name's top, in dp, by the
+# kernel's numbers (0 Medium, every measure before D2; 1 Large; 2 Small).
+DESK_SIZES = ((92, 82, 44, 6, 56), (115, 102, 55, 8, 70), (74, 66, 35, 5, 45))
+DESK_GAP, DESK_MARGIN_X, DESK_MARGIN_Y, DESK_RADIUS = 10, 20, 22, 10
 DESK_PLATE_A, DESK_EDGE_A, DESK_SHADOW_A, DESK_CUT_A = 72, 192, 128, 77   # edge 0.75 (the owner, 1.6a R3)
 
 
-def desk_metrics(s):
-    """ui_deskicons.c's di_metrics (1.6a R3): margins x and y, cell w and h, gap."""
-    return (px(DESK_MARGIN_X, s), px(DESK_MARGIN_Y, s), px(DESK_CELL_W, s), px(DESK_CELL_H, s), px(DESK_GAP, s))
+def desk_metrics(s, size=0):
+    """ui_deskicons.c's di_metrics (1.6a R3): margins x and y, cell w and h, gap; 1.6a D2: at a size."""
+    cw, ch = DESK_SIZES[size][:2]
+    return (px(DESK_MARGIN_X, s), px(DESK_MARGIN_Y, s), px(cw, s), px(ch, s), px(DESK_GAP, s))
+
+
+def desk_place_px(size, s, dp, down):
+    """1.6a D2 (ui_deskicons.h's desk_icons_px): the pixel of a place's x
+    (or y with `down`) in dp: the whole grid steps in the grid's own
+    pixels, the rest scaled."""
+    m, c = (DESK_MARGIN_Y, DESK_SIZES[size][1]) if down else (DESK_MARGIN_X, DESK_SIZES[size][0])
+    if dp < m:
+        return px(dp, s)
+    steps, rest = divmod(dp - m, c + DESK_GAP)
+    return px(m, s) + steps * (px(c, s) + px(DESK_GAP, s)) + px(rest, s)
 
 
 def _c_div(a, b):
@@ -7525,16 +7721,18 @@ def _c_div(a, b):
     return q if (a >= 0) == (b > 0) else -q
 
 
-def desk_layout(w, h, s, items):
+def desk_layout(w, h, s, items, size=0, hidden=False):
     """ui_deskicons.h (1.6a R3, the concept's column): 92 x 82 dp cells
     10 dp apart in columns from the top left of the area above the taskbar,
     20 dp in across and 22 dp down; the Trash and `items` items, as many as
-    fit, at most DESK_ICONS_MAX."""
+    fit, at most DESK_ICONS_MAX. 1.6a D2: another size's cells; hidden:
+    no icon, the Trash neither."""
     bar = work_h(h, s)                  # 1.6a R4-2c: the work area's end
-    mx, my, cw, ch, g = desk_metrics(s)
+    mx, my, cw, ch, g = desk_metrics(s, size)
     cols = max(_c_div(w - 2 * mx + g, cw + g), 1)
     rows = max(_c_div(bar - 2 * my + g, ch + g), 1)
-    return {"s": s, "rows": rows, "cols": cols, "n": min(items + 1, rows * cols, DESK_ICONS_MAX)}
+    return {"s": s, "rows": rows, "cols": cols, "size": size, "hidden": hidden,
+            "n": 0 if hidden else min(items + 1, rows * cols, DESK_ICONS_MAX)}
 
 
 def desk_cell_of(d, i):
@@ -7551,22 +7749,29 @@ def desk_cell_of(d, i):
 def desk_cell(d, i):
     if not 0 <= i < d["n"]:
         return (0, 0, 0, 0)
+    mx, my, cw, ch, g = desk_metrics(d["s"], d["size"])
+    if d.get("at") is not None:         # 1.6a D2: free places, in dp
+        p = d["at"][i] if i < len(d["at"]) else None
+        if p is None:
+            return (0, 0, 0, 0)
+        return (desk_place_px(d["size"], d["s"], p[0], False), desk_place_px(d["size"], d["s"], p[1], True), cw, ch)
     c = desk_cell_of(d, i)
     if c is None or c >= d["rows"] * d["cols"]:
         return (0, 0, 0, 0)
-    mx, my, cw, ch, g = desk_metrics(d["s"])
     return (mx + (c // d["rows"]) * (cw + g), my + (c % d["rows"]) * (ch + g), cw, ch)
 
 
 def desk_cell_rect(d, col, row):
     """1.6a D1: cell (col, row)'s rectangle (an icon there or not)."""
-    mx, my, cw, ch, g = desk_metrics(d["s"])
+    mx, my, cw, ch, g = desk_metrics(d["s"], d["size"])
     return (mx + col * (cw + g), my + row * (ch + g), cw, ch)
 
 
 def desk_at(d, x, y):
     """desk_icons_at: the icon whose cell holds (x, y), or -1 (the gaps too)."""
-    mx, my, cw, ch, g = desk_metrics(d["s"])
+    if d.get("at") is not None:         # 1.6a D2: free places
+        return next((i for i in range(d["n"]) if WM.inside(desk_cell(d, i), x, y)), -1)
+    mx, my, cw, ch, g = desk_metrics(d["s"], d["size"])
     rx, ry = x - mx, y - my
     if rx < 0 or ry < 0:
         return -1
@@ -7584,28 +7789,31 @@ def desk_at(d, x, y):
 
 def desk_field_rect(d, i):
     s, c = d["s"], desk_cell(d, i)
-    return (c[0] + px(2, s), c[1] + px(DESK_LABEL - 6, s), c[2] - px(4, s), px(26, s))
+    return (c[0] + px(2, s), c[1] + px(DESK_SIZES[d["size"]][4] - 6, s), c[2] - px(4, s), px(26, s))
 
 
 def desk_view(w, h, items=(), sel=(), cursor=-1, ring=False, drop=-1, renaming=-1, field=None, trash=False,
-              band=None, cells=None):
+              band=None, cells=None, size=0, hidden=False, at=None):
     """The desktop's icons as drawn: items [(name bytes, colour icon)] of
     the Desktop folder (icon k + 1 is items[k]), the icons selected, the
     cursor and its ring, a drag's target icon, the icon renamed and its
     Field, whether the Trash holds something, the band (x, y, w, h);
-    1.6a D1: each icon's cell (None: packed)."""
+    1.6a D1: each icon's cell (None: packed); 1.6a D2: the size, hidden,
+    each icon's free place [(x, y) in dp or None] (None: on the grid)."""
     s = scale_of(w, h)
-    lay = desk_layout(w, h, s, len(items))
+    lay = desk_layout(w, h, s, len(items), size, hidden)
     if cells is not None:
         lay["cells"] = list(cells)
+    if at is not None:
+        lay["at"] = list(at)
     return {"layout": lay, "items": list(items), "sel": set(sel), "cursor": cursor,
             "ring": ring, "drop": drop, "renaming": renaming, "field": field, "trash": trash, "band": band}
 
 
 def desk_key(v):
     f = v["field"]
-    cells = v["layout"].get("cells")
-    return (v["layout"]["n"], tuple(v["items"]), tuple(sorted(v["sel"])), v["cursor"], v["ring"], v["drop"],
+    cells, at = v["layout"].get("cells"), v["layout"].get("at")
+    return (v["layout"]["n"], v["layout"]["size"], tuple(at) if at is not None else None, tuple(v["items"]), tuple(sorted(v["sel"])), v["cursor"], v["ring"], v["drop"],
             v["renaming"], (f.buf, f.pos, f.first, getattr(f, "sel", False)) if f else None, v["trash"], v["band"],
             tuple(cells) if cells is not None else None)
 
@@ -7630,11 +7838,13 @@ def desk_draw(scr, tok, v):
     plate at 0.28 with its accent.2 edge at 0.75, radius 10 dp; the focus
     ring in `text`), its 44 dp icon with its edge, its name in the label
     face over a black 0.50
-    shadow 1 dp lower (no plate) or the rename field; then the band."""
+    shadow 1 dp lower (no plate) or the rename field; then the band.
+    1.6a D2: the icon and the name where the size says (DESK_SIZES)."""
     d = v["layout"]
     s = d["s"]
     f = font_label(s)
-    ip, g, R = px(DESK_ICON, s), px(2, s), px(DESK_RADIUS, s)
+    _, _, icon_dp, icon_y, label_y = DESK_SIZES[d["size"]]
+    ip, g, R = px(icon_dp, s), px(2, s), px(DESK_RADIUS, s)
     keep = scr.clip
     for i in range(d["n"]):
         cell = desk_cell(d, i)
@@ -7656,13 +7866,13 @@ def desk_draw(scr, tok, v):
             name, ic = v["items"][i - 1][:2]
             cut_ = len(v["items"][i - 1]) > 2 and bool(v["items"][i - 1][2])
         if ic:
-            desk_icon(scr, tok, ic, cell[0] + (cell[2] - ip) // 2, cell[1] + px(DESK_ICON_Y, s), ip, s, cut_)
+            desk_icon(scr, tok, ic, cell[0] + (cell[2] - ip) // 2, cell[1] + px(icon_y, s), ip, s, cut_)
         if v["renaming"] == i and v["field"] is not None:
             field_draw(scr, tok, v["field"], desk_field_rect(d, i), s, True)
         else:
             cut = fit(f, shown_name(name), cell[2] - 4 * g, LIST_TEXT_MAX)
             cw_ = text_w(f, cut)
-            tx, ty = cell[0] + (cell[2] - cw_) // 2, cell[1] + px(DESK_LABEL, s)
+            tx, ty = cell[0] + (cell[2] - cw_) // 2, cell[1] + px(label_y, s)
             text_alpha(scr, f, tx, ty + px(1, s), cut, 0x000000, DESK_SHADOW_A)
             text(scr, f, tx, ty, cut, tok["text"])
     scr.clip = keep
@@ -7715,7 +7925,9 @@ DESK_SCENE_ITEMS = [(b"Projects", "folder"), (b"notes.txt", "textfile"), (b"phot
                     (b"A name much longer than its cell.txt", "textfile"), (b"shortcut", "link"),
                     (b"caf\xe9 \x01menu.txt", "textfile")]
 DESK_SCENES = ("desk_icons", "desk_selected", "desk_band", "desk_drop", "desk_rename", "desk_full", "desk_ask",
-               "desk_message")
+               "desk_message", "desk_large", "desk_small", "desk_free")     # 1.6a D2: the last three
+# desk_free's places in dp (tests/desktopdump.c's dsize_at): Align icons to grid off
+DESK_SCENE_AT = ((0, 0), (131, 7), (233, 101), (37, 190), (340, 55), (338, 243), (501, 333))
 
 
 def scene_desk(scr, tok, s, name):
@@ -7724,6 +7936,9 @@ def scene_desk(scr, tok, s, name):
     W, H = scr.w, scr.h
     items = DESK_SCENE_ITEMS
     v = desk_view(W, H, items)
+    if name in ("desk_large", "desk_small", "desk_free"):       # 1.6a D2
+        v = desk_view(W, H, items, (1, 2), 2, True, size={"desk_large": 1, "desk_small": 2}.get(name, 0),
+                      at=DESK_SCENE_AT if name == "desk_free" else None)
     desc = "the desktop's icons (%d of %d items shown)" % (v["layout"]["n"] - 1, len(items))
     if name == "desk_selected":
         v.update({"sel": {2, 4}, "cursor": 4, "ring": True})
@@ -8083,6 +8298,7 @@ SCENES = {"fileicons": scene_fileicons, "files": scene_files, "files_grid": scen
           # 1.5 stage 10
           "textfield": scene_textfield, "list": scene_list, "grid": scene_grid, "scrollbar": scene_scrollbar}
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_menus(scr, tok, s, n)) for name in MENU_SCENES})
+SCENES.update({name: (lambda scr, tok, s, n=name: scene_submenu(scr, tok, s, n)) for name in SUBMENU_SCENES})   # D2
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_panel(scr, tok, s, n)) for name in PANEL_SCENES})  # 15e
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_appgrid(scr, tok, s, n)) for name in AGRID_SCENES})  # R4-3
 
@@ -8346,7 +8562,7 @@ def labels_check(modes):
                         continue
                     o = (y * w + x) * 3
                     under.add(wall[o] << 16 | wall[o + 1] << 8 | wall[o + 2])
-            for y in range(c[1] + px(DESK_LABEL, s), min(c[1] + c[3], h)):
+            for y in range(c[1] + px(DESK_SIZES[0][4], s), min(c[1] + c[3], h)):
                 for x in range(c[0], min(c[0] + c[2], w)):
                     o = (y * w + x) * 3
                     p = wall[o] << 16 | wall[o + 1] << 8 | wall[o + 2]
@@ -8373,6 +8589,33 @@ def labels_check(modes):
     return 0 if bad == 0 else 1
 
 
+def places_check(modes):
+    """1.6a D2 (Align icons to grid off: an icon may lie anywhere above the
+    taskbar, at any size): labels_check's four pairs, each against every
+    colour of the rendered wallpaper's work area, not only the grid's
+    cells."""
+    tok, bad = colours(), 0
+    text, acc, acc2 = tok["text"], tok["accent"], tok["accent.2"]
+    for w, h in modes:
+        desktop_base(w, h)
+        area = _backgrounds[(w, h)][:work_h(h, scale_of(w, h)) * w * 3]
+        cols = set(zip(area[0::3], area[1::3], area[2::3]))
+        worst = [(99.0, 0)] * 4
+        for r, g, b in cols:
+            p = r << 16 | g << 8 | b
+            plate = mix(p, acc, DESK_PLATE_A)
+            on_p, on_plate = contrast(text, p), contrast(text, plate)
+            for k, v in enumerate((on_p, on_plate, contrast(mix(plate, acc2, DESK_EDGE_A), p), min(on_p, on_plate))):
+                worst[k] = min(worst[k], (v, p))
+        ok = len(cols) > 1 and all(worst[k][0] >= RULES["TTNN"[k]] for k in range(4))
+        print("PLACES %s %dx%d: %d colours: a name %.2f (#%06X), on the selected plate %.2f (#%06X); the plate's edge "
+              "%.2f (#%06X); the focus ring %.2f (#%06X)" % (("pass" if ok else "FAIL", w, h, len(cols)) + worst[0] +
+                                                              worst[1] + worst[2] + worst[3]))
+        bad += not ok
+    print("PLACES result: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
+    return 0 if bad == 0 else 1
+
+
 def main():
     if sys.argv[1:] == ["--tokens"]:
         return tokens_check()
@@ -8380,6 +8623,8 @@ def main():
         return metrics_check()
     if len(sys.argv) >= 4 and sys.argv[1] == "--labels" and len(sys.argv) % 2 == 0:    # 1.6a R3
         return labels_check([(int(sys.argv[i]), int(sys.argv[i + 1])) for i in range(2, len(sys.argv), 2)])
+    if len(sys.argv) >= 4 and sys.argv[1] == "--places" and len(sys.argv) % 2 == 0:    # 1.6a D2
+        return places_check([(int(sys.argv[i]), int(sys.argv[i + 1])) for i in range(2, len(sys.argv), 2)])
     if len(sys.argv) == 3 and sys.argv[1] == "--coverage-table":
         return coverage_table(sys.argv[2])
     if len(sys.argv) == 3 and sys.argv[1] == "--contrast":

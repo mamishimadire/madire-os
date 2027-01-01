@@ -556,7 +556,7 @@ if [ -n "$DT_ISO" ]; then
         "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: Rename of 1 items: 1 undone, 0 skipped" "utop:|Redo Rename" fsync \
         to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
         "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Rename of 1 items: 1 redone, 0 skipped" "utop:Undo Rename|" fsync \
-        to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
+        to:dspace rpress rrelease to:row@New to:row@Folder click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
         "utop:Undo New Folder|" "wait:$(u16_read 5 empty)" "wait:files: desk field 10 0 1 New Folder" \
         "type:abcdefghijklmnopqrstuvwxyz" "wait:files: desk field 26 17 0 abcdefghijklmnopqrstuvwxyz" "kseq:esc" fsync \
         "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
@@ -564,7 +564,7 @@ if [ -n "$DT_ISO" ]; then
         to:dspace rpress rrelease fsync wshot "kseq:esc" fsync \
         "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: New Folder of 1 items: 1 redone, 0 skipped" \
         "utop:Undo New Folder|" "wait:$(u16_read 5 empty)" fsync \
-        to:dspace rpress rrelease "to:row@New File" click "wait:Files: desktop: file 'New File.txt' made in $U16_D" \
+        to:dspace rpress rrelease to:row@New to:row@Folder to:row@File click "wait:Files: desktop: file 'New File.txt' made in $U16_D" \
         "wait:$(u16_read 6 empty)" fsync "type:nf.txt{ret}" "wait:Files: desktop: 'New File.txt' renamed to 'nf.txt'" \
         "utop:Undo Rename|" "wait:$(u16_read 6 empty)" fsync \
         "type:{ctrl+alt+t}" "type:echo x > $U16_D/nf.txt{ret}{wait:1}echo u16-x{ret}" "wait:u16-x" \
@@ -624,10 +624,14 @@ U16_MENU='^desktop: menu desktop opened by the mouse at \([0-9]+, [0-9]+\) '
 U16_REC="Files: undo: recorded"
 # (1) A rename undone and redone; the menu's rows: none before any action,
 # Redo Rename alone after the undo; a full success shows no dialog.
-if u16_rorder "$U16_U1" "${U16_MENU}264x242, greyed 001000 ticked 000000\$" \
+# 1.6a D2 (CHANGED): 264x242 -> 264x278, 287 -> 323, 323 -> 359, one bit
+# more each (the desktop menu is View, Sort by, Refresh, Paste, New, Open
+# Console, About Madire OS); the same facts: Paste alone greyed, one row
+# more on top with Undo or Redo, two with both.
+if u16_rorder "$U16_U1" "${U16_MENU}264x278, greyed 0001000 ticked 0000000\$" \
        "^Files: desktop: 'a\\.txt' renamed to 'd\\.txt'\$" "^$U16_REC Rename of 1 items in $U16_D \\(1 in the history, " \
        '^Files: undo: Rename of 1 items: 1 undone, 0 skipped$' "^Files: Undid Rename: 'a\\.txt'\\.\$" \
-       "${U16_MENU}264x287, greyed 0001000 ticked 0000000\$" \
+       "${U16_MENU}264x323, greyed 00001000 ticked 00000000\$" \
        '^Files: redo: Rename of 1 items: 1 redone, 0 skipped$' "^Files: Redid Rename: 'd\\.txt'\\.\$" &&
    [ "$(grep -c '^Desktop: dialog: ' "$U16_U1")" -eq 1 ] && u16_ws 1 "$U16_O1" && u16_ws 2 "$U16_O1"; then
     pass "[1.6] Undo (U1, the desktop, no window focused): Ctrl+Z undoes a rename (a.txt back) and Ctrl+Y redoes it, the log only (no dialog for a full success); the desktop menu has no Undo or Redo row before any action and Redo Rename on top after the undo (the screens pixel for pixel)"
@@ -639,7 +643,7 @@ fi
 if u16_order "$U16_U1" "Files: desktop: folder 'New Folder' made in $U16_D" \
        "Files: undo: New Folder of 1 items: 1 undone, 0 skipped" "Files: Undid New Folder: 'New Folder'." \
        "$(u16_read 4 empty)" &&
-   u16_rorder "$U16_U1" '^Files: Undid New Folder: ' "${U16_MENU}264x323, greyed 00001000 ticked 00000000\$" \
+   u16_rorder "$U16_U1" '^Files: Undid New Folder: ' "${U16_MENU}264x359, greyed 000001000 ticked 000000000\$" \
        '^Files: redo: New Folder of 1 items: 1 redone, 0 skipped$' "^Files: Redid New Folder: 'New Folder'\\.\$" &&
    u16_ws 3 "$U16_O1"; then
     pass "[1.6] Undo (U1): New Folder undone (the empty folder removed) and redone (made again); between them the desktop menu shows Undo Rename and Redo New Folder on top (the screen pixel for pixel)"
@@ -700,7 +704,7 @@ if u16_order "$U16_U1" "Files: 1 item dropped into $U16_D/Box (move)" \
        "$U16_REC Move of 1 items from $U16_D to $U16_D/Box (4 in the history, 176 bytes)" "$(u16_read 3 full)" \
        "desktop: menu desktop: Undo Move chosen" "Files: undo: Move of 1 items: 1 undone, 0 skipped" \
        "Files: Undid Move: 'd.txt'." "$(u16_read 4 full)" &&
-   u16_rorder "$U16_U1" '^Files: 1 item dropped into ' "${U16_MENU}264x287, greyed 0001000 ticked 0000000\$" \
+   u16_rorder "$U16_U1" '^Files: 1 item dropped into ' "${U16_MENU}264x323, greyed 00001000 ticked 00000000\$" \
        '^desktop: menu desktop: Undo Move chosen$' && u16_ws 4 "$U16_O1"; then
     pass "[1.6] Undo (U1): an icon dragged into a folder (a move) is undone with the desktop menu's Undo Move row (d.txt back on the desktop; the menu: the screen pixel for pixel)"
 else
@@ -902,7 +906,7 @@ if [ -n "$U3_ISO" ] && [ "$U3_OK" -eq 1 ]; then
         "utop:Undo Rename|Redo Move to Trash" "wait:$(u3_read 2 empty)" fsync \
         "kseq:ctrl:down,y,ctrl:up" "wait:Files: redo: Move to Trash of 1 items: 1 redone, 0 skipped" \
         "utop:Undo Move to Trash|" "wait:$(u3_read 1 full)" fsync \
-        to:dspace rpress rrelease "to:row@New Folder" click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
+        to:dspace rpress rrelease to:row@New to:row@Folder click "wait:Files: desktop: folder 'New Folder' made in $U16_D" \
         "utop:Undo New Folder|" "wait:$(u3_read 2 full)" "wait:files: desk field 10 0 1 New Folder" "kseq:esc" fsync \
         "kseq:ctrl:down,z,ctrl:up" "wait:Files: undo: New Folder of 1 items: 1 undone, 0 skipped" \
         "utop:Undo Move to Trash|Redo New Folder" "wait:$(u3_read 1 full)" fsync \
@@ -1032,7 +1036,7 @@ else
 fi
 # (3) Boot B, after the Restart: the history is empty (in memory only).
 if u16_order "$U3_B" "$(u3_read 2 full)" "Files: undo: nothing to undo" "Files: redo: nothing to redo" &&
-   u16_rorder "$U3_B" '^Files: redo: nothing to redo$' "${U16_MENU}264x242, greyed 001000 ticked 000000\$" \
+   u16_rorder "$U3_B" '^Files: redo: nothing to redo$' "${U16_MENU}264x278, greyed 0001000 ticked 0000000\$" \
        '^Files: read /home/user: ' '^Files: undo: nothing to undo$' &&
    ! grep -qE '^Files: (undo|redo): [A-Z].* of [0-9]+ items: ' <(sed -n '1,/^Files: 1 items copied from /p' "$U3_B") &&
    u16_ws 1 "$U3_OB"; then

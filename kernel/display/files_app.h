@@ -216,6 +216,10 @@ bool files_app_desk_icon_at(int32_t x, int32_t y);
 bool files_app_desk_right(int32_t x, int32_t y);
 void files_app_desk_space(void);
 uint8_t files_app_desk_greyed(void);
+/* 1.6a D2: the desktop menu's child menus (UI_MENU_SUB_VIEW, _SORT, _NEW):
+ * the rows greyed, and *ticked those ticked or chosen (ui_menus' child_bits;
+ * desktop.c connects it). */
+uint16_t files_app_desk_child(enum ui_menu_kind k, uint16_t *ticked);
 /* 1.6 stage 3: the newest undo and redo actions (undo_core.h's enum
  * undo_action; 0 for an empty list): ui_menus' undo_acts (desktop.c
  * connects it), for the Undo and Redo rows of the desktop menu and the

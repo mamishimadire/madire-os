@@ -236,9 +236,15 @@ uint8_t files_ops_greyed(enum files_ops_menu menu, const struct files_ops_state 
         g |= one ? 0u : 1u << 7;
         break;
     case FILES_OPS_MENU_SPACE:  /* New Folder, New File, Paste, Refresh (1.5 stage 15b), Show hidden files */
-    case FILES_OPS_MENU_DESKTOP:    /* 1.5 stage 15b: New Folder, New File, Paste, Refresh, Open Console, About */
         g |= w ? 0u : (1u << 0) | (1u << 1);
         g |= st->clip && w ? 0u : 1u << 2;
+        break;
+    case FILES_OPS_MENU_DESKTOP:    /* 1.6a D2: View, Sort by, Refresh, Paste, New, Open Console, About (a row that
+                                     * opens a child menu is greyed by ui_menus.c, from the child's rows) */
+        g |= st->clip && w ? 0u : 1u << 3;
+        break;
+    case FILES_OPS_MENU_DESK_NEW:   /* 1.6a D2: the desktop's New: Folder, File */
+        g |= w ? 0u : (1u << 0) | (1u << 1);
         break;
     case FILES_OPS_MENU_DESK_TRASH:     /* 1.5 stage 15b: Open, Empty Trash */
         g |= st->in_trash > 0 && w ? 0u : 1u << 1;

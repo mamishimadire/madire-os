@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include "tests/unit/unit.h"
 #include "kernel/display/ui_deskicons.c"
+#include "kernel/display/ui_icon.h"
 
 static bool same_rect(struct rect a, int32_t x, int32_t y, int32_t w, int32_t h)
 {
@@ -361,6 +362,105 @@ static void test_type_select(void)
     CHECK(!desk_icons_type(&d, 'a', 0, &n));
 }
 
+/* 1.6a D2: the three sizes' cells and grids; a place's pixel and back at
+ * every scale, a grid place on the grid's own pixel; the largest place. */
+static void test_sizes(void)
+{
+    struct desk_icons d;
+    desk_icons_init(&d, area, 4, 70);
+    CHECK(d.size == DESK_SIZE_MEDIUM && !d.hidden && d.at == 0);
+    CHECK_EQ(d.n, 63);
+    d.size = DESK_SIZE_LARGE;
+    desk_icons_resize(&d, 70);
+    CHECK(d.cols == 7 && d.rows == 6 && d.n == 42);     /* (984 + 10) / 125, (684 + 10) / 112 */
+    CHECK(same_rect(desk_icons_cell(&d, 7), 145, 134, 115, 102));
+    d.size = DESK_SIZE_SMALL;
+    desk_icons_resize(&d, 70);
+    CHECK(d.cols == 11 && d.rows == 9 && d.n == 71);    /* 994 / 84, 694 / 76 */
+    CHECK(same_rect(desk_icons_cell(&d, 10), 104, 98, 74, 66));
+    CHECK_EQ(desk_size_def(9), desk_size_def(DESK_SIZE_MEDIUM));
+    CHECK(desk_size_def(DESK_SIZE_LARGE)->icon == 55 && desk_size_def(DESK_SIZE_SMALL)->icon == 35);
+    /* The last cell of a grid lies inside the area, one more does not. */
+    static const uint32_t scales[4] = { 4, 5, 6, 8 };
+    for (uint32_t z = 0; z < DESK_SIZES; z++)
+        for (int k = 0; k < 4; k++) {
+            uint32_t s = scales[k];
+            /* the icon can be drawn (ui_icon_draw refuses more: Large at 200 % was not drawn at 104) */
+            CHECK(((uint32_t)desk_size_def(z)->icon * s + 2) / 4 <= UI_ICON_MAX_PX);
+            struct desk_icons g;
+            desk_icons_init(&g, area, s, 0);
+            g.size = (uint8_t)z;
+            desk_icons_resize(&g, 126);
+            for (uint32_t i = 0; i < g.n; i++) {
+                struct rect c = desk_icons_cell(&g, i);
+                int32_t col = (int32_t)(i / g.rows), row = (int32_t)(i % g.rows);
+                int32_t x = 20 + col * (desk_size_def(z)->cell_w + 10), y = 22 + row * (desk_size_def(z)->cell_h + 10);
+                CHECK(desk_icons_px(z, s, false, x) == c.x && desk_icons_px(z, s, true, y) == c.y);
+                CHECK(desk_icons_dp(z, s, false, c.x) == x && desk_icons_dp(z, s, true, c.y) == y);
+            }
+            for (int32_t v = 0; v < 400; v += 7)        /* every place comes back */
+                CHECK(desk_icons_dp(z, s, false, desk_icons_px(z, s, false, v)) == v);
+            int32_t mx = desk_icons_max(z, s, false, 1024), my = desk_icons_max(z, s, true, 728);
+            int32_t cw = desk_icons_cell(&g, 0).w, ch = desk_icons_cell(&g, 0).h;
+            CHECK(desk_icons_px(z, s, false, mx) + cw <= 1024 && desk_icons_px(z, s, false, mx + 1) + cw > 1024);
+            CHECK(desk_icons_px(z, s, true, my) + ch <= 728 && desk_icons_px(z, s, true, my + 1) + ch > 728);
+        }
+    CHECK_EQ(desk_icons_max(DESK_SIZE_LARGE, 8, false, 100), 0);        /* narrower than a cell */
+}
+
+/* 1.6a D2: free places: hit testing by the rectangles, the band, the
+ * arrows to the nearest icon that way, one not shown skipped. */
+static void test_free(void)
+{
+    static const struct desk_place at[6] = { { 20, 22 }, { 300, 30 }, { 310, 200 }, { 600, 205 }, { 500, 500 }, { -1, -1 } };
+    struct desk_icons d;
+    desk_icons_init(&d, area, 4, 5);
+    d.at = at;
+    CHECK(same_rect(desk_icons_cell(&d, 2), 310, 200, 92, 82));
+    CHECK(same_rect(desk_icons_cell(&d, 5), 0, 0, 0, 0));
+    CHECK_EQ(desk_icons_at(&d, 310, 200), 2);
+    CHECK_EQ(desk_icons_at(&d, 401, 281), 2);
+    CHECK_EQ(desk_icons_at(&d, 402, 281), -1);
+    CHECK_EQ(desk_icons_at(&d, 50, 120), -1);           /* the grid's second cell: nothing there */
+    CHECK_EQ(desk_icons_at(&d, 0, 0), -1);
+    desk_icons_band(&d, 290, 20, 420, 290, 0, false);   /* over icons 1 and 2 */
+    CHECK(d.sel[1] && d.sel[2] && desk_icons_nsel(&d) == 2);
+    desk_icons_click(&d, 0, 0);
+    CHECK(desk_icons_key(&d, KEY_RIGHT, 0));
+    CHECK_EQ(d.cursor, 1);                              /* 280 + 2 x 8, not 290 + 2 x 178 */
+    CHECK(desk_icons_key(&d, KEY_DOWN, 0));
+    CHECK_EQ(d.cursor, 2);
+    CHECK(desk_icons_key(&d, KEY_RIGHT, 0));
+    CHECK_EQ(d.cursor, 3);
+    CHECK(desk_icons_key(&d, KEY_DOWN, 0));
+    CHECK_EQ(d.cursor, 3);                              /* 500 is 100 across, a cell is 92: none below */
+    CHECK(desk_icons_key(&d, KEY_LEFT, 0));
+    CHECK_EQ(d.cursor, 2);                              /* 290 + 2 x 5, before 100 + 2 x 295 */
+    CHECK(desk_icons_key(&d, KEY_UP, 0));
+    CHECK_EQ(d.cursor, 1);
+    CHECK(desk_icons_key(&d, KEY_LEFT, 0));
+    CHECK_EQ(d.cursor, 0);
+}
+
+/* 1.6a D2: Show desktop icons off: none, not the Trash; on again: all,
+ * nothing selected. */
+static void test_hidden(void)
+{
+    struct desk_icons d;
+    desk_icons_init(&d, area, 4, 5);
+    desk_icons_click(&d, 3, 0);
+    d.hidden = true;
+    desk_icons_resize(&d, 5);
+    CHECK(d.n == 0 && desk_icons_nsel(&d) == 0 && d.items == 5);
+    CHECK_EQ(desk_icons_at(&d, 30, 30), -1);
+    desk_icons_select_all(&d);
+    CHECK_EQ(desk_icons_nsel(&d), 0);
+    d.hidden = false;
+    desk_icons_resize(&d, 5);
+    CHECK(d.n == 6 && desk_icons_nsel(&d) == 0);
+    CHECK_EQ(desk_icons_at(&d, 30, 30), 0);
+}
+
 int main(void)
 {
     printf("test_desktop_icons\n");
@@ -373,5 +473,8 @@ int main(void)
     RUN(test_type_key);             /* 1.6 stage 2 */
     RUN(test_type_select);          /* 1.6 stage 2 */
     RUN(test_cells);                /* 1.6a D1 */
+    RUN(test_sizes);                /* 1.6a D2 */
+    RUN(test_free);
+    RUN(test_hidden);
     return unit_report("test_desktop_icons");
 }

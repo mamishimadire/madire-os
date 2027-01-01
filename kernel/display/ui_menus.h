@@ -194,6 +194,32 @@
  *     it, no left button held, nothing open; else normal.
  * Each change is an event (UI_MEV_GRID_*, UI_MEV_APPS_STATE) and damage
  * (the whole screen for the grid, the button's cell for its state).
+ * 1.6a D2 (docs/plans/1.6.md R-18; the owner's GO on D2's pre-code report,
+ * 31 Dec 2026): child menus, for any menu but the M panel: a row whose
+ * action has a child (ui_menu_child) opens it beside the menu
+ * (ui_menu_place_child). One child at a time, one level. While it is open
+ * it is `menu`, and the menu it belongs to is `parent` (sub_open set; its
+ * open row stays selected, without the ring):
+ *   - the pointer moved onto a parent row and resting on it for
+ *     UI_MENU_REST_TICKS (ui_menus_poll; moves on the same row count as
+ *     resting; a press or a key ends the wait) opens its child, nothing
+ *     selected in it; the row must be left before it opens again so. A
+ *     press on the row released on it opens it at once;
+ *   - Right or Enter on the selected parent row opens it with its first
+ *     live row selected and the ring; Right in a child with nothing
+ *     selected selects its first live row;
+ *   - Left or Esc closes the child alone: the parent takes the keys again,
+ *     its row selected with the ring (Left does nothing in a menu that is no
+ *     child);
+ *   - the pointer on the parent beside the child: resting on another live
+ *     row closes the child and selects that row (opening its child, if it
+ *     has one); a left press there does so at once; on the open row, a
+ *     greyed one or between rows nothing changes;
+ *   - a press outside both, the Super key and a row chosen in the child
+ *     close both (two "closed" events);
+ *   - a parent row whose child has no live row (child_bits, the caller's)
+ *     is greyed when its menu opens.
+ * The parent shown again is an "opened" event (UI_WHY_CHILD).
  */
 
 #include <stdbool.h>
@@ -206,6 +232,7 @@
 #include "kernel/display/ui_window.h"
 
 #define UI_MENUS_EVENTS 16
+#define UI_MENU_REST_TICKS 20u      /* 1.6a D2: 200 ms on a parent row opens its child (100 ticks a second) */
 
 enum ui_menus_key { UI_MKEY_OTHER, UI_MKEY_UP, UI_MKEY_DOWN, UI_MKEY_ENTER, UI_MKEY_TAB, UI_MKEY_ESC,
                     UI_MKEY_WINDOWS,
@@ -224,7 +251,10 @@ enum ui_menus_why { UI_WHY_MOUSE, UI_WHY_KEY, UI_WHY_ESC, UI_WHY_OUTSIDE, UI_WHY
                     UI_WHY_CHOSEN, UI_WHY_CANCEL, UI_WHY_CLOSE_BUTTON,
                     UI_WHY_KEYBOARD,            /* 1.5 stage 13: a Files menu opened by the Menu key or Shift+F10 */
                     UI_WHY_TILE_MENU,           /* 1.5 stage 15e: the M panel shown again after a tile's menu */
-                    UI_WHY_APPS_BUTTON };       /* 1.6a R4-3: the App grid closed by its button */
+                    UI_WHY_APPS_BUTTON,         /* 1.6a R4-3: the App grid closed by its button */
+                    /* 1.6a D2: a child menu opened by the pointer resting on its row; closed by Left; closed
+                     * for another row of its parent; the parent shown again after its child */
+                    UI_WHY_REST, UI_WHY_LEFT, UI_WHY_ANOTHER_ROW, UI_WHY_CHILD };
 
 enum ui_menus_ev_kind {
     UI_MEV_MENU_OPEN,           /* menu, why (mouse or key), r; with key: row 0 selected */
@@ -324,6 +354,16 @@ struct ui_menus {
     uint32_t grid_query_cap;
     struct rect apps_cell;
     enum ui_m_state apps_state;
+    /* 1.6a D2: a child menu is open over its parent (the rules above); the
+     * parent row the pointer rests on (-1), the wait for it (0 none, 1 from
+     * the next ui_menus_poll, 2 since rest_at); a child's greyed rows
+     * (returned) and ticked rows (the caller's; null: none). */
+    bool sub_open;
+    uint8_t rest;
+    int16_t rest_row;
+    struct ui_menu parent;
+    uint64_t rest_at;
+    uint16_t (*child_bits)(enum ui_menu_kind k, uint16_t *ticked);
     struct ui_menus_event ev[UI_MENUS_EVENTS];
     uint32_t n_ev;
     uint32_t lost_ev;
@@ -349,6 +389,14 @@ void ui_menus_pointer(struct ui_menus *m, int32_t x, int32_t y, bool down, bool 
  * nothing when none matches; in the M panel only a packet that moves the
  * pointer changes the selection (the owner's rule on R4-3's review). */
 enum ui_menus_route ui_menus_key(struct ui_menus *m, enum ui_menus_key k, bool pressed);
+
+/* 1.6a D2: the time now (timer ticks), from the caller's loop: a child menu
+ * whose row the pointer has rested on long enough opens (or, with a child
+ * open, gives way to the row rested on). */
+void ui_menus_poll(struct ui_menus *m, uint64_t now);
+/* The wait on a parent row ended with nothing opened (a dialog of another
+ * part, Files' or the desktop's, now has the pointer and the keys). */
+void ui_menus_rest_end(struct ui_menus *m);
 
 /* 1.6a R4-3: a character typed (printable ASCII; '\b' Backspace) while the
  * M panel is open (no tile's menu over it): into its query wherever the

@@ -245,6 +245,8 @@ enum ui_menu_kind { UI_MENU_M, UI_MENU_DESKTOP, UI_MENU_FILES_ITEM, UI_MENU_FILE
                     UI_MENU_FILES_SPACE_UNDO, UI_MENU_FILES_SPACE_REDO, UI_MENU_FILES_SPACE_UNDO_REDO,
                     /* 1.6a R3: the Files header's "..." menu, its rows set by ui_menu_more_set */
                     UI_MENU_FILES_MORE,
+                    /* 1.6a D2 (docs/plans/1.6.md R-18): the desktop menu's child menus, View, Sort by and New */
+                    UI_MENU_SUB_VIEW, UI_MENU_SUB_SORT, UI_MENU_SUB_NEW,
                     UI_MENU_KINDS };
 enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWER,
                       /* 1.5 stage 13: the Files menus' rows (files_app_menu) */
@@ -273,7 +275,41 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                       /* 1.6a R3: the "..." menu's Grid view or List view (the header's View folded) */
                       UI_MENU_F_VIEW,
                       /* 1.6a R4-3: the M panel's All apps (opens the App grid) */
-                      UI_MENU_M_ALL };
+                      UI_MENU_M_ALL,
+                      /* 1.6a D2: the rows that open a child menu (ui_menu_child) */
+                      UI_MENU_S_VIEW, UI_MENU_S_SORT, UI_MENU_S_NEW,
+                      /* 1.6a D2: View's rows (the first three a radio group, then ticks) and Sort by's
+                       * (files_app_menu) */
+                      UI_MENU_D_LARGE, UI_MENU_D_MEDIUM, UI_MENU_D_SMALL, UI_MENU_D_AUTO, UI_MENU_D_ALIGN,
+                      UI_MENU_D_SHOW, UI_MENU_D_SORT_NAME, UI_MENU_D_SORT_SIZE, UI_MENU_D_SORT_TYPE,
+                      UI_MENU_D_SORT_DATE };
+
+/* 1.6a D2 (the owner's GO on D2's pre-code report, 31 Dec 2026): child
+ * menus, a part of the toolkit any menu can use: a row whose action has a
+ * child (ui_menu_child) opens it (ui_menus.h's rules) and draws the chevron
+ * (16 dp, `text.muted`) where a hint would end. One level: no child's row
+ * has a child (tests/unit/test_ui_submenu.c checks every kind). A child is
+ * a kind as any other, no header, 264 dp wide:
+ *   - View (233 dp): Large icons, Medium icons, Small icons ("Ctrl+Shift+2",
+ *     "+3", "+4") from 4, 40, 76 dp, a divider at 116, Auto arrange icons,
+ *     Align icons to grid, Show desktop icons from 121, 157, 193 dp;
+ *   - Sort by (152 dp): Name, Size, Item type, Date modified from 4, 40, 76,
+ *     112 dp;
+ *   - New (80 dp): Folder, File from 4 and 40 dp.
+ * The desktop menu is then 264 x 278 dp: View, Sort by, Refresh, Paste,
+ * New, Open Console, About Madire OS from 4, 40, 76, 121, 157, 202, 238 dp,
+ * dividers at 116 and 197 (45 dp lower with Undo or Redo: 323 dp; 81 dp with
+ * both: 359 dp).
+ * A ticked row of a radio group (ui_menu_radio) shows a dot, 8 dp across,
+ * in `accent`, centred in its icon's place, instead of the check. */
+enum ui_menu_kind ui_menu_child(enum ui_menu_action a);     /* UI_MENU_KINDS: none */
+bool ui_menu_radio(enum ui_menu_action a);
+/* 1.6a D2: where child menu k opens beside its parent (at `parent`, the
+ * parent row at `row`): to the right, its first row level with the row;
+ * without room there to the left; without room on both sides at the
+ * screen's right edge; moved up to end at the taskbar's top, never past 0. */
+struct rect ui_menu_place_child(enum ui_menu_kind k, uint32_t s, int32_t width, int32_t bar_y, struct rect parent,
+                                struct rect row);
 
 /* 1.6a R3: a row of the Files header's "..." menu (UI_MENU_FILES_MORE):
  * its label, icon, action and hint (or 0), and a divider above it. */
