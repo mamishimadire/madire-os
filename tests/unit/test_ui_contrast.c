@@ -32,6 +32,11 @@
  * the ratio (L1 + 0.05) / (L2 + 0.05), L1 the lighter. The unit build has
  * no libm: x^2.4 = x^2 (x^2)^(1/5), the fifth root by Newton's method.
  *
+ * 1.6a S4c (R-25): the desktop's box-selection band on the bare wallpaper:
+ * the real band (ui_desk_draw) over the real background
+ * (desktop_draw_background); its colour, read from the picture, against
+ * every pixel above the taskbar: 3:1 in both themes.
+ *
  * The toolkit's modules are included directly; surface_core.c,
  * wallpaper_core.c and coverage_core.c are linked (the Makefile's
  * test_ui_% rule).
@@ -54,7 +59,14 @@
 #include "kernel/display/ui_window.c"
 #include "kernel/display/ui_font.c"
 #include "kernel/display/ui_frost.c"
-#include "kernel/display/desktop_core.h"    /* the M's edge (DESKTOP_M_EDGE_*) */
+#include "kernel/display/ui_about.c"        /* 1.6a S4c: ui_deskdraw.c's (the band on the bare wallpaper) */
+#include "kernel/display/ui_textclip.c"
+#include "kernel/display/ui_textfield.c"
+#include "kernel/display/ui_list.c"
+#include "kernel/display/ui_deskicons.c"
+#include "kernel/display/ui_deskdraw.c"
+#include "kernel/display/dock_core.c"
+#include "kernel/display/desktop_core.c"    /* the M's edge (DESKTOP_M_EDGE_*); 1.6a S4c: the background */
 #include "kernel/display/ui_appgrid.h"      /* the App grid's dim (UI_AGRID_DIM) */
 
 /* ui_font.c's bitmap fonts, stand-ins (never drawn here). */
@@ -155,7 +167,7 @@ static bool tcn_frost_ext(uint32_t w, uint32_t h, uint32_t s, struct tcn_ext *e)
     wp.light_theme = ui_theme_cur.light;    /* 1.6a S4b: as desk_theme_colours sets it */
     wallpaper_render(&wall, &wp, all);
     wp_glow_logo_place(w, h, &lox, &loy, &ls);
-    (wp.light_theme ? wp_logo_paint_smooth : wp_logo_paint)(&wall, all, lox, loy, ls, WP_GLOW_LOGO_OPACITY);
+    wp_logo_paint_smooth(&wall, all, lox, loy, ls, WP_GLOW_LOGO_OPACITY);      /* 1.6a S4c: in both themes */
     uint32_t cell = (uint32_t)ui_px(UI_FROST_CELL_DP, s);
     uint64_t bytes = ui_frost_bytes(w, h, cell);
     void *mem = bytes ? malloc((size_t)bytes) : 0;
@@ -367,8 +379,8 @@ static void test_frost_800(void)
  * at rest and pressed 3:1. The search field's fill is surface.side, opaque:
  * its placeholder (text.muted2) 4.5:1 on it, its edges 3:1 against it, and
  * on the M panel (surface.window at each glass) its edges 3:1 outside too.
- * The pre-code figures at 1024x768: text 10.88, muted 5.39, muted2 4.56,
- * accent 3.97, About's edge 3.14 / 3.01 (pinned below). */
+ * The figures at 1024x768: text 10.97, muted 5.44, muted2 4.60, accent
+ * 4.01, About's edge 3.16 / 3.04 (pinned below). */
 static void tcn_appgrid(uint32_t w, uint32_t h, bool table)
 {
     struct tcn_ext e;
@@ -427,12 +439,14 @@ static void tcn_appgrid(uint32_t w, uint32_t h, bool table)
     }
     printf("\n");
     if (table) {
-        CHECK_EQ(tcn_r2(rt[0]), 1088);
-        CHECK_EQ(tcn_r2(rt[1]), 539);
-        CHECK_EQ(tcn_r2(rt[2]), 456);
-        CHECK_EQ(tcn_r2(ra), 397);
-        CHECK_EQ(tcn_r2(about_r), 314);
-        CHECK_EQ(tcn_r2(about_p), 301);
+        /* 1.6a S4c: over the even logo (1088, 539, 456, 397, 314 and 301
+         * with its six colour steps). */
+        CHECK_EQ(tcn_r2(rt[0]), 1097);
+        CHECK_EQ(tcn_r2(rt[1]), 544);
+        CHECK_EQ(tcn_r2(rt[2]), 460);
+        CHECK_EQ(tcn_r2(ra), 401);
+        CHECK_EQ(tcn_r2(about_r), 316);
+        CHECK_EQ(tcn_r2(about_p), 304);
     }
 }
 
@@ -466,6 +480,71 @@ static void test_light(void)
     CHECK(ui_theme_set(&ui_palette_dark));
 }
 
+/* 1.6a S4c (R-25): the band on the bare wallpaper in the theme in use at
+ * w x h: its colour read from the picture ui_desk_draw made, one pixel of
+ * each side (all the same), then against every pixel of the background
+ * above the taskbar; the worst ratio x 100, at least 3:1. */
+static int tcn_band(uint32_t w, uint32_t h)
+{
+    uint8_t *a = malloc((size_t)w * h * 4), *b = malloc((size_t)w * h * 4);
+    struct surface bare, drawn;
+    struct desktop_layout l;
+    struct wallpaper wp;
+    struct rect all = { 0, 0, (int32_t)w, (int32_t)h };
+    if (!a || !b || !surface_init(&bare, a, w, h, w * 4, 4) || !surface_init(&drawn, b, w, h, w * 4, 4) ||
+        !desktop_layout(&l, w, h, 4, &font_8x16)) {
+        CHECK(!"the band's pictures");
+        free(a);
+        free(b);
+        return 0;
+    }
+    wallpaper_setup_glow(&wp, w, h, 4);
+    wp.light_theme = ui_theme_cur.light;
+    desktop_draw_background(&bare, &l, &wp, all);
+    desktop_draw_background(&drawn, &l, &wp, all);
+    static struct desk_icons di;
+    desk_icons_init(&di, (struct rect){ 0, 0, (int32_t)w, l.bar.y }, 4, 0);
+    struct ui_desk_view v = { &di, 0, false, -1, 0, true, (struct rect){ 300, 200, 200, 120 } };
+    struct ui_fonts f = { .regular = &font_8x16, .bold = &font_8x16_bold };
+    struct ui_canvas c;
+    ui_canvas_init(&c, &drawn);
+    ui_canvas_clip(&c, (struct rect){ 290, 190, 220, 140 });    /* past the Trash: no name drawn */
+    ui_desk_draw(&c, &v, &f);
+    uint32_t band = surface_get(&drawn, 300, 200);
+    CHECK(surface_get(&drawn, 400, 200) == band && surface_get(&drawn, 400, 319) == band &&
+          surface_get(&drawn, 300, 260) == band && surface_get(&drawn, 499, 260) == band);
+    CHECK(surface_get(&drawn, 301, 201) == surface_get(&bare, 301, 201));       /* 1 dp wide, no fill */
+    double worst = 100;
+    uint32_t at = 0xFFFFFFFFu;          /* no colour yet */
+    for (uint32_t y = 0; y < (uint32_t)l.bar.y; y++)
+        for (uint32_t x = 0; x < w; x++) {
+            uint32_t p = surface_get(&bare, x, y);
+            if (p == at)
+                continue;
+            double r = tcn_ratio(band, p);
+            if (r < worst) {
+                worst = r;
+                at = p;
+            }
+        }
+    printf("  %ux%u %s: the band #%06X on the bare wallpaper at worst %.2f (#%06X)\n", w, h,
+           ui_theme_cur.light ? "Light" : "Dark", band, worst, at);
+    CHECK(worst >= TCN_CONTROL);
+    free(a);
+    free(b);
+    return tcn_r2(worst);
+}
+
+static void test_band_bare(void)
+{
+    CHECK_EQ(tcn_band(1024, 768), 416);     /* the accent: 232 (229 over the stepped logo) */
+    CHECK_EQ(tcn_band(800, 600), 416);
+    CHECK(ui_theme_set(&ui_palette_light));
+    CHECK_EQ(tcn_band(1024, 768), 478);     /* the accent: 362 */
+    CHECK_EQ(tcn_band(800, 600), 478);
+    CHECK(ui_theme_set(&ui_palette_dark));
+}
+
 /* The strengths in use: Strong is 0.625 (the owner's decision), and the
  * rules hold at it (above); the three are in order. */
 static void test_strengths(void)
@@ -488,6 +567,7 @@ int main(void)
     RUN(test_frost_800);
     RUN(test_appgrid);
     RUN(test_light);
+    RUN(test_band_bare);                /* 1.6a S4c */
     RUN(test_strengths);
     return unit_report("test_ui_contrast");
 }

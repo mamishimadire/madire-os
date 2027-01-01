@@ -99,7 +99,7 @@ enum { WP_STYLE_CURVES, WP_STYLE_GLOW };
 struct wallpaper {
     uint32_t width, height;
     int style;                  /* 1.6a R1: WP_STYLE_CURVES or WP_STYLE_GLOW */
-    bool light_theme;           /* 1.6a S4b: the Glow's Light stops and the smooth faint logo
+    bool light_theme;           /* 1.6a S4b: the Glow's Light stops
                                  * (false after a setup; the desktop sets it) */
     struct wp_rgb deep, low, base, glow, light;
     int64_t halo_w, core_r;     /* 24.8 */
@@ -220,7 +220,7 @@ void wp_logo_paint(struct surface *s, struct rect clip, int64_t lox, int64_t loy
 
 /*
  * 1.6a S4b: wp_logo_paint with no visible colour steps (the desktop's faint
- * logo in Light; the owner, 1 Jan 2027): the same strokes, order, coverage
+ * logo in Light, in both themes since S4c): the same strokes, order, coverage
  * and opacity, only the colour differs: with p = (u - lo) 6 / (hi - lo + 1)
  * (24.8, the step before its floor), step k's own colour at p = k + 1/2 and
  * a linear mix of the two nearest between those points; the first and the

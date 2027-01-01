@@ -30,8 +30,9 @@
  *     the dialog's Cancel on hover), likewise.
  * 1.6a R1 (decision Q6):
  *   - UI_TRACE_LOGO: every pixel the logo paints (wallpaper_core.h's
- *     wp_logo_paint, the M icon), in its step's colour: exempt as a logo
- *     (the guide, section 12), counted only;
+ *     wp_logo_paint, the M icon), in its step's colour (wp_logo_paint_smooth:
+ *     in the mixed one): exempt as a logo (the guide, section 12), counted
+ *     only;
  *   - UI_TRACE_EDGE: the M button's edge (white at DESKTOP_M_EDGE_ALPHA), with
  *     the colour under it: checked at >= 3:1 against the darkest
  *     backgrounds it can lie on ("logo exempt; button edge >= 3:1");

@@ -213,10 +213,9 @@ void desktop_draw_background(struct surface *s, const struct desktop_layout *l, 
     if (ui_rect_empty(c.clip))
         return;
     wallpaper_render(s, wp, c.clip);
-    if (wp->light_theme)                /* 1.6a S4b: no colour steps in Light (the owner, 1 Jan 2027) */
-        wp_logo_paint_smooth(s, c.clip, l->lox, l->loy, l->ls, WP_GLOW_LOGO_OPACITY);
-    else
-        wp_logo_paint(s, c.clip, l->lox, l->loy, l->ls, WP_GLOW_LOGO_OPACITY);     /* 1.6a R1: faint */
+    /* 1.6a R1: the faint logo; no colour steps in Light since S4b, in both
+     * themes since S4c (R-25). */
+    wp_logo_paint_smooth(s, c.clip, l->lox, l->loy, l->ls, WP_GLOW_LOGO_OPACITY);
 }
 
 void desktop_draw_taskbar(struct surface *s, const struct desktop_layout *l, struct rect clip,

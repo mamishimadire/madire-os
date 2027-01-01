@@ -156,8 +156,10 @@ void ui_desk_draw(const struct ui_canvas *c, const struct ui_desk_view *v, const
             dd_name(&cc, d, cell, name, ui_fonts_label(f));
     }
     if (v->band_on) {
-        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT), ui_col(UI_C_BG_DEEP));
-        ui_frame_round(c, v->band, 0, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT));
+        /* 1.6a S4c (R-25): accent.2; the accent was 2.29:1 on the Dark
+         * wallpaper's brightest part. */
+        dd_trace(UI_TRACE_STATE, ui_col(UI_C_ACCENT_2), ui_col(UI_C_BG_DEEP));
+        ui_frame_round(c, v->band, 0, ui_px(1, s), UI_CORNERS_ALL, ui_col(UI_C_ACCENT_2));
     }
 }
 

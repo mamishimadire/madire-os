@@ -7892,6 +7892,9 @@ def desk_icon(scr, tok, name, x, y, p, s, cut=False):
         cicon(scr, name, x, y, p)
 
 
+DESK_BAND = "accent.2"                  # 1.6a S4c: the box-selection band (`accent` before)
+
+
 def desk_draw(scr, tok, v):
     """ui_desk_draw (1.6a R3, the concept): each icon's marks (the accent
     plate at 0.28 with its accent.2 edge at 0.75, radius 10 dp; the focus
@@ -7936,7 +7939,7 @@ def desk_draw(scr, tok, v):
             text(scr, f, tx, ty, cut, tok["text"])
     scr.clip = keep
     if v["band"] is not None:
-        frame_round(scr, v["band"], 0, px(1, s), 15, tok["accent"])
+        frame_round(scr, v["band"], 0, px(1, s), 15, tok[DESK_BAND])
 
 
 def desk_dialog_new(w, h, s, line1, line2, labels, focus=0, ring=False, st=("normal", "normal"), close="normal"):
@@ -8804,6 +8807,29 @@ def places_check(modes):
     return 0 if bad == 0 else 1
 
 
+def band_check(modes):
+    """1.6a S4c (R-25): the desktop's box-selection band (DESK_BAND, as
+    desk_draw draws it) in both themes against every colour of the rendered
+    wallpaper above the taskbar: at least 3:1 (rule N)."""
+    bad = 0
+    for light in (False, True):
+        set_light(light)
+        c = colours()[DESK_BAND]
+        for w, h in modes:
+            desktop_base(w, h)
+            area = _backgrounds[(w, h)][:work_h(h, scale_of(w, h)) * w * 3]
+            cols = set(zip(area[0::3], area[1::3], area[2::3]))
+            worst = min((contrast(c, r << 16 | g << 8 | b), r << 16 | g << 8 | b) for r, g, b in cols)
+            ok = len(cols) > 1 and worst[0] >= RULES["N"]
+            print("BAND %s %s %dx%d: %d colours: `%s` #%06X at worst %.2f (#%06X)" % (
+                "pass" if ok else "FAIL", "Light" if light else "Dark", w, h, len(cols), DESK_BAND, c, worst[0],
+                worst[1]))
+            bad += not ok
+    set_light(False)
+    print("BAND result: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
+    return 0 if bad == 0 else 1
+
+
 def main():
     if sys.argv[1:] == ["--tokens"]:
         return tokens_check()
@@ -8813,6 +8839,8 @@ def main():
         return labels_check([(int(sys.argv[i]), int(sys.argv[i + 1])) for i in range(2, len(sys.argv), 2)])
     if len(sys.argv) >= 4 and sys.argv[1] == "--places" and len(sys.argv) % 2 == 0:    # 1.6a D2
         return places_check([(int(sys.argv[i]), int(sys.argv[i + 1])) for i in range(2, len(sys.argv), 2)])
+    if len(sys.argv) >= 4 and sys.argv[1] == "--band" and len(sys.argv) % 2 == 0:      # 1.6a S4c
+        return band_check([(int(sys.argv[i]), int(sys.argv[i + 1])) for i in range(2, len(sys.argv), 2)])
     if len(sys.argv) == 3 and sys.argv[1] == "--coverage-table":
         return coverage_table(sys.argv[2])
     if len(sys.argv) == 3 and sys.argv[1] == "--contrast":

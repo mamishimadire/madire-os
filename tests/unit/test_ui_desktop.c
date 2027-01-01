@@ -481,6 +481,37 @@ static void test_dock_moves(void)
     CHECK_EQ(l.clock_box.h, 2 * font_for(4)->height);
 }
 
+/* 1.6a S4c (R-25): the faint logo has no colour steps in either theme: the
+ * background is the Glow with wp_logo_paint_smooth, byte for byte, and not
+ * the stepped logo of before. */
+static void test_logo_even(void)
+{
+    uint32_t w = 800, h = 600;
+    struct desktop_layout l;
+    struct wallpaper wp;
+    struct rect all = { 0, 0, (int32_t)w, (int32_t)h };
+    uint8_t *a = calloc((size_t)w * h, 4), *b = calloc((size_t)w * h, 4), *c = calloc((size_t)w * h, 4);
+    struct surface got, even, steps;
+    CHECK(desktop_layout(&l, w, h, 4, font_for(4)));
+    surface_init(&got, a, w, h, w * 4, 4);
+    surface_init(&even, b, w, h, w * 4, 4);
+    surface_init(&steps, c, w, h, w * 4, 4);
+    for (int light = 0; light < 2; light++) {
+        wallpaper_setup_glow(&wp, w, h, 4);
+        wp.light_theme = light == 1;
+        desktop_draw_background(&got, &l, &wp, all);
+        wallpaper_render(&even, &wp, all);
+        wp_logo_paint_smooth(&even, all, l.lox, l.loy, l.ls, WP_GLOW_LOGO_OPACITY);
+        wallpaper_render(&steps, &wp, all);
+        wp_logo_paint(&steps, all, l.lox, l.loy, l.ls, WP_GLOW_LOGO_OPACITY);
+        CHECK(memcmp(a, b, (size_t)w * h * 4) == 0);
+        CHECK(memcmp(a, c, (size_t)w * h * 4) != 0);
+    }
+    free(a);
+    free(b);
+    free(c);
+}
+
 int main(void)
 {
     printf("test_ui_desktop\n");
@@ -493,5 +524,6 @@ int main(void)
     RUN(test_clock_held);               /* 1.6a R3-1c */
     RUN(test_dock_fit);                 /* 1.6a R4-2c */
     RUN(test_dock_moves);               /* 1.6a R4-2c */
+    RUN(test_logo_even);                /* 1.6a S4c */
     return unit_report("test_ui_desktop");
 }

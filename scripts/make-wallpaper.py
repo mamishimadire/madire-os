@@ -281,7 +281,8 @@ LX0, LX1 = 59 - RX, 229 + RX
 # 1.6a R1 (R-4): kernel/logo.c's six gradient steps, its 6-bit VGA DAC
 # values (part static checks them against logo.c), and the same as bytes,
 # converted (v << 2) | (v >> 4): #0041CB #0065FF #008EFF #14B2FF #28D3FF
-# #41EBFF. The logo is drawn in these six colours at every size.
+# #41EBFF. The logo is drawn in these six colours at every size; only the
+# desktop's faint logo mixes evenly between them (logo_smooth, 1.6a S4b, S4c).
 LOGO_DAC = [(0, 16, 50), (0, 25, 63), (0, 35, 63), (5, 44, 63), (10, 52, 63), (16, 58, 63)]
 LOGO_RGB = [tuple((v << 2) | (v >> 4) for v in c) for c in LOGO_DAC]
 LOGO_W, LOGO_H, LOGO_SUB, LOGO_STEPS = 36, 24, 8, 6
@@ -799,16 +800,17 @@ def emit_logo_ref(path):
 
 def desktop_wallpaper(width, height):
     """The desktop's background: the Glow and the faint logo (cached
-    together, as the kernel caches them)."""
+    together, as the kernel caches them); since 1.6a S4c the logo has no
+    colour steps in Dark either."""
     scr = Screen(width, height, bytearray(glow(width, height)))
     lox, loy, ls = glow_logo_place(width, height)
-    logo_paint(scr, lox, loy, ls, GLOW_LOGO_OPACITY)
+    logo_paint(scr, lox, loy, ls, GLOW_LOGO_OPACITY, smooth=True)
     return scr.pix
 
 
 def desktop_wallpaper_light(width, height):
     """1.6a S4b: the same in the Light theme: its stops, and the faint logo
-    with no colour steps (the owner, 1 Jan 2027: in Light only)."""
+    with no colour steps (in both themes since S4c)."""
     scr = Screen(width, height, bytearray(glow_light(width, height)))
     lox, loy, ls = glow_logo_place(width, height)
     logo_paint(scr, lox, loy, ls, GLOW_LOGO_OPACITY, smooth=True)

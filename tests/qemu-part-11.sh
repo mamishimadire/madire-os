@@ -8,8 +8,9 @@
 # another part). D2's own sections follow: the static scenes (8 checks) and
 # sessions S1 to S6 (15 checks). 1.6a S4b (R-21): two sections moved
 # unchanged from part 1, after the menus (0.4's timer rate, 1.2 stage 7's
-# mouse give-up path), and S4b's own at the end: the Light scenes (27
-# checks) and sessions T1 to T6 (11 checks).
+# mouse give-up path), and S4b's own after D2's: the Light scenes (27
+# checks) and sessions T1 to T6 (11 checks). 1.6a S4c-1: the desktop's
+# selection band on the bare wallpaper (1 check), before S4b's sessions.
 
 # ---- 1.0 stage 4: test=fdsys (moved unchanged from part 2 in 1.6a D2; the
 # stage's deviations are at part 2's "Descriptors at boot") ----
@@ -639,6 +640,24 @@ else
     fail "[1.6] S4b: contrast in Light: $(grep -E 'FAIL|^CONTRAST (tables|result|light rows)' <<< "$S4B_CON" | tr '\n' ' ' | cut -c1-900)"
 fi
 echo "      [1.6] S4b: the static section: $(( $(date +%s) - S4BS_T0 )) s (report only)"
+
+# ---- 1.6a S4c-1 (docs/plans/1.6.md R-25) ----
+
+section "[1.6] S4c: the desktop's box-selection band on the bare wallpaper, both themes"
+# desktop_ref.py --band: the colour its desk_draw gives the band (the same
+# constant) against every colour of the rendered wallpaper above the
+# taskbar. Ten lines must say pass: two themes, five modes. That the kernel
+# draws the band in that colour: in Dark part 8's scene desk_band, in both
+# themes the unit suite ui_contrast (test_band_bare, the real ui_desk_draw).
+S4C_BAND=$(python3 "$S4B_REF" --band 800 600 1024 768 1280 800 1920 1080 2560 1440 2>&1)
+printf '%s\n' "$S4C_BAND" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$S4C_BAND" | tail -n 1)" = "BAND result: PASS" ] &&
+   [ "$(grep -cE '^BAND pass Dark [0-9]+x[0-9]+: [1-9][0-9]* colours: ' <<< "$S4C_BAND")" -eq 5 ] &&
+   [ "$(grep -cE '^BAND pass Light [0-9]+x[0-9]+: [1-9][0-9]* colours: ' <<< "$S4C_BAND")" -eq 5 ]; then
+    pass "[1.6] S4c: the desktop's box-selection band is at least 3:1 against every colour of the bare wallpaper above the taskbar, in Dark and in Light, in five modes"
+else
+    fail "[1.6] S4c: the box-selection band on the bare wallpaper: $(grep -vE '^BAND pass' <<< "$S4C_BAND" | tr '\n' ' ' | cut -c1-800)"
+fi
 
 section "[1.6] S4b: the theme in the real kernel: theme=light (session T1), the Console's theme command at 800x600x24 (T2), theme=light ignored on a normal boot (T3); no desktop (T4); open and closed windows (T5); no background cache and no surfaces (T6)"
 # T1: test=desktop theme=light: the desktop's very first frame is Light;

@@ -801,5 +801,11 @@
 # [0.4] check's section) and the mouse's give-up path ([1.2]). Changed,
 # not added: part 2's help lists and counts (44 commands), part 8's theme
 # scan (tokens_light.h).
-1.6 206
+# 1.6a S4c-1 (the owner's GO on the S4c pre-code report and its plan diff,
+# 1 Jan 2027): 1 more, part 11: the desktop's box-selection band on the
+# bare wallpaper, both themes, five modes (--band). No unit suite added (new
+# cases in ui_contrast and ui_desktop). Changed, not added: every Dark
+# screen with the wallpaper (the even faint logo) and the band's scenes
+# (accent.2), all drawn by tests/desktop_ref.py.
+1.6 207
 unit-suites 143

@@ -37,7 +37,8 @@
  *     name.
  * The Trash is icon 0: UI_ICON_TRASH, or UI_ICON_TRASH_FULL when the
  * Trash holds something; its name "Trash". Then the band (box selection),
- * a 1 dp `accent` frame (ui_list.h's band, as Files').
+ * a 1 dp `accent.2` frame (1.6a S4c: at least 3:1 on the wallpaper in both
+ * themes; `accent` before, as Files' own band in ui_list.h still is).
  * The contrast trace (ui_trace.h): the marks, the band and the icons'
  * outlines are recorded against `bg.deep`, the edge and plate colour that
  * lies between them and the wallpaper (the Design Guide, section 12's
