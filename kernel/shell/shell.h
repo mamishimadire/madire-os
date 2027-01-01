@@ -306,6 +306,12 @@ struct shell_display {
     uint32_t cell_w, cell_h;    /* the console font's cell, in pixels */
 };
 
+/* 1.6a S4b: "theme": the desktop's colours, Dark or Light. */
+struct shell_theme {
+    bool (*light)(void);        /* Light in use (or asked for)? */
+    bool (*set)(bool light);    /* false: no desktop on the screen, nothing changed */
+};
+
 /* 1.4 stage 10: "sync" (docs/plans/1.4.md, C12, D19): a full save of the
  * disk's changed files. sync returns one of these, with *blocks the
  * filesystem blocks written. */
@@ -440,6 +446,14 @@ struct shell_context {
      * answers SHELL_POWEROFF_NOW; the console does the rest. false leaves
      * every output exactly as before ("poweroff" is an unknown command). */
     bool power;
+    /* 1.6a S4b, optional: when set, "theme" exists (SYSTEM: "Show or change
+     * the theme: theme [light|dark]"; "help" lists it after "display", in
+     * the section "system"). Its lines: "Theme: Dark." or "Theme: Light.",
+     * after a change "Theme: Light (until the computer restarts)." (the
+     * choice is not saved until Settings exists, S4c), and "theme: the
+     * desktop is not shown; nothing changed.". NULL leaves every output
+     * exactly as before ("theme" is an unknown command). */
+    const struct shell_theme *theme;
 };
 
 enum shell_text {

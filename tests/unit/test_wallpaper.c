@@ -371,6 +371,103 @@ static void test_glow(void)
     free(pix);
 }
 
+/* 1.6a S4b: the Glow in Light: a setup is Dark until the desktop sets
+ * light_theme; then the far corner is the Light outer stop whole, the
+ * centre the inner one within a level. */
+static void test_glow_light(void)
+{
+    struct wallpaper wp;
+    wallpaper_setup_glow(&wp, 800, 600, 4);
+    CHECK(!wp.light_theme);
+    wp.light_theme = true;
+    uint8_t *pix = malloc(800 * 600 * 4);
+    struct surface s;
+    CHECK(surface_init(&s, pix, 800, 600, 800 * 4, 4));
+    wallpaper_render(&s, &wp, (struct rect){ 0, 0, 800, 600 });
+    CHECK_EQ(surface_get(&s, 0, 599), 0xBDD0E8u);
+    uint32_t c = surface_get(&s, 560, 180);
+    for (int sh = 0; sh <= 16; sh += 8) {
+        int d = (int)(c >> sh & 0xFF) - (int)(0xF6FAFFu >> sh & 0xFF);
+        CHECK(d >= -1 && d <= 1);
+    }
+    wallpaper_setup_glow(&wp, 800, 600, 4);
+    CHECK(!wp.light_theme);                 /* a setup gives Dark again */
+    free(pix);
+}
+
+/* 1.6a S4b: the smooth faint logo. Against the stepped one on the same
+ * ground: exactly the same pixels are touched (the shape and outline);
+ * every smooth colour lies between the first and the last of the six; at
+ * the middle of each step it is that step's own colour within one level;
+ * and along a row no two neighbours differ by more than a few levels,
+ * where the stepped one jumps. */
+static void test_logo_smooth(void)
+{
+    enum { LW = 640, LH = 480 };
+    uint8_t *a = calloc(LW * LH, 4), *b = calloc(LW * LH, 4);
+    struct surface st, sm;
+    struct rect all = { 0, 0, LW, LH };
+    CHECK(surface_init(&st, a, LW, LH, LW * 4, 4) && surface_init(&sm, b, LW, LH, LW * 4, 4));
+    int64_t ls = 2 * ONE, lox = 20 * ONE, loy = 10 * ONE;
+    int all_mids = 0;
+    for (uint32_t y = 0; y < LH; y++)
+        for (uint32_t x = 0; x < LW; x++) {
+            surface_put(&st, x, y, 0x00FF00u);
+            surface_put(&sm, x, y, 0x00FF00u);
+        }
+    wp_logo_paint(&st, all, lox, loy, ls, ONE);
+    wp_logo_paint_smooth(&sm, all, lox, loy, ls, ONE);
+    int shape = 0, touched = 0, changed = 0;
+    for (uint32_t y = 0; y < LH; y++)
+        for (uint32_t x = 0; x < LW; x++) {
+            bool p = surface_get(&st, x, y) != 0x00FF00u, q = surface_get(&sm, x, y) != 0x00FF00u;
+            shape += p != q;
+            touched += p;
+            changed += surface_get(&st, x, y) != surface_get(&sm, x, y);
+        }
+    CHECK_EQ(shape, 0);
+    CHECK(touched > 10000);
+    CHECK(changed > 1000);
+    for (int k = 0; k < 4; k++) {
+        int32_t lo, hi;
+        wp_logo_span(k, &lo, &hi);
+        int64_t x0 = wp_mul((int64_t)lo << FB, ls) + lox, x1 = wp_mul((int64_t)(hi + 1) << FB, ls) + lox;
+        int jump = 0, sjump = 0, far = 0, mids = 0;
+        for (int64_t x = x0 >> FB; x < x1 >> FB; x++) {
+            struct wp_rgb p = wp_logo_smooth(k, x, lox, ls), q = wp_logo_smooth(k, x + 1, lox, ls);
+            struct wp_rgb sp = rgb(wp_logo_rgb(wp_logo_step(k, x, lox, ls)));
+            struct wp_rgb sq = rgb(wp_logo_rgb(wp_logo_step(k, x + 1, lox, ls)));
+            for (int c = 0; c < 3; c++) {
+                int64_t d = q.c[c] - p.c[c], e = sq.c[c] - sp.c[c];
+                jump = (d < 0 ? -d : d) > jump ? (int)(d < 0 ? -d : d) : jump;
+                sjump = (e < 0 ? -e : e) > sjump ? (int)(e < 0 ? -e : e) : sjump;
+            }
+            /* u's place inside its step, 24.8: near the middle the step's own colour. */
+            int64_t u = wp_div((x << FB) + HALF - lox, ls);
+            int64_t pos = (u - ((int64_t)lo << FB)) * 6 / ((int64_t)hi - lo + 1);
+            if (pos >= 0 && pos < 6 * ONE && (pos & 255) >= 126 && (pos & 255) <= 130) {
+                mids++;
+                for (int c = 0; c < 3; c++)
+                    far += p.c[c] - sp.c[c] > ONE || sp.c[c] - p.c[c] > ONE;
+            }
+        }
+        CHECK(sjump > 8 * ONE);             /* the stepped logo jumps by more than 8 levels */
+        CHECK(jump < sjump / 4);            /* the smooth one never by a quarter of that */
+        CHECK_EQ(far, 0);
+        all_mids += mids;
+        printf("    stroke %d: the largest step between columns %d/256 stepped, %d/256 smooth; %d middles\n", k, sjump,
+               jump, mids);
+        struct wp_rgb first = wp_logo_smooth(k, (x0 >> FB) - 50, lox, ls), last = wp_logo_smooth(k, (x1 >> FB) + 50, lox, ls);
+        for (int c = 0; c < 3; c++) {
+            CHECK_EQ((uint64_t)first.c[c], (uint64_t)rgb(wp_logo_rgb(0)).c[c]);
+            CHECK_EQ((uint64_t)last.c[c], (uint64_t)rgb(wp_logo_rgb(5)).c[c]);
+        }
+    }
+    CHECK(all_mids > 0);
+    free(a);
+    free(b);
+}
+
 int main(void)
 {
     RUN(test_rounding);
@@ -381,5 +478,7 @@ int main(void)
     RUN(test_draw);
     RUN(test_generated);
     RUN(test_glow);
+    RUN(test_glow_light);
+    RUN(test_logo_smooth);
     return unit_report("wallpaper");
 }

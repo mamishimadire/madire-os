@@ -11,6 +11,7 @@
 #include "kernel/console/outq.h"
 #include "kernel/console/scrollback.h"
 #include "kernel/console/textbuf.h"
+#include "kernel/display/desktop.h"      /* 1.6a S4b: the "theme" command */
 #include "kernel/display/display.h"
 #include "kernel/display/fbcon.h"
 #include "kernel/display/fbcon_core.h"
@@ -1119,6 +1120,9 @@ static void build_context(struct shell_context *c)
     c->disk = fs_up() ? &disk_ops : 0;
     /* 1.5 stage 6: "poweroff" (power.h). */
     c->power = true;
+    /* 1.6a S4b: "theme" (desktop.h). */
+    static const struct shell_theme theme = { desktop_theme_light, desktop_theme_set };
+    c->theme = &theme;
 }
 
 /* 0.12 stage 2: Ctrl held with c (as for a foreground program). */

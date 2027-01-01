@@ -1316,17 +1316,21 @@ section "[1.6] The run-time colour table: no fixed colour outside the fixed file
 # since it equals every 24-bit mask (& 0xFFFFFFu, 0xFFFFFFFFu), its name is;
 # the two white highlights (the M button's edge, desktop_core.h, and the
 # path field's edge, ui_files.c: the Design Guide's "white at 0.40") are
-# known fixed colours, for S4b's Light mode.
+# known fixed colours, for S4b's Light mode. 1.6a S4b (CHANGED): those two
+# edges come from the table too; the Light palette's file (tokens_light.h)
+# is a definition, one more allowed file, and its UI_LIGHT_ names and its
+# values (again without FFFFFF) are searched for like tokens.h's.
 THEME_ROOT=${THEME_ROOT:-$(dirname "$0")/..}
-THEME_FIXED="kernel/display/tokens.h kernel/display/ui_theme.c kernel/display/wallpaper_core.h kernel/display/wallpaper_core.c kernel/display/pointer_core.h kernel/display/pointer_core.c kernel/display/display.c"
+THEME_FIXED="kernel/display/tokens.h kernel/display/tokens_light.h kernel/display/ui_theme.c kernel/display/wallpaper_core.h kernel/display/wallpaper_core.c kernel/display/pointer_core.h kernel/display/pointer_core.c kernel/display/display.c"
 THEME_CONVERTED="desktop_core ui_about ui_cicon ui_deskdraw ui_dialog ui_files ui_list ui_menu ui_textfield ui_viewer ui_widget ui_window"
 THEME_TWINS="WP_BG_DEEP|WP_BG_BASE|WP_BG_LOW|WP_SURFACE_ACTIVE|WP_ACCENT_GLOW|WP_ACCENT_LIGHT|WP_ACCENT_DEEP|WP_TEXT|WP_TEXT_MUTED|POINTER_EDGE|POINTER_FILL|POINTER_SPINE|POINTER_DANGER"
 theme_scan() {   # theme_scan <tree>: one line per use found, then the anchor line
     local root=$1 names values ntok f rel hits n=0 bad=0 miss=0 c
     names=$(sed -n 's/^#define \(UI_[A-Z0-9_]*\) *0x[0-9A-F]*u.*/\1/p' "$root/kernel/display/tokens.h")
-    values=$(sed -n 's/^#define UI_[A-Z0-9_]* *0x\([0-9A-F]*\)u.*/\1/p' "$root/kernel/display/tokens.h" | grep -vx FFFFFF | sort -u)
+    values=$(sed -n 's/^#define UI_[A-Z0-9_]* *0x\([0-9A-F]*\)u.*/\1/p' "$root/kernel/display/tokens.h" \
+        "$root/kernel/display/tokens_light.h" | grep -vx FFFFFF | sort -u)
     ntok=$(grep -c . <<< "$names")
-    names="$(tr '\n' '|' <<< "$names")$THEME_TWINS"
+    names="$(tr '\n' '|' <<< "$names")UI_LIGHT_[A-Z0-9_]+|$THEME_TWINS"
     values="\\b0x([0-9A-Fa-f]{2})?($(tr '\n' '|' <<< "$values" | sed 's/|$//'))[uUlL]*\\b"   # with or without an alpha byte
     while IFS= read -r f; do
         rel=${f#"$root"/}
@@ -1346,7 +1350,7 @@ theme_scan() {   # theme_scan <tree>: one line per use found, then the anchor li
 }
 THEME_O=$(theme_scan "$THEME_ROOT" 2>&1)
 if grep -qE '^THEME scan: [0-9]{3,} files, 0 fixed-colour uses; 0 converted files not reading the table; 41 tokens$' <<< "$THEME_O"; then
-    pass "[1.6] S4a: the drawing files take every colour from the run-time table: no tokens.h colour name, wallpaper or pointer twin or token value in kernel/ outside tokens.h, ui_theme.c and the fixed files (wallpaper_core.h, wallpaper_core.c, pointer_core.h, pointer_core.c, display.c); the 12 converted files read the table ($(grep '^THEME scan:' <<< "$THEME_O"))"
+    pass "[1.6] S4a: the drawing files take every colour from the run-time table: no tokens.h colour name, wallpaper or pointer twin or token value in kernel/ outside tokens.h, tokens_light.h, ui_theme.c and the fixed files (wallpaper_core.h, wallpaper_core.c, pointer_core.h, pointer_core.c, display.c); the 12 converted files read the table ($(grep '^THEME scan:' <<< "$THEME_O"))"
 else
     fail "[1.6] S4a: a colour outside the run-time table, or a converted file not reading it: $(tr '\n' ' ' <<< "$THEME_O" | cut -c1-1500)"
 fi

@@ -483,7 +483,7 @@ The S15d additions (docs/plans/1.5.md, note (17)(c); `kernel/display/ui_textclip
 - **The Console window:** a drag selects cells in reading order; Ctrl+Shift+C copies them (a line feed between rows, each row's trailing spaces left out, any byte outside printable ASCII as `?`), Ctrl+Shift+V types the clipboard's first line at the prompt. **The picture:** the selected cells in reversed colours (each cell's foreground and background swapped), no cursor; no new token.
 - **Copy as path** (Files' and the desktop's item menus, Ctrl+Shift+C on items; not in the Trash): the selected items' absolute paths into the text clipboard, one a line, a line feed between lines; a path holding a space in double quotes, nothing else escaped. If the paths do not fit in 4 KiB nothing is copied.
 
-**The Console window's 16 colours** (the full-screen console's and the Console window's grid; section 12 does not cover it). The grid keeps the VGA text palette of 1.2: each colour is a 6-bit DAC value (0 to 63 a channel) widened to 8 bits as `v × 4 + v ÷ 16` (`fbcon_rgb6`). Six slots the rest of the kernel does not use hold the boot screen logo's gradient, dark blue to cyan (`kernel/logo.c`, written at every boot by the boot screen's header, before the desktop starts), so the Console window shows those six as the gradient, not as the VGA defaults. The console sets no colour of its own: its text keeps the colour the boot screen last set. These colours are not tokens: Light mode (v1.6a) decides whether the Console follows the theme.
+**The Console window's 16 colours** (the full-screen console's and the Console window's grid; section 12 does not cover it). The grid keeps the VGA text palette of 1.2: each colour is a 6-bit DAC value (0 to 63 a channel) widened to 8 bits as `v × 4 + v ÷ 16` (`fbcon_rgb6`). Six slots the rest of the kernel does not use hold the boot screen logo's gradient, dark blue to cyan (`kernel/logo.c`, written at every boot by the boot screen's header, before the desktop starts), so the Console window shows those six as the gradient, not as the VGA defaults. The console sets no colour of its own: its text keeps the colour the boot screen last set. These colours are not tokens: the Console's text area stays dark in the Light theme too, only its title bar follows the theme (the owner, 13 December 2026; section 19).
 
 | Slot | VGA name | VGA default (6-bit) | Shown | Note |
 |---|---|---|---|---|
@@ -503,3 +503,75 @@ The S15d additions (docs/plans/1.5.md, note (17)(c); `kernel/display/ui_textclip
 | 13 | light magenta | 63, 21, 63 | `#41EBFF` | the logo's gradient, step 6 (16, 58, 63) |
 | 14 | yellow | 63, 63, 21 | `#FFFF55` | |
 | 15 | white | 63, 63, 63 | `#FFFFFF` | |
+
+## 19. The Light theme (1.6a stage S4b)
+
+Madire OS has two themes: **Dark** (the default: sections 2 and 12) and **Light**. Both use the same tokens, shapes, sizes, glass strengths (Subtle 0.86, Medium 0.72, Strong 0.625) and rules; only the values below differ. The colours are in `kernel/display/tokens_light.h`, the amounts in `kernel/display/ui_theme.c`; part 11's check compares both with these tables.
+
+**The Light palette v2** (the owner, 1 January 2027):
+
+| Token | Light | Use in Light |
+|---|---|---|
+| `bg.deep` | `#F4F8FD` | the edge around the desktop's icons, the ground names are judged on |
+| `bg.base` | `#E3EDF9` | |
+| `bg.low` | `#D3E1F2` | |
+| `surface` | `#FFFFFF` | menus, dialogs, fields |
+| `surface.bar` | `#F3F7FC` | the taskbar, the M panel |
+| `surface.active` | `#DDE9F8` | the selected row, hover on the bar |
+| `accent.glow` | `#029FF8` | as in Dark |
+| `accent.light` | `#0E6F86` | |
+| `accent.deep` | `#023CA1` | as in Dark |
+| `glow.hot` | `#FDFCFD` | as in Dark |
+| `danger` | `#D92D2D` | |
+| `success` | `#15803D` | |
+| `warning` | `#9A5B00` | |
+| `border.window` | `#B4C4DA` | |
+| `border.inactive` | `#CBD6E5` | |
+| `border.panel` | `#BFCDE0` | |
+| `surface.bar.edge` | `#C3D0E2` | |
+| `danger.pressed` | `#AD2424` | |
+| `surface.window` | `#F8FAFD` | windows |
+| `border` | `#CDD8E6` | |
+| `accent` | `#0F62C4` | |
+| `text` | `#0F1B2D` | |
+| `text.muted` | `#45566F` | |
+| `text.on.accent` | `#FFFFFF` | |
+| `accent.hover` | `#0D56AC` | darker than `accent` (in Dark it is lighter) |
+| `accent.pressed` | `#4A93E6` | |
+| `surface.hover` | `#C3D8F1` | |
+| `text.muted2` | `#50617A` | |
+| `accent.2` | `#075A6E` | the open dot, the selected icon's edge |
+| `text.selected` | `#0A4FA3` | |
+| `surface.side` | `#EBF1F9` | the sidebar |
+| `switch.off` | `#6B7B93` | |
+| `disabled` | `#8090A5` | |
+| `text.on.danger` | `#FFFFFF` | |
+| `danger.text` | `#B42318` | |
+| `icon.tint.folder` | `#1263BE` | |
+| `icon.tint.home` | `#0B6E86` | |
+| `icon.tint.trash` | `#50617A` | |
+| `icon.tint.page` | `#33445C` | |
+| `row.sel` | `#D0DFF2` | |
+| `cell.sel` | `#D2E1F3` | |
+
+**The amounts** (of 256: how much of the colour is mixed over what is under it) and the two colours that are not tokens:
+
+| Amount | Dark | Light | Where |
+|---|---|---|---|
+| `edge` | `#FFFFFF` | `#0F1B2D` | the colour of the three edges below |
+| `edge.m` | 102 | 128 | the M button's edge |
+| `edge.tile` | 102 | 64 | a taskbar, M panel or App grid tile's edge |
+| `edge.path` | 102 | 102 | Files' path field's edge |
+| `dot.minimised` | 128 | 184 | a minimised window's open dot |
+| `plate` | 72 | 46 | a selected desktop icon's plate (`accent`) |
+| `cut` | 77 | 51 | a cut item's icon towards its ground |
+| `shadow` | 102 | 46 | the windows', the dialogs' and the taskbar's shadow (black) |
+| `label.shadow` | `#000000` | `#FFFFFF` | under the desktop icons' names, at 128 |
+
+**The wallpaper in Light:** the Glow's three stops are `#F6FAFF`, `#DCE8F7` and `#BDD0E8` at the places of Dark's (0, 97 and 205 of 256). The faint logo has the same shape, outline, place and opacity (26 of 256) as in Dark and passes through the same six colours, but the colour changes evenly between them: on a light ground the six steps showed as strips (the owner, 1 January 2027: in Light only; Dark keeps its pixels).
+
+**What does not change with the theme:** the apps' tile colours and the white icons on them; a colour icon on a slate tile (a pinned folder or file), which keeps its Dark tints because the tile is dark in both themes; a pressed tile (0.12 toward black); the Console's 16 colours (section 18); the pointer; the boot screen and the splash.
+
+**Contrast in Light:** every pair of section 12 whose result is "pass" also passes its rule in Light, computed from the table above (part 11 computes each row; `tests/unit/test_ui_theme.c` and `test_ui_contrast.c` the tiles, the edges and the glass over the Light wallpaper). The lowest text pair is at least 4.50:1, the lowest icon or control pair at least 3.00:1.
+
+**Choosing the theme:** the Console's `theme light` and `theme dark` change it at once, until the computer restarts; every boot starts Dark. Settings (stage S4c) will save the choice.

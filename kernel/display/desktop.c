@@ -64,6 +64,10 @@ static bool cached;
 static struct ui_frost desk_frost;
 static int64_t desk_glass_a = UI_WINDOW_SEE_A;
 static bool desk_glass_off, desk_glass_nomem;
+/* 1.6a S4b: the theme asked for (theme=light on a test boot, or the
+ * Console's "theme" command) and the one on the screen; the change is made
+ * in desktop_poll, between two compositions (desk_theme_apply). */
+static bool desk_theme_want, desk_theme_light;
 static char clock[DESKTOP_CLOCK_SIZE];
 static uint32_t clock_second = 0xFFFFFFFFu;
 
@@ -219,6 +223,24 @@ void desktop_glass_option(bool subtle, bool strong, bool off, bool nomem)
     desk_glass_a = subtle ? UI_GLASS_SUBTLE : strong ? UI_GLASS_STRONG : UI_GLASS_MEDIUM;
     desk_glass_off = off;
     desk_glass_nomem = nomem;
+}
+
+void desktop_theme_option(bool light)
+{
+    desk_theme_want = light;
+}
+
+bool desktop_theme_light(void)
+{
+    return desk_theme_want;
+}
+
+bool desktop_theme_set(bool light)
+{
+    if (!showing)
+        return false;
+    desk_theme_want = light;
+    return true;
 }
 
 /* 1.6a R4-2: what a translucent window is mixed over: the frosted copy
@@ -1935,7 +1957,7 @@ static void desk_perf_compose_full(void)
 /* Runs the probe once the desktop's first frame is composed, then damages
  * the whole screen (the idle loop's next pass composes it); only on
  * test=perf boots (desk_perf). */
-static bool desk_perf_frost_build(void);
+static bool desk_frost_again(void);
 
 /* 1.6a R4-2c: the probe's magnify-step: the dock's magnify on tile slot
  * (-1: at rest), as the pointer or the keyboard focus moves it, the whole
@@ -1967,7 +1989,7 @@ static void desk_perf_run(void)
     struct perf_env pe;                 /* field by field (no struct copy the compiler could turn into a call) */
     pe.grid = desk_perf_grid;           /* 1.6a R4-3 */
     pe.frost = desk_frost.w > 0 && !desk_glass_off;     /* 1.6a R4-2 */
-    pe.frost_build = desk_perf_frost_build;
+    pe.frost_build = desk_frost_again;
     pe.backdrop = desk_backdrop;
     pe.dock_step = desk_perf_dock_step;
     pe.back = back;
@@ -2034,14 +2056,14 @@ static void desk_fx_start(void)
 }
 
 /* 1.6a R4-2 (frosted glass, R-11 and R-15): the wallpaper's frosted copy
- * (ui_frost.h), built once from the background cache into VM_FX after
+ * (ui_frost.h), built from the background cache into VM_FX after
  * R1's pages, leaving DESK_FX_STATE_PAGES for R4's taskbar, M panel and
  * App grid state. At most the pages left are mapped; ui_frost_build's
  * size guard refuses a copy that needs more (and glass=nomem maps only
  * DESK_FROST_NOMEM_PAGES, so that the same guard refuses it): then the
  * copy is off, its pages returned, one log line, and translucent surfaces
- * see the plain wallpaper as in R3. Built again on a wallpaper or scale
- * change (none can happen yet: R5's Settings). */
+ * see the plain wallpaper as in R3. Built again in its own pages at each
+ * theme change (1.6a S4b, desk_theme_apply). */
 #define DESK_FX_STATE_PAGES   3u
 #define DESK_FROST_PAGES      (VM_FX_PAGES - DESK_FX_PAGES - DESK_FX_STATE_PAGES)
 #define DESK_FROST_NOMEM_PAGES 8u
@@ -2137,14 +2159,48 @@ static void desk_frost_build(void)
           (ull)cycles);
 }
 
-/* 1.6a R4-2: the perf probe's frost-build: the copy built again in place
- * (the same pixels: the cache has not changed); false if it is off. */
-static bool desk_perf_frost_build(void)
+/* 1.6a R4-2: the perf probe's frost-build: the copy built again in place,
+ * in its own pages (nothing mapped), from the cache as it is now; false if
+ * it is off. 1.6a S4b: also a theme change's (desk_theme_apply). */
+static bool desk_frost_again(void)
 {
     if (desk_frost.w <= 0)
         return false;
     uint64_t bytes = ui_frost_bytes(cache.width, cache.height, scale);
     return ui_frost_build(&desk_frost, (void *)(uintptr_t)DESK_FROST_BASE, bytes, &cache, scale);
+}
+
+/* 1.6a S4b: the colour table and the wallpaper's rule as desk_theme_want
+ * says (nothing drawn yet). */
+static void desk_theme_colours(void)
+{
+    desk_theme_light = desk_theme_want;
+    ui_theme_set(desk_theme_light ? &ui_palette_light : &ui_palette_dark);
+    wp.light_theme = desk_theme_light;
+}
+
+/* 1.6a S4b: the theme changed while the desktop shows: on the thread that
+ * draws, between two compositions. Nothing is mapped or freed: the
+ * background cache and its frosted copy are drawn again in their own
+ * pages. Every window's surface is painted whole at its next paint, the
+ * closed ones' too (they are kept, and opened again later; the Text Viewer
+ * has none, it is painted at every composition), and the whole screen is
+ * composed again. */
+static void desk_theme_apply(void)
+{
+    static struct desk_window *const all[] = { &console_win, &about_win, &files_win };
+    struct rect screen = { 0, 0, (int32_t)lay.width, (int32_t)lay.height };
+    desk_theme_colours();
+    if (cached) {
+        desktop_draw_background(&cache, &lay, &wp, screen);
+        (void)desk_frost_again();
+    }
+    for (uint32_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        all[i]->painted = false;
+        all[i]->w.dirty = true;
+    }
+    comp_damage(&comp, screen);
+    klogf("Desktop: theme %s\n", desk_theme_light ? "Light" : "Dark");
 }
 
 /* 1.6a R2: the interface font (ui_font_aa.h): the module kernel.c claimed,
@@ -2201,6 +2257,9 @@ static void desk_uifont_open(uint32_t step)
 static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
 {
     wallpaper_setup_glow(&wp, fi->width, fi->height, cl->scale);   /* 1.6a R1: the Glow, the default */
+    desk_theme_colours();               /* 1.6a S4b: before the cache is drawn */
+    if (desk_theme_light)
+        klogf("Desktop: theme Light (test option)\n");
     read_clock(clock);
     clock_second = timer_uptime_seconds();
     klogf("Desktop: shown on %ux%ux%u (scale %u %%): the wallpaper with the M, the taskbar, the clock %s; "
@@ -2339,6 +2398,8 @@ void desktop_poll(void)
     ui_menus_poll(&desk_menus, timer_ticks());
     if (wm.n_ev || desk_menus.n_ev)
         log_events();
+    if (desk_theme_want != desk_theme_light)
+        desk_theme_apply();             /* 1.6a S4b: the "theme" command */
     compose();
 }
 

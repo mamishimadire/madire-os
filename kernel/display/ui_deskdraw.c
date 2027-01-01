@@ -15,13 +15,14 @@
 /* 1.6a R3 (the concept, report G20-G23): a 44 dp icon 6 dp down the 92 x 82
  * cell, its name 56 dp down over a 1 dp black shadow at 0.50, the selected
  * plate accent at 0.28 with a 1 dp accent.2 edge at 0.75 (the owner; 0.60
- * planned), radius 10. 1.6a D2: these are Medium's measures; every size's
- * icon and name lie where desk_size_def (ui_deskicons.h) says. */
+ * planned), radius 10. 1.6a S4b: those are Dark's; in Light a white shadow
+ * and the plate at 0.18 (ui_theme.h). 1.6a D2: these are Medium's measures;
+ * every size's icon and name lie where desk_size_def (ui_deskicons.h) says. */
 #define DD_RADIUS_DP 10
-#define DD_PLATE_A   72
+#define DD_PLATE_A   ui_mixv(UI_X_PLATE)    /* 1.6a S4b: 0.28 in Dark, 0.18 in Light */
 #define DD_EDGE_A    192                /* 1.6a R3: 0.75 (the owner, 0.60 was 2.68:1 at worst) */
 #define DD_SHADOW_A  128
-#define DD_CUT_A     77                 /* as ui_list.c's LIST_CUT_A */
+#define DD_CUT_A     ui_mixv(UI_X_CUT)  /* as ui_list.c's LIST_CUT_A */
 
 /* A pair for the contrast trace (ui_trace.h): rgb against `bg.deep`, the
  * edge and plate colour between the desktop's marks and the wallpaper. */
@@ -80,8 +81,9 @@ static void dd_marks(const struct ui_canvas *c, const struct desk_icons *d, uint
 }
 
 /* The icon at (x, y), px pixels, with its 1 dp bg.deep edge; a cut icon
- * (1.6a R3) on a bg.deep silhouette, its colours mixed DD_CUT_A (LIST_CUT_A's
- * 77/256) towards bg.deep: the icon at 0.70. */
+ * (1.6a R3) on a bg.deep silhouette, its colours mixed DD_CUT_A (as
+ * LIST_CUT_A: 77/256 in Dark, 51/256 in Light) towards bg.deep: the icon at
+ * 0.70, in Light 0.80. */
 static void dd_icon(const struct ui_canvas *c, int icon, int32_t x, int32_t y, int32_t px, uint32_t s, bool cut)
 {
     static const int8_t around[8][2] = { { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 },
@@ -123,9 +125,9 @@ static void dd_name(const struct ui_canvas *c, const struct desk_icons *d, struc
                                    ui_col(UI_C_SURFACE_HOVER) };
     for (int u = 0; u < 3; u++)
         for (int64_t k = 1; k <= DD_SHADOW_A; k++)
-            dd_trace(UI_TRACE_UNDER, ui_mix(dd_under[u], 0x000000u, k), dd_under[u]);
+            dd_trace(UI_TRACE_UNDER, ui_mix(dd_under[u], ui_theme_cur.label_shadow, k), dd_under[u]);
 #endif
-    ui_text_alpha(c, f, tx, ty + ui_px(1, s), cut, 0x000000u, DD_SHADOW_A);
+    ui_text_alpha(c, f, tx, ty + ui_px(1, s), cut, ui_theme_cur.label_shadow, DD_SHADOW_A);   /* 1.6a S4b: white in Light */
     ui_text(c, f, tx, ty, cut, ui_col(UI_C_TEXT));
 }
 

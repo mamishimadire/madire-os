@@ -282,7 +282,8 @@ void ui_window_draw_fx_see_bd(const struct ui_canvas *c, const struct ui_window 
     uint32_t border = active ? ui_col(UI_C_BORDER_WINDOW) : ui_col(UI_C_BORDER_INACTIVE);
     if (ui_rect_empty(ui_rect_intersect(c->clip, ui_window_extent(w, r, s))))
         return;
-    ui_shadow(c, r, ui_window_fx_radius(s), &ui_shadow_window, s);
+    struct ui_shadow_style sh = ui_shadow_now(&ui_shadow_window);       /* 1.6a S4b */
+    ui_shadow(c, r, ui_window_fx_radius(s), &sh, s);
     win_compose_see(c, r, s, src, border, bd, alpha);
 }
 
@@ -307,7 +308,8 @@ void ui_window_draw_fx(const struct ui_canvas *c, const struct ui_window *w, str
     uint32_t border = active ? ui_col(UI_C_BORDER_WINDOW) : ui_col(UI_C_BORDER_INACTIVE);
     if (ui_rect_empty(ui_rect_intersect(c->clip, ui_window_extent(w, r, s))))
         return;
-    ui_shadow(c, r, R, &ui_shadow_window, s);
+    struct ui_shadow_style sh = ui_shadow_now(&ui_shadow_window);       /* 1.6a S4b */
+    ui_shadow(c, r, R, &sh, s);
     if (src) {
         ui_fx_round_compose(c, r, R, ui_window_edge(s), border, src);
     } else if (ui_fx_round_save(c, r, R)) {
@@ -1227,7 +1229,7 @@ void ui_wm_tile_paint(const struct ui_canvas *in, struct rect b, int32_t R, uint
         fill = ui_mix(fill, UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX);
     ui_fill_round_aa(in, b, R, fill, 256);
     UI_TRACE_PAIR(UI_TRACE_TILE_MARK, 1, 0);    /* the edge's pairs are a tile's (ui_trace.h) */
-    ui_frame_round_aa(in, b, R, edge, UI_TILE_ICON, UI_TASK_EDGE_ALPHA);
+    ui_frame_round_aa(in, b, R, edge, ui_theme_cur.edge, UI_TASK_EDGE_ALPHA);
     UI_TRACE_PAIR(UI_TRACE_TILE_MARK, 0, 0);
     int32_t ip = b.w * 60 / 100, ix = b.x + (b.w - ip) / 2, iy = b.y + (b.h - ip) / 2;
     if (tile && icon >= UI_CICON_FIRST) {
@@ -1238,7 +1240,9 @@ void ui_wm_tile_paint(const struct ui_canvas *in, struct rect b, int32_t R, uint
         win_trace(in, UI_TRACE_ICON, UI_TILE_ICON, (int64_t)b.x + b.w / 2, (int64_t)b.y + b.h / 2);
         ui_cicon_draw_mono(in, icon, ix, iy, ip, UI_TILE_ICON);
     } else {                        /* a pin with no app colour: a colour icon keeps its tints */
-        ui_icon_draw(in, icon, ix, iy, ip, icon >= UI_CICON_FIRST ? ui_col(UI_C_TEXT) : UI_TILE_ICON);
+        ui_theme_on_slate(true);        /* 1.6a S4b: the tile is slate in Light too: Dark's tints there */
+        ui_icon_draw(in, icon, ix, iy, ip, icon >= UI_CICON_FIRST ? ui_rgb(UI_TOK(UI_C_TEXT)) : UI_TILE_ICON);
+        ui_theme_on_slate(false);
     }
 }
 
@@ -1266,7 +1270,7 @@ static void win_draw_tiles(const struct ui_canvas *c, const struct ui_wm *m)
             struct rect d = { b.x + (b.w - dot) / 2, b.y + b.h + ui_px(4, s), dot, dot };
             uint32_t dc = ui_col(UI_C_ACCENT_2);
             win_trace(&in, UI_TRACE_STATE, dc, (int64_t)d.x + d.w / 2, (int64_t)d.y + d.h / 2);
-            ui_fill_round_aa(&in, d, dot / 2, dc, w->minimised ? 128 : 256);
+            ui_fill_round_aa(&in, d, dot / 2, dc, w->minimised ? ui_mixv(UI_X_DOT_MIN) : 256);
         }
         if ((m->switching && w && m->target == w) || m->kfocus == (int)k) {  /* the Alt+Tab mark, the focus */
             struct rect ring = ui_rect_inflate(b, 2 * g);

@@ -110,6 +110,11 @@
  * the Glow dimmed in place, as with glass=off); apps_hover and
  * apps_pressed are the taskbar with the App grid button in that state;
  * see scene_appgrid.
+ * 1.6a S4b: a scene's name with "_light" after it is that scene with the
+ * Light palette (ui_palette_light) and the Light wallpaper; refused for the
+ * scenes drawn on this file's own fixed Dark grounds (prims, icons,
+ * widgets, textsampler, fileicons, storageicons, list, grid, scrollbar,
+ * taskbar). A pairs file names the scene without "_light".
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,10 +138,20 @@
 #include "kernel/display/ui_menu.h"
 #include "kernel/display/ui_rect.h"
 #include "kernel/display/ui_textfield.h"
-#include "kernel/display/ui_viewer.h"         /* 1.5 stage 15d: viewer_sel */
+#include "kernel/display/ui_theme.h"          /* 1.6a S4b: the Light scenes */
+#include "kernel/display/ui_viewer.h"        /* 1.5 stage 15d: viewer_sel */
 #include "kernel/display/ui_trace.h"
 #include "kernel/display/ui_widget.h"
 #include "kernel/display/ui_window.h"
+
+static bool dump_light;                 /* 1.6a S4b: a <base>_light scene (main) */
+
+/* 1.6a S4b: the Glow as desktop.c sets it up for the theme. */
+static void dump_glow(struct wallpaper *wp, uint32_t w, uint32_t h, uint32_t scale)
+{
+    wallpaper_setup_glow(wp, w, h, scale);
+    wp->light_theme = dump_light;
+}
 
 /* ---- 1.6a R2: the interface font (Inter, the module madire-ui.font) ----
  *
@@ -638,7 +653,7 @@ static int scene_background(struct surface *s, const struct fbcon_layout *cl)
     struct wallpaper wp;
     if (!dump_layout(&l, s, cl))
         return 1;
-    wallpaper_setup_glow(&wp, s->width, s->height, cl->scale);     /* 1.6a R1: the Glow */
+    dump_glow(&wp, s->width, s->height, cl->scale);     /* 1.6a R1: the Glow */
     uint32_t tiles = 0;
     for (int32_t y = -13; y < (int32_t)s->height; y += 61)
         for (int32_t x = -7; x < (int32_t)s->width; x += 97, tiles++)
@@ -1040,7 +1055,7 @@ static int scene_taskglass(struct surface *s, const struct fbcon_layout *cl, int
         return 1;
     uint32_t sc = cl->scale;
     struct rect all = { 0, 0, (int32_t)s->width, (int32_t)s->height };
-    wallpaper_setup_glow(&wp, s->width, s->height, sc);
+    dump_glow(&wp, s->width, s->height, sc);
     trace_off = true;                   /* the wallpaper and its faint logo: no pair (the bar's are) */
     desktop_draw_background(s, &l, &wp, all);
     trace_off = false;
@@ -1294,7 +1309,7 @@ static int scene_textfield(struct ui_canvas *c, int32_t W, int32_t H)
     struct flow fl;
     if (!ui_fonts_for_scale(S, &f))
         return 1;
-    ui_fill(c, (struct rect){ d(16), d(16), W - 2 * d(16), H - 2 * d(16) }, UI_SURFACE_WINDOW);
+    ui_fill(c, (struct rect){ d(16), d(16), W - 2 * d(16), H - 2 * d(16) }, ui_col(UI_C_SURFACE_WINDOW));
     flow_init(&fl, W, d(32), d(16));
     fl.y = d(32);
     for (int i = 0; i < 8; i++) {
@@ -1337,7 +1352,7 @@ static int scene_textfield_sel(struct ui_canvas *c, int32_t W, int32_t H)
     struct flow fl;
     if (!ui_fonts_for_scale(S, &f))
         return 1;
-    ui_fill(c, (struct rect){ d(16), d(16), W - 2 * d(16), H - 2 * d(16) }, UI_SURFACE_WINDOW);
+    ui_fill(c, (struct rect){ d(16), d(16), W - 2 * d(16), H - 2 * d(16) }, ui_col(UI_C_SURFACE_WINDOW));
     flow_init(&fl, W, d(32), d(16));
     fl.y = d(32);
     for (int i = 0; i < 8; i++) {
@@ -2196,7 +2211,7 @@ static int scene_appgrid(struct surface *s, const struct fbcon_layout *cl, const
         strcmp(name, "appgrid_none") != 0 && strcmp(name, "appgrid_nosearch") != 0 && !plain)
         return 2;
     struct wallpaper wp;
-    wallpaper_setup_glow(&wp, s->width, s->height, sc);
+    dump_glow(&wp, s->width, s->height, sc);
     trace_off = true;                   /* the wallpaper and its faint logo: no pair */
     desktop_draw_background(s, &l, &wp, all);
     trace_off = false;
@@ -2258,7 +2273,24 @@ int main(int argc, char **argv)
     if (dump_font_load(S))              /* 1.6a R2 */
         return 1;
     ui_canvas_init(&c, &s);
-    ui_fill(&c, (struct rect){ 0, 0, (int32_t)w, (int32_t)h }, UI_BG_DEEP);
+    /* 1.6a S4b: <base>_light draws <base> with the Light palette; not the
+     * scenes that draw on this file's own fixed Dark grounds. */
+    static char lbase[64];
+    static const char *const no_light[] = { "prims", "icons", "widgets", "textsampler", "fileicons", "storageicons",
+                                            "list", "grid", "scrollbar", "taskbar" };
+    size_t llen = strlen(argv[4]);
+    if (llen > 6 && llen < sizeof(lbase) && strcmp(argv[4] + llen - 6, "_light") == 0) {
+        memcpy(lbase, argv[4], llen - 6);
+        for (size_t k = 0; k < sizeof(no_light) / sizeof(no_light[0]); k++)
+            if (strcmp(lbase, no_light[k]) == 0) {
+                fprintf(stderr, "desktopdump: no Light scene %s\n", argv[4]);
+                return 1;
+            }
+        argv[4] = lbase;
+        dump_light = true;
+        ui_theme_set(&ui_palette_light);
+    }
+    ui_fill(&c, (struct rect){ 0, 0, (int32_t)w, (int32_t)h }, ui_col(UI_C_BG_DEEP));
     int rc = 0;
     /* 1.4 stage 12: <base>_disk and <base>_diskro draw <base> with Disk
      * mode's texts (a pairs file, if asked for, names <base>). */

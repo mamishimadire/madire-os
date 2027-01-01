@@ -1025,6 +1025,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info)
     bool glass_test = cmdline_has("test=desktop");                          /* 1.6a R4-2: test boots only */
     desktop_glass_option(glass_test && cmdline_word("glass=subtle"), glass_test && cmdline_word("glass=strong"),
                          glass_test && cmdline_word("glass=off"), glass_test && cmdline_word("glass=nomem"));
+    desktop_theme_option(glass_test && cmdline_word("theme=light"));        /* 1.6a S4b: test boots only */
     desktop_mpanel_option(glass_test && cmdline_word("mpanel=small") ? 0 : glass_test && cmdline_word("mpanel=large") ? 2 : 1,
                           glass_test && cmdline_word("search=nomem"));      /* 1.6a R4-3: test boots only */
     /* 1.6a R3-1c: a desktop test boot holds the taskbar clock and the file

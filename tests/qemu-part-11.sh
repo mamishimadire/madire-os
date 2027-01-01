@@ -6,7 +6,10 @@
 # (1.0 stage 4), from part 5 the menus at 800x600x24 (1.3 stage 5). Each
 # section boots or builds what it reads itself (no file or variable from
 # another part). D2's own sections follow: the static scenes (8 checks) and
-# sessions S1 to S6 (15 checks).
+# sessions S1 to S6 (15 checks). 1.6a S4b (R-21): two sections moved
+# unchanged from part 1, after the menus (0.4's timer rate, 1.2 stage 7's
+# mouse give-up path), and S4b's own at the end: the Light scenes (27
+# checks) and sessions T1 to T6 (11 checks).
 
 # ---- 1.0 stage 4: test=fdsys (moved unchanged from part 2 in 1.6a D2; the
 # stage's deviations are at part 2's "Descriptors at boot") ----
@@ -70,6 +73,68 @@ section "[1.3] The menus at 800x600x24: the M button and menu, the right-click m
 # desktop_menu_case (tests/qemu-lib.sh): 18 checks, three boots (the mouse,
 # ending with Restart; the decision 20 key session; test=mousefail=4).
 desktop_menu_case 800 800x600x24 100 "menus at 800x600x24" "resolution: 800x600x24"
+
+# ---- 0.4: the timer's rate; 1.2 stage 7: the mouse's give-up path (both
+# moved unchanged from part 1 in 1.6a S4b, R-21) ----
+
+section "[0.4] Timer rate against the RTC"
+# Deterministic time (-icount shift=0,sleep=off -rtc clock=vm) was tried and
+# does not reach a result: the diagnostic busy-polls the RTC and each port
+# access costs far more real time than the virtual time it advances. The
+# documented fallback is QEMU's normal clock with the kernel's +-10% band.
+LOG=$OUT/serial-timer.log
+boot "$LOG" 15 -m 32M -kernel "$KERNEL" -append "test=timer"
+expect "$LOG" "Timer diagnostic: PASS \([0-9]+ ticks in 3 RTC seconds, expected 270-330\)" \
+                                                      "[0.4] timer: 300 +-10% ticks in 3 RTC seconds"
+grep -o "Timer diagnostic: [A-Z]* ([0-9]* ticks" "$LOG" | sed 's/^/      measured: /'
+expect "$LOG" "System ready\."                        "[0.4] timer: system ready afterwards"
+reject "$LOG" "PANIC"                                 "[0.4] timer: no panic"
+
+section "[1.2] The mouse's give-up path: test=mousefail=N under QEMU -kernel"
+# What a machine without a PS/2 mouse goes through: start-up step N fails
+# as if no reply came (drivers/mouse/mouse_core.h: 4 is set defaults,
+# before port 2 is owned; 6 the configuration with IRQ12 on and 7 port 1
+# back on, after it).
+# The undo must leave the controller and the PIC as before the start, and
+# the keyboard must still work: a key session opens the console and types
+# "version".
+# mousefail_case <N> <the failed step, as the Mouse: none line gives it>
+mousefail_case() {
+    local log=$OUT/serial-mousefail-$1.log label="test=mousefail=$1"
+    local none="Mouse: none ($2); configuration 0x61 restored, port 2 not used; boot continues without a mouse"
+    local after
+    boot_text "$log" 90 "System ready." "x{wait:1}version{ret}echo end-of-mousefail-test{ret}" 0.05 \
+        $'\nend-of-mousefail-test\n' -kernel "$KERNEL" -append "test=mousefail=$1"
+    grep -E "^IRQ mask: |^Mouse|^madire> version|^Madire OS v" "$log" | sed 's/^/      /'
+    after=$(grep -E '^Mouse: after the undo: ' "$log" | head -n 1)
+    expect_line "$log" "$none" "[1.2] $label: $none"
+    if grep -qxF "$none" "$log" && grep -qE '^Mouse: after the undo: configuration 0x61, ' <<< "$after"; then
+        pass "[1.2] $label: the configuration read back after the undo is 0x61, the logged starting value"
+    else
+        fail "[1.2] $label: the configuration after the undo is not the starting value 0x61 (${after:-no after-the-undo line})"
+    fi
+    if grep -qE ', port 2 not owned, ' <<< "$after"; then
+        pass "[1.2] $label: port 2 not owned after the undo (IRQ1 reads its bytes again, as before the start)"
+    else
+        fail "[1.2] $label: port 2 ownership not given back (${after:-no after-the-undo line})"
+    fi
+    if grep -qE ', IRQ mask 0xfffc \(before the start: 0xfffc\)$' <<< "$after" && grep -qxF "IRQ mask: 0xfffc (expected 0xfffc)" "$log"; then
+        pass "[1.2] $label: the IRQ mask after the undo is 0xfffc, as before the start (IRQ12 and IRQ2 masked, IRQ1 unmasked)"
+    else
+        fail "[1.2] $label: the IRQ mask after the undo is not the one before the start (${after:-no after-the-undo line})"
+    fi
+    if grep -qxF "Mouse fault test: start-up step $1 failed on purpose (the Mouse: lines above); the keyboard and the console go on" "$log" &&
+       grep -q "^System ready\." "$log" && ! grep -q "^Mouse: IRQ12 " "$log" && ! grep -q "FAILED" "$log" && ! grep -qE "PANIC|MISMATCH" "$log"; then
+        pass "[1.2] $label: no mouse, System ready, no FAILED status line, no panic"
+    else
+        fail "[1.2] $label: no fault-test line or System ready, a mouse started, a FAILED status line, or a panic (see $log)"
+    fi
+    expect_next "$log" "[1.2] $label: the keyboard still works: the console opened and 'version' typed on it answered 'Madire OS v$VERSION (64-bit x86-64, Multiboot 1)'" \
+        "^madire> version$" "^Madire OS v$VRE \(64-bit x86-64, Multiboot 1\)$"
+}
+mousefail_case 4 "set defaults: no reply (test=mousefail=4)"
+mousefail_case 6 "the configuration with IRQ12 on: no reply (test=mousefail=6)"
+mousefail_case 7 "port 1 back on: no reply (test=mousefail=7)"
 
 # ---- 1.6a D2 (docs/plans/1.6.md R-18, R-20; the D2 pre-code report, the owner's GO of 31 Dec 2026) ----
 
@@ -506,3 +571,249 @@ else
     fail "[1.6] D2: S6: a later version's places file: [$D2_ON] .new $D2_NEW e2fsck $D2_FRC $(d2_lines "$D2_L6") $(d2_screens "$D2_O6")"
 fi
 echo "      [1.6] D2: the sessions: $(( $(date +%s) - D2_T0 )) s (report only)"
+
+# ---- 1.6a S4b (docs/plans/1.6.md R-21 to R-23; the S4b pre-code report, the owner's GO of 1 Jan 2027) ----
+
+section "[1.6] S4b: the Light theme: 25 scenes against tests/desktop_ref.py; the Design Guide's section 19; their contrast"
+# build/desktopdump draws a scene named <scene>_light with the kernel's
+# toolkit and the Light palette; desktop_ref.py draws the same from the
+# Design Guide's section 19. Two modes, one of each pixel format. Each
+# scene's colour pairs go to a file of its own, so that four scenes are
+# drawn at a time (the background records none: as in Dark, its logo is
+# more colours than the trace holds). --light: section 19's tables and
+# wallpaper stops against tokens_light.h, ui_theme.c, wallpaper_core.c and
+# make-wallpaper.py. --contrast-light: every recorded pair, and every
+# passing row of section 12, computed in Light against its rule.
+S4BS_T0=$(date +%s)
+S4B_REF=$(dirname "$0")/desktop_ref.py
+S4B_W=$OUT/s4b
+S4B_SCENES="taskglass_subtle taskglass_medium taskglass_strong taskpins files files_grid files_cut files_thispc files_more viewer_sel textfield windows console menu_key dialog_key submenu_view panel_pins panel_search appgrid appgrid_key desk_selected desk_drop desk_rename desk_icons background"
+rm -rf "$S4B_W"
+mkdir -p "$S4B_W"
+# s4b_scene <W> <H> <bytes per pixel> <scene>: the C and Python renderings,
+# compared; the result in <scene>-<W>.txt (run in the background).
+s4b_scene() {
+    local b=$S4B_W/$4-$1 pairs=(env "DESKTOP_PAIRS=$S4B_W/$4-$1.pairs")
+    [ "$4" = background ] && pairs=(env -u DESKTOP_PAIRS)
+    {
+        "${pairs[@]}" "$OUT/desktopdump" "$1" "$2" "$3" "$4_light" "$b-c.ppm"
+        python3 "$S4B_REF" "$1" "$2" "$4_light" "$b-py.ppm"
+        if [ -s "$b-c.ppm" ] && [ "$(stat -c %s "$b-c.ppm")" -gt 100 ] && cmp -s "$b-c.ppm" "$b-py.ppm"; then
+            echo "RESULT same"
+        else
+            echo "RESULT differ"
+        fi
+    } > "$b.txt" 2>&1
+}
+for mode in "1024 768 4" "800 600 3"; do
+    for scene in $S4B_SCENES; do
+        while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
+        # shellcheck disable=SC2086
+        s4b_scene $mode "$scene" &
+    done
+done
+wait
+for scene in $S4B_SCENES; do
+    if [ "$(cat "$S4B_W/$scene-1024.txt" "$S4B_W/$scene-800.txt" 2>/dev/null | grep -cx "RESULT same")" -eq 2 ]; then
+        pass "[1.6] S4b: the scene $scene in Light at 1024x768x32 and 800x600x24 equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.6] S4b: the scene $scene in Light: $(cat "$S4B_W/$scene-1024.txt" "$S4B_W/$scene-800.txt" 2>&1 | tr '\n' ' ' | cut -c1-600)"
+    fi
+done
+S4B_LIGHT=$(python3 "$S4B_REF" --light 2>&1)
+printf '%s\n' "$S4B_LIGHT" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$S4B_LIGHT" | tail -n 1)" = "LIGHT result: PASS" ] &&
+   grep -qxF "LIGHT section 19: 41 tokens, 9 amounts, 3 wallpaper stops" <<< "$S4B_LIGHT"; then
+    pass "[1.6] S4b: the Design Guide's section 19 equals the code: its 41 Light colours tokens_light.h's, its 9 amounts both palettes' in ui_theme.c, its wallpaper stops wallpaper_core.c's and make-wallpaper.py's"
+else
+    fail "[1.6] S4b: section 19 and the code differ: $(grep -E '^LIGHT (FAIL|section|result)' <<< "$S4B_LIGHT" | tr '\n' ' ' | cut -c1-800)"
+fi
+cat "$S4B_W"/*.pairs > "$S4B_W/all-pairs.txt" 2>/dev/null
+S4B_CON=$(python3 "$S4B_REF" --contrast-light "$S4B_W/all-pairs.txt" 2>&1)
+printf '%s\n' "$S4B_CON" | grep -vE '^CONTRAST pass (text|icon|state) ' | cut -c1-260 | sed 's/^/      /'
+if [ "$(printf '%s\n' "$S4B_CON" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 24 scenes ' <<< "$S4B_CON" &&
+   grep -qE '^CONTRAST light rows: 1[0-9][0-9] pairs of section 12 computed in Light, 0 failures; ' <<< "$S4B_CON"; then
+    pass "[1.6] S4b: contrast in Light: every colour pair the 24 scenes draw, and every passing pair of the Design Guide's section 12, is at least 4.5:1 for text and 3:1 for icons and controls, computed from tokens_light.h ($(grep '^CONTRAST light rows:' <<< "$S4B_CON" | cut -d: -f2-))"
+else
+    fail "[1.6] S4b: contrast in Light: $(grep -E 'FAIL|^CONTRAST (tables|result|light rows)' <<< "$S4B_CON" | tr '\n' ' ' | cut -c1-900)"
+fi
+echo "      [1.6] S4b: the static section: $(( $(date +%s) - S4BS_T0 )) s (report only)"
+
+section "[1.6] S4b: the theme in the real kernel: theme=light (session T1), the Console's theme command at 800x600x24 (T2), theme=light ignored on a normal boot (T3); no desktop (T4); open and closed windows (T5); no background cache and no surfaces (T6)"
+# T1: test=desktop theme=light: the desktop's very first frame is Light;
+# then the Console ("theme" answers Light), Files, the M panel, the App
+# grid, the desktop's menu and the power dialog, each screen pixel for
+# pixel. T2: a normal test boot, Dark: with the Console on top of About and
+# Files minimised, "theme light" answers, then the desktop changes (the
+# change is the desktop's own, between two frames, never the command's);
+# Files, minimised while it changed, comes back in Light; "theme light"
+# again changes nothing; "theme dark" gives back the first screen, byte for
+# byte (wsame: screen against screen, the clock held by test=desktop's
+# boot); 20 more changes leave every memory figure as it was and the same
+# screen; a change while the Console window is dragged ("clear" typed after
+# it keeps the burst going past the change; the log's order shows it). T3:
+# the default path with theme=light on the command line: ignored (a test
+# option): the splash and the desktop's first frame as always. T5 (the
+# review's LOW 1 and mutation m7): a change with Files open behind the
+# Console, and with About and the Text Viewer closed after they were drawn
+# in Dark; each screen whole in Light, the two opened again too. T6 (the
+# review's LOW 2): the same command with no background cache and no window
+# surface (desktopnocache desktopnosurface), to Light and back.
+S4B_T0=$(date +%s)
+S4B_L1=$OUT/serial-s4b-1.log
+S4B_L2=$OUT/serial-s4b-2.log
+S4B_L3=$OUT/serial-s4b-3.log
+S4B_SHV=$(nm "$OUT/madire.elf" | awk '$3 == "vga_shadow" { print $1 }')
+S4B_SHP=$(printf '0x%x' $(( 0x${S4B_SHV:-0} - 0xffffffff80000000 )))
+S4B_SET="Theme: Light (until the computer restarts)."
+# s4b_show <log> <output> <session>: the lines the checks read, into the job's log.
+s4b_show() {
+    grep -E "^(Desktop: (theme|shown on)|Theme: |theme: |madire> theme|Free pages|Splash: )" "$1" | head -n 60 | cut -c1-200 | sed 's/^/      /'
+    grep -E "^(SCREEN|SPLASHSCREEN|WSCREEN|WSAME|WAIT|EVENTS|MENUS|PACKETS|DRAG|qmp_desktop)" <<< "$2" | cut -c1-200 | sed "s/^/      $3: /"
+}
+s4b_bad() { grep -E '^(SCREEN .* differ=-?[1-9]|WSCREEN .* differ=-?[1-9]|WSAME|WAIT|EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$1" | cut -c1-220 | tr '\n' ' '; }
+desktop_iso "s4blight" "test=desktop theme=light livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$S4B_L1" "$DT_ISO" 1024x768 screen rel:-1000,-1000 "type:{ctrl+alt+t}" \
+        "type:theme{ret}" "wait:Theme: Light." fsync wshot "kseq:meta_l:down,e,meta_l:up" fsync wshot \
+        to:m click fsync wshot "kseq:esc" \
+        to:apps click "wait:desktop: App grid opened by the mouse, 3 apps, 6 x 4 a page" fsync wshot "kseq:esc" \
+        to:dspace rpress rrelease fsync wshot "kseq:esc" \
+        to:m click "to:row@Power..." click fsync wshot "kseq:esc" --shadow "$S4B_SHP"
+else : > "$S4B_L1"; fi
+S4B_O1=$DT_OUT
+s4b_show "$S4B_L1" "$S4B_O1" T1
+if [ "$(grep -c '^Desktop: theme ' "$S4B_L1")" -eq 1 ] &&
+   awk '/^Desktop: theme Light \(test option\)$/ { t = NR } /^Desktop: shown on 1024x768x32 / { s = NR } /^display: frame / && !f { f = NR }
+        END { exit !(t && s && f && t < s && s < f) }' "$S4B_L1" &&
+   grep -qE "^SCREEN 1 size=1024x768 differ=0 " <<< "$S4B_O1"; then
+    pass "[1.6] S4b: T1: theme=light on a test=desktop boot: the desktop's very first frame is Light (the line before Desktop: shown, once) and equals the reference pixel for pixel"
+else
+    fail "[1.6] S4b: T1: the first frame with theme=light: $(grep -E '^Desktop: (theme|shown)' "$S4B_L1" | tr '\n' ' ') $(grep -E '^(SCREEN|MARKER|qmp_desktop)' <<< "$S4B_O1" | tr '\n' ' ')"
+fi
+if d2_order "$S4B_L1" "madire> theme" "Theme: Light." && d2_all_ws 1 6 1024x768 "$S4B_O1" && d2_health "$S4B_L1" "$S4B_O1"; then
+    pass "[1.6] S4b: T1: in Light the Console window (its text area dark, its title bar Light; theme answers Theme: Light.), Files, the M panel, the App grid, the desktop's menu and the power dialog: six screens pixel for pixel; the window and menu lines as in the model, no panic"
+else
+    fail "[1.6] S4b: T1: the Light desktop: $(grep -E '^(Theme|theme): ' "$S4B_L1" | tr '\n' ' ') $(s4b_bad "$S4B_O1")"
+fi
+desktop_iso "s4bcmd" "test=desktop desktopabout livehome desktoplog mouselog" "resolution: 800x600x24"
+S4B_TEN=()
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    S4B_TEN+=("type:theme light{ret}" "wait:Desktop: theme Light" "type:theme dark{ret}" "wait:Desktop: theme Dark")
+done
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$S4B_L2" "$DT_ISO" 800x600 ready rel:-1000,-1000 "type:{ctrl+alt+t}" \
+        "kseq:meta_l:down,e,meta_l:up" fsync to:min@Files click "type:theme{ret}" "wait:Theme: Dark." "type:clear{ret}" fsync wshot \
+        "type:theme light{ret}" "wait:Desktop: theme Light" "type:clear{ret}" fsync wshot \
+        to:task@Files click fsync wshot to:min@Files click \
+        "type:theme light{ret}" "wait:$S4B_SET" "type:theme dark{ret}" "wait:Desktop: theme Dark" "type:clear{ret}" fsync wshot wsame:1 \
+        "type:mem{ret}" fsync "type:mem{ret}" fsync "${S4B_TEN[@]}" "type:mem{ret}" fsync "type:clear{ret}" fsync wshot wsame:1 \
+        to:title@Console "dragburst:80:theme light{ret}clear{ret}" "wait:Desktop: theme Light" fsync wshot \
+        --about --shadow "$S4B_SHP"
+else : > "$S4B_L2"; fi
+S4B_O2=$DT_OUT
+s4b_show "$S4B_L2" "$S4B_O2" T2
+if d2_order "$S4B_L2" "madire> theme" "Theme: Dark." "madire> theme light" "$S4B_SET" "Desktop: theme Light" &&
+   ! awk -v s="$S4B_SET" '$0 == s { exit } { print }' "$S4B_L2" | grep -q "^Desktop: theme" &&
+   d2_all_ws 1 2 800x600 "$S4B_O2"; then
+    pass "[1.6] S4b: T2: every boot starts Dark (theme answers Theme: Dark.); theme light answers, then the desktop itself changes, between two frames; the whole screen (the wallpaper, the taskbar, the Console on top of About) before and after, pixel for pixel at 800x600x24"
+else
+    fail "[1.6] S4b: T2: theme light: $(grep -E '^(Theme: |theme: |Desktop: theme)' "$S4B_L2" | head -n 6 | tr '\n' ' ') $(s4b_bad "$S4B_O2")"
+fi
+if d2_order "$S4B_L2" "Desktop: theme Light" "desktop: restore Files" && d2_ws 3 800x600 "$S4B_O2"; then
+    pass "[1.6] S4b: T2: a window minimised while the theme changed (Files) comes back in Light: the screen pixel for pixel"
+elif d2_ws 3 800x600 "$S4B_O2"; then
+    fail "[1.6] S4b: T2: Files was not restored after the change: $(grep -E '^desktop: (restore|minimise)' "$S4B_L2" | tr '\n' ' ')"
+else
+    fail "[1.6] S4b: T2: a window minimised while the theme changed: $(s4b_bad "$S4B_O2")"
+fi
+if [ "$(grep -xF -c "$S4B_SET" "$S4B_L2")" -eq 13 ] && [ "$(grep -xc 'Desktop: theme Light' "$S4B_L2")" -eq 12 ] &&
+   d2_ws 4 800x600 "$S4B_O2" && grep -qx "WSAME 1 4 same=yes" <<< "$S4B_O2"; then
+    pass "[1.6] S4b: T2: theme light given twice changes the desktop once; theme dark gives back exactly the first screen, byte for byte"
+else
+    fail "[1.6] S4b: T2: back to Dark: $(grep -xF -c "$S4B_SET" "$S4B_L2") answers (13 expected), $(grep -xc 'Desktop: theme Light' "$S4B_L2") changes to Light (12 expected) $(s4b_bad "$S4B_O2")"
+fi
+# s4b_mem <n>: the n-th "mem" of T2, without the stack's peak (a maximum, not memory in use).
+s4b_mem() {
+    awk -v n="$1" '/^(madire> |Desktop: |console: )/ { on = 0 } $0 == "madire> mem" { k++; on = k == n; next }
+                   on && !/^Kernel stack: / && !/^uptime: / && !/^key: / && !/^(desktop|display|mouse|files): / { print }' "$S4B_L2"
+}
+if [ -n "$(s4b_mem 3)" ] && grep -q "^Free pages (now):" <<< "$(s4b_mem 3)" && [ "$(s4b_mem 2)" = "$(s4b_mem 3)" ] &&
+   [ "$(grep -xc 'Desktop: theme Dark' "$S4B_L2")" -eq 11 ] && d2_ws 5 800x600 "$S4B_O2" && grep -qx "WSAME 1 5 same=yes" <<< "$S4B_O2"; then
+    pass "[1.6] S4b: T2: 20 more changes: every figure of mem (free pages, page tables, heap) as before them ($(s4b_mem 3 | grep '^Free pages' | tr -s ' ')), and the first screen again, byte for byte"
+else
+    fail "[1.6] S4b: T2: 20 changes: $(grep -xc 'Desktop: theme Dark' "$S4B_L2") to Dark (11 expected); mem before/after: $(diff <(s4b_mem 2) <(s4b_mem 3) | tr '\n' ' ') $(s4b_bad "$S4B_O2")"
+fi
+# The change inside the drag: after its pointer line, before its end line.
+if awk '/^desktop: pointer move at / { p = NR } /^Desktop: theme Light$/ { t = NR } /^desktop: drag Console to / { d = NR }
+        END { exit !(p && p < t && t < d) }' "$S4B_L2" &&
+   d2_ws 6 800x600 "$S4B_O2" && grep -qE "^DRAGBURST sent=80 exact=80 " <<< "$S4B_O2" && d2_health "$S4B_L2" "$S4B_O2"; then
+    pass "[1.6] S4b: T2: the theme changes to Light while the Console window is dragged (logged between the drag's start and its end): every move exact, the screen after it pixel for pixel; the window and menu lines as in the model, no panic"
+else
+    fail "[1.6] S4b: T2: a change during a drag: $(grep '^DRAG' <<< "$S4B_O2" | tr '\n' ' ') $(s4b_bad "$S4B_O2")"
+fi
+desktop_iso "s4bnormal" "still theme=light desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$S4B_L3" "$DT_ISO" 1024x768 splash screen windowed "type:{ctrl+alt+t}" "type:theme{ret}" \
+        "wait:Theme: Dark." fsync wshot --shadow "$S4B_SHP"
+else : > "$S4B_L3"; fi
+S4B_O3=$DT_OUT
+s4b_show "$S4B_L3" "$S4B_O3" T3
+if grep -qE "^SPLASHSCREEN size=1024x768 held=yes differ=0 " <<< "$S4B_O3" && grep -qE "^SCREEN 1 size=1024x768 differ=0 " <<< "$S4B_O3" &&
+   grep -qE "^Desktop: shown on 1024x768x32 .*\(the default path, 1\.3 stage 8\)$" "$S4B_L3" && ! grep -q "^Desktop: theme" "$S4B_L3" &&
+   d2_order "$S4B_L3" "madire> theme" "Theme: Dark." && d2_ws 1 1024x768 "$S4B_O3" && ! grep -qE "PANIC|FAILED" "$S4B_L3"; then
+    pass "[1.6] S4b: T3: theme=light on a normal boot is ignored (a test option): the splash equals make-wallpaper.py's rendering, the desktop starts Dark, theme answers Theme: Dark.; the screens pixel for pixel"
+else
+    fail "[1.6] S4b: T3: a normal boot with theme=light: $(grep -E '^(Theme: |Desktop: (theme|shown))' "$S4B_L3" | tr '\n' ' ') $(grep -E '^SPLASHSCREEN' <<< "$S4B_O3" | cut -c1-160) $(s4b_bad "$S4B_O3")"
+fi
+# T4: a text boot (-kernel, no framebuffer, so no desktop): nothing to
+# change. "x" and Enter open the console first (the first key is not typed).
+LOG=$OUT/serial-s4b-4.log
+boot_text "$LOG" 90 "System ready." "x{ret}theme light{ret}theme{ret}echo end-of-theme{ret}" 0.03 $'\nend-of-theme\n' -kernel "$KERNEL"
+expect_lines "$LOG" "[1.6] S4b: T4: without a desktop (a text boot) theme light changes nothing and says so; theme still answers Dark" \
+    "^madire> theme light$" "^theme: the desktop is not shown; nothing changed\.$" "^madire> theme$" "^Theme: Dark\.$"
+S4B_L5=$OUT/serial-s4b-5.log
+S4B_L6=$OUT/serial-s4b-6.log
+desktop_iso "s4bwindows" "test=desktop desktopabout livehome desktoplog mouselog" ""
+printf 'hello\n' > "$OUT/s4b-n.txt"     # the file the Text Viewer shows, for the model
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$S4B_L5" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" \
+        "type:echo hello > /home/user/Documents/n.txt{ret}{wait:1}" "kseq:meta_l:down,e,meta_l:up" fsync \
+        to:fitem@1 dclick "wait:Files: read /home/user/Documents: 1 entries in 1 holds of at most 16, 1 shown" fsync \
+        to:fitem@0 dclick vopen:n.txt fsync "to:close@Text Viewer" click fsync to:task@About click esc \
+        to:task@Console click "type:theme light{ret}" "wait:Desktop: theme Light" "type:clear{ret}" fsync wshot \
+        to:task@Files click fsync to:fitem@0 dclick vopen:n.txt fsync wshot \
+        to:m click "to:row@About" click fsync wshot --about --viewerfile "$OUT/s4b-n.txt" --shadow "$S4B_SHP"
+else : > "$S4B_L5"; fi
+S4B_O5=$DT_OUT
+s4b_show "$S4B_L5" "$S4B_O5" T5
+if d2_order "$S4B_L5" "desktop: close Text Viewer (the close button)" "desktop: close About (Esc)" "Desktop: theme Light" &&
+   [ "$(grep -c '^Desktop: theme' "$S4B_L5")" -eq 1 ] && d2_all_ws 1 3 1024x768 "$S4B_O5" && d2_health "$S4B_L5" "$S4B_O5"; then
+    pass "[1.6] S4b: T5: a change with Files open behind the Console: all of it Light at once; the Text Viewer and About, drawn in Dark and closed before the change, are Light when opened again: three screens pixel for pixel; the lines as in the model, no panic"
+else
+    fail "[1.6] S4b: T5: open and closed windows: $(grep -E '^(desktop: (open|close) |Desktop: theme)' "$S4B_L5" | tr '\n' ' ') $(s4b_bad "$S4B_O5")"
+fi
+desktop_iso "s4bplain" "test=desktop desktopabout desktopnocache desktopnosurface livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$S4B_L6" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "type:{ctrl+alt+t}" \
+        "kseq:meta_l:down,e,meta_l:up" fsync to:task@Console click \
+        "type:theme light{ret}" "wait:Desktop: theme Light" "type:clear{ret}" fsync wshot \
+        "type:theme dark{ret}" "wait:Desktop: theme Dark" "type:clear{ret}" fsync wshot --about --shadow "$S4B_SHP"
+else : > "$S4B_L6"; fi
+S4B_O6=$DT_OUT
+s4b_show "$S4B_L6" "$S4B_O6" T6
+if grep -qxF "Desktop: background not cached (test option desktopnocache): drawn per damaged rectangle" "$S4B_L6" &&
+   [ "$(grep -cE '^Desktop: window (Console|Files|About) drawn on exposure \(test option desktopnosurface\)$' "$S4B_L6")" -eq 3 ] &&
+   d2_order "$S4B_L6" "Desktop: theme Light" "Desktop: theme Dark" &&
+   d2_all_ws 1 2 1024x768 "$S4B_O6" && d2_health "$S4B_L6" "$S4B_O6"; then
+    pass "[1.6] S4b: T6: with no background cache and no window surface (desktopnocache desktopnosurface) theme light and theme dark change the whole desktop all the same: both screens (the Console on top of Files and About) pixel for pixel, no panic"
+else
+    fail "[1.6] S4b: T6: no cache and no surfaces: $(grep -E '^Desktop: (theme|window|background)' "$S4B_L6" | cut -c1-120 | tr '\n' ' ') $(s4b_bad "$S4B_O6")"
+fi
+echo "      [1.6] S4b: the sessions: $(( $(date +%s) - S4B_T0 )) s (report only)"

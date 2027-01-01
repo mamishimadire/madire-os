@@ -141,8 +141,8 @@
  *     pin back. A tile is drawn as its rounded square (radius
  *     UI_TASK_TILE_RADIUS dp) in the app's colour (the pin's or window's
  *     `tile`; 0: UI_TILE_PIN, slate), mixed UI_TASK_PRESS_MIX/256 toward
- *     black while pressed; a 1 dp white edge at UI_TASK_EDGE_ALPHA on its
- *     border (R-12); its icon, 60 % of the tile, centred, white (on an
+ *     black while pressed; a 1 dp edge (the theme's: white in Dark, navy in
+ *     Light) at UI_TASK_EDGE_ALPHA on its border (R-12); its icon, 60 % of the tile, centred, white (on an
  *     app's tile a colour icon as its white silhouette; on a pin with no
  *     app colour a colour icon in its own colours); an open window's dot (5 dp, `#22D3EE`,
  *     half strength while minimised) 4 dp under the tile's centre bottom;
@@ -220,6 +220,7 @@
 #include "kernel/display/ui_draw.h"
 #include "kernel/display/ui_font.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/ui_widget.h"
 
 #define UI_WINDOWS_MAX   6      /* 1.5 stage 8: 4 -> 6 (C4) */
@@ -230,14 +231,14 @@
 #define UI_TASK_ALL_PINS (UI_TASK_FIXED_MAX + UI_TASK_PINS_MAX)
 #define UI_TASK_SLOTS    (UI_TASK_ALL_PINS + UI_WINDOWS_MAX)
 #define UI_TASK_TILE_RADIUS 9   /* 1.6a R4-2c: dp */
-#define UI_TASK_EDGE_ALPHA  102 /* 1.6a R4-2c (R-12): the tile edge, white at 0.40 */
+#define UI_TASK_EDGE_ALPHA  ui_mixv(UI_X_TILE_EDGE) /* 1.6a R4-2c (R-12): the tile edge; S4b: the theme's */
 #define UI_TASK_PRESS_MIX   31  /* 1.6a R4-2c: pressed, 0.12 toward UI_TASK_PRESS_RGB */
 #define UI_TASK_PRESS_RGB   0x000000u   /* black (the owner, 26 Dec: white put slate pins' tints under 3:1) */
 #define UI_TILE_FILES       0x1E6FD9u   /* 1.6a R4-2c: the apps' tile colours (C7.3) */
 #define UI_TILE_CONSOLE     0x334155u
 #define UI_TILE_ABOUT       0x0F2A4Au
 #define UI_TILE_PIN         0x334155u   /* a tile with no app colour (a pinned item, a window): slate */
-#define UI_TILE_ICON        0xFFFFFFu   /* an icon on an app's tile, and the tile's edge */
+#define UI_TILE_ICON        0xFFFFFFu   /* an icon on an app's tile (1.6a S4b: the edge is the theme's) */
 #define UI_WM_TIP_TICKS  50u    /* 1.5 stage 15f: the tooltip after 500 ms at 100 Hz */
 #define UI_WM_TIP_TEXT   128    /* the tooltip's text as shown (cut with "...") */
 
@@ -574,7 +575,7 @@ struct rect ui_wm_task_strip(const struct ui_wm *m);
 /* Draws the taskbar buttons (the rules above) with the fonts of m's scale. */
 void ui_wm_draw_taskbar(const struct ui_canvas *c, const struct ui_wm *m, const struct ui_fonts *f);
 /* 1.6a R4-3: a tile as the taskbar draws one (above): b filled in `tile`
- * (0: UI_TILE_PIN), mixed toward black while pressed, radius R, the white
+ * (0: UI_TILE_PIN), mixed toward black while pressed, radius R, the theme's
  * edge `edge` px wide at UI_TASK_EDGE_ALPHA, its icon at 60 % (an app's
  * colour icon as its white silhouette); the M panel and the App grid draw
  * their tiles with it. */

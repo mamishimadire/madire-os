@@ -63,6 +63,7 @@
 #include <stdint.h>
 #include "kernel/display/surface_core.h"
 #include "kernel/display/ui_draw.h"
+#include "kernel/display/ui_theme.h"
 
 #define UI_FX_MASKS     8           /* radii kept at once */
 #define UI_FX_MAX_R     64          /* the largest smooth radius, pixels */
@@ -207,6 +208,13 @@ struct ui_shadow_style {
     int64_t alpha;
 };
 extern const struct ui_shadow_style ui_shadow_window, ui_shadow_taskbar, ui_shadow_panel, ui_shadow_card;
+
+/* 1.6a S4b: a style at the theme's strength (ui_theme.h's UI_X_SHADOW): the
+ * windows', the dialogs' and the taskbar's. The styles hold Dark's. */
+static inline struct ui_shadow_style ui_shadow_now(const struct ui_shadow_style *st)
+{
+    return (struct ui_shadow_style){ st->dy, st->blur, ui_mixv(UI_X_SHADOW) };
+}
 
 /* The pixels r's shadow can touch (r moved down by dy, grown by blur). */
 struct rect ui_shadow_extent(struct rect r, const struct ui_shadow_style *st, uint32_t s);

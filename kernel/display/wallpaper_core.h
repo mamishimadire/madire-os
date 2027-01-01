@@ -99,6 +99,8 @@ enum { WP_STYLE_CURVES, WP_STYLE_GLOW };
 struct wallpaper {
     uint32_t width, height;
     int style;                  /* 1.6a R1: WP_STYLE_CURVES or WP_STYLE_GLOW */
+    bool light_theme;           /* 1.6a S4b: the Glow's Light stops and the smooth faint logo
+                                 * (false after a setup; the desktop sets it) */
     struct wp_rgb deep, low, base, glow, light;
     int64_t halo_w, core_r;     /* 24.8 */
     int64_t ccx, ccy, rx, ry;   /* whole pixels */
@@ -118,7 +120,8 @@ void wallpaper_setup(struct wallpaper *wp, uint32_t width, uint32_t height, uint
  * three stops (wallpaper_core.c's table: #16406E at t 0, #0F2A4A at
  * 97/256, #0B1220 at 205/256), mixed linearly between them and the last
  * beyond it; then (2 b - 15) x 8 (24.8) added to each channel before the
- * byte, b the 4 x 4 Bayer value of (x & 3, y & 3).
+ * byte, b the 4 x 4 Bayer value of (x & 3, y & 3). 1.6a S4b: with
+ * wp->light_theme the stops are #F6FAFF, #DCE8F7 and #BDD0E8 at the same t.
  */
 void wallpaper_setup_glow(struct wallpaper *wp, uint32_t width, uint32_t height, uint32_t scale);
 
@@ -214,6 +217,17 @@ bool wp_line_draw(struct surface *s, struct rect clip, const struct wp_line *l, 
  */
 void wp_logo_paint(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls,
                    int64_t opacity);
+
+/*
+ * 1.6a S4b: wp_logo_paint with no visible colour steps (the desktop's faint
+ * logo in Light; the owner, 1 Jan 2027): the same strokes, order, coverage
+ * and opacity, only the colour differs: with p = (u - lo) 6 / (hi - lo + 1)
+ * (24.8, the step before its floor), step k's own colour at p = k + 1/2 and
+ * a linear mix of the two nearest between those points; the first and the
+ * last colour beyond them.
+ */
+void wp_logo_paint_smooth(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls,
+                          int64_t opacity);
 
 /* wp_logo_paint at full opacity. */
 void wp_logo_draw(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls);

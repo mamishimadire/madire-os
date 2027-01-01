@@ -524,6 +524,26 @@ static enum shell_result cmd_display(int argc, char **argv, const struct shell_c
     return SHELL_OK;
 }
 
+/* 1.6a S4b: "theme" shows the desktop's theme; "theme light" and "theme
+ * dark" change it (not saved: shell.h). */
+static enum shell_result cmd_theme(int argc, char **argv, const struct shell_context *c,
+                                   const struct shell_output *o)
+{
+    if (argc < 2) {
+        say(o, c->theme->light() ? "Theme: Light." : "Theme: Dark.", SHELL_TEXT);
+        return SHELL_OK;
+    }
+    bool light = str_eq(argv[1], "light");
+    if (!light && !str_eq(argv[1], "dark"))
+        return usage_error(o, "theme [light|dark]");
+    if (!c->theme->set(light)) {
+        say(o, "theme: the desktop is not shown; nothing changed.", SHELL_ERROR);
+        return SHELL_OK;
+    }
+    say(o, light ? "Theme: Light (until the computer restarts)." : "Theme: Dark.", SHELL_TEXT);
+    return SHELL_OK;
+}
+
 static enum shell_result cmd_date(int argc, char **argv, const struct shell_context *c,
                                   const struct shell_output *o)
 {
@@ -2003,6 +2023,10 @@ static const struct command poweroff_command =
 static const struct command display_command =
     { "display", "display",      "Show the screen's mode and scale",        0, cmd_display, SECTION_SYSTEM };
 
+/* 1.6a S4b: offered only when the context has a theme (see shell.h). */
+static const struct command theme_command =
+    { "theme",   "theme [light|dark]", "Show or change the theme: theme [light|dark]", 1, cmd_theme, SECTION_SYSTEM };
+
 /* 1.4 stage 10: "sync", a full save of the disk's changed files (C12). */
 static enum shell_result cmd_sync(int argc, char **argv, const struct shell_context *c,
                                   const struct shell_output *o)
@@ -2124,7 +2148,7 @@ static const struct command *kill_of(const struct shell_context *c)
 
 /* Every command the context offers, in "help" order. Returns the count. */
 #define OFFERED_MAX (COMMAND_COUNT + 1 + EXTRA_COUNT + 2 + STATE_COUNT + SESSION_COUNT + FILES_COUNT + \
-                     STORAGE_COUNT + 1 + 1 + 2)     /* 1.5 stage 6: + 1, poweroff */
+                     STORAGE_COUNT + 1 + 1 + 2 + 1) /* 1.5 stage 6: + 1, poweroff; 1.6a S4b: + 1, theme */
 
 static uint32_t offered(const struct shell_context *c, const struct command **list)
 {
@@ -2156,6 +2180,8 @@ static uint32_t offered(const struct shell_context *c, const struct command **li
         list[n++] = &poweroff_command;
     if (c->display)                         /* 1.2 stage 10b: "help" puts it after "reboot" (1.5: "poweroff") */
         list[n++] = &display_command;
+    if (c->theme)                           /* 1.6a S4b: after "display" */
+        list[n++] = &theme_command;
     if (c->disk && c->disk->info) {         /* 1.4 stage 12 (G2): files, after "du" */
         list[n++] = &sync_command;
         list[n++] = &disk_command;
@@ -2180,6 +2206,8 @@ static bool builtin_name(const char *name, const struct shell_context *c)
     if (c->display && str_eq(name, display_command.name))   /* 1.2 stage 10b, likewise */
         return true;
     if (c->power && str_eq(name, poweroff_command.name))    /* 1.5 stage 6, likewise */
+        return true;
+    if (c->theme && str_eq(name, theme_command.name))       /* 1.6a S4b, likewise */
         return true;
     if (c->disk && str_eq(name, sync_command.name))         /* 1.4 stage 10, likewise */
         return true;
@@ -2238,6 +2266,8 @@ static const struct command *find_command(const char *name, const struct shell_c
         return &display_command;
     if (c->power && str_eq(name, poweroff_command.name))     /* 1.5 stage 6 */
         return &poweroff_command;
+    if (c->theme && str_eq(name, theme_command.name))        /* 1.6a S4b */
+        return &theme_command;
     if (c->disk && str_eq(name, sync_command.name))     /* 1.4 stage 10; in offered() with info (stage 12) */
         return &sync_command;
     if (c->disk && c->disk->info && str_eq(name, disk_command.name))    /* 1.4 stage 12 */

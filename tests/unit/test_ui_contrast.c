@@ -152,9 +152,10 @@ static bool tcn_frost_ext(uint32_t w, uint32_t h, uint32_t s, struct tcn_ext *e)
     struct rect all = { 0, 0, (int32_t)w, (int32_t)h };
     int64_t lox, loy, ls;
     wallpaper_setup_glow(&wp, w, h, s);
+    wp.light_theme = ui_theme_cur.light;    /* 1.6a S4b: as desk_theme_colours sets it */
     wallpaper_render(&wall, &wp, all);
     wp_glow_logo_place(w, h, &lox, &loy, &ls);
-    wp_logo_paint(&wall, all, lox, loy, ls, WP_GLOW_LOGO_OPACITY);
+    (wp.light_theme ? wp_logo_paint_smooth : wp_logo_paint)(&wall, all, lox, loy, ls, WP_GLOW_LOGO_OPACITY);
     uint32_t cell = (uint32_t)ui_px(UI_FROST_CELL_DP, s);
     uint64_t bytes = ui_frost_bytes(w, h, cell);
     void *mem = bytes ? malloc((size_t)bytes) : 0;
@@ -230,8 +231,8 @@ static void tcn_taskbar(int gi, uint32_t lo, uint32_t hi, int *emin, int *emax)
                          tcn_ratio(ui_col(UI_C_TEXT_MUTED), bar[1]), TCN_TEXT);
     printf("  %s taskbar: time %.2f, date %.2f, edges", tcn_glass_name[gi], rt, rd);
     for (int t = 0; t < 4; t++) {
-        uint32_t rest = ui_mix(tcn_tiles[t], TCN_WHITE, UI_TASK_EDGE_ALPHA);
-        uint32_t pressed = ui_mix(ui_mix(tcn_tiles[t], UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX), TCN_WHITE,
+        uint32_t rest = ui_mix(tcn_tiles[t], ui_theme_cur.edge, UI_TASK_EDGE_ALPHA);
+        uint32_t pressed = ui_mix(ui_mix(tcn_tiles[t], UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX), ui_theme_cur.edge,
                                   UI_TASK_EDGE_ALPHA);
         snprintf(what, sizeof(what), "%s %s edge at rest", tcn_glass_name[gi], tcn_tile_name[t]);
         double a = tcn_pair(what, tcn_ratio(rest, bar[0]), tcn_ratio(rest, bar[1]), TCN_CONTROL);
@@ -249,8 +250,9 @@ static void tcn_taskbar(int gi, uint32_t lo, uint32_t hi, int *emin, int *emax)
     }
     uint32_t dc = ui_col(UI_C_ACCENT_2);    /* the open dot (ui_window.c reads it from the table) */
     double dot = tcn_pair("open dot", tcn_ratio(dc, bar[0]), tcn_ratio(dc, bar[1]), TCN_CONTROL);
-    double half = tcn_pair("open dot at half strength", tcn_ratio(ui_mix(bar[0], dc, 128), bar[0]),
-                           tcn_ratio(ui_mix(bar[1], dc, 128), bar[1]), TCN_CONTROL);
+    int64_t da = ui_mixv(UI_X_DOT_MIN);     /* 1.6a S4b: 128 in Dark, 184 in Light */
+    double half = tcn_pair("a minimised window's dot", tcn_ratio(ui_mix(bar[0], dc, da), bar[0]),
+                           tcn_ratio(ui_mix(bar[1], dc, da), bar[1]), TCN_CONTROL);
     double mr = tcn_pair("M edge at rest", tcn_ratio(ui_mix(bar[0], DESKTOP_M_EDGE_RGB, DESKTOP_M_EDGE_ALPHA), bar[0]),
                          tcn_ratio(ui_mix(bar[1], DESKTOP_M_EDGE_RGB, DESKTOP_M_EDGE_ALPHA), bar[1]), TCN_CONTROL);
     uint32_t mo = ui_mix(ui_col(UI_C_SURFACE_ACTIVE), DESKTOP_M_EDGE_RGB, DESKTOP_M_EDGE_ALPHA);
@@ -390,8 +392,8 @@ static void tcn_appgrid(uint32_t w, uint32_t h, bool table)
     printf(" accent %.2f, field edge %.2f, edges", ra, rf);
     double about_r = 0, about_p = 0;
     for (int t = 0; t < 4; t++) {
-        uint32_t rest = ui_mix(tcn_tiles[t], TCN_WHITE, UI_TASK_EDGE_ALPHA);
-        uint32_t pressed = ui_mix(ui_mix(tcn_tiles[t], UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX), TCN_WHITE,
+        uint32_t rest = ui_mix(tcn_tiles[t], ui_theme_cur.edge, UI_TASK_EDGE_ALPHA);
+        uint32_t pressed = ui_mix(ui_mix(tcn_tiles[t], UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX), ui_theme_cur.edge,
                                   UI_TASK_EDGE_ALPHA);
         snprintf(what, sizeof(what), "App grid %s edge at rest", tcn_tile_name[t]);
         double a = tcn_pair(what, tcn_ratio(rest, d[0]), tcn_ratio(rest, d[1]), TCN_CONTROL);
@@ -441,6 +443,29 @@ static void test_appgrid(void)
     tcn_appgrid(800, 600, false);
 }
 
+/* 1.6a S4b: the same pairs at the same strengths in Light, over the frosted
+ * Light wallpaper (the rules only; section 19's "every pair of section 12
+ * passes" is tests/desktop_ref.py's, part 11): the taskbar's tiles and
+ * their Light edges, the M's edge, both dots, the clock, the windows'
+ * text, the App grid; and the icons on a slate pin, which keep Dark's
+ * tints. */
+static void test_light(void)
+{
+    CHECK(ui_theme_set(&ui_palette_light));
+    tcn_mode(1024, 768, 4, false);
+    tcn_mode(800, 600, 4, false);
+    tcn_appgrid(1024, 768, false);
+    tcn_appgrid(800, 600, false);
+    uint32_t slate_p = ui_mix(UI_TILE_PIN, UI_TASK_PRESS_RGB, UI_TASK_PRESS_MIX);
+    ui_theme_on_slate(true);
+    for (int t = UI_C_ICON_TINT_FOLDER; t <= UI_C_ICON_TINT_PAGE; t++) {
+        CHECK(tcn_ratio(ui_rgb(UI_TOK(t)), UI_TILE_PIN) >= TCN_CONTROL);
+        CHECK(tcn_ratio(ui_rgb(UI_TOK(t)), slate_p) >= TCN_CONTROL);
+    }
+    ui_theme_on_slate(false);
+    CHECK(ui_theme_set(&ui_palette_dark));
+}
+
 /* The strengths in use: Strong is 0.625 (the owner's decision), and the
  * rules hold at it (above); the three are in order. */
 static void test_strengths(void)
@@ -462,6 +487,7 @@ int main(void)
     RUN(test_frost_1024);
     RUN(test_frost_800);
     RUN(test_appgrid);
+    RUN(test_light);
     RUN(test_strengths);
     return unit_report("test_ui_contrast");
 }

@@ -8,8 +8,9 @@
  * kernel, the host's in the tests). Integers only. tests/desktop_ref.py
  * (class Frost) gives the same pixels from the same rules.
  *
- * The copy is built once from the wallpaper (the desktop's background
- * cache) and kept at cell resolution, one cell per 4 dp (s pixels at
+ * The copy is built from the wallpaper (the desktop's background cache),
+ * once at the start and again at each theme change (1.6a S4b), and
+ * kept at cell resolution, one cell per 4 dp (s pixels at
  * scale step s: 4 at 100 %, 5 at 125 %, 6 at 150 %, 8 at 200 %):
  *   1. cells: each cell the rounded mean of its s x s pixels, channel by
  *      channel, (sum + n / 2) / n; the screen's last cells (when s does

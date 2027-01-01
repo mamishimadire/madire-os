@@ -41,7 +41,9 @@
 # moved to part 2's handover section.
 # 1.6 stage 1b: the CPUs that cannot run Madire OS ([0.7] No 64-bit CPU,
 # five boots) moved, unchanged, to part 8 (tests/qemu-part-8.sh;
-# docs/plans/1.6.md section C1b).
+# docs/plans/1.6.md section C1b). 1.6a S4b: the timer's rate against the
+# RTC ([0.4], test=timer) and the mouse's give-up path ([1.2],
+# test=mousefail=N) moved, unchanged, to part 11 (R-21).
 
 section "Normal boot (ISO through the boot menu)"
 fixture_normal_boot     # 0.12: tests/qemu-lib.sh
@@ -236,19 +238,6 @@ crash_test ud      6  "Invalid Opcode"           00000000
 crash_test gpf     13 "General Protection Fault" 00000028
 
 # ---- 0.4: timer, keyboard and IRQ layer ----
-
-section "[0.4] Timer rate against the RTC"
-# Deterministic time (-icount shift=0,sleep=off -rtc clock=vm) was tried and
-# does not reach a result: the diagnostic busy-polls the RTC and each port
-# access costs far more real time than the virtual time it advances. The
-# documented fallback is QEMU's normal clock with the kernel's +-10% band.
-LOG=$OUT/serial-timer.log
-boot "$LOG" 15 -m 32M -kernel "$KERNEL" -append "test=timer"
-expect "$LOG" "Timer diagnostic: PASS \([0-9]+ ticks in 3 RTC seconds, expected 270-330\)" \
-                                                      "[0.4] timer: 300 +-10% ticks in 3 RTC seconds"
-grep -o "Timer diagnostic: [A-Z]* ([0-9]* ticks" "$LOG" | sed 's/^/      measured: /'
-expect "$LOG" "System ready\."                        "[0.4] timer: system ready afterwards"
-reject "$LOG" "PANIC"                                 "[0.4] timer: no panic"
 
 section "[0.4] Keyboard: scripted keys via QMP"
 LOG=$OUT/serial-keyboard.log
@@ -1920,52 +1909,6 @@ mouse_scale() {
 }
 mouse_scale scale1024 1024x768 12x18 100 552 414
 mouse_scale scale2560 2560x1440 24x36 200 1320 750 "resolution: 2560x1440x32"
-
-section "[1.2] The mouse's give-up path: test=mousefail=N under QEMU -kernel"
-# What a machine without a PS/2 mouse goes through: start-up step N fails
-# as if no reply came (drivers/mouse/mouse_core.h: 4 is set defaults,
-# before port 2 is owned; 6 the configuration with IRQ12 on and 7 port 1
-# back on, after it).
-# The undo must leave the controller and the PIC as before the start, and
-# the keyboard must still work: a key session opens the console and types
-# "version".
-# mousefail_case <N> <the failed step, as the Mouse: none line gives it>
-mousefail_case() {
-    local log=$OUT/serial-mousefail-$1.log label="test=mousefail=$1"
-    local none="Mouse: none ($2); configuration 0x61 restored, port 2 not used; boot continues without a mouse"
-    local after
-    boot_text "$log" 90 "System ready." "x{wait:1}version{ret}echo end-of-mousefail-test{ret}" 0.05 \
-        $'\nend-of-mousefail-test\n' -kernel "$KERNEL" -append "test=mousefail=$1"
-    grep -E "^IRQ mask: |^Mouse|^madire> version|^Madire OS v" "$log" | sed 's/^/      /'
-    after=$(grep -E '^Mouse: after the undo: ' "$log" | head -n 1)
-    expect_line "$log" "$none" "[1.2] $label: $none"
-    if grep -qxF "$none" "$log" && grep -qE '^Mouse: after the undo: configuration 0x61, ' <<< "$after"; then
-        pass "[1.2] $label: the configuration read back after the undo is 0x61, the logged starting value"
-    else
-        fail "[1.2] $label: the configuration after the undo is not the starting value 0x61 (${after:-no after-the-undo line})"
-    fi
-    if grep -qE ', port 2 not owned, ' <<< "$after"; then
-        pass "[1.2] $label: port 2 not owned after the undo (IRQ1 reads its bytes again, as before the start)"
-    else
-        fail "[1.2] $label: port 2 ownership not given back (${after:-no after-the-undo line})"
-    fi
-    if grep -qE ', IRQ mask 0xfffc \(before the start: 0xfffc\)$' <<< "$after" && grep -qxF "IRQ mask: 0xfffc (expected 0xfffc)" "$log"; then
-        pass "[1.2] $label: the IRQ mask after the undo is 0xfffc, as before the start (IRQ12 and IRQ2 masked, IRQ1 unmasked)"
-    else
-        fail "[1.2] $label: the IRQ mask after the undo is not the one before the start (${after:-no after-the-undo line})"
-    fi
-    if grep -qxF "Mouse fault test: start-up step $1 failed on purpose (the Mouse: lines above); the keyboard and the console go on" "$log" &&
-       grep -q "^System ready\." "$log" && ! grep -q "^Mouse: IRQ12 " "$log" && ! grep -q "FAILED" "$log" && ! grep -qE "PANIC|MISMATCH" "$log"; then
-        pass "[1.2] $label: no mouse, System ready, no FAILED status line, no panic"
-    else
-        fail "[1.2] $label: no fault-test line or System ready, a mouse started, a FAILED status line, or a panic (see $log)"
-    fi
-    expect_next "$log" "[1.2] $label: the keyboard still works: the console opened and 'version' typed on it answered 'Madire OS v$VERSION (64-bit x86-64, Multiboot 1)'" \
-        "^madire> version$" "^Madire OS v$VRE \(64-bit x86-64, Multiboot 1\)$"
-}
-mousefail_case 4 "set defaults: no reply (test=mousefail=4)"
-mousefail_case 6 "the configuration with IRQ12 on: no reply (test=mousefail=6)"
-mousefail_case 7 "port 1 back on: no reply (test=mousefail=7)"
 
 # ---- 1.2 stage 8: the splash ----
 

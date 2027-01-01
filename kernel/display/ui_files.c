@@ -506,7 +506,8 @@ static void files_path(const struct ui_canvas *c, const struct ui_files_layout *
         return;
     int32_t R = ui_px(UI_RADIUS_BUTTON, s);             /* 1.6a R3: the path field */
     ui_fill_round(c, p, R, UI_CORNERS_ALL, ui_col(UI_C_SURFACE_SIDE));
-    ui_frame_round(c, p, R, ui_px(1, s), UI_CORNERS_ALL, ui_mix(ui_col(UI_C_SURFACE_SIDE), 0xFFFFFFu, 102));
+    ui_frame_round(c, p, R, ui_px(1, s), UI_CORNERS_ALL,
+                   ui_mix(ui_col(UI_C_SURFACE_SIDE), ui_theme_cur.edge, ui_mixv(UI_X_PATH_EDGE)));  /* 1.6a S4b */
     struct ui_canvas in = { c->s, ui_rect_intersect(c->clip, p) };
     int32_t ip = ui_px(16, s);
     /* 1.5 stage 13: the Trash view shows the trash place's icon; 1.5 stage

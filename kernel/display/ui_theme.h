@@ -20,7 +20,11 @@
  *     Dark, so the colours are right before anything sets it.
  *   - ui_col(t) and ui_col_alpha(t): token t's colour and alpha now.
  *   - ui_theme_set(p): p copied in; a null p is refused (false) and the
- *     palette in use is left as it was. No kernel caller in 1.6a S4a.
+ *     palette in use is left as it was. 1.6a S4b: the desktop calls it
+ *     (Dark or Light), on the thread that draws, between compositions.
+ *   - 1.6a S4b: ui_palette_light (tokens_light.h; the Design Guide, section
+ *     19), and in each palette the amounts that differ by theme
+ *     (ui_mix_token), the edges' colour and the label shadow's.
  *   - Lists that cannot call a function (the button styles, the colour
  *     icons' colours) hold a reference UI_TOK(t) instead of a colour, and
  *     resolve it when they draw with ui_rgb(v): a reference gives the
@@ -86,13 +90,40 @@ enum ui_colour_token {
     UI_C_COUNT
 };
 
+/* 1.6a S4b: the theme's mixing amounts (of 256), which are no colours. */
+enum ui_mix_token {
+    UI_X_M_EDGE,                    /* the M button's edge over its shape */
+    UI_X_TILE_EDGE,                 /* a tile's edge over the tile */
+    UI_X_PATH_EDGE,                 /* the path field's edge over surface.side */
+    UI_X_DOT_MIN,                   /* a minimised window's dot */
+    UI_X_PLATE,                     /* a selected desktop icon's plate */
+    UI_X_CUT,                       /* a cut item's icon towards its ground */
+    UI_X_SHADOW,                    /* the windows', the dialogs' and the taskbar's shadow */
+    UI_X_COUNT
+};
+
 struct ui_palette {
     uint32_t rgb[UI_C_COUNT];       /* 0xRRGGBB */
     uint8_t alpha[UI_C_COUNT];      /* 255: opaque */
+    uint16_t mix[UI_X_COUNT];       /* 1.6a S4b: of 256 */
+    uint32_t edge;                  /* 1.6a S4b: the colour of the three edges above */
+    uint32_t label_shadow;          /* 1.6a S4b: under the desktop icons' names */
+    bool light;                     /* 1.6a S4b: the Light theme */
 };
 
 extern const struct ui_palette ui_palette_dark;
+extern const struct ui_palette ui_palette_light;    /* 1.6a S4b: tokens_light.h's values */
 extern struct ui_palette ui_theme_cur;
+
+static inline uint32_t ui_mixv(enum ui_mix_token t)
+{
+    return ui_theme_cur.mix[t];
+}
+
+/* 1.6a S4b: while on, ui_rgb gives Dark's colours if the palette in use is
+ * light: a colour icon on a slate tile, dark in both themes (ui_window.c).
+ * No effect with a palette that is not light. */
+void ui_theme_on_slate(bool on);
 
 static inline uint32_t ui_col(enum ui_colour_token t)
 {

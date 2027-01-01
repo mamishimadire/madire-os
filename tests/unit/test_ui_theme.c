@@ -4,6 +4,9 @@
  *     the palette in use starts equal to it.
  *   - ui_theme_set copies a palette in (colours and alphas); a null one is
  *     refused and changes nothing.
+ *   - 1.6a S4b: the Light palette equals tokens_light.h, with section 19's
+ *     amounts; setting it changes what the drawing code reads, and back;
+ *     on a slate tile Light gives Dark's colours.
  *   - ui_rgb: a colour and the two sentinels come back unchanged; a
  *     reference UI_TOK(t) gives the palette's colour now; a reference to no
  *     token gives UI_COLOUR_UNSET.
@@ -173,6 +176,78 @@ static void test_set(void)
     CHECK(memcmp(&ui_theme_cur, &probe, sizeof(probe)) == 0);
     CHECK(ui_theme_set(&ui_palette_dark));
     CHECK(memcmp(&ui_theme_cur, &ui_palette_dark, sizeof(ui_theme_cur)) == 0);
+}
+
+/* 1.6a S4b: the Light palette equals tokens_light.h, token by token; its
+ * amounts and its two other colours are the Design Guide's (section 19);
+ * Dark's amounts are the constants the code had before. */
+#define THEME_LIGHT(n) UI_LIGHT_##n,
+static const uint32_t theme_light_defines[] = { THEME_TOKENS(THEME_LIGHT) };
+
+static void test_light_equals_tokens(void)
+{
+    CHECK_EQ(sizeof(theme_light_defines) / sizeof(theme_light_defines[0]), UI_C_COUNT);
+    for (int i = 0; i < UI_C_COUNT; i++) {
+        if (ui_palette_light.rgb[theme_ids[i]] != theme_light_defines[i])
+            printf("    Light %s is %06X, tokens_light.h %06X\n", theme_names[i], ui_palette_light.rgb[theme_ids[i]],
+                   theme_light_defines[i]);
+        CHECK_EQ(ui_palette_light.rgb[theme_ids[i]], theme_light_defines[i]);
+        CHECK_EQ(ui_palette_light.alpha[i], 255);
+    }
+    static const uint16_t dark[UI_X_COUNT] = { 102, 102, 102, 128, 72, 77, 102 };
+    static const uint16_t light[UI_X_COUNT] = { 128, 64, 102, 184, 46, 51, 46 };
+    for (int i = 0; i < UI_X_COUNT; i++) {
+        CHECK_EQ(ui_palette_dark.mix[i], dark[i]);
+        CHECK_EQ(ui_palette_light.mix[i], light[i]);
+    }
+    CHECK_EQ(ui_palette_dark.edge, 0xFFFFFFu);
+    CHECK_EQ(ui_palette_dark.label_shadow, 0);
+    CHECK(!ui_palette_dark.light);
+    CHECK_EQ(ui_palette_light.edge, UI_LIGHT_TEXT);
+    CHECK_EQ(ui_palette_light.label_shadow, 0xFFFFFFu);
+    CHECK(ui_palette_light.light);
+}
+
+/* ui_theme_set copies the whole palette: what the drawing code reads
+ * (the macros and functions over the table) follows it both ways. */
+static void test_set_light(void)
+{
+    CHECK(ui_theme_set(&ui_palette_light));
+    CHECK(memcmp(&ui_theme_cur, &ui_palette_light, sizeof(ui_theme_cur)) == 0);
+    CHECK_EQ(UI_TASK_EDGE_ALPHA, 64);
+    CHECK_EQ(DESKTOP_M_EDGE_ALPHA, 128);
+    CHECK_EQ(DESKTOP_M_EDGE_RGB, UI_LIGHT_TEXT);
+    struct ui_shadow_style sh = ui_shadow_now(&ui_shadow_window);
+    CHECK_EQ(sh.alpha, 46);
+    CHECK_EQ(sh.blur, ui_shadow_window.blur);
+    CHECK_EQ(sh.dy, ui_shadow_window.dy);
+    CHECK(ui_theme_set(&ui_palette_dark));
+    CHECK(memcmp(&ui_theme_cur, &ui_palette_dark, sizeof(ui_theme_cur)) == 0);
+    CHECK_EQ(UI_TASK_EDGE_ALPHA, 102);
+    CHECK_EQ(DESKTOP_M_EDGE_ALPHA, 102);
+    CHECK_EQ(ui_shadow_now(&ui_shadow_window).alpha, ui_shadow_window.alpha);
+    CHECK_EQ(ui_shadow_now(&ui_shadow_taskbar).alpha, ui_shadow_taskbar.alpha);
+}
+
+/* On a slate tile a reference gives Dark's colour in Light; with the
+ * switch off, or a palette that is not light, nothing changes; a colour
+ * and the sentinels are never mapped. */
+static void test_on_slate(void)
+{
+    CHECK(ui_theme_set(&ui_palette_light));
+    ui_theme_on_slate(true);
+    for (int i = 0; i < UI_C_COUNT; i++)
+        CHECK_EQ(ui_rgb(UI_TOK(i)), ui_palette_dark.rgb[i]);
+    CHECK_EQ(ui_rgb(UI_LIGHT_TEXT), UI_LIGHT_TEXT);
+    CHECK_EQ(ui_rgb(UI_COLOUR_NONE), UI_COLOUR_NONE);
+    ui_theme_on_slate(false);
+    for (int i = 0; i < UI_C_COUNT; i++)
+        CHECK_EQ(ui_rgb(UI_TOK(i)), ui_palette_light.rgb[i]);
+    CHECK(ui_theme_set(&probe));
+    ui_theme_on_slate(true);
+    CHECK_EQ(ui_rgb(UI_TOK(UI_C_ACCENT)), probe.rgb[UI_C_ACCENT]);
+    ui_theme_on_slate(false);
+    CHECK(ui_theme_set(&ui_palette_dark));
 }
 
 static void test_rgb(void)
@@ -483,6 +558,9 @@ int main(void)
     printf("test_ui_theme\n");
     RUN(test_dark_equals_tokens);
     RUN(test_set);
+    RUN(test_light_equals_tokens);
+    RUN(test_set_light);
+    RUN(test_on_slate);
     RUN(test_rgb);
     RUN(test_probe_widget);
     RUN(test_probe_window);

@@ -19,6 +19,8 @@ code page 437 table. It never calls or translates the C toolkit.
     desktop_ref.py --tokens                    the token check (part static)
     desktop_ref.py --coverage-table OUT.h       test_coverage's reference table
     desktop_ref.py --contrast PAIRS             the contrast check (part static, 1.3 stage 4a)
+    desktop_ref.py --contrast-light PAIRS       the same for the Light scenes (<scene>_light; 1.6a S4b)
+    desktop_ref.py --light                      the Design Guide's section 19 against the code (1.6a S4b)
 
 SCENE is prims, icons or widgets (tests/desktopdump.c describes them),
 or (1.3 stage 3b) background or taskbar, the desktop's own pictures from
@@ -127,6 +129,8 @@ if _REF_CACHE:
     MW.wallpaper = _kept(MW.wallpaper, "wallpaper")
     MW.glow = _kept(MW.glow, "glow")
     MW.desktop_wallpaper = _kept(MW.desktop_wallpaper, "desktop")
+    MW.glow_light = _kept(MW.glow_light, "glow-light")                          # 1.6a S4b
+    MW.desktop_wallpaper_light = _kept(MW.desktop_wallpaper_light, "desktop-light")
 
 FONTDIR = os.path.join(ROOT, "third_party", "terminus")
 FONT_PX = {4: 16, 5: 20, 6: 24, 8: 32}      # the font height per scale step (Design Guide, section 3)
@@ -176,7 +180,58 @@ def guide_tokens(root=ROOT, headers=None):
 
 
 def colours(root=ROOT):
+    """The tokens of the theme in use (1.6a S4b: set_light)."""
+    if LIGHT:
+        return light_tables(root)[0]
     return {t: v for t, v, _ in guide_tokens(root)}
+
+
+# ---- The Light theme (1.6a S4b; the Design Guide, section 19) ----
+
+LIGHT = False                           # set_light
+
+
+def light_tables(root=ROOT):
+    """Section 19's two tables: ({token: 0xRRGGBB}, {amount: (Dark, Light)}),
+    a colour there as 0xRRGGBB, a number as itself."""
+    tok, amounts, in19 = {}, {}, False
+    for line in open(os.path.join(root, "docs/design/design-guide.md"), encoding="utf-8"):
+        s = line.strip()
+        if s.startswith("## "):
+            in19 = s.startswith("## 19.")
+            continue
+        if not in19 or not s.startswith("| `"):
+            continue
+        cols = [c.strip().strip("`") for c in s.strip("|").split("|")]
+        vals = [int(c[1:], 16) if c.startswith("#") else int(c) if c.isdigit() else None for c in cols[1:3]]
+        if len(cols) == 3:
+            if cols[0] in tok or vals[0] is None:
+                raise ValueError("Design Guide, section 19: %s twice, or without a colour" % cols[0])
+            tok[cols[0]] = vals[0]
+        else:
+            if cols[0] in amounts or None in vals:
+                raise ValueError("Design Guide, section 19: %s twice, or without its values" % cols[0])
+            amounts[cols[0]] = tuple(vals)
+    return tok, amounts
+
+
+def set_light(on):
+    """The theme of every later rendering: the colours (colours()), the
+    amounts that differ (below) and the wallpaper. What was drawn in the
+    other theme and kept is dropped."""
+    global LIGHT, _CICON_TOK, M_EDGE_RGB, M_EDGE_ALPHA, TASK_EDGE_ALPHA, PATH_EDGE_ALPHA, DOT_MIN_ALPHA
+    global DESK_PLATE_A, DESK_CUT_A, LIST_CUT_A, SHADOW_WINDOW, SHADOW_TASKBAR, LABEL_SHADOW_RGB
+    LIGHT = bool(on)
+    a = {k: v[1 if on else 0] for k, v in light_tables()[1].items()}
+    M_EDGE_RGB, M_EDGE_ALPHA = a["edge"], a["edge.m"]
+    TASK_EDGE_ALPHA, PATH_EDGE_ALPHA, DOT_MIN_ALPHA = a["edge.tile"], a["edge.path"], a["dot.minimised"]
+    DESK_PLATE_A, DESK_CUT_A, LIST_CUT_A = a["plate"], a["cut"], a["cut"]
+    SHADOW_WINDOW = SHADOW_WINDOW[:2] + (a["shadow"],)
+    SHADOW_TASKBAR = SHADOW_TASKBAR[:2] + (a["shadow"],)
+    LABEL_SHADOW_RGB = a["label.shadow"]
+    _CICON_TOK = None
+    for kept in (_glows, _glow_frosts, _backgrounds, _desk_cache, _frosts):
+        kept.clear()
 
 
 def c_defines(path):
@@ -1078,15 +1133,16 @@ def cicon_cov(name, p):
     return _CICON_COV[key]
 
 
-def cicon(scr, name, x, y, p, mono=None, on=None, dim=0):
+def cicon(scr, name, x, y, p, mono=None, on=None, dim=0, slate=False):
     """Colour icon `name` in the p x p box at (x, y) (ui_cicon.h's rules);
     1.5 stage 15b: with mono, every shape in that one colour
     (ui_cicon_draw_mono); 1.6a R3: with on and dim, each colour first mixed
-    dim / 256 towards on (ui_cicon_draw_on_dim, a cut desktop icon)."""
+    dim / 256 towards on (ui_cicon_draw_on_dim, a cut desktop icon); 1.6a
+    S4b: slate, Dark's colours whatever the theme (an icon on a slate tile)."""
     global _CICON_TOK
     if _CICON_TOK is None:
-        _CICON_TOK = colours()
-    tok = _CICON_TOK
+        _CICON_TOK = (colours(), {t: v for t, v, _ in guide_tokens()})
+    tok = _CICON_TOK[1 if slate else 0]
     for colour, cov in cicon_cov(name, p):
         c = tok[colour] if mono is None else mono
         if mono is None and on is not None and dim > 0:
@@ -1599,7 +1655,7 @@ def scene_background(scr, tok, s):
     desktop_wallpaper; until R1 the 1.2 wallpaper with the splash's M)."""
     W, H = scr.w, scr.h
     if (W, H) not in _glows:            # 1.6a R4-3: kept for the next scene of the same run (--many)
-        _glows[(W, H)] = bytes(MW.desktop_wallpaper(W, H))
+        _glows[(W, H)] = bytes((MW.desktop_wallpaper_light if LIGHT else MW.desktop_wallpaper)(W, H))
     scr.pix = bytearray(_glows[(W, H)])
     lox, loy, ls = MW.glow_logo_place(W, H)
     return "the Glow with the faint logo (origin %d, %d in 1/256 px, %d per unit)" % (lox, loy, ls)
@@ -2342,6 +2398,7 @@ def task_tip(scr, tok, s, r, shown):
 # 1.6a R4-2c: the tiles' colours and rules (ui_window.h's UI_TASK_* and UI_TILE_*).
 TASK_TILE_RADIUS, TASK_EDGE_ALPHA, TASK_PRESS_MIX = 9, 102, 31     # the open dot: accent.2 (the table)
 TASK_PRESS_RGB = 0x000000           # ui_window.h: pressed, 0.12 toward black
+DOT_MIN_ALPHA, PATH_EDGE_ALPHA, LABEL_SHADOW_RGB = 128, 102, 0x000000   # 1.6a S4b: Dark's (set_light)
 TILE_RGB = {"folder": 0x1E6FD9, "console": 0x334155, "about": 0x0F2A4A}
 TILE_PIN = 0x334155                     # a tile with no app colour (a pinned item, a window): slate
 # An app's pin and window take its colour (files_app.c's fa_tpin_app_tiles, the windows' tile).
@@ -2362,11 +2419,13 @@ def tile_paint(scr, r, R, tile, ic, pressed, edge):
     if pressed:
         c = mix(c, TASK_PRESS_RGB, TASK_PRESS_MIX)     # toward black (the owner, 26 Dec)
     fill_round_aa(scr, r, R, c, 256)
-    frame_round_aa(scr, r, R, edge, 0xFFFFFF, TASK_EDGE_ALPHA)
+    frame_round_aa(scr, r, R, edge, M_EDGE_RGB, TASK_EDGE_ALPHA)    # 1.6a S4b: the theme's edge colour
     ip = r[2] * 60 // 100
     ix, iy = r[0] + _tdiv(r[2] - ip, 2), r[1] + _tdiv(r[3] - ip, 2)
     if tile and ic in CICONS:
         cicon(scr, ic, ix, iy, ip, mono=0xFFFFFF)    # an app's tile: the white silhouette
+    elif ic in CICONS:
+        cicon(scr, ic, ix, iy, ip, slate=True)       # 1.6a S4b: slate in both themes
     else:
         icon(scr, ic, ix, iy, ip, 0xFFFFFF)
 
@@ -2398,7 +2457,7 @@ def task_buttons(scr, tok, s, task):
             tile_paint(scr, r, R, b.get("tile"), b["icon"], b["state"] == "pressed", px(1, s))
             if b.get("window", True):
                 d = (r[0] + _tdiv(r[2] - dot, 2), r[1] + r[3] + px(4, s), dot, dot)
-                fill_round_aa(scr, d, dot // 2, tok["accent.2"], 128 if b.get("minimised") else 256)
+                fill_round_aa(scr, d, dot // 2, tok["accent.2"], DOT_MIN_ALPHA if b.get("minimised") else 256)
             if b["target"] or b.get("kfocus"):
                 frame_round_aa(scr, inflate(r, 2 * g), R + 2 * g, g, tok["accent"], 256)
         scr.clip = keep
@@ -4582,7 +4641,7 @@ def files_draw(scr, tok, r, s, v):
     p = L["path"]
     if p[2] > 0 and p[3] > 0:
         fill_round(scr, p, d(8), 15, tok["surface.side"])       # 1.6a R3: the path field
-        frame_round(scr, p, d(8), E, 15, mix(tok["surface.side"], 0xFFFFFF, 102))
+        frame_round(scr, p, d(8), E, 15, mix(tok["surface.side"], M_EDGE_RGB, PATH_EDGE_ALPHA))
         scr.clip = meet(cv, p)
         if scr.clip is not None:
             ip = d(16)
@@ -7873,7 +7932,7 @@ def desk_draw(scr, tok, v):
             cut = fit(f, shown_name(name), cell[2] - 4 * g, LIST_TEXT_MAX)
             cw_ = text_w(f, cut)
             tx, ty = cell[0] + (cell[2] - cw_) // 2, cell[1] + px(label_y, s)
-            text_alpha(scr, f, tx, ty + px(1, s), cut, 0x000000, DESK_SHADOW_A)
+            text_alpha(scr, f, tx, ty + px(1, s), cut, LABEL_SHADOW_RGB, DESK_SHADOW_A)
             text(scr, f, tx, ty, cut, tok["text"])
     scr.clip = keep
     if v["band"] is not None:
@@ -8021,7 +8080,96 @@ def contrast_tables(root=ROOT):
 CARRIED = ("carried-bar", "carried-pointer")     # 1.3 stage 5 (kernel/display/ui_trace.h)
 
 
-def contrast_check(path):
+LIGHT_AMOUNTS = {"edge.m": "UI_X_M_EDGE", "edge.tile": "UI_X_TILE_EDGE", "edge.path": "UI_X_PATH_EDGE",
+                 "dot.minimised": "UI_X_DOT_MIN", "plate": "UI_X_PLATE", "cut": "UI_X_CUT", "shadow": "UI_X_SHADOW"}
+
+
+def light_defines(root=ROOT):
+    """tokens_light.h's colours under tokens.h's names (UI_LIGHT_X as UI_X)."""
+    src = open(os.path.join(root, "kernel/display/tokens_light.h"), encoding="ascii").read()
+    return {"UI_" + n: int(v, 16) for n, v in re.findall(r"^#define\s+UI_LIGHT_(\w+)\s+0x([0-9A-Fa-f]{6})u\b", src, re.M)}
+
+
+def light_check():
+    """1.6a S4b: the Design Guide's section 19 against the code: its colours
+    against tokens_light.h (both ways, and one for every token of the
+    guide), its amounts and two other colours against ui_theme.c's two
+    palettes, and its wallpaper stops against wallpaper_core.c and
+    make-wallpaper.py."""
+    tok, amounts = light_tables()
+    bad = 0
+
+    def fail(text):
+        nonlocal bad
+        bad += 1
+        print("LIGHT FAIL: " + text)
+
+    defs = light_defines()
+    want = {"UI_" + t.upper().replace(".", "_"): v for t, v in tok.items()}
+    for n in sorted(set(want) | set(defs)):
+        if want.get(n) != defs.get(n):
+            fail("%s: the guide %s, tokens_light.h %s" % (n, "%06X" % want[n] if n in want else "has none",
+                                                           "%06X" % defs[n] if n in defs else "has none"))
+    dark = {t for t, _, _ in guide_tokens()}
+    for t in sorted(dark ^ set(tok)):
+        fail("%s is in only one of the two themes' tables" % t)
+    src = open(os.path.join(ROOT, "kernel/display/ui_theme.c"), encoding="ascii").read()
+    code = {n: [int(v) for v in re.findall(r"\[%s\]\s*=\s*(\d+)," % n, src)] for n in LIGHT_AMOUNTS.values()}
+    for t, n in LIGHT_AMOUNTS.items():
+        if t not in amounts or code[n] != list(amounts[t]):
+            fail("%s: the guide %s, ui_theme.c (Dark, Light) %s" % (t, amounts.get(t), code[n]))
+    # The two colours that close each palette: the edge, the label's shadow.
+    ends = [[int(v, 16) for v in m] for m in re.findall(r"^    (?:0x|)(\w+), 0x([0-9A-F]{6})u, (?:true|false),", src.replace(
+        "UI_LIGHT_TEXT, ", "0x%06Xu, " % defs.get("UI_TEXT", 0)).replace("u, 0x", ", 0x"), re.M)]
+    if [list(amounts.get(t, (None, None))) for t in ("edge", "label.shadow")] != [list(c) for c in zip(*ends)]:
+        fail("edge and label.shadow: the guide %s, ui_theme.c %s" % ([amounts.get("edge"), amounts.get("label.shadow")], ends))
+    if set(amounts) != set(LIGHT_AMOUNTS) | {"edge", "label.shadow"}:
+        fail("the amounts table's rows are %s" % sorted(amounts))
+    text = open(os.path.join(ROOT, "docs/design/design-guide.md"), encoding="utf-8").read().split("\n## 19.", 1)[-1]
+    m = re.search(r"three stops are `#(\w{6})`, `#(\w{6})` and `#(\w{6})`", text)
+    guide = [int(v, 16) for v in m.groups()] if m else None
+    model = [c[0] << 16 | c[1] << 8 | c[2] for _, c in MW.GLOW_STOPS_LIGHT]
+    wsrc = open(os.path.join(ROOT, "kernel/display/wallpaper_core.c"), encoding="ascii").read()
+    core = [[int(v, 16) for v in r] for r in
+            re.findall(r"\{ \{ 0, 0x(\w{6})u \}, \{ 97, 0x(\w{6})u \}, \{ 205, 0x(\w{6})u \} \}", wsrc)]
+    if guide != model or len(core) != 2 or core[1] != guide:
+        fail("the wallpaper's stops: the guide %s, make-wallpaper.py %s, wallpaper_core.c %s" % (guide, model, core))
+    print("LIGHT section 19: %d tokens, %d amounts, 3 wallpaper stops" % (len(tok), len(amounts)))
+    print("LIGHT result: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
+    return 0 if bad == 0 else 1
+
+
+def light_rows(tables, names, dark):
+    """1.6a S4b: every pair of section 12 whose result is pass, computed in
+    the Light theme's colours against its rule. Returns the failures. A row
+    whose place is in brackets is history (a pair no longer drawn): left
+    out. On a slate tile (tile.*) an icon keeps Dark's colours (dark:
+    colour -> names)."""
+    value = {n: v for v, ns in names.items() for n in ns}
+    dvalue = {n: v for v, ns in dark.items() for n in ns}
+    bad, n, low, missing = 0, 0, {"Text": (99.0, ""), "Icons": (99.0, "")}, 0
+    for kind, rows in sorted(tables.items()):
+        for fg, bgs, _, rule, result, where in rows:
+            if rule not in RULES or not result.startswith("pass") or where.startswith("("):
+                continue
+            for bg in bgs:
+                if fg not in value or bg not in value:
+                    missing += 1
+                    print("CONTRAST FAIL light row: %s on %s has no Light colour" % (fg, bg))
+                    continue
+                got = contrast(dvalue.get(fg, value[fg]) if bg.startswith("tile.") else value[fg], value[bg])
+                n += 1
+                low[kind] = min(low[kind], (got, "%s on %s" % (fg, bg)))
+                if got < RULES[rule]:
+                    bad += 1
+                    print("CONTRAST FAIL light row: %s on %s, rule %s, ratio %.2f: %s" % (fg, bg, rule, got, where))
+    bad += missing or (1 if n == 0 else 0)
+    print("CONTRAST light rows: %d pairs of section 12 computed in Light, %d failures; lowest text %.2f (%s), lowest icon "
+          "or control %.2f (%s)" % (n, bad, low["Text"][0], low["Text"][1], low["Icons"][0], low["Icons"][1]))
+    return bad
+
+
+def contrast_check(path, light=False):
     """Every pair recorded by tests/desktopdump.c (PAIR lines) must be a row
     of section 12's table (Text for text, Icons for icons and state marks)
     whose result is pass, with its stated ratio equal to the ratio
@@ -8035,8 +8183,16 @@ def contrast_check(path):
     carried-pointer: the row's result names the pointer. 1.6a R3: a pair
     on the selected desktop icon's plate (`accent` at DESK_PLATE_A over a
     token, no token itself) is computed against its rule, and the plate's
-    `accent.2` edge against the token under the plate (N)."""
-    defs = c_defines("kernel/display/tokens.h")
+    `accent.2` edge against the token under the plate (N). 1.6a S4b: light,
+    the pairs of Light scenes: the colours are tokens_light.h's, the
+    amounts section 19's, each ratio is judged by its rule (the table
+    states Dark's ratios), a pair on a slate tile is judged as Dark's (the
+    icon keeps Dark's colours there), and every passing row of section 12
+    is computed in Light too (light_rows)."""
+    if light != LIGHT:
+        set_light(light)
+    defs = light_defines() if light else c_defines("kernel/display/tokens.h")
+    edge_name = "#%06X" % M_EDGE_RGB if light else "white"
     names = {}
     for t, _, _ in guide_tokens():
         v = defs.get("UI_" + t.upper().replace(".", "_"))
@@ -8052,6 +8208,13 @@ def contrast_check(path):
             names.setdefault(v, []).append(n)
             if n != "tile.icon":
                 names.setdefault(mix(v, TASK_PRESS_RGB, TASK_PRESS_MIX), []).append(n + ".pressed")
+    dark_names = {}                     # 1.6a S4b: on a slate tile, in both themes
+    for t, v, _ in guide_tokens() if light else []:
+        dark_names.setdefault(c_defines("kernel/display/tokens.h").get("UI_" + t.upper().replace(".", "_")), []).append(t)
+    slate = {TILE_PIN, mix(TILE_PIN, TASK_PRESS_RGB, TASK_PRESS_MIX)} if light else set()
+    # Two tokens with one colour in Dark share section 12's row (the open
+    # dot's accent.2 is found as icon.tint.home); Light can part them.
+    shared = {n: [m for m in ns if m != n] for ns in dark_names.values() for n in ns}
     tables = contrast_tables()
     pairs, scenes, lost = {}, set(), 0
     in_scene = {}                       # (kind, fg, bg) -> the scenes that recorded it
@@ -8151,7 +8314,8 @@ def contrast_check(path):
         edge = {k: n for k, n in edge.items() if k not in ring}
     bar, active = defs.get("UI_SURFACE_BAR"), defs.get("UI_SURFACE_ACTIVE")
     under = [("surface.bar at %.2f over #%06X" % (a / 256, g), mix(g, bar, a))
-             for a in (246, 225, 205) for g in (c[0] << 16 | c[1] << 8 | c[2] for _, c in MW.GLOW_STOPS)]
+             for a in (246, 225, 205)
+             for g in (c[0] << 16 | c[1] << 8 | c[2] for _, c in (MW.GLOW_STOPS_LIGHT if light else MW.GLOW_STOPS))]
     # 1.6a R4-2c (R-12): a taskbar tile's edge (white at TASK_EDGE_ALPHA
     # over the tile, ui_trace.h's tile marks) must reach 3:1 as its colour
     # against the taskbar it borders, each tile fill recorded (at rest or
@@ -8166,8 +8330,8 @@ def contrast_check(path):
         worst = min([(contrast(mix(t, M_EDGE_RGB, TASK_EDGE_ALPHA), u), "#%06X against %s" % (t, name))
                      for t in seen for name, u in under] or [(0.0, "no tile fill")])
         ok = bool(seen) and worst[0] >= RULES["N"] and all(fg == M_EDGE_RGB for _, fg, _ in tedge)
-        print("CONTRAST %s tile edges >= 3:1: white at %d/256 over %d tile fills (%d pixels, %d over a rim), at worst "
-              "%.2f (%s)" % ("pass" if ok else "FAIL", TASK_EDGE_ALPHA, len(seen), sum(tedge.values()),
+        print("CONTRAST %s tile edges >= 3:1: %s at %d/256 over %d tile fills (%d pixels, %d over a rim), at worst "
+              "%.2f (%s)" % ("pass" if ok else "FAIL", edge_name, TASK_EDGE_ALPHA, len(seen), sum(tedge.values()),
                              sum(n for (_, _, bg), n in tedge.items() if bg not in fills), worst[0], worst[1]))
         bad += not ok
     if logo_n or edge:
@@ -8184,8 +8348,8 @@ def contrast_check(path):
         ok = (bool(edge) or "taskbar" not in scenes) and worst[0] >= 3.0 and \
             all(fg == M_EDGE_RGB for _, fg, _ in edge)
         print("CONTRAST %s logo exempt; button edge >= 3:1: the logo's %d pixels counted (exempt as a logo); "
-              "the edge (white at %d/256, %d pixels) at worst %.2f on %s" % (
-                  "pass" if ok else "FAIL", logo_n, M_EDGE_ALPHA, sum(edge.values()), worst[0], worst[1]))
+              "the edge (%s at %d/256, %d pixels) at worst %.2f on %s" % (
+                  "pass" if ok else "FAIL", logo_n, edge_name, M_EDGE_ALPHA, sum(edge.values()), worst[0], worst[1]))
         bad += not ok
     # 1.6a R3 (the owner's icon rule, every icon >= 3:1 everywhere): a cut
     # item's icon on the desktop, its colours mixed towards the background
@@ -8202,12 +8366,23 @@ def contrast_check(path):
             continue
         table = tables.get("Text" if kind == "text" else "Icons", [])
         found = None
-        for fname in names.get(fg, []):
+        for fname in (names.get(fg, []) + dark_names.get(fg, []) if bg in slate else names.get(fg, [])):
             for bname in names.get(bg, []):
                 for row in table:
-                    if row[0] == fname and bname in row[1]:
+                    if row[0] == fname and bname in row[1] and not (light and found and found[2][4].startswith("pass")):
                         found = (fname, bname, row)
         desc = "%s %06X on %06X (%d pixels)" % (kind, fg, bg, n)
+        if light and not found:
+            # 1.6a S4b: the inner shapes of an icon on a slate tile are Dark's
+            # pairs (only where every scene of the pair drew on a slate tile);
+            # else a row of a token that shares this one's colour in Dark.
+            on_slate = all(any(p[2] in slate and sc in s for p, s in in_scene.items()) for sc in in_scene[(kind, fg, bg)])
+            tries = [(f, b) for f in dark_names.get(fg, []) for b in dark_names.get(bg, [])] if on_slate else []
+            tries += [(f, b) for t in names.get(fg, []) for f in shared.get(t, []) for b in names.get(bg, [])]
+            for f, b in tries:
+                for row in table:
+                    if row[0] == f and b in row[1] and row[4].startswith("pass") and not found:
+                        found = (f, b, row)
         if not found and bg in plates and kind not in CARRIED:
             # 1.6a R3: on the selected plate (above): computed, rule T for
             # text, N for an icon or a mark; the foreground must be a token.
@@ -8242,7 +8417,7 @@ def contrast_check(path):
         if kind in CARRIED:
             carried.append((kind, fg, bg, desc, fname, bname, rule, got, stated, result, where))
             continue
-        ok = (rule in RULES and result.startswith("pass") and round(got, 2) == stated and got >= RULES[rule])
+        ok = (rule in RULES and result.startswith("pass") and (light or round(got, 2) == stated) and got >= RULES[rule])
         print("CONTRAST %s %s: %s on %s, rule %s, ratio %.2f (the table: %.2f, %s): %s" % (
             "pass" if ok else "FAIL", desc, fname, bname, rule, got, stated, result, where))
         bad += not ok
@@ -8250,7 +8425,7 @@ def contrast_check(path):
             state_ok[(fg, bg)] = ok
     accent = defs.get("UI_ACCENT")
     for kind, fg, bg, desc, fname, bname, rule, got, stated, result, where in carried:
-        ok = result.startswith("**fail alone**") and round(got, 2) == stated
+        ok = result.startswith("**fail alone**") and (light or round(got, 2) == stated)
         why = ""
         if kind == "carried-bar":
             missing = sorted(sc for sc in in_scene[(kind, fg, bg)]
@@ -8263,6 +8438,8 @@ def contrast_check(path):
         print("CONTRAST carried %s %s: %s on %s, rule %s, ratio %.2f (the table: %.2f, %s)%s: %s" % (
             "pass" if ok else "FAIL", desc, fname, bname, rule, got, stated, result, why, where))
         bad += not ok
+    if light:
+        bad += light_rows(tables, names, dark_names)
     if not pairs:
         print("CONTRAST FAIL: no pair recorded")
         bad += 1
@@ -8303,6 +8480,10 @@ SCENES.update({name: (lambda scr, tok, s, n=name: scene_panel(scr, tok, s, n)) f
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_appgrid(scr, tok, s, n)) for name in AGRID_SCENES})  # R4-3
 
 
+LIGHT_NONE = ("prims", "icons", "widgets", "textsampler", "fileicons", "storageicons", "list", "grid", "scrollbar",
+              "taskbar")                # 1.6a S4b: desktopdump.c's own fixed Dark grounds
+
+
 def scale_of(w, h):
     """The console's scale (fbcon_core.h): from the height, then smaller until 80 x 25 cells fit."""
     want = 4 if h < 900 else 5 if h < 1080 else 6 if h < 1440 else 8
@@ -8331,6 +8512,13 @@ def set_disk_mode(kind):
 
 
 def render(w, h, scene):
+    # 1.6a S4b: <base>_light: <base> in the Light theme (not the scenes whose
+    # grounds are fixed Dark colours, LIGHT_NONE).
+    light = scene.endswith("_light") and scene[:-len("_light")] not in LIGHT_NONE
+    if light != LIGHT:
+        set_light(light)
+    if light:
+        scene = scene[:-len("_light")]
     tok = colours()
     s = scale_of(w, h)
     # 1.4 stage 12: <base>_disk and <base>_diskro: <base> in Disk mode.
@@ -8629,6 +8817,10 @@ def main():
         return coverage_table(sys.argv[2])
     if len(sys.argv) == 3 and sys.argv[1] == "--contrast":
         return contrast_check(sys.argv[2])
+    if len(sys.argv) == 3 and sys.argv[1] == "--contrast-light":                       # 1.6a S4b
+        return contrast_check(sys.argv[2], light=True)
+    if sys.argv[1:] == ["--light"]:
+        return light_check()
     if len(sys.argv) >= 6 and sys.argv[3] == "--many":  # 1.6a R4-3: W H --many DIR SCENE...: DIR/py-SCENE.ppm each
         w, h = int(sys.argv[1]), int(sys.argv[2])
         use_uifont(os.environ.get("DESKTOP_FONT") or None, scale_of(w, h))

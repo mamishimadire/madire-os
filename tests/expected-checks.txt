@@ -788,5 +788,18 @@
 # fdsys section (18 [1.0]) and part 5's menus at 800x600x24 (18 [1.3]).
 # Changed, not added: part 6's and part 10's desktop menu rows and sizes,
 # part 8's U3 and part 10's places file (version 2).
-1.6 168
-unit-suites 142
+# 1.6a S4b (the owner's GO on the S4b pre-code report, 1 Jan 2027): 38
+# more, all part 11: the 25 Light scenes (25), the Design Guide's section
+# 19 (1), the contrast in Light (1); sessions T1 (2: theme=light's first
+# frame; the Console, Files, the M panel, the App grid, the desktop's menu
+# and the dialog), T2 (5: the theme command, a minimised window, back to
+# Dark byte for byte, 20 changes and memory, a change during a drag),
+# T3 (1: theme=light ignored on a normal boot), T4 (1: the command with
+# no desktop on the screen), T5 (1: open and closed windows) and T6 (1: no
+# background cache, no window surfaces). 1 unit suite
+# (shell_theme16). Moved unchanged to part 11: part 1's timer rate (1
+# [0.4] check's section) and the mouse's give-up path ([1.2]). Changed,
+# not added: part 2's help lists and counts (44 commands), part 8's theme
+# scan (tokens_light.h).
+1.6 206
+unit-suites 143

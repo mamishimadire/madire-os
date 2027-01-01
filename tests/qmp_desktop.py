@@ -251,6 +251,12 @@ pins out). More steps:
     to:tbtn@K     the centre of taskbar button K (the pins first); to:task@NAME
                   is window NAME's button wherever the pins put it.
 
+1.6a S4b (the theme): each screen is drawn in the theme of the kernel's
+last "Desktop: theme Light|Dark" line up to it (none: Dark). One more step:
+    wsame:N       the last wshot's screen against wshot N's own pixels (two
+                  screens, not the reference); prints
+    WSAME <N> <last> same=<yes|no>
+
 1.5 stage 9 (resizing by the edges and corners; docs/plans/1.5.md, C4)
 more steps (the window lines now include "desktop: resize ..."):
     to:edge-SIDE@NAME  a point of window NAME's grab band (8 dp inside its
@@ -459,6 +465,15 @@ def glass_of(lines):
     return see, alpha, frost
 
 
+def theme_of(lines):
+    """1.6a S4b: the model takes the theme of the kernel's last "Desktop:
+    theme" line up to the screen (none: Dark, the default)."""
+    last = next((ln for ln in reversed(lines) if ln.startswith("Desktop: theme ")), "")
+    light = last.startswith("Desktop: theme Light")
+    if light != desktop_ref.LIGHT:
+        desktop_ref.set_light(light)
+
+
 def take(qmp, serial, dump, pointer_at):
     """One screen against the desktop with the last logged clock."""
     qmp.command("stop")
@@ -467,6 +482,7 @@ def take(qmp, serial, dump, pointer_at):
     frame, clock = last_clock(serial)
     seen = markers(serial)
     desk = desk_from_lines(list(serial.lines), w, h)[0]    # 1.5 stage 15b: the icons as logged
+    theme_of(list(serial.lines))                # 1.6a S4b
     qmp.command("cont")
     if clock is None:
         return w, h, -1, None, "no 'desktop: clock' line after a frame marker", seen
@@ -1480,6 +1496,8 @@ def wtake(qmp, serial, dump, win, pointer_at):
         shadow = open(mem, "rb").read()
         os.remove(mem)
     win.last_shadow = shadow
+    win.shots = getattr(win, "shots", []) + [pix]   # 1.6a S4b: wsame
+    theme_of(win.cut_lines())                   # 1.6a S4b
     win.wm.files_dialog = win.dialog_open()     # 1.6a R4-2c: no tile magnified under a dialog
     shell = win.menus.view()                    # 1.3 stage 5
     # 1.5 stage 15f: the taskbar's tooltip from the kernel's last tooltip line up to the screen (shown after
@@ -1696,7 +1714,8 @@ WINDOW_STEPS = ("wshot", "press", "release", "esc", "click", "rpress", "rrelease
 WINDOW_PREFIXES = ("to", "rel", "drag", "key", "dragburst", "kseq", "resize", "vopen",   # 1.5 stage 12: vopen
                    "fmenu",                                                             # 1.5 stage 13
                    "wheel",                                                             # 1.5 stage 16b
-                   "utop")                                                              # 1.6 stage 3
+                   "utop",                                                              # 1.6 stage 3
+                   "wsame")                                                             # 1.6a S4b
 # 1.5 stage 9: to:edge-SIDE@NAME (ui_window.h's UI_EDGE_*; the top-right corner is the close button).
 EDGE_SIDES = {"left": 1, "right": 2, "top": 4, "bottom": 8, "topleft": 5, "bottomleft": 9, "bottomright": 10}
 
@@ -1706,6 +1725,13 @@ def window_step(step, qmp, serial, dump, win, m, shots):
     if step == "wshot":
         shots += 1
         wshot(qmp, serial, dump, win, m, shots)
+        win.final = getattr(win, "final", {})
+        win.final[shots] = win.shots[-1]
+        win.shots = []
+    elif step.startswith("wsame:"):                             # 1.6a S4b
+        k = int(step[6:])
+        print("WSAME %d %d same=%s" % (k, shots, "yes" if win.final[k] == win.final[shots] and k != shots else "no"),
+              flush=True)
     elif step == "fsync":                                       # 1.5 stage 12
         last, quiet = -1, time.monotonic()
         while time.monotonic() - quiet < 0.6:

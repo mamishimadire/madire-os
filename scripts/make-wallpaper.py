@@ -656,9 +656,24 @@ def logo_caps(lox, loy, ls):
              loy + K.mul(K.fx(y2 * RX, RY), ls), RX * ls) for x1, y1, x2, y2 in STROKES]
 
 
-def logo_paint(scr, lox, loy, ls, opacity=None, box=None):
+def logo_smooth(k, x, lox, ls):
+    """1.6a S4b: stroke k's colour (24.8) at pixel column x with no steps
+    (wallpaper_core.h's wp_logo_paint_smooth): the place p along the
+    stroke in steps (24.8); step i's colour at p = i + 1/2, a linear mix of
+    the two nearest between, the first and the last colour beyond."""
+    x1, _, x2, _ = STROKES[k]
+    lo, hi = min(x1, x2) - RX, max(x1, x2) + RX
+    u = K.div((x << K.fb) + K.half - lox, ls)
+    p = (u - (lo << K.fb)) * LOGO_STEPS // (hi - lo + 1)
+    place = min(max(p - K.half, 0), (LOGO_STEPS - 1) << K.fb)
+    i = min(place >> K.fb, LOGO_STEPS - 2)
+    return K.mix(K.rgb(LOGO_RGB[i]), K.rgb(LOGO_RGB[i + 1]), place - (i << K.fb))
+
+
+def logo_paint(scr, lox, loy, ls, opacity=None, box=None, smooth=False):
     """The logo on a Screen: each stroke in turn (back to front), each
-    pixel its coverage (times opacity, 0-256) towards the step's colour.
+    pixel its coverage (times opacity, 0-256) towards the step's colour
+    (1.6a S4b: smooth, towards logo_smooth's).
     `box` (x, y, w, h) limits it to a rectangle (an icon's box)."""
     opacity = K.one if opacity is None else opacity
     for k, (x1, y1, x2, y2, r) in enumerate(logo_caps(lox, loy, ls)):
@@ -669,6 +684,10 @@ def logo_paint(scr, lox, loy, ls, opacity=None, box=None):
                    if box[0] <= p[0] < box[0] + box[2] and box[1] <= p[1] < box[1] + box[3]}
         if opacity != K.one:
             cov = {p: K.mul(a, opacity) for p, a in cov.items()}
+        if smooth:
+            kept = {}                       # one colour per column
+            scr.paint(cov, lambda x, k=k: kept.get(x) or kept.setdefault(x, logo_smooth(k, x, lox, ls)))
+            continue
         scr.paint(cov, lambda x, k=k: K.rgb(LOGO_RGB[logo_step(k, x, lox, ls)]))
 
 
@@ -677,15 +696,26 @@ def logo_paint(scr, lox, loy, ls, opacity=None, box=None):
 # through three stops (t in 1/256), piecewise linear, the last beyond its
 # stop; an ordered 4 x 4 Bayer dither of (2 b - 15) 8 / 256 of a level.
 GLOW_STOPS = [(0, (0x16, 0x40, 0x6E)), (97, (0x0F, 0x2A, 0x4A)), (205, (0x0B, 0x12, 0x20))]
+# 1.6a S4b: the Light theme's stops (the Design Guide, section 19).
+GLOW_STOPS_LIGHT = [(0, (0xF6, 0xFA, 0xFF)), (97, (0xDC, 0xE8, 0xF7)), (205, (0xBD, 0xD0, 0xE8))]
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 GLOW_LOGO_OPACITY = 26                      # the faint logo: 26/256 (about 10 %)
 
 
 def glow(width, height):
     """The Glow wallpaper as RGB bytes (wallpaper_core.c's wp_glow rule)."""
+    return glow_render(width, height, GLOW_STOPS)
+
+
+def glow_light(width, height):
+    """1.6a S4b: the Glow in the Light theme's stops."""
+    return glow_render(width, height, GLOW_STOPS_LIGHT)
+
+
+def glow_render(width, height, glow_stops):
     cx, cy = K.fx(7 * width, 10), K.fx(3 * height, 10)
     big = math.isqrt(cx * cx + ((height << K.fb) - cy) ** 2)
-    stops = [(t, K.rgb(c)) for t, c in GLOW_STOPS]
+    stops = [(t, K.rgb(c)) for t, c in glow_stops]
     out = bytearray(width * height * 3)
     o = 0
     for y in range(height):
@@ -773,6 +803,15 @@ def desktop_wallpaper(width, height):
     scr = Screen(width, height, bytearray(glow(width, height)))
     lox, loy, ls = glow_logo_place(width, height)
     logo_paint(scr, lox, loy, ls, GLOW_LOGO_OPACITY)
+    return scr.pix
+
+
+def desktop_wallpaper_light(width, height):
+    """1.6a S4b: the same in the Light theme: its stops, and the faint logo
+    with no colour steps (the owner, 1 Jan 2027: in Light only)."""
+    scr = Screen(width, height, bytearray(glow_light(width, height)))
+    lox, loy, ls = glow_logo_place(width, height)
+    logo_paint(scr, lox, loy, ls, GLOW_LOGO_OPACITY, smooth=True)
     return scr.pix
 
 

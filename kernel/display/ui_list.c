@@ -18,7 +18,7 @@
 #define LIST_CELL_H_DP  96              /* 1.6a R3: 88 -> 96 */
 #define LIST_ICON_DP    52              /* 1.6a R3: the grid's icons, 48 -> 52 */
 #define LIST_LABEL_DP   66              /* 1.6a R3: the grid's label, 64 -> 66 */
-#define LIST_CUT_A      77              /* 1.6a R3: a cut item's icon at 0.70 (0.30 x 256) */
+#define LIST_CUT_A      ui_mixv(UI_X_CUT)   /* 1.6a R3: a cut item's icon at 0.70 (S4b: 0.80 in Light) */
 #define LIST_NAME_MIN_DP 120            /* 1.6a R3: the Name column's room before columns hide */
 #define LIST_TEXT_MAX   (UI_TEXTFIELD_MAX + 1)
 

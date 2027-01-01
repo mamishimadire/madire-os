@@ -128,6 +128,7 @@ void wallpaper_setup(struct wallpaper *wp, uint32_t width, uint32_t height, uint
     wp->width = width;
     wp->height = height;
     wp->style = WP_STYLE_CURVES;
+    wp->light_theme = false;            /* 1.6a S4b: the desktop sets it after the setup */
     wp->gx = wp->gy = wp->gr = 0;
     wp->deep = rgb(WP_BG_DEEP);
     wp->low = rgb(WP_BG_LOW);
@@ -177,8 +178,9 @@ static void curve_band(const struct wallpaper *wp, int i, int64_t py, int64_t sp
 /* 1.6a R1: the Glow's stops (t in 1/256, colour) and the 4 x 4 Bayer
  * matrix; make-wallpaper.py's GLOW_STOPS and BAYER. The stops stay here
  * until R3's palette v2 (decision Q5). */
-static const uint32_t wp_glow_stops[3][2] = {
-    { 0, 0x16406Eu }, { 97, 0x0F2A4Au }, { 205, 0x0B1220u },
+static const uint32_t wp_glow_stops[2][3][2] = {
+    { { 0, 0x16406Eu }, { 97, 0x0F2A4Au }, { 205, 0x0B1220u } },
+    { { 0, 0xF6FAFFu }, { 97, 0xDCE8F7u }, { 205, 0xBDD0E8u } },       /* 1.6a S4b: Light */
 };
 static const uint8_t wp_bayer[4][4] = {
     { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 },
@@ -196,8 +198,9 @@ void wallpaper_setup_glow(struct wallpaper *wp, uint32_t width, uint32_t height,
 
 static void wp_glow_render(struct surface *s, const struct wallpaper *wp, struct rect r)
 {
-    struct wp_rgb c0 = rgb(wp_glow_stops[0][1]), c1 = rgb(wp_glow_stops[1][1]), c2 = rgb(wp_glow_stops[2][1]);
-    int64_t t1 = wp_glow_stops[1][0], t2 = wp_glow_stops[2][0];
+    const uint32_t (*st)[2] = wp_glow_stops[wp->light_theme ? 1 : 0];
+    struct wp_rgb c0 = rgb(st[0][1]), c1 = rgb(st[1][1]), c2 = rgb(st[2][1]);
+    int64_t t1 = st[1][0], t2 = st[2][0];
     for (int64_t y = r.y; y < (int64_t)r.y + r.h; y++) {
         int64_t ey = (y << FB) + HALF - wp->gy;
         for (int64_t x = r.x; x < (int64_t)r.x + r.w; x++) {
@@ -481,8 +484,24 @@ void wp_logo_draw(struct surface *s, struct rect clip, int64_t lox, int64_t loy,
     wp_logo_paint(s, clip, lox, loy, ls, ONE);
 }
 
-void wp_logo_paint(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls,
-                   int64_t opacity)
+/* 1.6a S4b: stroke k's colour at pixel column x with no steps (the rule of
+ * wp_logo_paint_smooth in wallpaper_core.h). */
+static struct wp_rgb wp_logo_smooth(int k, int64_t x, int64_t lox, int64_t ls)
+{
+    int32_t lo, hi;
+    wp_logo_span(k, &lo, &hi);
+    int64_t u = wp_div((x << FB) + HALF - lox, ls);
+    int64_t q = (u - ((int64_t)lo << FB)) * 6 / ((int64_t)hi - lo + 1) - HALF;
+    if (q <= 0)
+        return rgb(wp_logo_rgb(0));
+    if (q >= 5 * ONE)
+        return rgb(wp_logo_rgb(5));
+    int i = (int)(q >> FB);
+    return mix(rgb(wp_logo_rgb(i)), rgb(wp_logo_rgb(i + 1)), q - ((int64_t)i << FB));
+}
+
+static void wp_logo_strokes(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls,
+                            int64_t opacity, bool smooth)
 {
     if (!rect_clip(&clip, s->width, s->height) || opacity <= 0)
         return;
@@ -504,11 +523,25 @@ void wp_logo_paint(struct surface *s, struct rect clip, int64_t lox, int64_t loy
                     a = wp_mul(a, opacity);
                 if (!a)
                     continue;
-                uint32_t col = wp_logo_rgb(wp_logo_step(i, x, lox, ls));
-                UI_TRACE_PAIR(UI_TRACE_LOGO, col, surface_get(s, (uint32_t)x, (uint32_t)y));
-                paint(s, x, y, rgb(col), a);
+                struct wp_rgb col = smooth ? wp_logo_smooth(i, x, lox, ls)
+                                           : rgb(wp_logo_rgb(wp_logo_step(i, x, lox, ls)));
+                UI_TRACE_PAIR(UI_TRACE_LOGO, (uint32_t)wp_byte(col.c[0]) << 16 | (uint32_t)wp_byte(col.c[1]) << 8 |
+                              (uint32_t)wp_byte(col.c[2]), surface_get(s, (uint32_t)x, (uint32_t)y));
+                paint(s, x, y, col, a);
             }
     }
+}
+
+void wp_logo_paint(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls,
+                   int64_t opacity)
+{
+    wp_logo_strokes(s, clip, lox, loy, ls, opacity, false);
+}
+
+void wp_logo_paint_smooth(struct surface *s, struct rect clip, int64_t lox, int64_t loy, int64_t ls,
+                          int64_t opacity)
+{
+    wp_logo_strokes(s, clip, lox, loy, ls, opacity, true);
 }
 
 /* A text line at (x, y): the font's set pixels in text.muted, opaque. */

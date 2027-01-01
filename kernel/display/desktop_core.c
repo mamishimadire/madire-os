@@ -213,7 +213,10 @@ void desktop_draw_background(struct surface *s, const struct desktop_layout *l, 
     if (ui_rect_empty(c.clip))
         return;
     wallpaper_render(s, wp, c.clip);
-    wp_logo_paint(s, c.clip, l->lox, l->loy, l->ls, WP_GLOW_LOGO_OPACITY);     /* 1.6a R1: faint */
+    if (wp->light_theme)                /* 1.6a S4b: no colour steps in Light (the owner, 1 Jan 2027) */
+        wp_logo_paint_smooth(s, c.clip, l->lox, l->loy, l->ls, WP_GLOW_LOGO_OPACITY);
+    else
+        wp_logo_paint(s, c.clip, l->lox, l->loy, l->ls, WP_GLOW_LOGO_OPACITY);     /* 1.6a R1: faint */
 }
 
 void desktop_draw_taskbar(struct surface *s, const struct desktop_layout *l, struct rect clip,
@@ -263,7 +266,8 @@ void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, s
     /* 1.6a R4-2c: the floating bar: its shadow, its shape over the frosted
      * copy at the glass strength (else translucent over the layers below,
      * as R1's bar), its edge. */
-    ui_shadow(&c, bar, R, &ui_shadow_taskbar, sc);
+    struct ui_shadow_style sh = ui_shadow_now(&ui_shadow_taskbar);      /* 1.6a S4b */
+    ui_shadow(&c, bar, R, &sh, sc);
     dcore_glass_round(&c, bar, R, ui_col(UI_C_SURFACE_BAR), l->bd, l->glass);
     ui_frame_round_aa(&c, bar, R, ui_px(1, sc), ui_col(UI_C_SURFACE_BAR_EDGE), DESKTOP_BAR_ALPHA);
     struct rect cell = l->m_cell;
@@ -280,8 +284,8 @@ void desktop_draw_taskbar_m(struct surface *s, const struct desktop_layout *l, s
             ui_fill(&c, line, ui_col(UI_C_ACCENT));
         }
     }
-    /* 1.6a R1 (decision Q6), R4-2c (R-12): the button's 1 dp white edge at
-     * 0.40 on its shape's border. */
+    /* 1.6a R1 (decision Q6), R4-2c (R-12): the button's 1 dp edge on its
+     * shape's border (the theme's colour and strength, 1.6a S4b). */
     ui_frame_round_aa(&c, l->m_edge, mr, ui_px(1, sc), DESKTOP_M_EDGE_RGB, DESKTOP_M_EDGE_ALPHA);
     ui_icon_draw(&c, UI_ICON_M, l->m_x, l->m_y, l->m_px, ui_col(UI_C_ACCENT));
     if (l->dock.n > 1 && l->dock.kind[1] == DOCK_KIND_SEP)

@@ -96,6 +96,7 @@
 #include "kernel/display/surface_core.h"
 #include "kernel/display/ui_fx.h"
 #include "kernel/display/ui_menu.h"
+#include "kernel/display/ui_theme.h"
 #include "kernel/display/wallpaper_core.h"
 
 #define DESKTOP_CLOCK_SIZE 6        /* "HH:MM" + NUL */
@@ -109,10 +110,11 @@
 #define DESKTOP_DOCK_SLOTS (DOCK_ITEMS_MAX - DESKTOP_DOCK_LEAD - 1)
 
 /* 1.6a R1: the taskbar's transparency (Medium, 0.88 of 256) and the M
- * button's edge (white at 0.40, decision Q6). */
+ * button's edge (decision Q6; 1.6a S4b: the theme's: Dark white at 0.40,
+ * Light navy at 0.50). */
 #define DESKTOP_BAR_ALPHA    225
-#define DESKTOP_M_EDGE_RGB   0xFFFFFFu
-#define DESKTOP_M_EDGE_ALPHA 102
+#define DESKTOP_M_EDGE_RGB   ui_theme_cur.edge
+#define DESKTOP_M_EDGE_ALPHA ui_mixv(UI_X_M_EDGE)
 
 struct desktop_layout {
     uint32_t width, height, scale;

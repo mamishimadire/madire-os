@@ -149,6 +149,17 @@ void desktop_perf_option(bool on);
  * through instead). */
 void desktop_glass_option(bool subtle, bool strong, bool off, bool nomem);
 
+/* 1.6a S4b (the theme: Dark, the default, or Light; the Design Guide,
+ * section 19): desktop_theme_option before the desktop starts (kernel.c:
+ * theme=light on test=desktop boots only). desktop_theme_set (the
+ * Console's "theme" command) asks for a theme and answers false, changing
+ * nothing, while the desktop is not shown; the next desktop_poll draws it.
+ * desktop_theme_light: whether Light was asked for last. Not saved: every
+ * boot starts Dark (until Settings, S4c). */
+void desktop_theme_option(bool light);
+bool desktop_theme_set(bool light);
+bool desktop_theme_light(void);
+
 /* 1.6a R4-3: the test options mpanel=small and mpanel=large (size 0 and 2;
  * 1 Medium, the default; test=desktop boots only) and search=nomem (the
  * search queries' state page refused: search off, the field hidden). */
