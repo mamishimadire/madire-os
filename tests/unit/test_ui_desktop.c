@@ -31,6 +31,8 @@
 #include "kernel/display/ui_cicon.c"
 #include "kernel/display/dock_core.c"       /* 1.6a R4-2c: the floating taskbar */
 #include "kernel/display/desktop_core.c"
+#include "kernel/display/files_app.h"       /* 1.6a S4c-2: the icon places' messages */
+#include "kernel/display/ui_desklayout.h"
 
 static uint8_t font_bits[4][256 * 32 * 2];
 static struct font fonts[4];
@@ -481,6 +483,30 @@ static void test_dock_moves(void)
     CHECK_EQ(l.clock_box.h, 2 * font_for(4)->height);
 }
 
+/* 1.6a S4c-2 (R-26, F4, F5): the messages that say what to do while the
+ * icon places are not being saved are set line by line, never wrapped: each
+ * line fits in the desktop dialog's 312 dp in the interface font. */
+static void test_lay_messages(void)
+{
+    static const char *const line[] = { FILES_APP_LAY_DAMAGED, FILES_APP_LAY_UNREAD, DESK_LAYOUT_FILE,
+                                        FILES_APP_LAY_MOVE, FILES_APP_LAY_FULL, FILES_APP_LAY_FREE };
+    static const uint32_t scales[4] = { 4, 5, 6, 8 };
+    CHECK(tdk_size != 0);
+    for (int k = 0; k < 4 && tdk_size; k++) {
+        struct uifont_face face;
+        static struct uifont_font aa;
+        CHECK(uifont_find(tdk_mod, tdk_size, 13, 400, scales[k] * 25, &face));
+        uifont_as_font(&face, font_for(scales[k]), &aa);
+        for (uint32_t i = 0; i < sizeof(line) / sizeof(line[0]); i++) {
+            int32_t w = ui_text_width(&aa.f, line[i]);
+            CHECK(w > 0 && w <= ui_px(312, scales[k]));
+            if (w > ui_px(312, scales[k]))
+                printf("  at %u %%: %d px of %d: %s\n", (unsigned)(scales[k] * 25u), (int)w, (int)ui_px(312, scales[k]), line[i]);
+        }
+        CHECK(ui_text_width(&aa.f, FILES_APP_LAY_DAMAGED FILES_APP_LAY_MOVE) > ui_px(312, scales[k]));     /* T2 */
+    }
+}
+
 /* 1.6a S4c (R-25): the faint logo has no colour steps in either theme: the
  * background is the Glow with wp_logo_paint_smooth, byte for byte, and not
  * the stepped logo of before. */
@@ -525,5 +551,6 @@ int main(void)
     RUN(test_dock_fit);                 /* 1.6a R4-2c */
     RUN(test_dock_moves);               /* 1.6a R4-2c */
     RUN(test_logo_even);                /* 1.6a S4c */
+    RUN(test_lay_messages);             /* 1.6a S4c-2 */
     return unit_report("test_ui_desktop");
 }

@@ -807,5 +807,24 @@
 # cases in ui_contrast and ui_desktop). Changed, not added: every Dark
 # screen with the wallpaper (the even faint logo) and the band's scenes
 # (accent.2), all drawn by tests/desktop_ref.py.
-1.6 207
-unit-suites 143
+# 1.6a S4c-2 (the owner's GO, 1 Jan 2027; docs/plans/1.6.md, R-24 to R-27):
+# 42 more. Part static (18): Settings' 17 scenes in both themes, each at
+# 1024x768x32 and 800x600x24 (17), the accents' and backgrounds' contrast
+# (1). Part 11 (24): sessions U1 (2: the keyboard, Disk mode), U2 (2: the restart, the
+# theme command), U3 (3: the pointer, Live mode), U4 (1: changes made
+# elsewhere, 800x600x24), U5 (2: both files damaged, the copy), U6 (2: a
+# later version's file; a file too big to copy), U7 (1: the places back
+# after the file was moved away), U8 (1: read-only), U9 to U12 (4: the
+# review's F3: poweroff, Restart, Shut down and reboot while saves wait, or
+# fail), U13 to U16 (4: the second review's R1 to R3: poweroff and
+# reboot during a copy, a stop that never ends, the icon places' file open
+# in another program) and U17 and U18 (2: the third review's V3: Shut down
+# and reboot when the stop, the waiting saves and the final save each run
+# out of their time). 2 unit suites
+# (settings_core, ui_settings). The stress part has 5 more (power cuts
+# while settings are saved), counted apart. Moved unchanged from part 10 to
+# part static: the Trash and clipboard section (34 [1.5] checks). Changed,
+# not added: every M panel and App grid with their tiles (Settings is the
+# fourth app).
+1.6 249
+unit-suites 145

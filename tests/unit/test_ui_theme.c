@@ -250,6 +250,44 @@ static void test_on_slate(void)
     CHECK(ui_theme_set(&ui_palette_dark));
 }
 
+/* 1.6a S4c-2: the accents. Blue leaves both palettes as they are; any
+ * other changes exactly its seven tokens, each to a colour of its own, for
+ * the theme in use; no such accent changes nothing; setting a palette
+ * gives Blue again. */
+static void test_accents(void)
+{
+    static const int seven[] = { UI_C_ACCENT, UI_C_ACCENT_HOVER, UI_C_ACCENT_PRESSED, UI_C_SURFACE_HOVER,
+                                 UI_C_TEXT_SELECTED, UI_C_ROW_SEL, UI_C_CELL_SEL };
+    static const uint32_t own[2][UI_ACCENTS] = {
+        { 0x1E90FF, 0x14B8A6, 0x3FB950, 0xF0A020, 0xFF8A4C, 0xFF7A90, 0xB08CFF, 0x94A9C4 },
+        { 0x0F62C4, 0x0B6B62, 0x1B6E2E, 0x8A5200, 0xA8430B, 0xB4234A, 0x6B3FC4, 0x44597A },
+    };
+    for (int light = 0; light < 2; light++) {
+        const struct ui_palette *p = light ? &ui_palette_light : &ui_palette_dark;
+        CHECK(ui_theme_set(p));
+        CHECK(ui_theme_accent(0));
+        CHECK(memcmp(&ui_theme_cur, p, sizeof(ui_theme_cur)) == 0);
+        for (uint32_t a = 1; a < UI_ACCENTS; a++) {
+            CHECK(ui_theme_set(p));
+            CHECK(ui_theme_accent(a));
+            CHECK_EQ(ui_col(UI_C_ACCENT), own[light][a]);
+            CHECK_EQ(ui_theme_accent_rgb(light == 1, a), own[light][a]);
+            int changed = 0;
+            for (int t = 0; t < UI_C_COUNT; t++)
+                changed += ui_theme_cur.rgb[t] != p->rgb[t];
+            CHECK_EQ(changed, 7);
+            for (int i = 0; i < 7; i++)
+                CHECK(ui_theme_cur.rgb[seven[i]] != p->rgb[seven[i]]);
+        }
+        struct ui_palette was = ui_theme_cur;
+        CHECK(!ui_theme_accent(UI_ACCENTS));
+        CHECK(memcmp(&ui_theme_cur, &was, sizeof(was)) == 0);
+        CHECK_EQ(ui_theme_accent_rgb(light == 1, UI_ACCENTS), own[light][0]);
+    }
+    CHECK(ui_theme_set(&ui_palette_dark));
+    CHECK(memcmp(&ui_theme_cur, &ui_palette_dark, sizeof(ui_theme_cur)) == 0);
+}
+
 static void test_rgb(void)
 {
     CHECK_EQ(ui_rgb(0x000000u), 0x000000u);
@@ -561,6 +599,7 @@ int main(void)
     RUN(test_light_equals_tokens);
     RUN(test_set_light);
     RUN(test_on_slate);
+    RUN(test_accents);
     RUN(test_rgb);
     RUN(test_probe_widget);
     RUN(test_probe_window);

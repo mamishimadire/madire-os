@@ -30,9 +30,9 @@ struct menu_def {
 static const struct menu_def menu_defs[UI_MENU_KINDS] = {
     /* 1.5 stage 15e (note (17)(d)): the M panel (its geometry below: panel_*); its apps and Power...
      * 1.6a R4-3: 640 x 720 -> the Medium size, 560 x 672 (panel_sizes); no header row (the owner's Q8). */
-    { 560, 672, false, 4, 0, { 0 }, { 0 }, { "Files", "Console", "About", "Power..." },
-      { UI_ICON_OPEN, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_POWER },
-      { UI_MENU_FILES, UI_MENU_CONSOLE, UI_MENU_ABOUT, UI_MENU_POWER }, { 0 } },
+    { 560, 672, false, 5, 0, { 0 }, { 0 }, { "Files", "Console", "About", "Settings", "Power..." },
+      { UI_ICON_OPEN, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_SETTINGS, UI_ICON_POWER },
+      { UI_MENU_FILES, UI_MENU_CONSOLE, UI_MENU_ABOUT, UI_MENU_SETTINGS, UI_MENU_POWER }, { 0 } },
     /* 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features. */
     /* 1.6a D2 (R-18): View, Sort by and New open child menus; New Folder and New File moved into New. */
     { 264, 278, false, 7, 2, { 4, 40, 76, 121, 157, 202, 238 }, { 116, 197 },
@@ -318,10 +318,11 @@ static const struct ui_mpanel_style_def panel_styles[UI_MPANEL_STYLES] = {
 #define PANEL_NONE     "No apps match"
 #define PANEL_PLACEHOLDER "Search apps"
 
-static const char *const panel_app_labels[UI_MENU_APPS] = { "Files", "Console", "About" };
+static const char *const panel_app_labels[UI_MENU_APPS] = { "Files", "Console", "About", "Settings" };
 /* 1.6a R4-3: the taskbar's app icons (Files' folder, drawn as its white silhouette on its tile) */
-static const int panel_app_icons[UI_MENU_APPS] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT };
-static const uint32_t panel_app_tiles[UI_MENU_APPS] = { UI_TILE_FILES, UI_TILE_CONSOLE, UI_TILE_ABOUT };
+static const int panel_app_icons[UI_MENU_APPS] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_SETTINGS };
+static const uint32_t panel_app_tiles[UI_MENU_APPS] = { UI_TILE_FILES, UI_TILE_CONSOLE, UI_TILE_ABOUT,
+                                                        UI_TILE_SETTINGS };
 static const struct ui_backdrop *panel_bd;
 static int64_t panel_glass = 256;
 

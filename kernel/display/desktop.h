@@ -131,8 +131,10 @@ void desktop_options(bool wanted, bool default_path, bool log, bool nocache, boo
  * made when a test=desktop desktop starts, as on the default path),
  * filesnomem and filesfill (files_app.h's test options); 1.6a S3c:
  * test=move-hold (files_app.h); 1.6a D1 (review F1): deskfail, on a
- * test=desktop boot only (files_app.h). */
-void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold, bool deskfail);
+ * test=desktop boot only (files_app.h); 1.6a S4c-2 (R2, V3): stophold and savehold,
+ * the same. */
+void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold, bool deskfail, bool stophold,
+                           bool savehold);
 
 /* 1.6a R0 (docs/plans/1.6.md, the R0 row): test=perf, a test option (the
  * desktop is then wanted as with test=desktop): once the desktop's first
@@ -154,11 +156,15 @@ void desktop_glass_option(bool subtle, bool strong, bool off, bool nomem);
  * theme=light on test=desktop boots only). desktop_theme_set (the
  * Console's "theme" command) asks for a theme and answers false, changing
  * nothing, while the desktop is not shown; the next desktop_poll draws it.
- * desktop_theme_light: whether Light was asked for last. Not saved: every
- * boot starts Dark (until Settings, S4c). */
+ * desktop_theme_light: whether Light was asked for last. 1.6a S4c-2 (C4):
+ * the change is saved with Settings' (files_app.h); desktop_theme_kept:
+ * whether the next start will show this theme too (not in Live mode, nor
+ * when it could not be saved). theme=light and glass= are laid over the
+ * saved settings of a test boot and never saved. */
 void desktop_theme_option(bool light);
 bool desktop_theme_set(bool light);
 bool desktop_theme_light(void);
+bool desktop_theme_kept(void);
 
 /* 1.6a R4-3: the test options mpanel=small and mpanel=large (size 0 and 2;
  * 1 Medium, the default; test=desktop boots only) and search=nomem (the

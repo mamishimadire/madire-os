@@ -129,6 +129,7 @@ void wallpaper_setup(struct wallpaper *wp, uint32_t width, uint32_t height, uint
     wp->height = height;
     wp->style = WP_STYLE_CURVES;
     wp->light_theme = false;            /* 1.6a S4b: the desktop sets it after the setup */
+    wp->solid = 0;                      /* 1.6a S4c-2: likewise */
     wp->gx = wp->gy = wp->gr = 0;
     wp->deep = rgb(WP_BG_DEEP);
     wp->low = rgb(WP_BG_LOW);
@@ -214,10 +215,25 @@ static void wp_glow_render(struct surface *s, const struct wallpaper *wp, struct
     }
 }
 
+/* 1.6a S4c-2: the background colours (the Design Guide, section 19). */
+static const uint32_t wp_solids[2][WP_SOLIDS] = {
+    { 0x0B1220u, 0x16406Eu, 0x0F4440u, 0x3D3222u, 0x4A2A20u, 0x4A1F32u, 0x3B1F4Au, 0x2B3442u },
+    { 0xC6D3E8u, 0xCFE0F4u, 0xCFE6DFu, 0xEFE6D6u, 0xF3DDD3u, 0xF3DAE2u, 0xE6DAF0u, 0xE2E6ECu },
+};
+
+uint32_t wallpaper_solid_rgb(bool light, uint32_t k)
+{
+    return wp_solids[light ? 1 : 0][k >= 1 && k <= WP_SOLIDS ? k - 1 : 0];
+}
+
 void wallpaper_render(struct surface *s, const struct wallpaper *wp, struct rect r)
 {
     if (!rect_clip(&r, s->width, s->height))
         return;
+    if (wp->solid) {
+        surface_fill(s, r, wallpaper_solid_rgb(wp->light_theme, wp->solid));
+        return;
+    }
     if (wp->style == WP_STYLE_GLOW) {
         wp_glow_render(s, wp, r);
         return;

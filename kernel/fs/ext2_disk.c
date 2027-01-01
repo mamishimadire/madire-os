@@ -694,7 +694,7 @@ static enum ext2_disk_save ext2_d_full_save(uint64_t deadline, uint32_t *saves)
 
 /* One save: the one in progress finished, or one run if something is
  * dirty or pending. */
-static enum ext2_disk_save ext2_d_one_save(void)
+static enum ext2_disk_save ext2_d_one_save(uint64_t deadline)
 {
     bool first = true;
     for (;;) {
@@ -706,13 +706,20 @@ static enum ext2_disk_save ext2_d_one_save(void)
             return EXT2_DISK_READONLY;
         if (p == EXT2_D_DONE || p == EXT2_D_IDLE)
             return EXT2_DISK_SAVED;
+        if (deadline && timer_ticks() >= deadline)     /* 1.6a S4c-2 (F3): as ext2_d_full_save_as */
+            return EXT2_DISK_TIMEOUT;
         thread_yield();
     }
 }
 
 bool ext2_disk_retry(int *r, uint32_t *tries)
 {
-    if (*r != -FS_EAGAIN)
+    return ext2_disk_retry_by(r, tries, 0);
+}
+
+bool ext2_disk_retry_by(int *r, uint32_t *tries, uint64_t deadline)
+{
+    if (*r != -FS_EAGAIN || (deadline && timer_ticks() >= deadline))
         return false;
     if (!ext2_d_on || *tries >= EXT2_W_SAVE_TRIES) {
         *r = -FS_ENOSPC;                /* R4: at most 3 saves for one operation */
@@ -720,7 +727,9 @@ bool ext2_disk_retry(int *r, uint32_t *tries)
     }
     (*tries)++;
     ext2_d_figs.retries++;
-    enum ext2_disk_save s = ext2_d_one_save();
+    enum ext2_disk_save s = ext2_d_one_save(deadline);
+    if (s == EXT2_DISK_TIMEOUT)
+        return false;                   /* *r still -FS_EAGAIN */
     if (s == EXT2_DISK_FAILED) {
         *r = -FS_EIO;
         return false;

@@ -655,10 +655,11 @@ desktop_about_case() {
     # 1.6a R4-2c (CHANGED): About's surface is the screen's width by the work
     # area above the floating taskbar (dock_work_h: the screen less 14 dp
     # and 58 dp; was less the 40 dp bar).
+    # 1.6a S4c-2 (CHANGED): Settings' surface is planned last, where the share has room.
     if grep -qE "^Desktop: slot 506: window surface Console at 0xfffffd00[0-9a-f]{8} \([0-9]+ pages of free RAM, [0-9]+x[0-9]+, pitch [0-9]+\), [0-9]+ page tables; " "$log" &&
        grep -qE "^Desktop: slot 506: window surface About at 0xfffffd00[0-9a-f]{8} \([0-9]+ pages of free RAM, ${w}x$(( h - (14 * s + 2) / 4 - (58 * s + 2) / 4 )), pitch [0-9]+\), [0-9]+ page tables; " "$log" &&
-       grep -qE "^PAGETABLES_SURFACES label=desktop-about-$name cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$pt"; then
-        pass "[1.3] $label: the window surfaces (Console, then Files since 1.6a R4-2, then About: the screen's width by the area above the taskbar, resizable since 1.5 stage 9) in slot 506 right after the background cache, under the share; tests/pagetables.py models them: tables and pages equal the kernel's walk"
+       grep -qE "^PAGETABLES_SURFACES label=desktop-about-$name cache=present surfaces=Console,Files,About,Settings computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$pt"; then
+        pass "[1.3] $label: the window surfaces (Console, then Files since 1.6a R4-2, then About: the screen's width by the area above the taskbar, resizable since 1.5 stage 9; then Settings since 1.6a S4c-2) in slot 506 right after the background cache, under the share; tests/pagetables.py models them: tables and pages equal the kernel's walk"
     else
         fail "[1.3] $label: window surface lines or tests/pagetables.py's model: $(grep -E '^PAGETABLES_SURFACES' <<< "$pt")"
     fi
@@ -933,9 +934,15 @@ desktop_boot_end() {
     rm -f "$log" "$sock"
     t0=$(date +%s%N)
     # 1.4 stage 12: DT_DISK (and -boot d with it) as desktop_boot's.
+    # 1.6a S4c-2: DT_DISKLOG (with DT_DISK), a file that exists: QEMU's
+    # blklogwrites driver logs every disk write into it, in order
+    # (tests/disklog_cut.py reads it).
+    local drive="file=${DT_DISK:-},format=raw"
+    [ -z "${DT_DISKLOG:-}" ] ||
+        drive="driver=blklogwrites,file.driver=file,file.filename=${DT_DISK:-},log.driver=file,log.filename=$DT_DISKLOG"
     timeout 240 qemu-system-x86_64 -S -display none -no-reboot -serial file:"$log" \
         -qmp unix:"$sock",server=on,wait=off -m 128M -cdrom "$iso" ${DT_DISK:+-boot d} \
-        ${DT_DISK:+-drive file="$DT_DISK",if=none,id=dt-disk,format=raw -device ich9-ahci,id=dt-ahci,addr=0x5} \
+        ${DT_DISK:+-drive "$drive",if=none,id=dt-disk -device ich9-ahci,id=dt-ahci,addr=0x5} \
         ${DT_DISK:+-device ide-hd,drive=dt-disk,bus=dt-ahci.0} >/dev/null 2>&1 &
     qpid=$!
     DT_OUT=$(DESKTOP_FONT=$(dt_font) python3 "$QMPDESKTOP" "$sock" "$log" "$@" --size "$size" --timeout 200 2>&1)
@@ -943,10 +950,12 @@ desktop_boot_end() {
     grep '^MISMATCH ' <<< "$DT_OUT" | head -n 5 | sed 's/^/      /'
     echo "$DT_OUT" > "${log%.log}.desktop.txt"
     DT_EXITED=no
+    DT_TAIL=$(date +%s%N)               # 1.6a S4c-2 (V3): then the ms from the last step's end to QEMU's own end
     for k in $(seq 1 40); do
         if ! kill -0 "$qpid" 2>/dev/null; then DT_EXITED=yes; break; fi
         sleep 0.5
     done
+    DT_TAIL=$(( ($(date +%s%N) - DT_TAIL) / 1000000 ))
     echo "      QEMU exited by itself: $DT_EXITED"
     kill "$qpid" 2>/dev/null
     wait "$qpid" 2>/dev/null
@@ -999,6 +1008,9 @@ desktop_boot_end() {
 # Up from the first row now reaches the search field, so boot 2 reaches
 # Power... by Left from the first tile (it wraps); the pass text says so.
 # The panel's size is Medium, 560 x 672 dp (below).
+# 1.6a S4c-2 (CHANGED, docs/plans/1.6.md R-24): a fourth tile, Settings,
+# after About ("4 tiles"); from Power... Left now selects Settings, so boot
+# 2 takes Left three times to Console.
 desktop_menu_case() {
     local name=$1 mode=$2 pct=$3 label=$4 extra=${5:-} log w h s shv shp ws ok i pw ph pmost
     w=${mode%%x*}; h=${mode#*x}; h=${h%%x*}; s=$((pct / 25))
@@ -1036,9 +1048,9 @@ desktop_menu_case() {
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (menu|dialog|M button|open|focus|raise|close)|^Restart:" "$log" | head -n 60 | sed 's/^/      /'
     if grep -qxF "desktop: M button: hover" "$log" && grep -qxF "desktop: M button: pressed" "$log" &&
-       grep -qE "^desktop: menu M panel opened by the mouse at \([0-9]+, [0-9]+\) ${pw}x${ph}, 3 tiles$" "$log" &&
+       grep -qE "^desktop: menu M panel opened by the mouse at \([0-9]+, [0-9]+\) ${pw}x${ph}, 4 tiles$" "$log" &&
        ws 1 && ws 2 && ws 3; then
-        pass "[1.3] $label: the M button on hover, pressed (a click), then the M menu opened by the mouse (no row selected, the M button open; 1.5 stage 15e: the M panel, since 1.6a R4-3 at Medium, 560 dp wide, 672 dp tall or as tall as fits, with its three app tiles, logged); the three screens equal tests/desktop_ref.py's rendering pixel for pixel"
+        pass "[1.3] $label: the M button on hover, pressed (a click), then the M menu opened by the mouse (no row selected, the M button open; 1.5 stage 15e: the M panel, since 1.6a R4-3 at Medium, 560 dp wide, 672 dp tall or as tall as fits, with its four app tiles, 1.6a S4c-2: Settings after About, logged); the three screens equal tests/desktop_ref.py's rendering pixel for pixel"
     else
         fail "[1.3] $label: the M button's states or the M menu opened by a click: $(grep -E '^(WSCREEN [1-3]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
@@ -1105,7 +1117,7 @@ desktop_menu_case() {
     DT_OUT=""
     if [ -n "$DT_ISO" ]; then
         DT_UNTIL="" desktop_boot "$log" "$DT_ISO" "${w}x${h}" ready windowed \
-            "type:{meta_l}" wshot "type:{right}{down}" "type:{left}{left}" wshot "type:{esc}" wshot \
+            "type:{meta_l}" wshot "type:{right}{down}" "type:{left}{left}{left}" wshot "type:{esc}" wshot \
             "type:{meta_l}" "type:{meta_l}" wshot \
             "type:{ctrl+alt+t}" "type:echo hist-a{ret}" "wait:hist-a" "type:ech" "type:{meta_l}" wshot \
             "type:{esc}" "type:o key-line-ok{ret}" "wait:key-line-ok" "type:history{ret}" "wait:    3  history" \
@@ -1115,7 +1127,7 @@ desktop_menu_case() {
             "type:{esc}" "type:echo after-dialog-ok{ret}" "wait:after-dialog-ok" wshot --shadow "$shp"
     else : > "$log"; fi
     grep -E "^Desktop|^desktop: (menu|dialog|open|focus|close)" "$log" | head -n 40 | sed 's/^/      /'
-    if grep -qE "^desktop: menu M panel opened by the Super key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 3 tiles, Files selected$" "$log" && ws 1; then
+    if grep -qE "^desktop: menu M panel opened by the Super key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 4 tiles, Files selected$" "$log" && ws 1; then
         pass "[1.3] $label: the Super key (meta_l) opens the M menu with its first row selected and the focus ring (1.5 stage 15e: the M panel, Files, logged); the screen pixel for pixel"
     else
         fail "[1.3] $label: the Super key and the M menu: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
@@ -1126,7 +1138,7 @@ desktop_menu_case() {
        grep -qxF "desktop: menu M panel closed (Esc)" "$log" && grep -qxF "desktop: menu M panel closed (the Super key)" "$log" &&
        ws 2 && ws 3 && ws 4; then ok=1; fi
     if [ "$ok" = 1 ]; then
-        pass "[1.3] $label: the arrows move the selection (1.5 stage 15e: the M panel's grid: Right selects Console, Down Power... from the only row of tiles, Left twice Console again; the ring moves); Esc closes the menu; meta_l opens it and meta_l closes it; three screens pixel for pixel"
+        pass "[1.3] $label: the arrows move the selection (1.5 stage 15e: the M panel's grid: Right selects Console, Down Power... from the only row of tiles, Left three times Console again (1.6a S4c-2: was twice, Settings is the last tile); the ring moves); Esc closes the menu; meta_l opens it and meta_l closes it; three screens pixel for pixel"
     else
         fail "[1.3] $label: the arrows, Esc and the Super key toggling: $(grep -E '^(WSCREEN [234]|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ')"
     fi
@@ -1170,7 +1182,7 @@ desktop_menu_case() {
     grep -E "^Mouse|^Desktop|^desktop: (menu|open|close)" "$log" | head -n 16 | sed 's/^/      /'
     if grep -qE "^Mouse fault test: start-up step 4 failed on purpose" "$log" &&
        ! grep -qE "^(mouse: packet |pointer: drawn)" "$log" &&
-       grep -qE "^desktop: menu M panel opened by the Super key at .*, 3 tiles, Files selected$" "$log" && ws 1; then
+       grep -qE "^desktop: menu M panel opened by the Super key at .*, 4 tiles, Files selected$" "$log" && ws 1; then
         pass "[1.3] $label, no mouse (test=mousefail=4): the mouse never starts (no packet, no pointer); meta_l opens the M menu with its first row selected (1.5 stage 15e: the M panel, Files); the screen pixel for pixel"
     else
         fail "[1.3] $label, no mouse: $(grep -E '^(WSCREEN 1|qmp_desktop)' <<< "$DT_OUT" | tr '\n' ' ') (see $log)"

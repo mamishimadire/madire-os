@@ -107,10 +107,12 @@ static void test_sizes_and_rows(void)
     CHECK(ui_mpanel_style_def(9) == st && ui_mpanel_style_def(-1) == st);
     ui_menu_size(UI_MENU_DESKTOP, 8, &w, &h);
     CHECK(w == 528 && h == 556);                    /* 1.6a D2 (CHANGED): 264 x 278 dp (was 242) */
-    CHECK_EQ(ui_menu_rows(UI_MENU_M), 4);
+    /* 1.6a S4c-2 (CHANGED): Settings, the fourth app, before Power...: 4 -> 5 rows. */
+    CHECK_EQ(ui_menu_rows(UI_MENU_M), 5);
     CHECK_EQ(ui_menu_rows(UI_MENU_DESKTOP), 7);     /* 1.6a D2 (CHANGED): View, Sort by, Refresh, Paste, New, ... */
     /* 1.5 stage 15e (CHANGED): the apps Files, Console, About (was About, Console, Files), then Power... */
-    CHECK(strcmp(ui_menu_label(UI_MENU_M, 0), "Files") == 0 && strcmp(ui_menu_label(UI_MENU_M, 3), "Power...") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M, 0), "Files") == 0 && strcmp(ui_menu_label(UI_MENU_M, 4), "Power...") == 0);
+    CHECK(strcmp(ui_menu_label(UI_MENU_M, 3), "Settings") == 0);    /* 1.6a S4c-2 */
     CHECK(strcmp(ui_menu_label(UI_MENU_M, 2), "About") == 0);
     /* 1.6a D2 (CHANGED): New Folder and New File are in New now; Refresh is row 2. */
     CHECK(strcmp(ui_menu_label(UI_MENU_DESKTOP, 0), "View") == 0);
@@ -123,7 +125,8 @@ static void test_sizes_and_rows(void)
     CHECK_EQ(ui_menu_action(UI_MENU_M, 0), UI_MENU_FILES);     /* 1.5 stage 15e (CHANGED): Files first */
     CHECK_EQ(ui_menu_action(UI_MENU_M, 1), UI_MENU_CONSOLE);
     CHECK_EQ(ui_menu_action(UI_MENU_M, 2), UI_MENU_ABOUT);
-    CHECK_EQ(ui_menu_action(UI_MENU_M, 3), UI_MENU_POWER);
+    CHECK_EQ(ui_menu_action(UI_MENU_M, 3), UI_MENU_SETTINGS);      /* 1.6a S4c-2 */
+    CHECK_EQ(ui_menu_action(UI_MENU_M, 4), UI_MENU_POWER);         /* 1.6a S4c-2 (CHANGED): row 3 -> 4 */
     /* 1.6a D2 (CHANGED): the submenus' rows, the others moved. */
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 0), UI_MENU_S_VIEW);
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 1), UI_MENU_S_SORT);
@@ -134,7 +137,8 @@ static void test_sizes_and_rows(void)
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 6), UI_MENU_ABOUT);
     CHECK_EQ(ui_menu_action(UI_MENU_DESKTOP, 7), UI_MENU_NONE);
     CHECK_EQ(ui_menu_icon(UI_MENU_M, 0), UI_ICON_OPEN);       /* 1.5 stage 15e (CHANGED): Files first */
-    CHECK_EQ(ui_menu_icon(UI_MENU_M, 3), UI_ICON_POWER);
+    CHECK_EQ(ui_menu_icon(UI_MENU_M, 3), UI_ICON_SETTINGS);        /* 1.6a S4c-2 */
+    CHECK_EQ(ui_menu_icon(UI_MENU_M, 4), UI_ICON_POWER);           /* 1.6a S4c-2 (CHANGED): row 3 -> 4 */
     CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 5), UI_ICON_CONSOLE);   /* 1.6a D2 (CHANGED): row 5, Refresh row 2 */
     CHECK_EQ(ui_menu_icon(UI_MENU_DESKTOP, 2), UI_ICON_NONE);
     CHECK_EQ(ui_menu_icon(UI_MENU_M, 5), UI_ICON_NONE);
@@ -147,14 +151,15 @@ static void test_sizes_and_rows(void)
      * live with 35. */
     struct ui_menu p;
     ui_menu_init(&p, UI_MENU_M, 4, ui_menu_place_m(4, 1024, 728, UI_MPANEL_MEDIUM));
-    CHECK_EQ(p.tiles, 3);
+    CHECK_EQ(p.tiles, 4);                               /* 1.6a S4c-2 (CHANGED): four apps, 6 rows; Settings row 3 */
     CHECK(p.psize == UI_MPANEL_MEDIUM && p.pstyle == UI_MPANEL_GRID && !p.query && p.match == 0 && !p.field);
-    CHECK_EQ(ui_menu_count(&p), 5);
+    CHECK_EQ(ui_menu_count(&p), 6);
     p.tiles = 10;
     CHECK_EQ(ui_menu_count(&p), 12);
     CHECK_EQ(ui_menu_row_action(&p, 0), UI_MENU_FILES);
     CHECK_EQ(ui_menu_row_action(&p, 2), UI_MENU_ABOUT);
-    CHECK_EQ(ui_menu_row_action(&p, 3), UI_MENU_M_TILE);
+    CHECK_EQ(ui_menu_row_action(&p, 3), UI_MENU_SETTINGS);
+    CHECK_EQ(ui_menu_row_action(&p, 4), UI_MENU_M_TILE);
     CHECK_EQ(ui_menu_row_action(&p, 9), UI_MENU_M_TILE);
     CHECK_EQ(ui_menu_row_action(&p, 10), UI_MENU_POWER);
     CHECK_EQ(ui_menu_row_action(&p, 11), UI_MENU_M_ALL);
@@ -177,7 +182,10 @@ static void test_sizes_and_rows(void)
     CHECK(strcmp(a0.label, "Files") == 0 && a0.icon == UI_ICON_FOLDER && a0.tile == UI_TILE_FILES);
     CHECK(strcmp(a1.label, "Console") == 0 && a1.icon == UI_ICON_CONSOLE && a1.tile == UI_TILE_CONSOLE);
     CHECK(strcmp(a2.label, "About") == 0 && a2.icon == UI_ICON_ABOUT && a2.tile == UI_TILE_ABOUT);
-    CHECK(strcmp(a3.label, "") == 0 && a3.icon == UI_ICON_NONE && a3.tile == 0);
+    /* 1.6a S4c-2 (CHANGED): tile 3 is Settings; past the apps (4) nothing, as tile 3 was. */
+    struct ui_menu_tile a4 = ui_menu_app_tile(4);
+    CHECK(strcmp(a3.label, "Settings") == 0 && a3.icon == UI_ICON_SETTINGS && a3.tile == UI_TILE_SETTINGS);
+    CHECK(strcmp(a4.label, "") == 0 && a4.icon == UI_ICON_NONE && a4.tile == 0);
     /* The tiles' menus. */
     /* 1.5 stage 15f (CHANGED, note (17)(e)): Pin to taskbar after a divider: 44 -> 89 dp, 1 -> 2 rows. */
     ui_menu_size(UI_MENU_M_APP, 4, &w, &h);
@@ -266,17 +274,21 @@ static void test_rows_hit(void)
     CHECK(same_rect(ui_menu_row_rect(&m, 0), 260, 168, 84, 84));
     CHECK(same_rect(ui_menu_row_rect(&m, 1), 344, 168, 84, 84));
     CHECK(same_rect(ui_menu_row_rect(&m, 2), 428, 168, 84, 84));
-    CHECK(same_rect(ui_menu_row_rect(&m, 3), 632, 668, 144, 40));          /* Power... */
-    CHECK(same_rect(ui_menu_row_rect(&m, 4), 656, 128, 112, 32));          /* All apps */
-    CHECK(ui_rect_empty(ui_menu_row_rect(&m, 5)));
+    /* 1.6a S4c-2 (CHANGED, this block): Settings is tile 3, at (512, 168);
+     * Power... row 3 -> 4, All apps 4 -> 5, the first empty place the fifth. */
+    CHECK(same_rect(ui_menu_row_rect(&m, 3), 512, 168, 84, 84));           /* Settings */
+    CHECK(same_rect(ui_menu_row_rect(&m, 4), 632, 668, 144, 40));          /* Power... */
+    CHECK(same_rect(ui_menu_row_rect(&m, 5), 656, 128, 112, 32));          /* All apps */
+    CHECK(ui_rect_empty(ui_menu_row_rect(&m, 6)));
     CHECK(ui_rect_empty(ui_menu_row_rect(&m, -1)));
     CHECK_EQ(ui_menu_row_at(&m, 261, 200), 0);
     CHECK_EQ(ui_menu_row_at(&m, 343, 200), 0);
     CHECK_EQ(ui_menu_row_at(&m, 344, 200), 1);
     CHECK_EQ(ui_menu_row_at(&m, 500, 200), 2);
-    CHECK_EQ(ui_menu_row_at(&m, 520, 200), -1);     /* no fourth tile */
-    CHECK_EQ(ui_menu_row_at(&m, 700, 690), 3);
-    CHECK_EQ(ui_menu_row_at(&m, 700, 140), 4);
+    CHECK_EQ(ui_menu_row_at(&m, 520, 200), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 604, 200), -1);     /* no fifth tile */
+    CHECK_EQ(ui_menu_row_at(&m, 700, 690), 4);
+    CHECK_EQ(ui_menu_row_at(&m, 700, 140), 5);
     CHECK_EQ(ui_menu_row_at(&m, 655, 140), -1);     /* the heading "Pinned" */
     CHECK_EQ(ui_menu_row_at(&m, 700, 160), -1);     /* below All apps */
     CHECK_EQ(ui_menu_row_at(&m, 300, 90), -1);      /* the search part */
@@ -284,7 +296,7 @@ static void test_rows_hit(void)
     CHECK_EQ(ui_menu_row_at(&m, 300, 660), -1);     /* the footer's divider */
     CHECK_EQ(ui_menu_row_at(&m, 259, 200), -1);     /* the grid's left margin */
     CHECK_EQ(ui_menu_row_at(&m, 631, 690), -1);
-    CHECK_EQ(ui_menu_row_at(&m, 775, 690), 3);
+    CHECK_EQ(ui_menu_row_at(&m, 775, 690), 4);
     CHECK_EQ(ui_menu_row_at(&m, 776, 690), -1);
     CHECK_EQ(ui_menu_row_at(&m, 700, 708), -1);     /* below Power... */
     CHECK_EQ(ui_menu_row_at(&m, 100, 700), -1);     /* outside */
@@ -306,8 +318,9 @@ static void test_rows_hit(void)
     CHECK(same_rect(ui_menu_panel_area(&sz), 272, 280, 480, 336));         /* 160 + 120 .. 720 - 104 */
     CHECK(ui_menu_panel_fit(&sz) == 4);                                   /* 4 x 76 = 304; 5 x 76 = 380 */
     CHECK(same_rect(ui_menu_row_rect(&sz, 1), 272 + 24 + 72, 280, 72, 76));     /* (480 - 432) / 2 = 24 */
-    CHECK(same_rect(ui_menu_row_rect(&sz, 3), 272 + 480 - 16 - 144, 656 + 12, 144, 40));
-    CHECK(same_rect(ui_menu_row_rect(&sz, 4), 272 + 480 - 24 - 112, 240, 112, 32));
+    /* 1.6a S4c-2 (CHANGED): Power... 3 -> 4, All apps 4 -> 5. */
+    CHECK(same_rect(ui_menu_row_rect(&sz, 4), 272 + 480 - 16 - 144, 656 + 12, 144, 40));
+    CHECK(same_rect(ui_menu_row_rect(&sz, 5), 272 + 480 - 24 - 112, 240, 112, 32));
     ui_menu_init(&sz, UI_MENU_M, 4, ui_menu_place_panel(4, 800, 560, UI_MPANEL_LARGE));
     sz.psize = UI_MPANEL_LARGE;
     CHECK(same_rect(sz.r, 80, 8, 640, 544));
@@ -362,15 +375,16 @@ static void test_keyboard(void)
     /* 1.5 stage 15b (CHANGED): four rows in the M menu, six in the desktop
      * menu. 1.5 stage 15e: the M panel's three tiles and Power..., the same.
      * 1.6a R4-3 (CHANGED): and All apps, row 4 (ui_menu_next is not the
-     * panel's keys, ui_menu_grid_move is: this proves the row count only). */
+     * panel's keys, ui_menu_grid_move is: this proves the row count only).
+     * 1.6a S4c-2 (CHANGED): six rows with Settings, the last 4 -> 5. */
     CHECK_EQ(ui_menu_next(&m, 1), 0);
-    CHECK_EQ(ui_menu_next(&m, -1), 4);
+    CHECK_EQ(ui_menu_next(&m, -1), 5);
     m.sel = 0;
     CHECK_EQ(ui_menu_next(&m, 1), 1);
-    CHECK_EQ(ui_menu_next(&m, -1), 4);              /* wraps */
-    m.sel = 4;
+    CHECK_EQ(ui_menu_next(&m, -1), 5);              /* wraps */
+    m.sel = 5;
     CHECK_EQ(ui_menu_next(&m, 1), 0);
-    CHECK_EQ(ui_menu_next(&m, -1), 3);
+    CHECK_EQ(ui_menu_next(&m, -1), 4);
     /* 1.5 stage 15e: the M panel's grid (10 tiles in two rows of 6, Power... row 10). */
     m.tiles = 10;
     m.sel = -1;
@@ -432,7 +446,8 @@ static void test_search(void)
     CHECK(!ui_menu_panel_searching(&m));
     CHECK(ui_rect_empty(ui_menu_panel_field(&m)));
     ui_menu_panel_search(&m, "");                       /* search on, nothing typed */
-    CHECK(!ui_menu_panel_searching(&m) && m.match == 0 && ui_menu_panel_shown(&m) == 3);
+    CHECK(!ui_menu_panel_searching(&m) && m.match == 0 && ui_menu_panel_shown(&m) == 4);
+    /* 1.6a S4c-2 (CHANGED here and below): 3 -> 4 apps; Power... 3 -> 4, All apps 4 -> 5. */
     CHECK(same_rect(ui_menu_panel_field(&m), 256, 72, 512, 40));
     ui_menu_panel_search(&m, "co");
     CHECK(ui_menu_panel_searching(&m) && m.match == 0x2 && ui_menu_panel_shown(&m) == 1);
@@ -440,14 +455,14 @@ static void test_search(void)
     CHECK(ui_rect_empty(ui_menu_row_rect(&m, 0)) && ui_rect_empty(ui_menu_row_rect(&m, 2)));
     CHECK(same_rect(ui_menu_row_rect(&m, 1), 260, 168, 84, 84));          /* Console in the first place */
     CHECK_EQ(ui_menu_row_at(&m, 300, 200), 1);
-    CHECK(same_rect(ui_menu_row_rect(&m, 3), 632, 668, 144, 40));         /* Power... and All apps stay */
-    CHECK(same_rect(ui_menu_row_rect(&m, 4), 656, 128, 112, 32));
+    CHECK(same_rect(ui_menu_row_rect(&m, 4), 632, 668, 144, 40));         /* Power... and All apps stay */
+    CHECK(same_rect(ui_menu_row_rect(&m, 5), 656, 128, 112, 32));
     m.sel = 1;                                          /* the keys over the one tile shown */
-    CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 3);
-    CHECK_EQ(ui_menu_grid_move(&m, -1, 0), 3);
-    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 3);
+    CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 4);
+    CHECK_EQ(ui_menu_grid_move(&m, -1, 0), 4);
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 4);
     CHECK_EQ(ui_menu_grid_move(&m, 0, -1), UI_MENU_GRID_TO_FIELD);
-    m.sel = 3;
+    m.sel = 4;
     CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 1);
     m.sel = 0;                                          /* a tile not shown: as nothing selected */
     CHECK_EQ(ui_menu_grid_move(&m, 1, 0), 1);
@@ -457,7 +472,9 @@ static void test_search(void)
     CHECK(m.match == 0 && ui_menu_panel_shown(&m) == 0 && ui_menu_panel_first(&m) == -1);
     CHECK(ui_menu_panel_pages(&m) == 1);
     m.sel = -1;
-    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 3);           /* nothing shown: Power... */
+    CHECK_EQ(ui_menu_grid_move(&m, 0, 1), 4);           /* nothing shown: Power... */
+    ui_menu_panel_search(&m, "s");                      /* 1.6a S4c-2: Settings */
+    CHECK(m.match == 0x8 && ui_menu_panel_first(&m) == 3);
     /* Pins never match; the page goes back to 0 while searching, and the
      * tiles' pages come back when the search is cleared. */
     m.tiles = 35;

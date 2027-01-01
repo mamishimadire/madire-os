@@ -180,10 +180,73 @@ def guide_tokens(root=ROOT, headers=None):
 
 
 def colours(root=ROOT):
-    """The tokens of the theme in use (1.6a S4b: set_light)."""
-    if LIGHT:
-        return light_tables(root)[0]
-    return {t: v for t, v, _ in guide_tokens(root)}
+    """The tokens of the theme in use (1.6a S4b: set_light), with the accent
+    in use (1.6a S4c: set_accent)."""
+    return theme_colours(LIGHT, ACCENT, root)
+
+
+ACCENT, BACKGROUND = 0, 0               # 1.6a S4c: set_accent, set_background (0: Blue, the Madire wallpaper)
+ACCENT_NAMES = ("Blue", "Teal", "Green", "Amber", "Orange", "Rose", "Purple", "Slate")
+BACKGROUND_NAMES = ("Madire wallpaper", "Night", "Ocean", "Pine", "Sand", "Clay", "Rose", "Plum", "Graphite")
+
+
+def theme_colours(light, accent, root=ROOT):
+    """1.6a S4c: a theme's tokens with an accent's seven (Blue: the theme's own)."""
+    tok = dict(light_tables(root)[0]) if light else {t: v for t, v, _ in guide_tokens(root)}
+    if accent:
+        tok.update(accent_tables(root)[0][(ACCENT_NAMES[accent], bool(light))])
+    return tok
+
+
+def accent_tables(root=ROOT):
+    """1.6a S4c: section 19's accents and backgrounds: ({(name, light):
+    {token: 0xRRGGBB}}, {name: (Dark, Light)})."""
+    acc, back, head = {}, {}, None
+    text = open(os.path.join(root, "docs/design/design-guide.md"), encoding="utf-8").read().split("\n## 19.", 1)[-1]
+    for line in text.split("\n"):
+        if not line.startswith("|"):
+            head = None
+            continue
+        cols = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
+        if cols[0] in ("Accent", "Background"):
+            head = cols
+        elif head and not set(cols[0]) <= set("-"):
+            vals = [int(c[1:], 16) for c in cols[1:] if re.fullmatch(r"#[0-9A-F]{6}", c)]
+            if head[0] == "Accent" and len(vals) == 7 and cols[1] in ("Dark", "Light"):
+                acc[(cols[0], cols[1] == "Light")] = dict(zip(head[2:], vals))
+            elif head[0] == "Background" and len(vals) == 2:
+                back[cols[0]] = tuple(vals)
+            else:
+                raise ValueError("Design Guide, section 19: a bad row: %s" % line)
+    return acc, back
+
+
+def solid_rgb(light, k):
+    """Background k's colour (1 to 8; wallpaper_solid_rgb)."""
+    return accent_tables()[1][BACKGROUND_NAMES[k]][1 if light else 0]
+
+
+def _drop_kept():
+    global _CICON_TOK
+    _CICON_TOK = None
+    for kept in (_glows, _glow_frosts, _backgrounds, _desk_cache, _frosts):
+        kept.clear()
+
+
+def set_accent(i):
+    """1.6a S4c: the accent of every later rendering."""
+    global ACCENT
+    if i != ACCENT:
+        ACCENT = i
+        _drop_kept()
+
+
+def set_background(i):
+    """1.6a S4c: the background of every later rendering."""
+    global BACKGROUND
+    if i != BACKGROUND:
+        BACKGROUND = i
+        _drop_kept()
 
 
 # ---- The Light theme (1.6a S4b; the Design Guide, section 19) ----
@@ -219,7 +282,7 @@ def set_light(on):
     """The theme of every later rendering: the colours (colours()), the
     amounts that differ (below) and the wallpaper. What was drawn in the
     other theme and kept is dropped."""
-    global LIGHT, _CICON_TOK, M_EDGE_RGB, M_EDGE_ALPHA, TASK_EDGE_ALPHA, PATH_EDGE_ALPHA, DOT_MIN_ALPHA
+    global LIGHT, M_EDGE_RGB, M_EDGE_ALPHA, TASK_EDGE_ALPHA, PATH_EDGE_ALPHA, DOT_MIN_ALPHA
     global DESK_PLATE_A, DESK_CUT_A, LIST_CUT_A, SHADOW_WINDOW, SHADOW_TASKBAR, LABEL_SHADOW_RGB
     LIGHT = bool(on)
     a = {k: v[1 if on else 0] for k, v in light_tables()[1].items()}
@@ -229,9 +292,7 @@ def set_light(on):
     SHADOW_WINDOW = SHADOW_WINDOW[:2] + (a["shadow"],)
     SHADOW_TASKBAR = SHADOW_TASKBAR[:2] + (a["shadow"],)
     LABEL_SHADOW_RGB = a["label.shadow"]
-    _CICON_TOK = None
-    for kept in (_glows, _glow_frosts, _backgrounds, _desk_cache, _frosts):
-        kept.clear()
+    _drop_kept()
 
 
 def c_defines(path):
@@ -760,11 +821,16 @@ ICONS.update({
     # 1.6a R4-3: the search fields' magnifier and the App grid button's nine dots.
     "search": [arc(10.5, 10.5, 6.5, 0, 360, 30), [(15.5, 15.5), (20, 20)]],
     "apps": [[(x, y)] for y in (6, 12, 18) for x in (6, 12, 18)],
+    # 1.6a S4c-2: Madire Settings (a gear: two circles, eight teeth) and its Colours page (a palette).
+    "settings": [arc(12, 12, 3, 0, 360, 30), arc(12, 12, 6.5, 0, 360, 15)] +
+                [[(12 + 6.5 * c, 12 + 6.5 * d), (12 + 9.3 * c, 12 + 9.3 * d)] for c, d in (
+                    (1, 0), (.707, .707), (0, 1), (-.707, .707), (-1, 0), (-.707, -.707), (0, -1), (.707, -.707))],
+    "palette": [arc(12, 12, 9, 0, 360, 15), [(8, 10)], [(12, 7.5)], [(16, 10)], [(15.5, 14.5)]],
 })
 S12_ICON_ORDER = ["new_folder", "new_file", "open", "rename", "list", "grid", "check", "place_home", "place_desktop",
                   "place_documents", "place_downloads", "place_pictures", "place_music", "place_videos",
                   "place_trash", "place_thispc", "cut", "copy", "paste", "restore", "chevron_down",
-                  "pin", "unpin", "more", "search", "apps"]
+                  "pin", "unpin", "more", "search", "apps", "settings", "palette"]
 ICON_ORDER = ["M", "console", "about", "restart", "calculator", "close", "plus", "minus", "times", "divide",
               "backspace", "chevron", "minimise", "maximise", "unmaximise", "power", "back", "forward", "up"]
 
@@ -1142,7 +1208,7 @@ def cicon(scr, name, x, y, p, mono=None, on=None, dim=0, slate=False):
     global _CICON_TOK
     if _CICON_TOK is None:
         _CICON_TOK = (colours(), {t: v for t, v, _ in guide_tokens()})
-    tok = _CICON_TOK[1 if slate else 0]
+    tok = _CICON_TOK[1 if slate and LIGHT else 0]        # 1.6a S4c: in Dark the accent in use, as ui_theme_on_slate
     for colour, cov in cicon_cov(name, p):
         c = tok[colour] if mono is None else mono
         if mono is None and on is not None and dim > 0:
@@ -1654,7 +1720,11 @@ def scene_background(scr, tok, s):
     (26/256) at 60 % of the height, its centre at 0.58 W (make-wallpaper.py's
     desktop_wallpaper; until R1 the 1.2 wallpaper with the splash's M)."""
     W, H = scr.w, scr.h
-    if (W, H) not in _glows:            # 1.6a R4-3: kept for the next scene of the same run (--many)
+    if BACKGROUND:                      # 1.6a S4c: one plain colour, no logo
+        c = solid_rgb(LIGHT, BACKGROUND)
+        scr.pix = bytearray(bytes((c >> 16, c >> 8 & 255, c & 255)) * (W * H))
+        return "the background %s" % BACKGROUND_NAMES[BACKGROUND]
+    if (W, H) not in _glows:          # 1.6a R4-3: kept for the next scene of the same run (--many)
         _glows[(W, H)] = bytes((MW.desktop_wallpaper_light if LIGHT else MW.desktop_wallpaper)(W, H))
     scr.pix = bytearray(_glows[(W, H)])
     lox, loy, ls = MW.glow_logo_place(W, H)
@@ -2399,10 +2469,11 @@ def task_tip(scr, tok, s, r, shown):
 TASK_TILE_RADIUS, TASK_EDGE_ALPHA, TASK_PRESS_MIX = 9, 102, 31     # the open dot: accent.2 (the table)
 TASK_PRESS_RGB = 0x000000           # ui_window.h: pressed, 0.12 toward black
 DOT_MIN_ALPHA, PATH_EDGE_ALPHA, LABEL_SHADOW_RGB = 128, 102, 0x000000   # 1.6a S4b: Dark's (set_light)
-TILE_RGB = {"folder": 0x1E6FD9, "console": 0x334155, "about": 0x0F2A4A}
+TILE_RGB = {"folder": 0x1E6FD9, "console": 0x334155, "about": 0x0F2A4A, "settings": 0x475569}   # 1.6a S4c-2: the last
 TILE_PIN = 0x334155                     # a tile with no app colour (a pinned item, a window): slate
 # An app's pin and window take its colour (files_app.c's fa_tpin_app_tiles, the windows' tile).
-APP_TILE = {"Files": TILE_RGB["folder"], "Console": TILE_RGB["console"], "About": TILE_RGB["about"]}
+APP_TILE = {"Files": TILE_RGB["folder"], "Console": TILE_RGB["console"], "About": TILE_RGB["about"],
+            "Settings": TILE_RGB["settings"]}
 # desktop.c's ui_wm_set_fixed: Files' and Console's tiles, always first.
 FIXED_PINS = [{"key": "Files", "title": b"Files", "icon": "folder", "tile": APP_TILE["Files"]},
               {"key": "Console", "title": b"Console", "icon": "console", "tile": APP_TILE["Console"]}]
@@ -2558,14 +2629,16 @@ def console_window(scr, tok, s, r, active, close, grid, extra=None):
            lambda scr_, r_: console_client(scr_, s, r_, grid), extra)
 
 
-WINDOW_BUTTONS = {"About": {"min", "max"}, "Console": {"min"}}     # 1.5 stage 8 (desktop.c)
-WINDOW_RESIZABLE = {"About"}     # 1.5 stage 9 (desktop.c): its own size the smallest
+WINDOW_BUTTONS = {"About": {"min", "max"}, "Console": {"min"},     # 1.5 stage 8 (desktop.c)
+                  "Settings": {"min", "max"}}                       # 1.6a S4c-2
+WINDOW_RESIZABLE = {"About", "Settings"}     # 1.5 stage 9 (desktop.c): its own size the smallest (Settings': settings_open)
 EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM = 1, 2, 4, 8           # ui_window.h's UI_EDGE_*
 SNAP_LEFT, SNAP_RIGHT = 1, 2                                        # 1.5 stage 9b: UI_SNAP_*
 SHORTCUT_NAMES = {"up": "Super+Up", "down": "Super+Down", "left": "Super+Left", "right": "Super+Right",
                   "show_desktop": "Super+D", "minimise_all": "Super+M", "restore_all": "Super+Shift+M",
                   "about": "Super+Pause", "close": "Alt+F4"}
 WINDOW_LOOK = {"About": ("about", ABOUT_TITLE), "Console": ("console", CONSOLE_TITLE),
+               "Settings": ("settings", b"Settings"),       # 1.6a S4c-2
                "Files": ("folder", b"Files")}       # 1.5 stage 12 (the Text Viewer's: its file's name)
 
 
@@ -2688,6 +2761,9 @@ class WM:
             if self.edges(win, x, y):                   # 1.5 stage 9: after the buttons
                 return "resize", win
             if hd:                                      # 1.6a R3: only a header's grip
+                if win["name"] == "Settings":           # 1.6a S4c-2: no grip: the header left of the buttons
+                    left = part_rect(win["r"], self.s, win["buttons"], "minimise", hd)[0]
+                    return ("title" if x < left and y < win["r"][1] + head_h(self.s, hd) else "body"), win
                 # the grip as fa_grip_set sets it: the layout's (the view given, else a folder's)
                 g = files_layout(win["r"], self.s, win.get("view") or {"bar": "none"})["grip"]
                 return ("title" if self.inside(g, x, y) else "body"), win
@@ -2929,9 +3005,9 @@ class WM:
                "snapped": 0,                                                # 1.5 stage 9b
                # 1.5 stage 15f: the key of the pin its button sits on (an app's name; the Text Viewer's
                # file, set by the caller; files_app.c, desktop.c)
-               "pin_key": name if name in ("Files", "Console", "About") else None,
+               "pin_key": name if name in ("Files", "Console", "About", "Settings") else None,
                "tile": APP_TILE.get(name),      # 1.6a R4-2c: its tile's colour (desktop.c, files_app.c)
-               "header": name == "Files"}       # 1.6a R3: files_app.c's 48 dp header
+               "header": name in ("Files", "Settings")}     # 1.6a R3: files_app.c's 48 dp header; S4c-2: Settings'
         win["r"] = self.place(w, h)
         self.changes += 1
         self.z.append(win)
@@ -3565,6 +3641,8 @@ def desktop_windows(w, h, clock, windows, shell=None, desk=None, desk_dialog=Non
                           win["viewer"], win.get("extra"))
         elif win.get("grid") is not None:
             console_window(scr, tok, s, win["r"], win["active"], win["close"], win["grid"], win.get("extra"))
+        elif win.get("settings") is not None:                       # 1.6a S4c-2
+            settings_window(scr, tok, s, win["r"], win["active"], win["close"], win["settings"], win.get("extra"))
         else:
             about_window(scr, tok, s, win["r"], win["active"], win["close"], win["values"], win.get("extra"))
         if see:                                                     # 1.6a R3 (decision Q1); R4 (Q7)
@@ -5293,8 +5371,10 @@ MENU_DEFS = {
     # Power...); 640 x 720 dp before it is fitted above the taskbar (the owner's decision, 2026-12-07).
     # 1.6a R4-3: the Medium size, 560 x 672 dp; no header row (the owner's Q8).
     "M": {"w": 560, "h": 672, "header": False, "rows": [], "dividers": [],
-          "labels": [b"Files", b"Console", b"About", b"Power..."], "icons": ["open", "console", "about", "power"],
-          "actions": ["files", "console", "about", "power"]},
+          # 1.6a S4c-2: Settings, the fourth app.
+          "labels": [b"Files", b"Console", b"About", b"Settings", b"Power..."],
+          "icons": ["open", "console", "about", "settings", "power"],
+          "actions": ["files", "console", "about", "settings", "power"]},
     # 1.5 stage 15b (C6b, C7; the owner's S15 rows): the desktop menu with the Files features.
     # 1.6a D2 (R-18; CHANGED from 264 x 242 with New Folder and New File): View, Sort by and New open the
     # child menus below (MENU_CHILD).
@@ -5559,7 +5639,7 @@ MENU_ALTS = {("Files item", 8): (b"Unpin from M panel", "unpin", "unpin"),
                              ("Taskbar button close only", 1))}}
 
 # ---- 1.5 stage 15e (note (17)(d)): the M panel (ui_menu.h; the owner's decision, 2026-12-07: Windows 11's size) ----
-MENU_APPS, MENU_TILES_MAX, MENU_COLS = 3, 35, 6
+MENU_APPS, MENU_TILES_MAX, MENU_COLS = 4, 36, 6          # 1.6a S4c-2: 3, 35 before Settings
 PANEL_PLACES = (b"Desktop", b"Documents", b"Downloads", b"Pictures", b"Music", b"Videos")
 PANEL_PLACE_ICONS = ("desktop", "documents", "downloads", "pictures", "music", "videos")
 # 1.6a R4-3 (CHANGED; the owner's decisions on R4-3's pre-code report, 26 Dec 2026): the sizes
@@ -5573,8 +5653,8 @@ PANEL_TILE_Y, PANEL_TILE_R, PANEL_POWER_W = 6, 12, 144
 PANEL_HEADING, PANEL_HEADING_SEARCH, PANEL_ALL = b"Pinned", b"Apps", b"All apps"
 PANEL_NONE, PANEL_PLACEHOLDER = b"No apps match", b"Search apps"
 QUERY_CAP = 32                                          # desktop.c's DESK_QUERY_CAP
-PANEL_APP_ICONS = ("folder", "console", "about")       # the taskbar's (white silhouettes on their tiles)
-PANEL_APP_TILES = (TILE_RGB["folder"], TILE_RGB["console"], TILE_RGB["about"])
+PANEL_APP_ICONS = ("folder", "console", "about", "settings")   # the taskbar's (white silhouettes on their tiles)
+PANEL_APP_TILES = tuple(TILE_RGB[k] for k in PANEL_APP_ICONS)
 
 
 def panel_def(m):
@@ -6271,7 +6351,8 @@ class DeskKeys:
     SUPER = {"meta_l": 1, "meta_r": 2}
     WITH_SUPER = {"up": "up", "down": "down", "left": "left", "right": "right", "pause": "about",
                   "d": "show_desktop", "e": "files",          # 1.5 stage 12: Super+E opens Files
-                  "t": "taskbar"}                             # 1.5 stage 15f: Super+T, the taskbar's focus
+                  "t": "taskbar",                             # 1.5 stage 15f: Super+T, the taskbar's focus
+                  "i": "settings"}                            # 1.6a S4c-2: Super+I opens Settings
 
     def __init__(self):
         self.held, self.other = 0, False
@@ -6874,7 +6955,7 @@ class Menus:
         self.menu_tile = tile
         # 1.5 stage 15f: the Pin to taskbar row (an app's key: its name; a pin's: the caller's path).
         kind = "M app tile" if tile < MENU_APPS else "M pinned tile"
-        key = ("Files", "Console", "About")[tile] if tile < MENU_APPS else self.tile_key(tile)
+        key = MENU_DEFS["M"]["labels"][tile].decode() if tile < MENU_APPS else self.tile_key(tile)
         greyed, alt = self.tpin_bits(key, len(MENU_DEFS[kind]["rows"]) - 1)
         self.open_kind(kind, x, y, by_key, greyed, 0, alt)
 
@@ -7065,7 +7146,8 @@ class Menus:
         if action in ("about", "console"):
             self.wm_open("About" if action == "about" else "Console")
             self.done = action
-        elif action[:2] in ("f_", "e_", "d_") or action in ("files", "pin", "unpin", "tpin", "tunpin"):
+        elif action[:2] in ("f_", "e_", "d_") or action in ("files", "settings", "pin", "unpin", "tpin", "tunpin"):
+            # 1.6a S4c-2: "settings", the M menu's Settings (the caller opens it)
             # 1.6a D2: "d_", View's and Sort by's rows (files_app.c)
             # 1.5 stage 13: a Files row (files_app_menu); 15b: the M menu's Files; 15d: a text menu's row;
             # 15e: the item menus' Pin row (desktop.c or files_app.c acts on it; nothing here)
@@ -7742,6 +7824,326 @@ def scene_appgrid(scr, tok, s, name):
                           (", the field focused" if g["field"] else "", ", no backdrop" if plain else ""))
 
 
+# ---- 1.6a S4c: Madire Settings (kernel/display/ui_settings.h's rules) ----
+
+SETTINGS_SIZE, SETTINGS_MIN = (720, 552), (720, 528)
+SET_PAGES = ("Home", "Colours", "Background", "Desktop", "About")
+SET_ICONS = ("place_home", "palette", "place_pictures", "place_desktop", "about")
+SET_GLASS = ("Subtle", "Medium", "Strong")
+SET_SIZES = ("Small", "Medium", "Large")
+SET_NOTES = (None, "Live mode: changes last until you turn Madire off.",
+             "/home is read-only: changes last until you restart.")
+# The controls' numbers (ui_settings.h's enum): each group's first and count.
+SET_GROUPS = {"nav": (1, 5), "card": (6, 4), "mode": (10, 2), "accent": (12, 8), "glass": (20, 3), "tile": (23, 9),
+              "size": (32, 3), "auto": (35, 1), "align": (36, 1), "show": (37, 1), "copy": (38, 1)}
+SET_ON_PAGE = (("nav", "card"), ("nav", "mode", "accent", "glass"), ("nav", "tile"),
+               ("nav", "size", "auto", "align", "show"), ("nav", "copy"))
+
+
+def settings_state(**kw):
+    """A state of the window: what ui_settings.h's struct holds."""
+    v = {"page": 0, "light": LIGHT, "accent": 0, "background": 0, "glass": 1, "note": 0, "desk_on": True, "size": 1,
+         "auto": False, "align": True, "show": True, "focus": 0, "hover": 0, "ring": False,
+         "about": (b"1.6", b"Limine 12.9.3", DUMP_DISPLAY, b"127 MB", DISK_TEXTS["rw"][0])}
+    v.update(kw)
+    return v
+
+
+def _set_at(s, r, x, y, w, h):
+    """A rectangle of the page's 472 dp column, in dp from its left and the window's top."""
+    side = r[0] + px(200, s)
+    cx = side + (r[0] + r[2] - side - px(472, s)) // 2
+    return (cx + px(x, s), r[1] + px(y, s), px(w, s), px(h, s))
+
+
+def settings_rect(v, s, r, part):
+    """A control's rectangle, or None when it is not on the page."""
+    for name in SET_ON_PAGE[v["page"]]:
+        first, n = SET_GROUPS[name]
+        if first <= part < first + n:
+            break
+    else:
+        return None
+    i, t = part - first, 60 + (42 if v["note"] else 0)
+    if name == "nav":
+        return (r[0] + px(10, s), r[1] + px(56 + 38 * i, s), px(180, s), px(34, s))
+    if name == "glass" or name == "size":
+        return _set_at(s, r, 229 + 76 * i, t + (344 if name == "glass" else 60), 76, 26)
+    x, y, w, h = {"card": (i % 2 * 240, 48 + i // 2 * 132, 232, 120), "mode": (i * 240, 24, 232, 142),
+                  "accent": (18 + 42 * i, 242, 28, 28), "tile": (i % 5 * 97, 216 + i // 5 * 92, 84, 56),
+                  "auto": (416, 120, 40, 22), "align": (416, 178, 40, 22), "show": (416, 236, 40, 22),
+                  "copy": (368, 32, 88, 32)}[name]
+    return _set_at(s, r, x, t + y, w, h)
+
+
+def settings_client(scr, s, r, v):
+    """The window's content at r, in state v (settings_state)."""
+    light, acc, bg = v["light"], v["accent"], v["background"]
+    T = theme_colours(light, acc)
+    F, B, SM = font(s, False), font(s, True), font_small(s)
+    d = lambda n: px(n, s)
+    ring_part = v["focus"] if v["ring"] else 0
+    top = 60 + (42 if v["note"] else 0)
+    cx = _set_at(s, r, 0, 0, 1, 1)[0]
+    at = lambda x, y, w, h: _set_at(s, r, x, y, w, h)
+
+    def tx(f, x, y, t, c):
+        text(scr, f, x, y, t if isinstance(t, bytes) else t.encode("latin-1"), T[c])
+
+    def mid(f, x, w, y, t, c):
+        tx(f, x + _tdiv(w - text_w(f, t.encode("latin-1")), 2), y, t, c)
+
+    def right(f, x1, y, t, c):
+        t = t if isinstance(t, bytes) else t.encode("latin-1")
+        tx(f, x1 - text_w(f, t), y, t, c)
+
+    def rr(q, rad, c, a=256):
+        fill_round_aa(scr, q, d(rad), c, a)
+
+    def card(q, edge="border"):
+        rr(q, 12, T["surface"])
+        frame_round_aa(scr, q, d(12), d(1), T[edge], 256)
+
+    def ring(q, rad, by=4, c="accent"):
+        frame_round_aa(scr, inflate(q, d(by)), d(rad + by), d(2), T[c], 256)
+
+    def check(x, y):
+        rr((x, y, d(20), d(20)), 10, T["accent"])
+        icon(scr, "check", x + d(3), y + d(3), d(14), T["text.on.accent"])
+
+    def head(y, t, line=None):
+        tx(B, cx, r[1] + d(y), t, "text")
+        if line:
+            tx(SM, cx, r[1] + d(y + 19), line, "text.muted")
+
+    def rect_of(name, i=0):
+        return settings_rect(v, s, r, SET_GROUPS[name][0] + i)
+
+    def num(name, i=0):
+        return SET_GROUPS[name][0] + i
+
+    def mini(q, lt, ground):
+        """A small desktop of the theme lt."""
+        t = theme_colours(lt, acc)
+        x, y, w, h = q
+        rr(q, 8, solid_rgb(lt, ground) if ground else t["bg.base"])
+        if not ground:
+            for k in range(5):
+                rr((x + w * 2 // 5 + d(6 * k), y + h // 3 + d(5 * k), w // 2 - d(12 * k), h // 2 - d(8 * k)), 20,
+                   t["accent.glow"], 34)
+        vx, vy, vw, vh = x + w // 5, y + h // 6, w * 11 // 20, h // 2
+        rr((vx, vy, vw, vh), 6, t["surface.window"])
+        frame_round_aa(scr, (vx, vy, vw, vh), d(6), d(1), t["border.window"], 256)
+        rr((vx + d(1), vy + d(1), w // 7, vh - 2 * d(1)), 5, t["surface.side"])
+        for k in range(3):
+            rr((vx + w // 7 + d(10), vy + d(12 + 11 * k), w // 4 - d(9 * k), d(4)), 2, t["text.muted"], 200)
+        bw = w * 2 // 5
+        bx = x + (w - bw) // 2
+        rr((bx, y + h - d(17), bw, d(11)), 5, t["surface.bar"])
+        frame_round_aa(scr, (bx, y + h - d(17), bw, d(11)), d(5), d(1), t["surface.bar.edge"], 256)
+        for k in range(4):
+            rr((bx + d(8 + 11 * k), y + h - d(14), d(6), d(6)), 2, t["text.muted"] if k else t["accent"])
+
+    def three(y, names, group, sel, on):
+        q = at(226, y, 234, 32)
+        rr(q, 8, T["surface.active"])
+        for i, n in enumerate(names):
+            g = at(229 + 76 * i, y + 3, 76, 26)
+            chosen = on and i == sel
+            if chosen:
+                rr(g, 6, T["accent"])
+            mid(B if chosen else F, g[0], g[2], r[1] + d(y + 8), n,
+                "text.on.accent" if chosen else "text" if on else "disabled")
+            if ring_part == num(group, i) and not chosen:
+                frame_round_aa(scr, g, d(6), d(2), T["accent"], 256)
+        if num(group) <= ring_part < num(group, 3):
+            ring(q, 8)
+
+    def switch(name, on, grey):
+        q = rect_of(name)
+        rr(q, 11, T["accent" if on else "switch.off"], 110 if grey else 256)
+        rr((q[0] + d(21 if on else 3), q[1] + d(3), d(16), d(16)), 8, T["text.on.accent"] if on else 0xFFFFFF,
+           140 if grey else 256)
+        if ring_part == num(name):
+            ring(q, 11)
+
+    # The sidebar.
+    fill(scr, (r[0], r[1], d(200), r[3]), T["surface.side"])
+    fill(scr, (r[0] + d(200) - d(1), r[1], d(1), r[3]), T["border"])
+    tx(B, r[0] + d(20), r[1] + d(17), "Settings", "text")
+    for i, name in enumerate(SET_PAGES):
+        q, on = rect_of("nav", i), i == v["page"]
+        if on:
+            rr(q, 7, T["row.sel"])
+            rr((q[0], q[1] + d(8), d(3), d(18)), 1, T["accent"])
+        elif v["hover"] == num("nav", i):
+            rr(q, 7, T["surface.active"])
+        icon(scr, SET_ICONS[i], q[0] + d(12), q[1] + d(8), d(18), T["accent" if on else "text.muted"])
+        tx(B if on else F, q[0] + d(42), q[1] + d(9), name, "text.selected" if on else "text")
+        if ring_part == num("nav", i):
+            ring(q, 9, 0)
+    side = r[0] + d(200)
+    mid(B, side, r[0] + r[2] - side - d(120), r[1] + d(17), SET_PAGES[v["page"]], "text")
+    if v["note"]:
+        q = at(0, 60, 472, 32)
+        rr(q, 8, T["surface.active"])
+        icon(scr, "about", q[0] + d(10), q[1] + d(8), d(16), T["text"])
+        tx(SM, q[0] + d(34), q[1] + d(9), SET_NOTES[v["note"]], "text")
+    page = SET_PAGES[v["page"]]
+    version = v["about"][0].decode("latin-1")
+    if page == "Home":
+        head(top, "Make Madire yours", "Choose a category. Changes apply at once.")
+        icons = "Not available" if not v["desk_on"] else SET_SIZES[v["size"]] + " icons" if v["show"] else "Icons hidden"
+        grid = ("" if not v["desk_on"] else "Auto arrange on" if v["auto"] else
+                "Align to grid on" if v["align"] else "Align to grid off")
+        cards = (("Light" if light else "Dark", "%s accent, %s glass" % (ACCENT_NAMES[acc], SET_GLASS[v["glass"]])),
+                 (BACKGROUND_NAMES[bg], "Changes with Dark and Light" if bg else "Or one of eight colours"),
+                 (icons, grid), ("Madire OS " + version, v["about"][4]))
+        for i, (a, b) in enumerate(cards):
+            q = rect_of("card", i)
+            card(q, "accent" if v["hover"] == num("card", i) else "border")
+            rr((q[0] + d(16), q[1] + d(16), d(36), d(36)), 8, T["row.sel"])
+            icon(scr, SET_ICONS[i + 1], q[0] + d(25), q[1] + d(25), d(18), T["accent"])
+            tx(B, q[0] + d(64), q[1] + d(26), SET_PAGES[i + 1], "text")
+            icon(scr, "chevron", q[0] + d(204), q[1] + d(27), d(14), T["text.muted"])
+            tx(F, q[0] + d(16), q[1] + d(66), a, "text")
+            tx(SM, q[0] + d(16), q[1] + d(88), b, "text.muted")
+            if ring_part == num("card", i):
+                ring(q, 12)
+    elif page == "Colours":
+        head(top, "Mode")
+        for i in range(2):
+            q, on = rect_of("mode", i), (i == 1) == bool(light)
+            card(q, "accent" if v["hover"] == num("mode", i) else "border")
+            mini((q[0] + d(8), q[1] + d(8), d(216), d(100)), i == 1, bg)
+            tx(B if on else F, q[0] + d(14), q[1] + d(117), ("Dark", "Light")[i], "text")
+            if on:
+                frame_round_aa(scr, q, d(12), d(2), T["accent"], 256)
+                check(q[0] + d(202), q[1] + d(114))
+            if ring_part == num("mode", i):
+                ring(q, 12)
+        head(top + 182, "Accent colour", "Used for buttons, switches and the selected row.")
+        card(at(0, top + 224, 472, 64))
+        for i in range(8):
+            q = rect_of("accent", i)
+            rr(q, 14, theme_colours(light, i)["accent"])
+            if i == acc:
+                ring(q, 14, 4, "text")
+                icon(scr, "check", q[0] + d(6), q[1] + d(6), d(16), T["text.on.accent"])
+            if ring_part == num("accent", i):
+                ring(q, 14, 7)
+        right(F, cx + d(454), r[1] + d(top + 249), ACCENT_NAMES[acc], "text")
+        head(top + 304, "Transparency")
+        card(at(0, top + 328, 472, 58))
+        tx(F, cx + d(16), r[1] + d(top + 340), "Glass strength", "text")
+        tx(SM, cx + d(16), r[1] + d(top + 360), "How much shows through", "text.muted")
+        three(top + 341, SET_GLASS, "glass", v["glass"], True)
+    elif page == "Background":
+        card(at(0, top, 472, 156))
+        mini(at(12, top + 12, 210, 132), light, bg)
+        tx(B, cx + d(240), r[1] + d(top + 36), BACKGROUND_NAMES[bg], "text")
+        tx(SM, cx + d(240), r[1] + d(top + 60), "One plain colour" if bg else "The blue glow with the M", "text.muted")
+        tx(SM, cx + d(240), r[1] + d(top + 78), "Changes with Dark and Light", "text.muted")
+        head(top + 172, "Choose a background", "Every colour has a Dark and a Light version.")
+        for i in range(9):
+            q = rect_of("tile", i)
+            if i:
+                rr(q, 8, solid_rgb(light, i))
+            else:
+                mini(q, light, 0)
+            frame_round_aa(scr, q, d(8), d(1), T["text.muted"], 256)
+            if i == bg:
+                ring(q, 8)
+                check(q[0] + d(58), q[1] + d(6))
+            if ring_part == num("tile", i):
+                ring(q, 8, 7)
+            mid(SM, q[0], q[2], q[1] + d(64), BACKGROUND_NAMES[i] if i else "Madire", "text")
+    elif page == "Desktop":
+        t = top + 44
+        head(top, "Desktop icons", "The same choices as the desktop's View menu.")
+        card(at(0, t, 472, 232))
+        for i, (a, b) in enumerate((("Icon size", "How large desktop icons are"),
+                                    ("Auto arrange", "Keeps icons in order, with no gaps"),
+                                    ("Align to grid", "Icons move to the nearest free place"),
+                                    ("Show desktop icons", "Hides icons; your files stay in Desktop"))):
+            tx(F, cx + d(16), r[1] + d(t + 58 * i + 12), a, "text")
+            tx(SM, cx + d(16), r[1] + d(t + 58 * i + 32), b, "text.muted")
+            if i:
+                fill(scr, at(16, t + 58 * i, 440, 1), T["border"])
+        three(t + 13, SET_SIZES, "size", v["size"], v["desk_on"])
+        switch("auto", v["auto"], not v["desk_on"])
+        switch("align", v["align"], not v["desk_on"] or v["auto"])
+        switch("show", v["show"], not v["desk_on"])
+    else:
+        card(at(0, top, 472, 96))
+        q = at(20, top + 16, 64, 64)
+        rr(q, 14, theme_colours(False, 0)["surface.bar"])
+        m = K.fx(56 * q[2], 64 * 210)
+        logo(scr, T, (q[0] << 8) + K.fx(q[2], 2) - 144 * m, (q[1] << 8) + K.fx(q[2], 2) - K.mul(K.fx(167, 2), m), m)
+        tx(B, cx + d(104), r[1] + d(top + 26), "Madire OS " + version, "text")
+        tx(SM, cx + d(104), r[1] + d(top + 50), "Simple. Secure. Further together.", "text.muted")
+        q = rect_of("copy")
+        rr(q, 8, T["surface.hover" if v["hover"] == num("copy") else "surface.active"])
+        mid(F, q[0], q[2], q[1] + d(8), "Copy", "text")
+        if ring_part == num("copy"):
+            ring(q, 8)
+        card(at(0, top + 112, 472, 200))
+        for i, (a, b) in enumerate(zip(ABOUT_LABELS, v["about"])):
+            y = r[1] + d(top + 112 + 40 * i + 13)
+            tx(F, cx + d(16), y, a, "text.muted")
+            right(F, cx + d(456), y, fit(F, b, d(300)), "text")
+            if i:
+                fill(scr, at(16, top + 112 + 40 * i, 440, 1), T["border"])
+
+
+def settings_size(w, bar, s):
+    """desktop.c's setup_windows: 720 x 552 dp, 528 high where that does not
+    fit above the taskbar, never larger than the area; its smallest size."""
+    h = px(SETTINGS_SIZE[1], s)
+    low = px(SETTINGS_MIN[1], s)
+    h = min(h if h <= bar else low, bar)
+    ww = min(px(SETTINGS_SIZE[0], s), w)
+    return ww, h, (ww, min(low, h))
+
+
+def settings_window(scr, tok, s, r, active, close, v, extra=None):
+    extra = dict(extra or {"buttons": {"min", "max"}, "min": "normal", "max": "normal", "maximised": False,
+                           "size": (r[2], r[3])}, grows=True, header=True)
+    window(scr, tok, s, r, b"Settings", "settings", active, close, lambda scr_, r_: settings_client(scr_, s, r_, v), extra)
+
+
+# tests/desktopdump.c's scenes (the same table there).
+SETTINGS_SCENES = {
+    "settings_home": {},
+    "settings_home_key": dict(accent=3, background=2, glass=2, note=1, show=False, focus=7, hover=9, ring=True),
+    "settings_colours": dict(page=1),
+    "settings_background": dict(page=2),
+    "settings_background_key": dict(page=2, accent=5, background=7, note=2, focus=26, hover=1, ring=True),
+    "settings_desktop": dict(page=3),
+    "settings_desktop_key": dict(page=3, accent=2, size=2, auto=True, show=False, focus=35, ring=True),
+    "settings_desktop_off": dict(page=3, accent=6, note=1, desk_on=False, focus=4, ring=True),
+    "settings_about": dict(page=4),
+    "settings_about_key": dict(page=4, accent=7, focus=38, hover=38, ring=True),
+    **{"settings_" + n.lower(): dict(page=1, accent=i, background=i, glass=i % 3, ring=True, hover=10 + i % 2,
+                                     focus=(1, 12, 13, 20, 22, 10, 11, 19)[i])
+       for i, n in enumerate(ACCENT_NAMES) if i},
+}
+
+
+def scene_settings(scr, tok, s, name):
+    """tests/desktopdump.c's scene_settings: the window centred above the
+    taskbar on bg.deep, focused (at 800x600 528 dp high)."""
+    v = settings_state(light=LIGHT, **SETTINGS_SCENES[name])
+    W, H = scr.w, work_h(scr.h, s)
+    w, h = px(SETTINGS_SIZE[0], s), px(SETTINGS_SIZE[1], s)
+    if h > H:
+        h = px(SETTINGS_MIN[1], s)
+    r = (max(0, (W - w) // 2), max(0, (H - h) // 2), w, h)
+    settings_window(scr, theme_colours(LIGHT, v["accent"]), s, r, True, "normal", v, dict(
+        buttons={"min", "max"}, min="normal", max="normal", maximised=False, size=(w, h), fx=True))
+    return "the page %s, the window at (%d, %d) %dx%d" % ((SET_PAGES[v["page"]],) + r)
+
+
 # ---- 1.5 stage 15b: the desktop's icons and dialog (kernel/display/ui_deskicons.h, ui_deskdraw.h) ----
 
 DESK_ICONS_MAX = 128
@@ -7942,20 +8344,25 @@ def desk_draw(scr, tok, v):
         frame_round(scr, v["band"], 0, px(1, s), 15, tok[DESK_BAND])
 
 
-def desk_dialog_new(w, h, s, line1, line2, labels, focus=0, ring=False, st=("normal", "normal"), close="normal"):
+def desk_dialog_new(w, h, s, line1, line2, labels, focus=0, ring=False, st=("normal", "normal"), close="normal",
+                    line3=b""):
     """ui_deskdraw.h's dialog on a w x h screen: centred above the taskbar;
-    labels: [b"OK"] (a message) or [b"Cancel", action] (a question)."""
-    dw, dh, bar = px(360, s), px(172, s), work_h(h, s)     # 1.6a R4-2c: the work area's end
-    return {"r": ((w - dw) // 2, max((bar - dh) // 2, 0), dw, dh), "s": s, "lines": (line1, line2),
+    labels: [b"OK"] (a message) or [b"Cancel", action] (a question). 1.6a
+    S4c-2: a third line (1.5 stage 15e's) makes it 20 dp taller."""
+    dw, dh, bar = px(360, s), px(192 if line3 else 172, s), work_h(h, s)     # 1.6a R4-2c: the work area's end
+    return {"r": ((w - dw) // 2, max((bar - dh) // 2, 0), dw, dh), "s": s,
+            "lines": (line1, line2) + ((line3,) if line3 else ()),
             "labels": list(labels), "focus": focus, "ring": ring, "st": list(st), "close": close}
 
 
 def desk_dialog_button(r, s, buttons, b):
     """A question's buttons from 136 and 240 dp across, a message's one from
-    240 dp; 96 dp wide, from 116 to 148 dp down."""
+    240 dp; 96 dp wide, from 116 to 148 dp down (20 dp lower in a dialog
+    with a third line, 192 dp tall)."""
     a = 136 if buttons == 2 and b == 0 else 240
     x0, x1 = px(a, s), px(a + 96, s)
-    return (r[0] + x0, r[1] + px(116, s), x1 - x0, px(148, s) - px(116, s))
+    y = 136 if r[3] == px(192, s) else 116
+    return (r[0] + x0, r[1] + px(y, s), x1 - x0, px(y + 32, s) - px(y, s))
 
 
 def desk_dialog_draw(scr, tok, s, dlg):
@@ -7970,7 +8377,7 @@ def desk_dialog_draw(scr, tok, s, dlg):
 
     def client(scr_, r):
         f = font(s, False)
-        for k, y in ((0, 56), (1, 76)):
+        for k, y in ((0, 56), (1, 76), (2, 96))[:len(dlg["lines"])]:
             text(scr_, f, r[0] + px(24, s), r[1] + px(y, s), fit(f, dlg["lines"][k] or b"", px(312, s), 96),
                  tok["text"])
         for b in range(n):
@@ -8203,7 +8610,8 @@ def contrast_check(path, light=False):
             names.setdefault(v, []).append(t)
     # 1.6a R4-2c: the taskbar's tiles (ui_window.h's UI_TILE_*, not tokens)
     # are named for section 12's rows: tile.files, tile.console, tile.about,
-    # tile.pin and tile.icon (white), each fill also pressed (tile.*.pressed).
+    # tile.settings (1.6a S4c-2), tile.pin and tile.icon (white), each fill
+    # also pressed (tile.*.pressed).
     wdefs = c_defines("kernel/display/ui_window.h")
     for k, v in sorted(wdefs.items()):
         if k.startswith("UI_TILE_"):
@@ -8481,6 +8889,7 @@ SCENES.update({name: (lambda scr, tok, s, n=name: scene_menus(scr, tok, s, n)) f
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_submenu(scr, tok, s, n)) for name in SUBMENU_SCENES})   # D2
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_panel(scr, tok, s, n)) for name in PANEL_SCENES})  # 15e
 SCENES.update({name: (lambda scr, tok, s, n=name: scene_appgrid(scr, tok, s, n)) for name in AGRID_SCENES})  # R4-3
+SCENES.update({name: (lambda scr, tok, s, n=name: scene_settings(scr, tok, s, n)) for name in SETTINGS_SCENES})  # S4c
 
 
 LIGHT_NONE = ("prims", "icons", "widgets", "textsampler", "fileicons", "storageicons", "list", "grid", "scrollbar",
@@ -8830,7 +9239,160 @@ def band_check(modes):
     return 0 if bad == 0 else 1
 
 
+def settings_check(dark_pairs, light_pairs):
+    """1.6a S4c (R-24, R-25): the accents, the backgrounds and Madire
+    Settings' own pairs, computed.
+      - Section 19's accents against ui_theme.c (Blue: each theme's own
+        tokens) and its backgrounds against wallpaper_core.c.
+      - Every passing pair of section 12 with each accent in each theme.
+      - Text, controls and the ring over glass at the three strengths, the
+        App grid's text and the desktop icons' names, plates, edges, ring
+        and the band, on each background with each accent.
+      - Every colour pair desktopdump drew in the settings_* scenes (one
+        file a theme), each in its scene's accent; the marks that carry a
+        state or a limit at >= 3:1, the other lines decorative, counted."""
+    bad = 0
+
+    def fail(t):
+        nonlocal bad
+        bad += 1
+        if bad <= 40:
+            print("SETTINGS FAIL: " + t)
+
+    acc, back = accent_tables()
+    if set(acc) != {(n, lt) for n in ACCENT_NAMES for lt in (False, True)} or tuple(back) != BACKGROUND_NAMES[1:]:
+        fail("section 19 lists the accents %s and the backgrounds %s" % (sorted(acc), list(back)))
+    src = open(os.path.join(ROOT, "kernel/display/ui_theme.c"), encoding="ascii").read()
+    sets = [[int(v, 16) for v in re.findall(r"0x(\w{6})", m)] for m in
+            re.findall(r"\{ ((?:0x[0-9A-F]{6}, ){6}0x[0-9A-F]{6}) \}", src)]
+    guide = [list(acc[(n, lt)].values()) for lt in (False, True) for n in ACCENT_NAMES[1:]]
+    if sets != guide:
+        fail("the accents: section 19 and ui_theme.c differ")
+    for lt in (False, True):
+        t = theme_colours(lt, 0)
+        for k, v in acc[("Blue", lt)].items():
+            if t.get(k) != v:
+                fail("Blue %s: %s is not the theme's own" % ("Light" if lt else "Dark", k))
+    wsrc = open(os.path.join(ROOT, "kernel/display/wallpaper_core.c"), encoding="ascii").read()
+    solids = [[int(v, 16) for v in re.findall(r"0x(\w{6})u", m)] for m in
+              re.findall(r"\{ ((?:0x[0-9A-F]{6}u, ){7}0x[0-9A-F]{6}u) \}", wsrc)]
+    if solids != [[v[i] for v in back.values()] for i in (0, 1)]:
+        fail("the backgrounds: section 19 and wallpaper_core.c differ")
+    print("SETTINGS section 19: %d accent sets, %d backgrounds" % (len(acc), len(back)))
+
+    n, low = 0, {"T": (99.0, ""), "N": (99.0, "")}
+
+    def need(rule, fg, bg, what):
+        nonlocal n
+        n += 1
+        got = contrast(fg, bg)
+        k = "N" if rule == "N" else "T"
+        if rule != "L":
+            low[k] = min(low[k], (got, what))
+        if got < RULES[rule]:
+            fail("%s: #%06X on #%06X is %.2f, rule %s" % (what, fg, bg, got, rule))
+
+    def report(name):
+        nonlocal n, low
+        print("SETTINGS %s: %d pairs; lowest text %.2f (%s), lowest control %.2f (%s)" % (
+            name, n, low["T"][0], low["T"][1], low["N"][0], low["N"][1]))
+        n, low = 0, {"T": (99.0, ""), "N": (99.0, "")}
+
+    tables = contrast_tables()
+    amounts = light_tables()[1]
+    for lt in (False, True):
+        for a, name in enumerate(ACCENT_NAMES):
+            t = theme_colours(lt, a)
+            who = "%s %s" % ("Light" if lt else "Dark", name)
+            for rows in tables.values():
+                for fg, bgs, _, rule, result, where in rows:
+                    if rule in RULES and result.startswith("pass") and not where.startswith("("):
+                        for bg in bgs:
+                            if fg in t and bg in t:
+                                need(rule, t[fg], t[bg], "%s %s on %s" % (who, fg, bg))
+            # Settings' own fills (desktopdump records no pair for a fill).
+            for rule, fg, bg in (("N", "accent", "surface"), ("N", "accent", "surface.active"), ("N", "switch.off", "surface"),
+                                 ("T", "text.on.accent", "accent"), ("N", "text.muted", "surface.window")):
+                need(rule, t[fg], t[bg], "%s %s on %s" % (who, fg, bg))
+            need("N", 0xFFFFFF, t["switch.off"], who + " the knob while off")
+            for b in range(8):
+                need("N", theme_colours(lt, b)["accent"], t["surface"], "%s swatch on surface" % who)
+    report("section 12 with every accent")
+
+    def frosted(v):                     # a flat ground's frosted copy: its saturation at 140 % (Frost)
+        c = rgb3(v)
+        lum = 213 * c[0] + 715 * c[1] + 72 * c[2]
+        r, g, b = (min(255, max(0, (1000 * x * 1400 - 400 * lum + 500000) // 1000000)) for x in c)
+        return r << 16 | g << 8 | b
+
+    for lt in (False, True):
+        plate_a = amounts["plate"][1 if lt else 0]
+        for b, ground in ((k, v[1 if lt else 0]) for k, v in back.items()):
+            f = frosted(ground)
+            for a, name in enumerate(ACCENT_NAMES):
+                t = theme_colours(lt, a)
+                who = "%s %s on %s" % ("Light" if lt else "Dark", name, b)
+                for strength in GLASS.values():
+                    for rule, fg, bg in [("T", x, y) for y in ("surface.window", "surface.side")
+                                         for x in ("text", "text.muted", "text.muted2")] + [
+                            ("T", "danger.text", "surface.window"), ("T", "text", "surface.bar"), ("T", "text.muted", "surface.bar"),
+                            ("N", "accent", "surface.window"), ("N", "accent", "surface.side"), ("N", "accent", "surface.bar"),
+                            ("N", "accent.2", "surface.bar"), ("N", "icon.tint.folder", "surface.window"),
+                            ("N", "icon.tint.home", "surface.window"), ("N", "icon.tint.trash", "surface.window"),
+                            ("N", "warning", "surface.side")]:
+                        need(rule, t[fg], mix(f, t[bg], strength), "%s, glass %d, %s on %s" % (who, strength, fg, bg))
+                grid = mix(f, t["bg.deep"], AGRID_DIM)
+                need("T", t["text"], grid, who + ", the App grid's names")
+                need("N", t["accent"], grid, who + ", the App grid's ring")
+                plate = mix(ground, t["accent"], plate_a)
+                need("T", t["text"], ground, who + ", an icon's name")
+                need("T", t["text"], plate, who + ", a selected icon's name")
+                need("N", mix(plate, t["accent.2"], DESK_EDGE_A), ground, who + ", a selected icon's edge")
+                need("N", t["accent.2"], ground, who + ", the band")
+    report("the backgrounds")
+
+    scenes, judged, marks, lines, greyed = set(), set(), 0, 0, 0
+    for lt, path in ((False, dark_pairs), (True, light_pairs)):
+        for line in open(path, encoding="ascii"):
+            w = line.split()
+            if w[:2] == ["PAIRS", "LOST"] or len(w) != 6 or w[5] not in SETTINGS_SCENES:
+                fail("a pairs file's line: %s" % line.strip())
+                continue
+            kind, fg, bg, sc = w[1], int(w[2], 16), int(w[3], 16), w[5]
+            t = theme_colours(lt, SETTINGS_SCENES[sc].get("accent", 0))
+            who = "%s %s %s" % ("Light" if lt else "Dark", sc, kind)
+            scenes.add((lt, sc))
+            if kind == "logo":
+                continue
+            if kind == "text" and fg == t["disabled"]:
+                greyed += 1             # a greyed control: exempt (WCAG 2.x, inactive)
+            elif kind in ("text", "icon"):
+                need("T" if kind == "text" else "N", fg, bg, who)
+            elif kind == "edge" and fg in (t["accent"], t["text"]):
+                # Judged on every flat colour under it; where it meets another
+                # mark of its own colour, or a shape's smooth rim, counted.
+                marks += 1
+                if bg != fg and bg in t.values():
+                    judged.add((lt, sc))
+                    need("N", fg, bg, who + " mark")
+            elif kind == "edge" and fg in (t["border"], t["text.muted"]) + tuple(
+                    theme_colours(x, 0)[k] for x in (False, True) for k in ("border.window", "surface.bar.edge")):
+                lines += 1
+            else:
+                fail("%s: #%06X on #%06X is no pair Settings draws" % (who, fg, bg))
+    want = {(lt, sc) for lt in (False, True) for sc, v in SETTINGS_SCENES.items()
+            if v.get("ring") or v.get("page") in (1, 2)}        # a scene with a ring or a chosen mark
+    if len(scenes) != 2 * len(SETTINGS_SCENES) or judged != want or not lines or not greyed:
+        fail("%d scenes, marks judged in %d of %d, %d lines, %d greyed" % (len(scenes), len(judged), len(want), lines, greyed))
+    print("SETTINGS scenes: %d; marks %d, decorative lines %d, greyed texts %d" % (len(scenes), marks, lines, greyed))
+    report("the scenes")
+    print("SETTINGS result: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
+    return 0 if bad == 0 else 1
+
+
 def main():
+    if sys.argv[1:2] == ["--settings"] and len(sys.argv) == 4:                         # 1.6a S4c
+        return settings_check(sys.argv[2], sys.argv[3])
     if sys.argv[1:] == ["--tokens"]:
         return tokens_check()
     if sys.argv[1:] == ["--metrics"]:                   # 1.6a R3

@@ -146,6 +146,10 @@ enum ext2_disk_save ext2_disk_poweroff_save(uint64_t clicked);
  * enough), -FS_EIO (the save failed) or -FS_EROFS. False, *r unchanged, for
  * any other *r. */
 bool ext2_disk_retry(int *r, uint32_t *tries);
+/* 1.6a S4c-2 (F3): the same, with no save begun or gone on with once
+ * timer_ticks() has reached deadline (0: none): then false, *r still
+ * -FS_EAGAIN. */
+bool ext2_disk_retry_by(int *r, uint32_t *tries, uint64_t deadline);
 /* (The VFS lock held.) True once after a write to /home stopped short
  * because a save is needed first (ext2_vfs_again). */
 bool ext2_disk_again(void);

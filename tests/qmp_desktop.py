@@ -22,6 +22,8 @@ The steps run in order:
                   with the pointer at (X, Y) (tests/pointer_ref.py);
     type:TEXT     type TEXT on the PS/2 keyboard (as tests/qmp_keys.py);
     wait:LINE     wait until LINE is a whole line of the serial log.
+    waitre:RE     the same for a line the regular expression RE matches whole
+                  (1.6a S4c-2).
 Taking a screen: stop the guest (QMP stop), take a screendump, read the
 serial log, and let the guest go on (cont). The reference is the desktop
 (desktop_ref.desktop) with the clock of the last "desktop: clock HH:MM"
@@ -79,6 +81,8 @@ windows themselves):
                   pointer" line, the drag's badge from "files: drag start";
     fsync        wait until the "files:" and "viewer:" lines have been
                   quiet for 0.6 s; the next screen comes after the last;
+    iops:N        (1.6a S4c-2) from now on the test disk (DT_DISK) takes at
+                  most N writes a second (QEMU's own throttle): a slow disk;
     vopen:TITLE   the Text Viewer opens now (the key or click just sent
                   opened a text file), titled TITLE;
     --filesnomem  the Files window opens with no memory (filesnomem);
@@ -145,6 +149,11 @@ More steps:
                   menu open its row, else its parent's; a to: or rel: that
                   ends on a row with a child menu waits for the child the
                   rest opens (a click right after opens nothing more);
+    to:set@NAME   (1.6a S4c-2) a control of the Settings window, its centre:
+                  nav-PAGE, card-K, mode-K (0 Dark, 1 Light), accent-K,
+                  glass-K, tile-K (the backgrounds), size-K, auto, align,
+                  show, copy; the window drawn from the kernel's "settings:
+                  state" line, the look from its "Desktop: ..." lines;
     utop:U|R      (1.6 stage 3) the undo and redo lists' top rows the session
                   expects from now on ("Undo Rename|", "|Redo Move", "|" for
                   none): the model's desktop and empty-space menus get them;
@@ -430,8 +439,10 @@ def desk_from_lines(lines, w, h):
     if j >= 0 and lines[j].startswith("files: dialog state "):
         t = parse_state(lines[j][len("files: dialog state "):])
         got = {}
-        for ln in lines[max(j - 3, 0):j]:
-            for key in ("text2", "text", "buttons"):
+        for ln in reversed(lines[max(j - 4, 0):j]):         # 1.6a S4c-2: a third line too; the nearest block's
+            if ln.startswith("files: dialog state ") or ln == "files: dialog closed":
+                break
+            for key in ("text3", "text2", "text", "buttons"):
                 if ln.startswith("files: dialog %s " % key) or ln == "files: dialog %s" % key:
                     got.setdefault(key, ln[len("files: dialog %s " % key):])
                     break
@@ -443,7 +454,8 @@ def desk_from_lines(lines, w, h):
                                           got.get("text2", "").encode("latin-1"), labels, int(t.get("focus", 0)),
                                           t.get("ring") == "1", (names.get(stc[:1], "normal"),
                                                                  names.get(stc[1:2], "normal")),
-                                          names.get(t.get("close", "0"), "normal"))
+                                          names.get(t.get("close", "0"), "normal"),
+                                          got.get("text3", "").encode("latin-1"))
     return v, dlg
 
 
@@ -472,6 +484,23 @@ def theme_of(lines):
     light = last.startswith("Desktop: theme Light")
     if light != desktop_ref.LIGHT:
         desktop_ref.set_light(light)
+    # 1.6a S4c-2: the accent and the background the same way ("Desktop: accent NAME", "Desktop: background NAME",
+    # also with " (saved)"; none: Blue, the wallpaper). "background not cached" is another line.
+    acc = back = 0
+    for ln in lines:
+        mm = LOOK_LINE.match(ln)
+        if mm and mm.group(1) == "accent":
+            acc = desktop_ref.ACCENT_NAMES.index(mm.group(2))
+        elif mm and mm.group(2) == "Wallpaper":
+            back = 0
+        elif mm and mm.group(2) in desktop_ref.BACKGROUND_NAMES:
+            back = desktop_ref.BACKGROUND_NAMES.index(mm.group(2))
+    desktop_ref.set_accent(acc)
+    desktop_ref.set_background(back)
+
+
+LOOK_LINE = re.compile(r"^Desktop: (accent|background) ([A-Z][a-z]+)(?: \(saved\))?$")
+SETTINGS_STATE = re.compile(r"^settings: state ((?:[a-z]+=\d+ ?)+)$")       # desktop.c's desk_settings_log
 
 
 def take(qmp, serial, dump, pointer_at):
@@ -545,7 +574,7 @@ PINS_LINE = re.compile(r"^files: pin (\d+) ([DFLEN]) (.*)$")
 TPINS_LINE = re.compile(r"^files: tpin (\d+) ([ADFLEN]) (.*)$")
 TASK_PINS_SET = re.compile(r"^desktop: taskbar pins (\d+)$")
 TIP_LINE = re.compile(r"^desktop: tooltip '(.*)' shown at \((-?\d+), (-?\d+)\) (\d+)x(\d+)$")
-TPIN_APP_ICONS = {"Files": "folder", "Console": "console", "About": "about"}
+TPIN_APP_ICONS = {"Files": "folder", "Console": "console", "About": "about", "Settings": "settings"}   # 1.6a S4c-2
 # 1.5 stage 14b: desktop.c's pointer lines (desktoplog).
 POINTER_KIND = re.compile(r"^desktop: pointer ([a-z-]+) (?:at \(-?\d+, -?\d+\)|\(.*\))$")
 
@@ -694,6 +723,9 @@ class Windows:
         if self.menus.done == "files":
             self.menus.done = None
             self.files_open()
+        elif self.menus.done == "settings":             # 1.6a S4c-2: the M menu's, the App grid's
+            self.menus.done = None
+            self.settings_open()
         # 1.5 stage 15f: a pin's button clicked (or Enter on it), or a Taskbar pin menu's Open: an app's
         # window opened (desktop.c's desk_pin_open); a folder's or a file's comes with the fopen or vopen step.
         p = self.wm.take_pin_open()
@@ -705,6 +737,8 @@ class Windows:
             key = self.wm.pins[p]["key"]
             if key == "Files":
                 self.files_open()
+            elif key == "Settings":                     # 1.6a S4c-2
+                self.settings_open()
             elif key in ("Console", "About"):
                 self.menus.wm_open(key)
         if self.menus.done_tile >= 0:
@@ -794,6 +828,8 @@ class Windows:
             if c[2] <= 0:
                 raise RuntimeError("%s not shown (model)" % where)
             return c[0] + c[2] // 2, c[1] + c[3] // 2
+        if where.startswith("set@"):                    # 1.6a S4c-2: a control of the Settings window
+            return self.settings_target(where[4:])
         if where.startswith("pdot@"):                   # 1.5 stage 15e: the M panel's page dot I
             if not mn.menu or mn.menu["kind"] != "M" or desktop_ref.panel_pages(mn.menu) < 2:
                 raise RuntimeError("no page dots (model)")
@@ -965,13 +1001,18 @@ class Windows:
             # 1.6a R3-2: a header window (Files) has no title bar: its title is
             # the header's grip (ui_wm_hit; fa_grip_set), so "title" is the
             # grip's middle and "title-right" 8 dp before the grip's right end.
+            # 1.6a S4c-2: Settings' header is the grip up to its buttons.
             self.files_hit_view()
-            g = desktop_ref.files_layout(r, self.s, top.get("view") or {"bar": "none"})["grip"]
+            if top["name"] == "Settings":
+                g = (r[0], r[1], desktop_ref.part_rect(r, self.s, top["buttons"], "minimise", True)[0] - r[0],
+                     desktop_ref.head_h(self.s, True))
+            else:
+                g = desktop_ref.files_layout(r, self.s, top.get("view") or {"bar": "none"})["grip"]
             if g[2] <= d(16):
-                raise RuntimeError("Files' grip too narrow at %r (model)" % (g,))
+                raise RuntimeError("the grip too narrow at %r (model)" % (g,))
             x = g[0] + g[2] // 2 if where == "title" else g[0] + g[2] - d(8)
             if self.wm.hit(x, g[1] + g[3] // 2) != ("title", top):
-                raise RuntimeError("Files' grip not under the pointer at (%d, %d) (model)" % (x, g[1] + g[3] // 2))
+                raise RuntimeError("the grip not under the pointer at (%d, %d) (model)" % (x, g[1] + g[3] // 2))
             return x, g[1] + g[3] // 2
         if where == "title":
             return r[0] + d(100), r[1] + d(16)
@@ -1003,6 +1044,55 @@ class Windows:
         win = self.wm.open("Files", w, h, False, ("min", "max"), ("folder", b"Files"))
         win["resizable"] = True
         win["min_size"] = (min(d(480), w), min(d(320), h))
+
+    def settings_open(self):
+        """1.6a S4c-2 (desktop.c's desk_open_settings): the one Settings
+        window opened, or activated if it is open."""
+        win = next((w for w in self.wm.z if w["name"] == "Settings"), None)
+        if win is not None:
+            self.wm.activate(win)
+            return
+        w, h, low = desktop_ref.settings_size(self.w, self.wm.bar, self.s)
+        win = self.wm.open("Settings", w, h, True, desktop_ref.WINDOW_BUTTONS["Settings"])
+        win["resizable"] = True
+        win["min_size"] = low
+
+    def settings_view(self):
+        """The Settings window's state: the kernel's last "settings: state"
+        line up to the screen; the About values as it logged them."""
+        st, about = None, {}
+        for ln in self.cut_lines():
+            mm = SETTINGS_STATE.match(ln)
+            if mm:
+                st = {k: int(v) for k, v in (w.split("=") for w in mm.group(1).split())}
+            mm = ABOUT_VALUE.match(ln)
+            if mm:
+                about[mm.group(1)] = mm.group(2).encode("latin-1")
+        if st is None:
+            raise RuntimeError("no 'settings: state' line")
+        return desktop_ref.settings_state(
+            page=st["page"], light=bool(st["light"]), accent=st["accent"], background=st["bg"], glass=st["glass"],
+            note=st["note"], desk_on=bool(st["desk"]), size=st["size"], auto=bool(st["auto"]), align=bool(st["align"]),
+            show=bool(st["show"]), focus=st["focus"], hover=st["hover"], ring=bool(st["ring"]),
+            about=tuple(about[k] for k in ("Version", "Boot loader", "Display", "Memory", "Mode")))
+
+    def settings_target(self, name):
+        """set@NAME: the middle of the Settings window's control NAME
+        (nav-Colours, card-2, mode-1, accent-5, glass-0, tile-3, size-2,
+        auto, align, show, copy) on the page it shows."""
+        win = next((w for w in self.wm.z if w["name"] == "Settings"), None)
+        if win is None:
+            raise RuntimeError("no Settings window (model)")
+        group, _, k = name.partition("-")
+        k = desktop_ref.SET_PAGES.index(k) if group == "nav" else int(k or 0)
+        first, n = desktop_ref.SET_GROUPS[group]
+        c = desktop_ref.settings_rect(self.settings_view(), self.s, win["r"], first + k) if k < n else None
+        if c is None:
+            raise RuntimeError("no control %s on the Settings page (model)" % name)
+        x, y = c[0] + c[2] // 2, c[1] + c[3] // 2
+        if self.wm.hit(x, y) != ("body", win):
+            raise RuntimeError("the control %s is not visible at (%d, %d) (model)" % (name, x, y))
+        return x, y
 
     def viewer_open(self, title):
         """1.5 stage 12: the Text Viewer opened by Files (files_app.c)."""
@@ -1322,6 +1412,12 @@ class Windows:
                 self.wm.ev("shortcut Super+E")          # desktop.c logs it before opening (desktoplog)
                 self.files_open()
                 return "taken"
+            if a == "settings":                         # 1.6a S4c-2: Super+I
+                if self.menus.menu or self.menus.grid_open:
+                    self.menus.close()
+                self.wm.ev("shortcut Super+I")
+                self.settings_open()
+                return "taken"
             if a == "menu":
                 self.menus.key(qcode, True)             # the Super key's press, as before 9b
             elif a != "taken":
@@ -1529,6 +1625,8 @@ def wtake(qmp, serial, dump, win, pointer_at):
     for one in shown:                           # 1.5 stage 12: from the kernel's "files:" and "viewer:" lines
         if one["name"] == "Files":
             one["files"] = win.files_view(one["r"])
+        elif one["name"] == "Settings":         # 1.6a S4c-2: from the kernel's "settings: state" line
+            one["settings"] = win.settings_view()
         elif one["name"] == "Text Viewer":
             look = next((w["look"] for w in win.wm.z if w["name"] == "Text Viewer"), ("textfile", b"Text Viewer"))
             one["viewer"] = win.viewer_view(look[1])
@@ -1715,7 +1813,8 @@ WINDOW_PREFIXES = ("to", "rel", "drag", "key", "dragburst", "kseq", "resize", "v
                    "fmenu",                                                             # 1.5 stage 13
                    "wheel",                                                             # 1.5 stage 16b
                    "utop",                                                              # 1.6 stage 3
-                   "wsame")                                                             # 1.6a S4b
+                   "wsame",                                                             # 1.6a S4b
+                   "iops")                                                              # 1.6a S4c-2
 # 1.5 stage 9: to:edge-SIDE@NAME (ui_window.h's UI_EDGE_*; the top-right corner is the close button).
 EDGE_SIDES = {"left": 1, "right": 2, "top": 4, "bottom": 8, "topleft": 5, "bottomleft": 9, "bottomright": 10}
 
@@ -1732,11 +1831,17 @@ def window_step(step, qmp, serial, dump, win, m, shots):
         k = int(step[6:])
         print("WSAME %d %d same=%s" % (k, shots, "yes" if win.final[k] == win.final[shots] and k != shots else "no"),
               flush=True)
+    elif step.startswith("iops:"):                              # 1.6a S4c-2 (V3)
+        qmp.command("block_set_io_throttle", device="dt-disk", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0,
+                    iops_wr=int(step[5:]))
+        print("IOPS %d" % int(step[5:]), flush=True)
     elif step == "fsync":                                       # 1.5 stage 12
         last, quiet = -1, time.monotonic()
         while time.monotonic() - quiet < 0.6:
             serial.poll()
-            k = max((i for i, ln in enumerate(serial.lines) if ln.startswith(("files: ", "viewer: "))), default=-1)
+            # 1.6a S4c-2: Settings' lines and the look's ("Desktop: accent ...") too
+            k = max((i for i, ln in enumerate(serial.lines)
+                     if ln.startswith(("files: ", "viewer: ", "settings: ", "Desktop: "))), default=-1)
             if k != last:
                 last, quiet = k, time.monotonic()
             time.sleep(0.1)
@@ -2032,6 +2137,14 @@ def main():
                     return 0
                 if windowed:
                     win.sync = max(win.sync, i)         # 1.3 stage 4b
+            elif step.startswith("waitre:"):                    # 1.6a S4c-2: a line with a figure no one can know
+                i = serial.wait(lambda l, s=step[7:]: re.fullmatch(s, l) is not None, left,
+                                win.sync if windowed else 0)
+                if i is None:
+                    print(f"WAIT {step[7:]!r}: not seen in {left:.0f} s", flush=True)
+                    return 0
+                if windowed:
+                    win.sync = max(win.sync, i)
             elif step.startswith("trywait:"):                   # 1.5 stage 15d, after run 47546695642
                 # "trywait:<seconds>:<line>": the line waited for at most
                 # <seconds>; never seen, the boot goes on (that check fails

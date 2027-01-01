@@ -540,7 +540,9 @@ static enum shell_result cmd_theme(int argc, char **argv, const struct shell_con
         say(o, "theme: the desktop is not shown; nothing changed.", SHELL_ERROR);
         return SHELL_OK;
     }
-    say(o, light ? "Theme: Light (until the computer restarts)." : "Theme: Dark.", SHELL_TEXT);
+    bool kept = c->theme->kept();       /* 1.6a S4c-2: saved for the next start */
+    say(o, light ? (kept ? "Theme: Light." : "Theme: Light (until the computer restarts).")
+                 : (kept ? "Theme: Dark." : "Theme: Dark (until the computer restarts)."), SHELL_TEXT);
     return SHELL_OK;
 }
 

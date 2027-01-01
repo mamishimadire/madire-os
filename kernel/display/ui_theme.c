@@ -151,6 +151,49 @@ bool ui_theme_set(const struct ui_palette *p)
     return true;
 }
 
+/* 1.6a S4c-2: the accents (the Design Guide, section 19; part 11's check
+ * compares this table with it). */
+static const uint8_t theme_accent_tokens[UI_ACCENT_TOKENS] = {
+    UI_C_ACCENT, UI_C_ACCENT_HOVER, UI_C_ACCENT_PRESSED, UI_C_SURFACE_HOVER, UI_C_TEXT_SELECTED, UI_C_ROW_SEL, UI_C_CELL_SEL
+};
+static const uint32_t theme_accents[2][UI_ACCENTS][UI_ACCENT_TOKENS] = {
+    {
+        { UI_ACCENT, UI_ACCENT_HOVER, UI_ACCENT_PRESSED, UI_SURFACE_HOVER, UI_TEXT_SELECTED, UI_ROW_SEL, UI_CELL_SEL },
+        { 0x14B8A6, 0x4FCABC, 0x0D786C, 0x12495F, 0x4FCABC, 0x0E333D, 0x123A46 },   /* Teal */
+        { 0x3FB950, 0x6FCA7C, 0x297A34, 0x1C4949, 0x6FCA7C, 0x16332E, 0x1A3A35 },   /* Green */
+        { 0xF0A020, 0xF4B858, 0x916013, 0x49433D, 0xF4B858, 0x362F25, 0x3D352B },   /* Amber */
+        { 0xFF8A4C, 0xFFA779, 0xA15730, 0x4C3E48, 0xFFA779, 0x382B2D, 0x403134 },   /* Orange */
+        { 0xFF7A90, 0xFF9BAC, 0xA74F5E, 0x4C3A59, 0xFF9BAC, 0x382839, 0x402E42 },   /* Rose */
+        { 0xB08CFF, 0xC4A9FF, 0x755DAA, 0x393E75, 0xC4A9FF, 0x2A2B4D, 0x313258 },   /* Purple */
+        { 0x94A9C4, 0xAFBED3, 0x5E6C7D, 0x324566, 0xAFBED3, 0x253042, 0x2B374C },   /* Slate */
+    },
+    {
+        { UI_LIGHT_ACCENT, UI_LIGHT_ACCENT_HOVER, UI_LIGHT_ACCENT_PRESSED, UI_LIGHT_SURFACE_HOVER,
+          UI_LIGHT_TEXT_SELECTED, UI_LIGHT_ROW_SEL, UI_LIGHT_CELL_SEL },
+        { 0x0B6B62, 0x095D55, 0x5A9B95, 0xC1D9D9, 0x095750, 0xD0E1E7, 0xD1E3E4 },
+        { 0x1B6E2E, 0x176028, 0x649C71, 0xC5DACD, 0x165A25, 0xD2E1E0, 0xD4E3DB },
+        { 0x8A5200, 0x784700, 0xAF8952, 0xDFD3C3, 0x714300, 0xDFDEDB, 0xE6DED3 },
+        { 0xA8430B, 0x933A09, 0xC47F59, 0xE6D0C5, 0x893609, 0xE3DCDC, 0xEBDCD5 },
+        { 0xB4234A, 0x9D1E40, 0xD0748C, 0xE8C8D4, 0x931C3C, 0xE4D8E4, 0xEDD7E0 },
+        { 0x6B3FC4, 0x5D37AB, 0x9D80D8, 0xD8CFF0, 0x5733A0, 0xDCDBF3, 0xE1DBF4 },
+        { 0x44597A, 0x3B4D6A, 0x8290A6, 0xCFD5DF, 0x374864, 0xD7DFEA, 0xDAE0E8 },
+    },
+};
+
+bool ui_theme_accent(uint32_t a)
+{
+    if (a >= UI_ACCENTS)
+        return false;
+    for (int i = 0; i < UI_ACCENT_TOKENS; i++)
+        ui_theme_cur.rgb[theme_accent_tokens[i]] = theme_accents[ui_theme_cur.light ? 1 : 0][a][i];
+    return true;
+}
+
+uint32_t ui_theme_accent_rgb(bool light, uint32_t a)
+{
+    return theme_accents[light ? 1 : 0][a < UI_ACCENTS ? a : 0][0];
+}
+
 uint32_t ui_rgb(uint32_t v)
 {
     if ((v & 0xFF000000u) != UI_TOK_TAG)

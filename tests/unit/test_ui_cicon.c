@@ -114,9 +114,11 @@ static void test_stroke2(void)
     /* 1.6a R3 (CHANGED): more, 3 points in 3 polylines (one dot each). */
     /* 1.6a R4-3 (CHANGED): search (15 points in 2 polylines: the circle's 13, the handle's 2) and apps
      * (9 points in 9 polylines, one dot each). */
-    CHECK_EQ(icon_points2_count, 294);      /* T4: counted from the table by hand (1.5 stage 13: 177 + 65; 15c: + 3; 15f: + 22; R3: + 3; R4-3: search 13 + 2, apps 9) */
-    CHECK_EQ(icon_polys2_count, 85);        /* 51 + cut 4, copy 2, paste 4, restore 2; chevron_down 1; pin 3, unpin 4; more 3; search 2, apps 9 */
-    CHECK_EQ(ICON_S12_COUNT, 26);           /* 16 + cut, copy, paste, restore; chevron_down; pin, unpin; more; search, apps */
+    /* 1.6a S4c-2 (CHANGED): settings (54 points in 10 polylines: circles of 13 and 25, eight teeth of 2)
+     * and palette (29 points in 5 polylines: a circle of 25, four dots). */
+    CHECK_EQ(icon_points2_count, 377);      /* T4: counted from the table by hand (1.5 stage 13: 177 + 65; 15c: + 3; 15f: + 22; R3: + 3; R4-3: search 13 + 2, apps 9; S4c-2: 54 + 29) */
+    CHECK_EQ(icon_polys2_count, 100);       /* 51 + cut 4, copy 2, paste 4, restore 2; chevron_down 1; pin 3, unpin 4; more 3; search 2, apps 9; settings 10, palette 5 */
+    CHECK_EQ(ICON_S12_COUNT, 28);           /* 16 + cut, copy, paste, restore; chevron_down; pin, unpin; more; search, apps; settings, palette */
     CHECK_EQ(UI_SICON_END - UI_SICON_FIRST, ICON_S12_COUNT);
     CHECK(UI_SICON_FIRST >= UI_ICON_COUNT && UI_SICON_END <= UI_CICON_FIRST);
     CHECK_EQ(UI_ICON_COUNT, ICON_STROKED + 1);

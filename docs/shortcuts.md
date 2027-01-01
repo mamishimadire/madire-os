@@ -1,6 +1,6 @@
 # The Madire Keyboard Shortcuts Standard
 
-**Version:** v0.5 (Madire OS 1.6a D2): Ctrl+Shift+2, 3 and 4, the desktop icons' sizes; Right, Left and Esc in a menu with child menus; the icons' keys while the icons are hidden (section 4). v0.4 (Madire OS 1.6a D1): the desktop's arrows, Home and End go by the icons' places; Ctrl+Z and Ctrl+Y undo and redo a move of icons (section 4). v0.3 (Madire OS 1.6 stage 3): Ctrl+Z and Ctrl+Y, undo and redo of Files' and the desktop's actions (from section 7 into section 4); a rename field keeps them (nothing happens there). v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
+**Version:** v0.6 (Madire OS 1.6a S4c): Super+I, Madire Settings (from section 7 into section 2). v0.5 (Madire OS 1.6a D2): Ctrl+Shift+2, 3 and 4, the desktop icons' sizes; Right, Left and Esc in a menu with child menus; the icons' keys while the icons are hidden (section 4). v0.4 (Madire OS 1.6a D1): the desktop's arrows, Home and End go by the icons' places; Ctrl+Z and Ctrl+Y undo and redo a move of icons (section 4). v0.3 (Madire OS 1.6 stage 3): Ctrl+Z and Ctrl+Y, undo and redo of Files' and the desktop's actions (from section 7 into section 4); a rename field keeps them (nothing happens there). v0.2 (Madire OS 1.6 stage 2): Ctrl+Alt+T, type-to-select on the desktop, and Enter with nothing selected doing nothing (from section 7 into sections 2 and 4). v0.1 (Madire OS 1.5 stage 18a): every keyboard shortcut of 1.5, and the shortcuts later milestones plan ([plans/1.5.md](plans/1.5.md), note (6)).
 
 ## 1. Rules
 
@@ -22,6 +22,7 @@
 | Super+D | shows the desktop (every window minimised); pressed again, brings them back as they were, unless a window changed in between | 1.5 S9b |
 | Super+M, Super+Shift+M | minimises every window; restores what Super+M minimised | 1.5 S9b |
 | Super+E | opens Files | 1.5 S12 |
+| Super+I | opens Madire Settings, or brings its window back | 1.6a S4c |
 | Super+T | gives the taskbar the keyboard focus: Left and Right move it along the buttons, Enter clicks, the Menu key or Shift+F10 opens the button's menu, Esc and Tab leave | 1.5 S15f |
 | Super+Pause | opens About | 1.5 S9b |
 | Ctrl+Alt+T | opens the Console window, or shows it again (raised and focused); not typed; it closes a menu or the M panel first and leaves the taskbar's focus; nothing with the dialog open, while Alt+Tab is switching, with the Console window focused, or during a drag or a box selection; Shift must not be held | 1.6 S2 |
@@ -91,7 +92,6 @@ With no window focused, any other key on the desktop does nothing (since 1.6 S2;
 | Keys | What they will do | Milestone |
 |---|---|---|
 | Tab in the Console | also completes file and folder names | v1.6 |
-| Super+I | opens Madire Settings | v1.6a |
 | Print Screen | Screenshot: the whole screen, one window or an area | v1.6b |
 | Super+Shift+S | Screenshot of an area | v1.6b |
 | Super+L | locks the screen (with users and login) | v2.0 |

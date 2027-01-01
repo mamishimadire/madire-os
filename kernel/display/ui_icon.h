@@ -55,6 +55,7 @@ enum ui_sicon_id {
     UI_ICON_PIN, UI_ICON_UNPIN,                                     /* 1.5 stage 15f: the Pin rows */
     UI_ICON_MORE,                                                   /* 1.6a R3: Files' "..." */
     UI_ICON_SEARCH, UI_ICON_APPS,                                   /* 1.6a R4-3: search, the App grid */
+    UI_ICON_SETTINGS, UI_ICON_PALETTE,                              /* 1.6a S4c-2: Settings, its Colours page */
     UI_SICON_END
 };
 

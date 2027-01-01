@@ -33,7 +33,9 @@
 #include "kernel/memory/pte.h"
 #include "kernel/memory/vm_layout.h"
 #include "kernel/proc/fd.h"
+#include "kernel/settings/settings_core.h"  /* 1.6a S4c-2: the saved settings */
 #include "kernel/storage/ahci.h"            /* 1.5 stage 14b: This PC's CD drive */
+#include "kernel/timer.h"                   /* 1.6a S4c-2: the last saves' time limit */
 
 typedef unsigned long long ull;
 
@@ -155,10 +157,19 @@ _Static_assert(FILES_PATH_MAX + 1u >= UI_TEXTCLIP_MAX, "Copy as path's text fits
 #define FA_DESK_ITEMS (DESK_ICONS_MAX - 1u)
 #define FA_DESK_NAMES 32768u                /* every name of FA_DESK_ITEMS items fits */
 #define FA_DESKTOP FILES_HOME "/Desktop"
-/* 1.6a D1: why the layout file is never written over this boot (lay_keep). */
+/* 1.6a D1: why the layout file seen last was refused (lay_keep). Since
+ * S4c-2 (F1) every save judges the file that is there then (fa_lay_settle). */
 #define FA_KEEP_NONE   0u
 #define FA_KEEP_LATER  1u                   /* a later version's file (review F3, E) */
 #define FA_KEEP_UNREAD 2u                   /* a file not read whole (review D) */
+#define FA_KEEP_DAMAGED 3u                  /* 1.6a S4c-2 (R-26): damaged: never written over before it is copied */
+#define FA_KEEP_BIG    4u                   /* 1.6a S4c-2: damaged and over the limit: not copied, so never written over */
+/* 1.6a S4c-2 (F5): the "not saved" messages already said this boot (lay_said). */
+#define FA_SAID_FAILED  1u                  /* a save that failed (D1's) */
+#define FA_SAID_DEAD    2u                  /* R-26: a damaged file that can't be copied */
+#define FA_SAID_FULL    4u                  /* the same, on a full disk */
+#define FA_SAID_UNREAD  8u                  /* F4: a file that can't be read */
+#define FA_SAID_CHANGED 16u                 /* F1b: a good file that isn't Madire's own last one */
 struct fa_dmem {
     struct files_entry entries[2][FA_DESK_ITEMS];
     char names[2][FA_DESK_NAMES];
@@ -178,9 +189,12 @@ struct fa_dmem {
     struct desk_layout_parse lay_parse;
     bool lay_on;                            /* places in use (else packed, as before D1) */
     bool lay_read;                          /* the layout file read (at the first reading) */
-    bool lay_said;                          /* "not saved" said once a boot */
+    uint8_t lay_said;                       /* FA_SAID_*: the messages said, each once a boot (F5) */
     bool lay_wait;                          /* a save waits for the action running to end (the third review) */
-    uint8_t lay_keep;                       /* FA_KEEP_*: a file refused that is never written over */
+    bool lay_open;                          /* or for another program to close the file (S4c-2, R1): logged */
+    uint8_t lay_keep;                       /* FA_KEEP_*: why the file seen last was refused */
+    struct undo_ident lay_seen;             /* the layout file last read at a start, or written (F1b: Madire's own) */
+    uint32_t lay_seen_sum, lay_sum;         /* its bytes' checksum (an edit as long, in the same second); fa_lay_read's last */
     bool lay_drop, lay_drop_end;            /* Files' items dropped on the desktop: where, until the job's reading */
     bool lay_drop_last;                     /* the reading started after the job's end */
     struct desk_place lay_drop_at;
@@ -296,6 +310,8 @@ static struct files_app_env fa_env;
 static const struct ui_files_view fa_nomem = { .mode = UI_FILES_NOMEM };
 static bool fa_opt_nomem, fa_opt_fill, fa_opt_movehold;
 static bool fa_opt_deskfail;            /* 1.6a D1 (review F1): files_app.h */
+static bool fa_opt_stophold, fa_stophold_said;      /* 1.6a S4c-2 (R2): files_app.h */
+static bool fa_opt_savehold;            /* 1.6a S4c-2 (V3): files_app.h */
 static struct fa_mem *fa_m;             /* 0 while closed (or without memory) */
 static struct fa_vmem *fa_v;
 static bool fa_nomem_view;              /* the window shows only the message */
@@ -598,6 +614,39 @@ static bool fa_name_taken(void *ctx, const char *name)
     return taken;
 }
 
+/* 1.6a S4c-2 (F3, R2): while files_app_end stops the action and makes the
+ * last saves before the power-off or the restart: the timer tick after
+ * which nothing more is removed, written or renamed (first the stop's,
+ * then the saves'); 0: no end coming. fa_end_why: the end's reason;
+ * fa_flushing: the last saves are being made. */
+static uint64_t fa_end_at;
+static const char *fa_end_why;
+static bool fa_flushing;
+
+static bool fa_late(void)
+{
+    return fa_end_at && timer_ticks() >= fa_end_at;
+}
+
+/* 1.6a S4c-2 (R1): path is a file some program has open (the lock held;
+ * vfs_core.h's opens: nothing of the desktop's holds one). */
+static bool fa_open_locked(const char *path)
+{
+    struct vnode *n = 0;
+    return fa_lookup_locked(path, &n) == 0 && n->type == VNODE_FILE && !vnode_is_link(n) && n->opens != 0;
+}
+
+static bool fa_is_open(const char *path)
+{
+    fd_vfs_acquire();
+    bool open = fa_open_locked(path);
+    fd_vfs_release();
+    return open;
+}
+
+/* No error of a file call: a program has the file open, the save waits. */
+#define FA_HELD (-1000)
+
 static int fa_create(const char *path, bool folder)
 {
     uint32_t tries = 0;
@@ -607,7 +656,7 @@ static int fa_create(const char *path, bool folder)
         struct vfs *v = vfs_root();
         r = vfs_create(v, v->root, path, folder ? VNODE_DIR : VNODE_FILE, folder ? 0755u : 0644u, 0);
         fd_vfs_release();
-    } while (ext2_disk_retry(&r, &tries));
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
     return r;
 }
 
@@ -620,7 +669,7 @@ static int fa_rename(const char *from, const char *to)
         struct vfs *v = vfs_root();
         r = vfs_rename(v, v->root, from, v->root, to);
         fd_vfs_release();
-    } while (ext2_disk_retry(&r, &tries));
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
     return r;
 }
 
@@ -807,7 +856,7 @@ static int fa_fs_unlink(void *ctx, const char *path)
             fa_ug_did_locked();
         }
         fd_vfs_release();
-    } while (ext2_disk_retry(&r, &tries));
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
     if (copy) {
         if (other && fa_u->con)
             klogf("Files: the partial copy %s is not removed: another program put a file under its name\n", path);
@@ -831,7 +880,7 @@ static int fa_fs_rmdir(void *ctx, const char *path)
             fa_ug_did_locked();
         }
         fd_vfs_release();
-    } while (ext2_disk_retry(&r, &tries));
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
     return r;
 }
 
@@ -944,6 +993,136 @@ static void fa_fs_ident(void *ctx, const char *path, struct undo_ident *out)
     fd_vfs_acquire();
     fa_ident_locked(path, out);
     fd_vfs_release();
+}
+
+/* 1.6a S4c-2 (R5): a file a save writes before it replaces the real one
+ * (".new") made, with its identity (*made) taken in the same hold. */
+static int fa_new_make(const char *path, struct undo_ident *made)
+{
+    uint32_t tries = 0;
+    int r;
+    do {
+        fd_vfs_acquire();
+        struct vfs *v = vfs_root();
+        r = vfs_create(v, v->root, path, VNODE_FILE, 0644u, 0);
+        if (r == 0)
+            fa_ident_locked(path, made);
+        fd_vfs_release();
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
+    return r;
+}
+
+static const char *fa_reason(int r, char *buf, uint32_t size);      /* below */
+
+/* One left by a save cut short removed before the next is made; V6: never
+ * while a program has it open: FA_HELD. 0 (none is there now), or the error. */
+static int fa_new_clear(const char *path)
+{
+    uint32_t tries = 0;
+    int r;
+    do {
+        fd_vfs_acquire();
+        struct vfs *v = vfs_root();
+        r = fa_open_locked(path) ? FA_HELD : vfs_unlink(v, v->root, path);
+        fd_vfs_release();
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
+    return r == -FS_ENOENT ? 0 : r;
+}
+
+/* R5: that file removed after a failure: only the one this save made
+ * (its kind FILES_K_NONE: none was), never another put there meanwhile;
+ * one that can't be removed is logged (V6). */
+static void fa_new_drop(const char *path, const struct undo_ident *made)
+{
+    char rb[24];
+    uint32_t tries = 0;
+    int r;
+    if (made->kind == FILES_K_NONE)
+        return;
+    do {
+        struct undo_ident at;
+        fd_vfs_acquire();
+        struct vfs *v = vfs_root();
+        fa_ident_locked(path, &at);
+        r = undo_same(&at, made) ? vfs_unlink(v, v->root, path) : 0;
+        fd_vfs_release();
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
+    if (r < 0)
+        klogf("Files: the file %s of a save could not be removed (%s): left as it is\n", path,
+              fa_reason(r, rb, sizeof(rb)));
+}
+
+/* 1.6a S4c-2 (V2): a file as it was judged: its identity (kind
+ * FILES_K_NONE: none there) and the checksum (FNV-1a) of its first n bytes,
+ * the ones read: a file rewritten as long in the same second has the same
+ * identity (its time is in whole seconds). */
+#define FA_SUM_START 2166136261u
+#define FA_SUM(s, b) (((s) ^ (b)) * 16777619u)
+struct fa_judged {
+    struct undo_ident id;
+    uint32_t sum, n;
+};
+
+/* The file at path is still the one judged (the lock held): 0, -FS_EBUSY
+ * (changed), or the reading's error. */
+static int fa_judged_locked(const char *path, const struct fa_judged *was)
+{
+    uint8_t part[256];
+    struct undo_ident at;
+    struct vnode *vn = 0;
+    uint32_t sum = FA_SUM_START, off = 0;
+    fa_ident_locked(path, &at);
+    if (was->id.kind == FILES_K_NONE)
+        return at.kind == FILES_K_NONE ? 0 : -FS_EBUSY;
+    if (!undo_same_exact(&at, &was->id))
+        return -FS_EBUSY;
+    int r = fa_lookup_locked(path, &vn);
+    while (r == 0 && off < was->n) {
+        uint32_t want = was->n - off < sizeof(part) ? was->n - off : (uint32_t)sizeof(part);
+        int64_t got = vfs_read(vfs_root(), vn, off, part, want);
+        if (got <= 0)
+            return got < 0 ? (int)got : -FS_EIO;
+        for (int64_t i = 0; i < got; i++)
+            sum = FA_SUM(sum, part[i]);
+        off += (uint32_t)got;
+    }
+    return r < 0 ? r : sum == was->sum ? 0 : -FS_EBUSY;
+}
+
+/* 1.6a S4c-2 (F2): from (made: the file this save wrote) renamed over to
+ * only if the file judged (path judged: to itself, or the damaged file a
+ * copy is made of) is still `was`, its bytes too (V2: fa_judged_locked),
+ * and no program has it or to open (R1), looked at in the same hold of
+ * the lock, so that no other program's change comes between; now: to's
+ * identity then. 0; FA_HELD: open; -FS_EBUSY: changed; -FS_EEXIST: from is
+ * another program's file; -FS_EAGAIN: no time left (nothing done in
+ * these); or the reading's or the rename's error. */
+static int fa_replace(const char *from, const struct undo_ident *made, const char *to, const char *judged,
+                      const struct fa_judged *was, struct undo_ident *now)
+{
+    uint32_t tries = 0;
+    int r;
+    do {
+        struct undo_ident mine;
+        fd_vfs_acquire();
+        fa_ident_locked(from, &mine);
+        if (fa_late()) {
+            r = -FS_EAGAIN;
+        } else if (fa_open_locked(judged) || fa_open_locked(to)) {
+            r = FA_HELD;
+        } else if ((r = fa_judged_locked(judged, was)) != 0) {
+            /* changed, or not read: nothing renamed */
+        } else if (!undo_same(&mine, made)) {
+            r = -FS_EEXIST;
+        } else {
+            struct vfs *v = vfs_root();
+            r = vfs_rename(v, v->root, from, v->root, to);
+            if (r == 0)
+                fa_ident_locked(to, now);
+        }
+        fd_vfs_release();
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
+    return r;
 }
 
 /* 1.6a S3 (the owner's must-fix, 2026-12-14): filesystem fs_id's change
@@ -1183,7 +1362,7 @@ static int fa_rename_free(const char *from, const char *to)
         else if (r == -FS_ENOENT)
             r = vfs_rename(v, v->root, from, v->root, to);
         fd_vfs_release();
-    } while (ext2_disk_retry(&r, &tries));
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
     return r;
 }
 
@@ -1209,7 +1388,7 @@ static int fa_rename_free_same(const char *from, const char *to, const struct un
                 r = vfs_rename(v, v->root, from, v->root, to);
         }
         fd_vfs_release();
-    } while (ext2_disk_retry(&r, &tries));
+    } while (ext2_disk_retry_by(&r, &tries, fa_end_at));
     return r;
 }
 
@@ -1382,11 +1561,27 @@ static struct files_ops_state fa_ops_state(void)
 }
 
 /* 1.6a R3: the window's grip (relative to its rectangle r) from the
- * layout: the window moves by the header's free part only. */
+ * layout: the window moves by the header's free part only. 1.6a S4c-2:
+ * with no free part, by nothing (-1; an empty grip would be the whole
+ * header, Back, Forward and Up included). fa_grip_w: the width it is for. */
+static int32_t fa_grip_w;
+
 static void fa_grip_set(struct rect r, const struct ui_files_layout *lay)
 {
     struct rect g = lay->grip;
-    fa_env.files->grip = (struct rect){ g.x - r.x, g.y - r.y, g.w, g.h };
+    fa_grip_w = r.w;
+    fa_env.files->grip = (struct rect){ g.x - r.x, g.y - r.y, g.w > 0 ? g.w : -1, g.h };
+}
+
+/* 1.6a S4c-2 (backlog 192): the window resized, maximised, restored or
+ * snapped since the grip was set, and not painted since: set again. */
+void files_app_grip(void)
+{
+    struct ui_files_layout lay;
+    if (!fa_m || !fa_env.files->open || fa_nomem_view || fa_env.files->r.w == fa_grip_w)
+        return;
+    ui_files_layout(fa_env.files->r, fa_env.scale, fa_env.fonts->regular, &fa_m->view, &lay);
+    fa_grip_set(fa_env.files->r, &lay);
 }
 
 static void fa_update_view(void)
@@ -2371,8 +2566,19 @@ static const char *fa_reason(int r, char *buf, uint32_t size)
         return "a disk error occurred";
     if (r == -FS_EBUSY)
         return FA_WHY_CHANGED;          /* 1.6a S3b: Files' own guards only (F3, the change counts) */
+    if (r == -FS_EAGAIN)
+        return "no time was left";      /* 1.6a S4c-2: a flush only (ext2_disk_retry never leaves it) */
     ksnprintf(buf, size, "error %d", r < 0 ? -r : r);
     return buf;
+}
+
+/* 1.6a S4c-2 (R4): fa_reason for the desktop's own files, always under
+ * /home: a full disk's words whatever folder Files shows. */
+static const char *fa_home_reason(int r, char *buf, uint32_t size)
+{
+    if (r == -FS_ENOSPC)
+        return ext2_disk_mounted() ? "the disk is full" : "there is no room left in memory";
+    return fa_reason(r, buf, size);
 }
 
 /* path (NUL-terminated) and ".trashinfo" into out; false if too long. */
@@ -2498,6 +2704,38 @@ static void fa_job_end(bool keep)
     fa_read(fa_m->scratch2);
 }
 
+/* V1 (data safety): Files' own half-made copy that could not be removed,
+ * when it is the icon places' file (0) or the settings' (1): as it was
+ * left; while the file there is still exactly that, a save neither judges,
+ * copies nor replaces it (it would take the place of an earlier damaged
+ * copy the user still has). */
+static struct undo_ident fa_left[2];
+
+static bool fa_is_left(uint32_t k, const struct undo_ident *at)
+{
+    return fa_left[k].kind != FILES_K_NONE && undo_same_exact(at, &fa_left[k]);
+}
+
+/* One of fa_job_clean's files removed; if it can't be (no time left
+ * before the power-off, R2; an error): left and logged. */
+static bool fa_clean_one(const char *path, const char *what)
+{
+    static const char *const own[2] = { DESK_LAYOUT_FILE, SETTINGS_FILE };
+    char rb[24];
+    int r = fa_fs_unlink(0, path);
+    if (r < 0 && r != -FS_ENOENT && r != -FS_EBUSY) {   /* -FS_EBUSY: another program's, logged there */
+        klogf("Files: the %s %s could not be removed (%s): left as it is\n", what, path, fa_reason(r, rb, sizeof(rb)));
+        for (uint32_t k = 0; k < 2; k++) {
+            struct undo_ident at, mine;
+            fa_fs_ident(0, path, &mine);
+            fa_fs_ident(0, own[k], &at);
+            if (undo_same(&at, &mine))
+                fa_left[k] = at;
+        }
+    }
+    return r == 0;
+}
+
 /* A partial copy and an info file not yet followed by its item removed
  * (a failure, the window closed, Shut down); true if one was. */
 static bool fa_job_clean(void)
@@ -2506,14 +2744,12 @@ static bool fa_job_clean(void)
     /* 1.6 stage 3 (S3-m20): only a file this walk made (walk.made: its
      * first chunk copied), never a name another program made meanwhile. */
     if ((fa_step == FA_ST_WALK || fa_step == FA_ST_WALK2) && fa_m->walk.copying && fa_m->walk.made) {
-        fa_fs_unlink(0, fa_m->walk.dst);
+        any = fa_clean_one(fa_m->walk.dst, "partial copy");
         fa_m->walk.copying = fa_m->walk.made = false;
-        any = true;
     }
     if (fa_jinfo_made) {
-        fa_fs_unlink(0, fa_m->jinfo);
+        any = fa_clean_one(fa_m->jinfo, "info file") || any;
         fa_jinfo_made = false;
-        any = true;
     }
     return any;
 }
@@ -3473,7 +3709,7 @@ static bool fa_undo_keep(const char *from, char *dir, const char *name, const ch
                          const struct undo_ident *want)
 {
     uint32_t dl = fa_len(dir), nl = fa_len(name);
-    for (uint32_t k = 1; k <= FILES_VARIANT_MAX; k++) {
+    for (uint32_t k = 1; k <= FILES_VARIANT_MAX && !fa_late(); k++) {       /* 1.6a S4c-2 (R2): the stop's limit */
         char sfx[40];
         if (k == 1)
             ksnprintf(sfx, sizeof(sfx), " (%s)", words);
@@ -3549,7 +3785,9 @@ static void fa_undo_kept_note(const char *path, bool partial, bool changed)
  * the first other change): else it is kept whole, under a visible name in
  * its folder, "<name> (partial copy by undo)" (R3: it may not be whole;
  * fa_undo_keep), counted for the message, never deleted with another
- * program's items. */
+ * program's items. 1.6a S4c-2 (R2, the owner's condition): before the
+ * power-off or the restart only until the stop's limit (fa_end_at): the
+ * rest of the copy is left then, and logged. */
 static void fa_undo_rm_tmp(void)
 {
     if (!fa_m || !fa_u->tmp_made)
@@ -3574,9 +3812,10 @@ static void fa_undo_rm_tmp(void)
     if (!fa_u->gforeign) {
         fa_u->gstrict = true;
         if (files_walk_start(&fa_m->walk, &fa_fs, FILES_WALK_DELETE, fa_u->tmp, fa_u->tmp))
-            do
+            w = FILES_WALK_MORE;
+        while (w == FILES_WALK_MORE && !fa_late())
+            if (!fa_opt_stophold || !fa_end_at)     /* the test option: a removal that never ends */
                 w = files_walk_step(&fa_m->walk);
-            while (w == FILES_WALK_MORE);
     }
     bool foreign = fa_u->gforeign;
     fa_u->gon = false;
@@ -3601,6 +3840,11 @@ static void fa_undo_rm_tmp(void)
         klogf("Files: %s: the temporary copy %s is left as it is (its filesystem changed meanwhile)\n", verb,
               fa_u->tmp);
         fa_undo_kept_note(fa_u->tmp, true, true);
+        return;
+    }
+    if (fa_late()) {                    /* 1.6a S4c-2 (R2) */
+        klogf("Files: %s: no time was left to remove the temporary copy %s (%s): left as it is\n", verb, fa_u->tmp,
+              fa_end_why);
         return;
     }
     klogf("Files: %s: the temporary copy %s could not be removed (error %d)\n", verb, fa_u->tmp,
@@ -4021,6 +4265,12 @@ static void fa_move_copy(const char *name)
             return;
         fa_u->mheld = false;
         klogf("Files: move: released (test=move-hold): the source's filesystem changed\n");
+    }
+    if (fa_opt_stophold && fa_u->tmp_made) {    /* 1.6a S4c-2 (R2): the test option stophold */
+        if (!fa_stophold_said)
+            klogf("Files: move: held, its copy begun (the test option stophold)\n");
+        fa_stophold_said = true;
+        return;
     }
     bool end = fa_walk_step(&w);
     /* The copy is the move's own once the walk made its top item: a
@@ -5342,6 +5592,17 @@ void files_app_options(bool nomem, bool fill, bool movehold)
     fa_opt_movehold = movehold;         /* 1.6a S3c */
 }
 
+void files_app_stophold_option(bool on)
+{
+    fa_opt_stophold = on;
+    fa_stophold_said = false;
+}
+
+void files_app_savehold_option(bool on)
+{
+    fa_opt_savehold = on;
+}
+
 void files_app_deskfail_option(bool on)
 {
     fa_opt_deskfail = on;
@@ -5628,6 +5889,8 @@ void files_app_closed(struct ui_window *w)
                   before, pmm_free_pages());
     }
 }
+
+static void fa_set_waited(void);        /* 1.6a S4c-2, at the end */
 
 void files_app_stop(const char *why)
 {
@@ -6019,6 +6282,7 @@ void files_app_poll(uint64_t now)
         if (fa_d && fa_d->lay_wait && !fa_lay_busy() && !fa_dreading && !fa_dwant && fa_dlg == FA_DLG_NONE)
             (void)fa_lay_save(fa_d->lay_why);
         fa_pins_waited();
+        fa_set_waited();                /* 1.6a S4c-2: the settings' save that waited */
         fa_desk_poll();                 /* 1.5 stage 15b: a hold of the desktop's reading (one hold a pass) */
     }
     if (fa_v && fa_vreading)
@@ -7496,6 +7760,7 @@ static enum desk_layout_result fa_lay_read(const char *path, desk_layout_each ea
     bool big = false;
     enum desk_layout_result lr = DESK_LAYOUT_OK;
     *later = false;
+    fa_d->lay_sum = FA_SUM_START;       /* 1.6a S4c-2: FNV-1a (fa_lay_settle) */
     desk_layout_parse_init(&fa_d->lay_parse);
     do {
         uint32_t want = FA_CHUNK;
@@ -7526,6 +7791,8 @@ static enum desk_layout_result fa_lay_read(const char *path, desk_layout_each ea
         if (r < 0 || big || got <= 0)
             break;
         have += (uint64_t)got;
+        for (int64_t i = 0; i < got; i++)
+            fa_d->lay_sum = FA_SUM(fa_d->lay_sum, fa_m->chunk[i]);
         lr = desk_layout_parse_feed(&fa_d->lay_parse, (const char *)fa_m->chunk, (uint32_t)got, each, ctx);
     } while (lr == DESK_LAYOUT_OK && have < size);
     *err = r;
@@ -7543,10 +7810,11 @@ static enum desk_layout_result fa_lay_read(const char *path, desk_layout_each ea
 /* The layout file read for folder f at the first reading (Q3: refused
  * whole on a fault, the icons then packed): true if its places were
  * taken (lay_want). No file: false, quietly. A file not read whole (a
- * read error, a short read, not a regular file) is refused for this boot
- * and never written over (review D); so is a later version's, however it
- * is refused (F3, E); a damaged file of this version is replaced by the
- * next save. */
+ * read error, a short read, not a regular file) is refused and never
+ * written over (review D); so is a later version's, however it is refused
+ * (F3, E); a damaged file of this version is replaced by the next save.
+ * 1.6a S4c-2 (R-26): once it is copied (fa_lay_settle, which judges the
+ * file there at each save); one over the limit never. */
 static bool fa_lay_load(const struct files_folder *f)
 {
     char rb[24];
@@ -7554,9 +7822,11 @@ static bool fa_lay_load(const struct files_folder *f)
     int r = 0;
     bool later = false;
     fa_d->lay_keep = FA_KEEP_NONE;
+    fa_fs_ident(0, DESK_LAYOUT_FILE, &fa_d->lay_seen);  /* 1.6a S4c-2 (F1b): the file this reading is of */
     for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
         fa_d->lay_new[i] = (struct desk_place){ -1, -1 };
     enum desk_layout_result lr = fa_lay_read(DESK_LAYOUT_FILE, fa_lay_each, (void *)f, &r, &later, &size, &have);
+    fa_d->lay_seen_sum = fa_d->lay_sum;
     if (r == -FS_ENOENT || r == -FS_ENOTDIR)
         return false;
     if (r < 0 || (lr == DESK_LAYOUT_OK && have != size) || (lr == DESK_LAYOUT_E_BIG && have < FA_CHUNK)) {
@@ -7577,7 +7847,11 @@ static bool fa_lay_load(const struct files_folder *f)
         klogf("Files: desktop: the icon places file was refused (%s): the icons arranged\n", desk_layout_reason(lr));
         if (fa_env.logging)
             kserialf("files: desk layout refused %s\n", desk_layout_reason(lr));
-        if (!desk_layout_may_save(lr, later))
+        if (desk_layout_may_save(lr, later))
+            fa_d->lay_keep = FA_KEEP_DAMAGED;   /* 1.6a S4c-2: copied before the next save replaces it */
+        else if (lr == DESK_LAYOUT_E_BIG && !later)
+            fa_d->lay_keep = FA_KEEP_BIG;
+        else
             fa_d->lay_keep = FA_KEEP_LATER;     /* review F3 and E: a later version's file kept */
         return false;                   /* nothing of it kept: lay_new is never used */
     }
@@ -7671,24 +7945,47 @@ static void fa_lay_arrange(void)
     }
 }
 
-/* n bytes at offset off of the file being written (path), with the
- * disk's retries; 0 or the error. */
-static int fa_lay_put(const char *path, uint64_t off, const uint8_t *buf, uint32_t n)
+/* n bytes at offset off of the file being written (path; made: the one
+ * this save made, R5: never another program's put there meanwhile), with
+ * the disk's retries; 0 or the error. V4: a short write is gone on with (as
+ * the Console's cp); one that moves nothing is a full disk, unless the
+ * filesystem only needs a save first (ext2_disk_again). */
+static int fa_lay_put(const char *path, const struct undo_ident *made, uint64_t off, const uint8_t *buf, uint32_t n)
 {
     int r = 0;
-    uint32_t tries = 0;
+    uint32_t tries = 0, done = 0;
     do {
         struct vfs *v = vfs_root();
         struct vnode *vn = 0;
         int64_t put = 0;
+        bool again = false;
+        struct undo_ident at;
+        if (fa_opt_savehold && fa_end_at && !fa_late()) {   /* the test option savehold (V3): a save that never ends */
+            klogf("Files: the saves that wait are held (the test option savehold)\n");
+            while (!fa_late()) {
+            }
+        }
+        if (fa_late())
+            return -FS_EAGAIN;          /* 1.6a S4c-2 (F3): the time limit */
         fd_vfs_acquire();
         r = fa_lookup_locked(path, &vn);
-        if (r == 0)
-            put = vfs_write(v, vn, off, buf, n);
+        fa_ident_locked(path, &at);
+        if (r == 0 && !undo_same(&at, made))
+            r = -FS_EEXIST;
+        if (r == 0) {
+            put = vfs_write(v, vn, off + done, buf + done, n - done);
+            again = put >= 0 && put < (int64_t)(n - done) && ext2_disk_again();
+        }
         fd_vfs_release();
-        if (r == 0 && put != (int64_t)n)
-            r = put < 0 ? (int)put : -FS_EIO;
-    } while (ext2_disk_retry(&r, &tries));
+        if (r == 0 && put < 0)
+            r = (int)put;
+        if (r == 0 && put > 0) {
+            done += (uint32_t)put;
+            tries = 0;
+        }
+        if (r == 0 && done < n && (again || put == 0))
+            r = again ? -FS_EAGAIN : -FS_ENOSPC;
+    } while ((r == 0 && done < n) || ext2_disk_retry_by(&r, &tries, fa_end_at));
     return r;
 }
 
@@ -7712,17 +8009,260 @@ static bool fa_lay_busy(void)
     return fa_m && (fa_job != FA_JOB_NONE || fa_u->gon);
 }
 
-static int fa_lay_save(const char *why)
+/* 1.6a S4c-2 (docs/plans/1.6.md R-26): up to n bytes at offset off of the
+ * regular file path, and the file's size: the bytes read, or the error. */
+static int64_t fa_lay_get(const char *path, uint64_t off, uint8_t *buf, uint32_t n, uint64_t *size)
+{
+    struct vnode *vn = 0;
+    int64_t got;
+    fd_vfs_acquire();
+    int r = fa_lookup_locked(path, &vn);
+    if (r == 0 && (vn->type != VNODE_FILE || vnode_is_link(vn)))
+        r = -FS_EINVAL;
+    if (r == 0)
+        *size = vn->size;
+    got = r < 0 ? r : vfs_read(vfs_root(), vn, off, buf, n);
+    fd_vfs_release();
+    return got;
+}
+
+/* The damaged layout file (at most DESK_LAYOUT_FILE_MAX bytes) copied to
+ * DESK_LAYOUT_DAMAGED as every save is made: written whole as
+ * desktop-layout.damaged.new, read back and compared with the file byte
+ * for byte, then renamed (over an earlier copy only then, and only while
+ * the file is still the one judged, was, and no program has either open,
+ * R1: fa_replace): 0, FA_HELD, -FS_EBUSY (the file is another one since:
+ * V7), or the error, the file and an earlier copy as they were. was: judged
+ * as far as its first bad line; its checksum is the whole file's then. */
+static int fa_lay_copy_damaged(struct fa_judged *was)
+{
+    const uint32_t half = FA_CHUNK / 2u;
+    uint8_t *a = fa_m->chunk, *b = fa_m->chunk + half;
+    uint64_t size = 0, size2 = 0, off = 0, at = 0;
+    uint32_t sum = FA_SUM_START;
+    struct undo_ident made = { 0 }, now;
+    if (fa_is_open(DESK_LAYOUT_DAMAGED))
+        return FA_HELD;                 /* before any write: a waiting save comes here at every poll */
+    int r = fa_new_clear(DESK_LAYOUT_DAMAGED_NEW);          /* left by a copy cut short */
+    if (r == 0)
+        r = fa_new_make(DESK_LAYOUT_DAMAGED_NEW, &made);
+    if (r < 0)
+        return r;
+    while (r == 0) {
+        int64_t got = fa_lay_get(DESK_LAYOUT_FILE, off, a, half, &size);
+        if (got <= 0) {
+            r = (int)got;
+            break;
+        }
+        r = off + (uint64_t)got > DESK_LAYOUT_FILE_MAX
+                ? -FS_EIO : fa_lay_put(DESK_LAYOUT_DAMAGED_NEW, &made, off, a, (uint32_t)got);
+        off += (uint64_t)got;
+    }
+    if (r == 0 && off != size)
+        r = -FS_EIO;                    /* not read whole */
+    while (r == 0 && at < off) {
+        int64_t g1 = fa_lay_get(DESK_LAYOUT_FILE, at, a, half, &size);
+        int64_t g2 = fa_lay_get(DESK_LAYOUT_DAMAGED_NEW, at, b, half, &size2);
+        int64_t n = g1 < g2 ? g1 : g2;
+        if (n <= 0 || size != off || size2 != off)
+            r = n < 0 ? (int)n : -FS_EIO;
+        for (int64_t i = 0; r == 0 && i < n; i++) {
+            if (a[i] != b[i])
+                r = -FS_EIO;
+            sum = FA_SUM(sum, a[i]);
+            if (at + (uint64_t)i + 1u == was->n && sum != was->sum)
+                r = -FS_EBUSY;          /* V2: not the bytes judged */
+        }
+        at += r == 0 ? (uint64_t)n : 0u;
+    }
+    if (r == 0) {
+        was->sum = sum;
+        was->n = (uint32_t)off;
+        r = fa_replace(DESK_LAYOUT_DAMAGED_NEW, &made, DESK_LAYOUT_DAMAGED, DESK_LAYOUT_FILE, was, &now);
+    } else if (r != FA_HELD && !fa_late()) {
+        fd_vfs_acquire();               /* V7: failed since the file changed meanwhile? */
+        if (fa_judged_locked(DESK_LAYOUT_FILE, was) == -FS_EBUSY)
+            r = -FS_EBUSY;
+        fd_vfs_release();
+    }
+    if (r < 0)
+        fa_new_drop(DESK_LAYOUT_DAMAGED_NEW, &made);
+    return r;
+}
+
+static void fa_dlg_open_with(enum fa_dlg kind, const char *action, bool by_key);    /* below */
+
+/* 1.6a S4c-2 (F5): whether the message `said` (FA_SAID_*) is to be shown:
+ * each once a boot, whatever else was said; none during the last saves
+ * before the power-off (F3: no one reads it). */
+static bool fa_lay_say(uint8_t said)
+{
+    if (fa_flushing || (fa_d->lay_said & said))
+        return false;
+    fa_d->lay_said |= said;
+    return true;
+}
+
+/* A save failed or is refused for the reason what: D1's message. */
+static void fa_lay_say_failed(const char *what)
+{
+    char msg[FA_STATUS_MAX];
+    if (!fa_lay_say(FA_SAID_FAILED))
+        return;
+    ksnprintf(msg, sizeof(msg), "Icon places not saved: %s.", what);
+    fa_dlg_message(msg);
+}
+
+/* R-26's message (no dead end; FA_SAID_DEAD), F4's (FA_SAID_UNREAD) and
+ * the full disk's (FA_SAID_FULL: moving the file would free nothing):
+ * which file, that the places are not being saved, and what to do; the
+ * lines of the desktop's dialog, each within its width. */
+static void fa_lay_dead_end(uint8_t said)
+{
+    if (!fa_lay_say(said))
+        return;
+    bool full = said == FA_SAID_FULL;
+    fa_copy(fa_dlg_l1, sizeof(fa_dlg_l1),
+            full ? FILES_APP_LAY_FULL : said == FA_SAID_UNREAD ? FILES_APP_LAY_UNREAD : FILES_APP_LAY_DAMAGED);
+    fa_copy(fa_dlg_l2, sizeof(fa_dlg_l2), full ? FILES_APP_LAY_FREE : DESK_LAYOUT_FILE);
+    fa_copy(fa_dlg_l3, sizeof(fa_dlg_l3), full ? "" : FILES_APP_LAY_MOVE);
+    fa_dlg_open_with(FA_DLG_MESSAGE, 0, false);
+}
+
+/* The file is another one than Madire's own last (F1b, F2): logged, said once. */
+static void fa_lay_changed(const char *why)
+{
+    klogf("Files: desktop: the icon places not saved (%s): the file changed since the start, it is kept\n", why);
+    if (fa_env.logging)
+        kserialf("files: desk layout not saved changed\n");
+    if (fa_lay_say(FA_SAID_CHANGED))
+        fa_dlg_message("Icon places not saved: the file changed since the start. Restart to use it.");
+}
+
+/* Before every save (1.6a S4c-2, F1: the file there now is judged, not
+ * only the one found at the start): whether it may go on, *at the identity
+ * and checksum of the file judged (kind FILES_K_NONE: none), which
+ * fa_replace looks at again (F2, V2). No file: yes. Madire's own last one (the one read at the
+ * start or written since: number, size, time and bytes; F1b): yes. A damaged one
+ * of this version, within the limit: once it is copied. Never written
+ * over: a later version's (only logged, D1), one not read whole (F4's
+ * message), one over the limit (R-26's), a good one that isn't Madire's
+ * own, Files' own half-made copy it could not remove (V1). R1 (data
+ * safety): one a program has open is not judged at all (it may be half
+ * written), nor is one it opened while it was judged; nor is anything
+ * begun while it has the desktop-layout.new of a save open (V6). 0: go on;
+ * FA_HELD: open; -FS_EBUSY: another file there since (V7: judge it again);
+ * -1: kept. */
+static int fa_lay_settle(const char *why, struct fa_judged *at)
 {
     char rb[24];
-    bool waited = fa_d && fa_d->lay_wait;
-    if (fa_d)
-        fa_d->lay_wait = false;
+    const char *log = 0, *serial = 0;
+    uint64_t size = 0, have = 0;
+    bool later = false;
+    uint8_t said = 0;
+    int r = 0;
+    if (fa_is_open(DESK_LAYOUT_FILE) || fa_is_open(DESK_LAYOUT_FILE_NEW))
+        return FA_HELD;
+    fa_fs_ident(0, DESK_LAYOUT_FILE, &at->id);
+    bool own = undo_same_exact(&at->id, &fa_d->lay_seen);
+    enum desk_layout_result lr = fa_lay_read(DESK_LAYOUT_FILE, 0, 0, &r, &later, &size, &have);
+    at->sum = fa_d->lay_sum;
+    at->n = (uint32_t)have;
+    if (r == -FS_ENOENT || r == -FS_ENOTDIR) {
+        fa_d->lay_keep = FA_KEEP_NONE;
+        at->id.kind = FILES_K_NONE;
+        return 0;
+    }
+    if (fa_is_open(DESK_LAYOUT_FILE))
+        return FA_HELD;
+    if (fa_is_left(0, &at->id)) {
+        log = "a half-made copy is there, it is kept";
+        serial = "halfmade";
+        said = FA_SAID_DEAD;
+    } else if (r < 0 || (lr == DESK_LAYOUT_OK && have != size) || (lr == DESK_LAYOUT_E_BIG && have < FA_CHUNK) ||
+        (own && fa_d->lay_keep == FA_KEEP_UNREAD)) {
+        log = "the file could not be read whole, it is kept";
+        serial = "unreadfile";
+        said = FA_SAID_UNREAD;
+    } else if (later || lr == DESK_LAYOUT_E_VERSION) {
+        log = "a later version's file is kept";
+        serial = "later";
+    } else if (lr == DESK_LAYOUT_E_BIG) {
+        log = "the damaged file is too big to copy, it is kept";
+        serial = "toobig";
+        said = FA_SAID_DEAD;
+    } else if (lr == DESK_LAYOUT_OK) {
+        if (own && fa_d->lay_sum == fa_d->lay_seen_sum && fa_d->lay_keep == FA_KEEP_NONE)
+            return 0;
+        fa_lay_changed(why);
+        return -1;
+    } else {
+        r = fa_lay_copy_damaged(at);
+        if (r == FA_HELD || (r < 0 && fa_is_open(DESK_LAYOUT_FILE)))
+            return FA_HELD;
+        if (r == -FS_EBUSY)
+            return r;
+        if (r == 0) {
+            klogf("Files: desktop: the damaged icon places file copied to " DESK_LAYOUT_DAMAGED ": %llu bytes\n",
+                  (ull)size);
+            if (fa_env.logging)
+                kserialf("files: desk layout damaged copied %llu\n", (ull)size);
+            return 0;
+        }
+        klogf("Files: desktop: the damaged icon places file could not be copied to " DESK_LAYOUT_DAMAGED " (%s)\n",
+              fa_home_reason(r, rb, sizeof(rb)));
+        log = "the damaged file could not be copied, it is kept";
+        serial = "nocopy";
+        said = r == -FS_ENOSPC ? FA_SAID_FULL : FA_SAID_DEAD;
+    }
+    klogf("Files: desktop: the icon places not saved (%s): %s\n", why, log);
+    if (fa_env.logging)
+        kserialf("files: desk layout not saved %s\n", serial);
+    /* /home read-only: moving the file would not help (nor work); Live
+     * mode out of memory: it is no disk that is full. */
+    if (said && (r == -FS_EROFS || (ext2_disk_mounted() && !ext2_disk_rw())))
+        fa_lay_say_failed(fa_reason(-FS_EROFS, rb, sizeof(rb)));
+    else if (said == FA_SAID_FULL && !ext2_disk_mounted())
+        fa_lay_say_failed("there is no room left in memory");
+    else if (said)
+        fa_lay_dead_end(said);
+    return -1;
+}
+
+/* R1 (the owner's condition): a program has the layout file (or an earlier
+ * damaged copy) open: the places stay in memory and the save waits for it
+ * to be closed (files_app_poll; logged once); in the last saves before the
+ * power-off it is skipped, the file as it is. */
+static int fa_lay_hold(const char *why, bool waited, bool said)
+{
+    if (fa_flushing) {
+        klogf("Files: desktop: the icon places not saved (%s): another program has the file open, it is kept\n", why);
+        if (fa_env.logging)
+            kserialf("files: desk layout not saved open\n");
+        return 0;
+    }
+    if (!said) {
+        klogf("Files: desktop: the icon places wait for another program to close the file (%s)\n", why);
+        if (fa_env.logging)
+            kserialf("files: desk layout wait open\n");
+    }
+    if (!waited)
+        fa_d->lay_why = why;
+    fa_d->lay_wait = fa_d->lay_open = true;
+    return 0;
+}
+
+/* One try of fa_lay_save (waited, open: whether the save waited already,
+ * and for a program to close the file); -FS_EBUSY: the file there changed
+ * since it was judged, nothing of it touched. */
+static int fa_lay_save_try(const char *why, bool waited, bool open)
+{
+    char rb[24];
     if (!fa_m || !fa_d || (!fa_d->lay_on && !fa_d->lay_set_on))
         return 0;
-    if (fa_lay_busy()) {
+    if (fa_lay_busy() && !fa_flushing) {
         if (!waited)
-            fa_d->lay_why = why;        /* 1.6a D2: the first reason, for the save's own log line */
+            fa_d->lay_why = why;       /* 1.6a D2: the first reason, for the save's own log line */
         if (!waited)
             klogf("Files: desktop: the icon places wait for the action to end (%s)\n", why);
         if (fa_env.logging && !waited)
@@ -7730,25 +8270,30 @@ static int fa_lay_save(const char *why)
         fa_d->lay_wait = true;
         return 0;
     }
-    if (fa_d->lay_keep != FA_KEEP_NONE || !fa_d->lay_read) {
-        /* Review F3 and E (the owner's option (a)): a later version's file
-         * is never touched; review D: nor one not read whole; review F1:
-         * nothing written while the Desktop folder cannot be read (its
-         * places come from the file again). */
-        klogf("Files: desktop: the icon places not saved (%s): %s\n", why,
-              fa_d->lay_keep == FA_KEEP_LATER    ? "a later version's file is kept"
-              : fa_d->lay_keep == FA_KEEP_UNREAD ? "the file could not be read whole, it is kept"
-                                                 : "the Desktop folder could not be read");
+    /* Review F3 and E (the owner's option (a)): a later version's file is
+     * never touched; review D: nor one not read whole; 1.6a S4c-2: nor a
+     * damaged one that is not copied, nor any that isn't Madire's own
+     * (fa_lay_settle, at every save); review F1: nothing written while the
+     * Desktop folder cannot be read (its places come from the file again). */
+    struct fa_judged at;
+    if (fa_d->lay_keep == FA_KEEP_NONE && !fa_d->lay_read) {
+        klogf("Files: desktop: the icon places not saved (%s): the Desktop folder could not be read\n", why);
         if (fa_env.logging)
-            kserialf("files: desk layout not saved %s\n", fa_d->lay_keep == FA_KEEP_LATER    ? "later"
-                                                          : fa_d->lay_keep == FA_KEEP_UNREAD ? "unreadfile"
-                                                                                             : "unread");
+            kserialf("files: desk layout not saved unread\n");
         return 0;
     }
+    int go = fa_lay_settle(why, &at);
+    if (go == FA_HELD)
+        return fa_lay_hold(why, waited, open);
+    if (go < 0)
+        return go == -FS_EBUSY ? go : 0;
+    if (!fa_d->lay_read)
+        return 0;                       /* the kept file is gone, but the Desktop folder is still unread */
     const struct files_folder *f = fa_dfolder();
     struct desk_place *done = fa_d->lay_new;     /* the places written (lay_new is free here) */
     uint32_t used = 0, places = 0, skipped = 0, longer = 0, crowded = 0;
     uint64_t off = 0;
+    struct undo_ident made = { 0 };     /* R5: the desktop-layout.new this save makes */
     int r = fa_create(DESK_LAYOUT_DIR1, true);
     if (r == -FS_EEXIST)
         r = 0;
@@ -7757,13 +8302,10 @@ static int fa_lay_save(const char *why)
         if (r == -FS_EEXIST)
             r = 0;
     }
-    if (r == 0) {
-        r = fa_fs_unlink(0, DESK_LAYOUT_FILE_NEW);     /* left by a save cut short */
-        if (r == -FS_ENOENT)
-            r = 0;
-    }
     if (r == 0)
-        r = fa_create(DESK_LAYOUT_FILE_NEW, false);
+        r = fa_new_clear(DESK_LAYOUT_FILE_NEW);        /* left by a save cut short */
+    if (r == 0)
+        r = fa_new_make(DESK_LAYOUT_FILE_NEW, &made);
     if (r == 0) {
         const char *h = DESK_LAYOUT_HEAD2 "\n";
         for (; *h; h++)
@@ -7796,7 +8338,7 @@ static int fa_lay_save(const char *why)
         }
         uint32_t k = desk_layout_line((char *)fa_m->chunk + used, FA_CHUNK - used, p, nm, len);
         if (k == 0) {                   /* the chunk full: written, then the line again */
-            r = fa_lay_put(DESK_LAYOUT_FILE_NEW, off, fa_m->chunk, used);
+            r = fa_lay_put(DESK_LAYOUT_FILE_NEW, &made, off, fa_m->chunk, used);
             off += used;
             used = 0;
             if (r == 0)
@@ -7807,7 +8349,7 @@ static int fa_lay_save(const char *why)
             done[places++] = p;
     }
     if (r == 0 && used)
-        r = fa_lay_put(DESK_LAYOUT_FILE_NEW, off, fa_m->chunk, used);
+        r = fa_lay_put(DESK_LAYOUT_FILE_NEW, &made, off, fa_m->chunk, used);
     off += used;
     const char *bad = 0;                /* the owner's guard: why the new file failed its check */
     if (r == 0) {
@@ -7819,7 +8361,7 @@ static int fa_lay_save(const char *why)
         uint64_t sz = 0, hv = 0;
         enum desk_layout_result lr = fa_lay_read(DESK_LAYOUT_FILE_NEW, 0, 0, &cr, &later, &sz, &hv);
         if (cr != 0)
-            bad = fa_reason(cr, rb, sizeof(rb));
+            bad = fa_home_reason(cr, rb, sizeof(rb));
         else if (lr != DESK_LAYOUT_OK)
             bad = desk_layout_reason(lr);
         else if (hv != sz)
@@ -7827,15 +8369,22 @@ static int fa_lay_save(const char *why)
         else if (sz != off)
             bad = "not the size written";
         if (bad) {
-            (void)fa_fs_unlink(0, DESK_LAYOUT_FILE_NEW);
             klogf("Files: desktop: layout not saved: the new file failed its check (%s)\n", bad);
             if (fa_env.logging)
                 kserialf("files: desk layout not saved check\n");
             r = -FS_EIO;
         } else {
-            r = fa_rename(DESK_LAYOUT_FILE_NEW, DESK_LAYOUT_FILE);
+            r = fa_replace(DESK_LAYOUT_FILE_NEW, &made, DESK_LAYOUT_FILE, DESK_LAYOUT_FILE, &at, &fa_d->lay_seen);
+            if (r == 0)
+                fa_d->lay_seen_sum = fa_d->lay_sum;     /* of the new file, just read back */
         }
     }
+    if (r < 0)
+        fa_new_drop(DESK_LAYOUT_FILE_NEW, &made);       /* R5: nothing of a failed save is left */
+    if (r == FA_HELD)
+        return fa_lay_hold(why, waited, open);
+    if (r == -FS_EBUSY)                 /* F2: another program's file is there now */
+        return r;
     if (skipped)
         klogf("Files: desktop: %u icon place%s not saved (a control byte in the name): kept until the power-off\n",
               skipped, skipped == 1 ? "" : "s");
@@ -7847,21 +8396,33 @@ static int fa_lay_save(const char *why)
               crowded == 1 ? "" : "s");
     if (r < 0) {
         char rw[24];
-        const char *what = bad ? "the new file failed its check" : fa_reason(r, rw, sizeof(rw));
+        const char *what = bad ? "the new file failed its check" : fa_home_reason(r, rw, sizeof(rw));
         klogf("Files: desktop: the icon places not saved (%s): %s: kept until the power-off\n", why, what);
         if (fa_env.logging)
             kserialf("files: desk layout not saved\n");
-        if (!fa_d->lay_said) {
-            char msg[FA_STATUS_MAX];
-            fa_d->lay_said = true;
-            ksnprintf(msg, sizeof(msg), "Icon places not saved: %s.", what);
-            fa_dlg_message(msg);
-        }
+        fa_lay_say_failed(what);
         return r;
     }
+    fa_d->lay_keep = FA_KEEP_NONE;      /* 1.6a S4c-2: the damaged file (copied) is replaced */
     klogf("Files: desktop: the icon places saved (%s): %u places, %llu bytes\n", why, places, (ull)off);
     if (fa_env.logging)
         kserialf("files: desk layout saved %u %llu\n", places, (ull)off);
+    return 0;
+}
+
+/* V7: a file another program puts there while the places are being saved
+ * is judged in its turn, three times at most (as the settings' save does). */
+static int fa_lay_save(const char *why)
+{
+    bool waited = fa_d && fa_d->lay_wait, open = fa_d && fa_d->lay_open;
+    int r = -FS_EBUSY;
+    if (fa_d)
+        fa_d->lay_wait = fa_d->lay_open = false;
+    for (uint32_t n = 0; r == -FS_EBUSY && n < 3u; n++)
+        r = fa_lay_save_try(why, waited, open);
+    if (r != -FS_EBUSY)
+        return r;
+    fa_lay_changed(why);
     return 0;
 }
 
@@ -10104,8 +10665,9 @@ void files_app_panel_action(enum ui_menu_action a, int tile)
 /* ---- 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): the taskbar's
  * pins (pins_core.h; files_app.h) ---- */
 
-static const int fa_tpin_app_icons[3] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT };
-static const uint32_t fa_tpin_app_tiles[3] = { UI_TILE_FILES, UI_TILE_CONSOLE, UI_TILE_ABOUT };    /* 1.6a R4-2c */
+static const int fa_tpin_app_icons[PINS_APPS] = { UI_ICON_FOLDER, UI_ICON_CONSOLE, UI_ICON_ABOUT, UI_ICON_SETTINGS };
+static const uint32_t fa_tpin_app_tiles[PINS_APPS] = { UI_TILE_FILES, UI_TILE_CONSOLE, UI_TILE_ABOUT,
+                                                       UI_TILE_SETTINGS };     /* 1.6a R4-2c, S4c-2 */
 
 /* For the tests (desktoplog): "files: tpins <n>", then "files: tpin <i>
  * <kind> <key>" each (A an app, D, F, L, E, N as the M panel's). */
@@ -10349,4 +10911,248 @@ int files_app_tpin_open(int i)
     else if (fa_loc_split(fa_m->scratch))  /* never run: its info panel in its folder */
         fa_files_show(FILES_VIEW_FOLDER, fa_loc_parent, fa_loc_name, true);
     return -1;
+}
+
+/* ---- 1.6a S4c-2 (docs/plans/1.6.md, C4 and R-26): the saved settings
+ * (settings_core.h; files_app.h) ---- */
+
+static struct settings fa_set_file;     /* what the file holds (no file, or an ignored one: the defaults) */
+static struct settings fa_set_want;     /* those of the save that waits */
+static const char *fa_set_why;
+static bool fa_set_wait, fa_set_said;
+static bool fa_set_open;                /* it waits for another program to close the file (R1): logged */
+static bool fa_set_unread;              /* the file could not be read at the start: kept while it is there */
+
+static void fa_set_copy(struct settings *to, const struct settings *from)
+{
+    to->light = from->light;
+    to->accent = from->accent;
+    to->background = from->background;
+    to->glass = from->glass;
+}
+
+/* The settings file at path read with a small buffer and parsed into *s:
+ * *err 0, or the file's error (-FS_ENOENT or -FS_ENOTDIR: no file;
+ * -FS_EINVAL: a folder or a link; -FS_EIO: not read whole too), the result
+ * then unused. j (or 0): the bytes' checksum and number (V2). */
+static enum settings_result fa_set_read(const char *path, struct settings *s, int *err, struct fa_judged *j)
+{
+    char buf[SETTINGS_FILE_MAX];
+    uint64_t size = 0;
+    uint32_t have = 0;
+    int64_t got;
+    do {
+        got = fa_lay_get(path, have, (uint8_t *)buf + have, SETTINGS_FILE_MAX - have, &size);
+        if (got > 0)
+            have += (uint32_t)got;
+    } while (got > 0 && have < SETTINGS_FILE_MAX && have < size);
+    *err = got < 0 ? (int)got : have < SETTINGS_FILE_MAX && have != size ? -FS_EIO : 0;
+    if (j) {
+        j->sum = FA_SUM_START;
+        j->n = have;
+        for (uint32_t i = 0; i < have; i++)
+            j->sum = FA_SUM(j->sum, (uint8_t)buf[i]);
+    }
+    return *err ? SETTINGS_OK : settings_parse(buf, have, size, s);
+}
+
+static const char *fa_set_reason(int r, enum settings_result sr, char *buf, uint32_t size)
+{
+    return r == -FS_EINVAL ? "not a regular file" : r < 0 ? fa_reason(r, buf, size) : settings_reason(sr);
+}
+
+static void fa_set_log(const char *what, const char *tail, const struct settings *s)
+{
+    klogf("settings: %s%s: %s, %s, %s, %s\n", what, tail, s->light ? "Light" : "Dark",
+          settings_accent_names[s->accent], settings_background_names[s->background], settings_glass_names[s->glass]);
+}
+
+void files_app_settings_load(struct settings *s)
+{
+    char rb[24];
+    int r = 0;
+    settings_default(s);
+    enum settings_result sr = fa_set_read(SETTINGS_FILE, s, &r, 0);
+    if (r == -FS_ENOENT || r == -FS_ENOTDIR)
+        klogf("settings: no settings file; the defaults used\n");
+    else if (r < 0 || sr != SETTINGS_OK)
+        klogf("settings: " SETTINGS_FILE " ignored (%s); the defaults used\n", fa_set_reason(r, sr, rb, sizeof(rb)));
+    else
+        fa_set_log("read from ", SETTINGS_FILE, s);
+    fa_set_unread = r < 0 && r != -FS_ENOENT && r != -FS_ENOTDIR;
+    fa_set_wait = fa_set_said = fa_set_open = false;
+    fa_set_copy(&fa_set_file, s);
+}
+
+/* s written as SETTINGS_FILE_NEW, read back with the reader the start uses
+ * and renamed over SETTINGS_FILE, so that a power cut leaves the old file
+ * or the new one: 0, or the error, the old file as it was. F2: only over
+ * the file judged (was), else -FS_EBUSY (fa_replace); R1: FA_HELD while a
+ * program has it open. */
+static int fa_set_write(const struct settings *s, const struct fa_judged *was)
+{
+    char buf[SETTINGS_FILE_MAX];
+    struct settings back;
+    struct undo_ident now, made = { 0 };
+    uint32_t n = settings_format(s, buf, sizeof(buf));
+    int r = n ? fa_create(DESK_LAYOUT_DIR1, true) : -FS_EINVAL, rr = 0;
+    if (r == -FS_EEXIST)
+        r = 0;
+    if (r == 0) {
+        r = fa_create(DESK_LAYOUT_DIR2, true);
+        if (r == -FS_EEXIST)
+            r = 0;
+    }
+    if (r == 0)
+        r = fa_new_clear(SETTINGS_FILE_NEW);           /* left by a save cut short: never read */
+    if (r == 0)
+        r = fa_new_make(SETTINGS_FILE_NEW, &made);
+    if (r < 0)
+        return r;
+    r = fa_lay_put(SETTINGS_FILE_NEW, &made, 0, (const uint8_t *)buf, n);
+    if (r == 0 && (fa_set_read(SETTINGS_FILE_NEW, &back, &rr, 0) != SETTINGS_OK || rr != 0 || !settings_same(&back, s)))
+        r = rr < 0 ? rr : -FS_EIO;
+    if (r == 0)
+        r = fa_replace(SETTINGS_FILE_NEW, &made, SETTINGS_FILE, SETTINGS_FILE, was, &now);
+    if (r < 0)
+        fa_new_drop(SETTINGS_FILE_NEW, &made);
+    return r;
+}
+
+/* Why the file there now is never written over, or null; *at: that file as
+ * it was judged (kind FILES_K_NONE: none), for fa_set_write. */
+static const char *fa_set_kept(struct fa_judged *at)
+{
+    struct settings now;
+    int r = 0;
+    fa_fs_ident(0, SETTINGS_FILE, &at->id);
+    enum settings_result sr = fa_set_read(SETTINGS_FILE, &now, &r, at);
+    if (r == -FS_ENOENT || r == -FS_ENOTDIR) {
+        at->id.kind = FILES_K_NONE;
+        fa_set_unread = false;          /* moved away: the next file is ours */
+        return 0;
+    }
+    if (fa_is_left(1, &at->id))
+        return "a half-made copy is there";     /* V1: Files' own, not removed */
+    if (r == -FS_EINVAL)
+        return "its settings file is not a regular file";
+    if (r < 0 || fa_set_unread)
+        return "the settings file can't be read";
+    return settings_may_save(sr) ? 0 : "a later version's file is there";
+}
+
+void files_app_settings_save(const struct settings *s, const char *why)
+{
+    char rb[24], msg[160];
+    bool waited = fa_set_wait, open = fa_set_open;
+    fa_set_wait = fa_set_open = false;
+    if (settings_same(s, &fa_set_file))
+        return;
+    if (!ext2_disk_mounted()) {
+        klogf("settings: not saved (%s): Live mode: kept until the power-off\n", why);
+        return;
+    }
+    /* as the icon places' save: made when the action ends, or by the flush (F3) */
+    if (!fa_flushing && (fa_lay_busy() || fa_dlg != FA_DLG_NONE)) {
+        if (!waited) {
+            fa_set_why = why;
+            klogf("settings: the save waits for the action to end (%s)\n", why);
+        }
+        fa_set_copy(&fa_set_want, s);
+        fa_set_wait = true;
+        return;
+    }
+    /* F2: a file another program puts there while this one is written is
+     * judged in its turn (C4's rules), three times at most. R1 (data
+     * safety): one a program has open is never judged nor replaced (it may
+     * be half written): the settings stay in memory and the save waits for
+     * it to be closed (logged once); in the last saves before the
+     * power-off it is skipped, the file as it is. V6: nor is anything
+     * begun while a program has a save's settings.new open. */
+    const char *kept = 0;
+    int r = fa_is_open(SETTINGS_FILE) || fa_is_open(SETTINGS_FILE_NEW) ? FA_HELD : -FS_EBUSY;
+    for (uint32_t n = 0; r == -FS_EBUSY && n < 3u; n++) {
+        struct fa_judged at;
+        kept = fa_set_kept(&at);
+        r = kept ? 0 : fa_set_write(s, &at);
+    }
+    if ((kept || r < 0) && fa_is_open(SETTINGS_FILE))
+        r = FA_HELD;
+    if (r == FA_HELD && !fa_flushing) {
+        if (!open)
+            klogf("settings: the save waits for another program to close the file (%s)\n", why);
+        if (!waited)
+            fa_set_why = why;
+        fa_set_copy(&fa_set_want, s);
+        fa_set_wait = fa_set_open = true;
+        return;
+    }
+    if (r == FA_HELD)
+        kept = "another program has the file open";
+    if (!kept && r == 0) {
+        fa_set_copy(&fa_set_file, s);
+        fa_set_log("saved: ", why, s);
+        return;
+    }
+    if (!kept)
+        kept = fa_home_reason(r, rb, sizeof(rb));
+    klogf("settings: not saved (%s): %s: kept until the power-off\n", why, kept);
+    if (fa_set_said || fa_flushing)
+        return;
+    fa_set_said = true;
+    ksnprintf(msg, sizeof(msg), "Settings can't be saved because %s. They'll last until you turn Madire off.", kept);
+    fa_dlg_message(msg);
+}
+
+static void fa_set_waited(void)
+{
+    if (fa_set_wait && !fa_lay_busy() && fa_dlg == FA_DLG_NONE)
+        files_app_settings_save(&fa_set_want, fa_set_why);
+}
+
+/* F3: the settings' and the icon places' saves that wait, made at once,
+ * until the timer tick deadline. */
+static void fa_flush_saves(uint64_t deadline)
+{
+    bool set = fa_set_wait, lay = fa_d && fa_d->lay_wait;
+    if (!set && !lay)
+        return;
+    klogf("Files: the saves that wait are made now: %s%s%s\n", set ? "settings" : "", set && lay ? ", " : "",
+          lay ? "icon places" : "");
+    fa_end_at = deadline ? deadline : 1u;
+    fa_flushing = true;
+    if (set)
+        files_app_settings_save(&fa_set_want, fa_set_why);
+    if (lay)
+        (void)fa_lay_save(fa_d->lay_why);
+    fa_flushing = false;
+    fa_end_at = 0;
+}
+
+void files_app_end(const char *why)
+{
+    bool work = (fa_m && fa_job != FA_JOB_NONE) || fa_set_wait || (fa_d && fa_d->lay_wait);
+    uint64_t t0 = timer_ticks();
+    fa_end_at = t0 + FILES_APP_STOP_TICKS;
+    fa_end_why = why;
+    files_app_stop(why);
+    fa_end_at = 0;
+    uint64_t t1 = timer_ticks();
+    fa_flush_saves(t1 + FILES_APP_FLUSH_TICKS);
+    if (work)                           /* what part 11 holds against the two limits */
+        klogf("Files: before %s: the action stopped in %llu ms, the saves that wait took %llu ms\n", why,
+              (ull)((t1 - t0) * 1000u / TIMER_HZ), (ull)((timer_ticks() - t1) * 1000u / TIMER_HZ));
+}
+
+void files_app_settings_next(struct settings *s)
+{
+    fa_set_copy(s, fa_set_wait ? &fa_set_want : &fa_set_file);
+}
+
+void files_app_view_do(enum ui_menu_action a)
+{
+    if (!fa_d || a < UI_MENU_D_LARGE || a > UI_MENU_D_SHOW)
+        return;
+    fa_view_do(a);
+    fa_desk_changed();                  /* as the menu's rows: the icons painted again, the state logged */
 }

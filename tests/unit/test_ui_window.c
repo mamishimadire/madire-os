@@ -166,6 +166,10 @@ static void test_hit_header_grip(void)
     CHECK(ui_wm_hit(&m, x0 + 250, y0 + 60, &at) == UI_HIT_BODY && at == &a);    /* below the header */
     a.grip = (struct rect){ 0, 0, 0, 0 };
     CHECK(ui_wm_hit(&m, x0 + 100, y0 + 20, &at) == UI_HIT_TITLE && at == &a);   /* no grip: the header */
+    a.grip = (struct rect){ 200, 0, -1, 48 };                                   /* 1.6a S4c-2: no free part: nothing */
+    for (int32_t x = 20; x < 320; x += 20)
+        CHECK(ui_wm_hit(&m, x0 + x, y0 + 20, &at) == UI_HIT_BODY && at == &a);
+    a.grip = (struct rect){ 0, 0, 0, 0 };
 }
 
 /* 1.6a R3 (the review, R3-2): ui_fonts_use_aa_more's three faces reach

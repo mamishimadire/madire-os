@@ -561,6 +561,8 @@ enum ui_hit ui_wm_hit(const struct ui_wm *m, int32_t x, int32_t y, struct ui_win
             return UI_HIT_MINIMISE;
         if (ui_window_edges(win, win->r, m->scale, x, y))   /* 1.5 stage 9: after the buttons */
             return UI_HIT_RESIZE;
+        if (win->header && win->grip.w < 0)     /* 1.6a S4c-2: a header with no free part moves nothing */
+            return UI_HIT_BODY;
         if (win->header) {              /* 1.6a R3: only the grip of a header */
             struct rect g = ui_rect_empty(win->grip)
                 ? (struct rect){ 0, 0, win_buttons_left(win, win->r, m->scale) - win->r.x,

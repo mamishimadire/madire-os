@@ -1377,8 +1377,9 @@ else
     fail "[1.3] real ISO: tests/pagetables.py, the background cache: $(grep -E '^PAGETABLES_(RESULT|DESKTOP)' <<< "$DP_PT" | tr '\n' ' ')"
 fi
 # 1.6a R4-2 (CHANGED: Files' surface, the owner's option (a)): Console, Files, then About.
-if grep -qE "^PAGETABLES_SURFACES label=iso-desktop cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$DP_PT"; then
-    pass "[1.3] real ISO: tests/pagetables.py models slot 506 with the window surfaces (Console, then Files since 1.6a R4-2, then About, after the cache): its tables and pages equal the kernel's walk"
+# 1.6a S4c-2 (CHANGED): Settings' surface is planned last, where the share has room.
+if grep -qE "^PAGETABLES_SURFACES label=iso-desktop cache=present surfaces=Console,Files,About,Settings computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$DP_PT"; then
+    pass "[1.3] real ISO: tests/pagetables.py models slot 506 with the window surfaces (Console, then Files since 1.6a R4-2, then About, then Settings since 1.6a S4c-2, after the cache): its tables and pages equal the kernel's walk"
 else
     fail "[1.3] real ISO: tests/pagetables.py, the window surfaces: $(grep -E '^PAGETABLES_SURFACES' <<< "$DP_PT" | tr '\n' ' ')"
 fi

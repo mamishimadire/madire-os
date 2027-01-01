@@ -42,7 +42,15 @@ static bool fake_set(bool light)
     return true;
 }
 
-static const struct shell_theme theme_ops = { fake_light, fake_set };
+/* 1.6a S4c-2: whether the change was saved (false: as in Live mode, all S4b had). */
+static bool th_kept;
+
+static bool fake_kept(void)
+{
+    return th_kept;
+}
+
+static const struct shell_theme theme_ops = { fake_light, fake_set, fake_kept };
 
 static void capture(void *c, const char *text, enum shell_text kind)
 {
@@ -122,9 +130,25 @@ static void test_show_and_change(void)
     CHECK_EQ(run("theme light"), SHELL_OK);             /* the same again: the same answer */
     CHECK(th_light);
     CHECK_EQ(run("theme dark"), SHELL_OK);
-    CHECK(strcmp(out, "Theme: Dark.\n") == 0);
+    /* 1.6a S4c-2 (CHANGED, was "Theme: Dark."): a saved Light comes back
+     * at the next start, so Dark that is not saved says so too. */
+    CHECK(strcmp(out, "Theme: Dark (until the computer restarts).\n") == 0);
     CHECK(!th_light);
     CHECK_EQ(errors, 0);
+}
+
+/* 1.6a S4c-2: saved: the answer alone. */
+static void test_kept(void)
+{
+    reset(true, true);
+    th_kept = true;
+    CHECK_EQ(run("theme light"), SHELL_OK);
+    CHECK(strcmp(out, "Theme: Light.\n") == 0 && th_light);
+    CHECK_EQ(run("theme dark"), SHELL_OK);
+    CHECK(strcmp(out, "Theme: Dark.\n") == 0 && !th_light);
+    CHECK_EQ(th_sets, 2);
+    CHECK_EQ(errors, 0);
+    th_kept = false;
 }
 
 /* Any other word, in any other case, or a second word: refused, and the
@@ -191,6 +215,7 @@ int main(void)
     printf("test_shell_theme16\n");
     RUN(test_without_theme);
     RUN(test_show_and_change);
+    RUN(test_kept);
     RUN(test_refused);
     RUN(test_no_desktop);
     RUN(test_help);

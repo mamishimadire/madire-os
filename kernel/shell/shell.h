@@ -310,6 +310,7 @@ struct shell_display {
 struct shell_theme {
     bool (*light)(void);        /* Light in use (or asked for)? */
     bool (*set)(bool light);    /* false: no desktop on the screen, nothing changed */
+    bool (*kept)(void);         /* 1.6a S4c-2: the theme in use is saved: the next start shows it too */
 };
 
 /* 1.4 stage 10: "sync" (docs/plans/1.4.md, C12, D19): a full save of the
@@ -449,8 +450,9 @@ struct shell_context {
     /* 1.6a S4b, optional: when set, "theme" exists (SYSTEM: "Show or change
      * the theme: theme [light|dark]"; "help" lists it after "display", in
      * the section "system"). Its lines: "Theme: Dark." or "Theme: Light.",
-     * after a change "Theme: Light (until the computer restarts)." (the
-     * choice is not saved until Settings exists, S4c), and "theme: the
+     * after a change the same, with " (until the computer restarts)" when
+     * it is not saved (1.6a S4c-2: kept; Live mode, a save that failed),
+     * and "theme: the
      * desktop is not shown; nothing changed.". NULL leaves every output
      * exactly as before ("theme" is an unknown command). */
     const struct shell_theme *theme;

@@ -768,7 +768,7 @@ static void test_review(void)
     CHECK(desk_layout_may_save(DESK_LAYOUT_OK, false));
     CHECK(desk_layout_may_save(DESK_LAYOUT_E_HEAD, false));
     CHECK(desk_layout_may_save(DESK_LAYOUT_E_FORM, false));
-    CHECK(desk_layout_may_save(DESK_LAYOUT_E_BIG, false));
+    CHECK(!desk_layout_may_save(DESK_LAYOUT_E_BIG, false));         /* 1.6a S4c-2 (R-26): too big to copy, so kept */
     CHECK(desk_layout_may_save(DESK_LAYOUT_E_OVERLAP, false));
     CHECK(!desk_layout_may_save(DESK_LAYOUT_E_BIG, true));
     CHECK(!desk_layout_may_save(DESK_LAYOUT_E_HEAD, true));

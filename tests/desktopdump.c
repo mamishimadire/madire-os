@@ -137,8 +137,9 @@
 #include "kernel/display/ui_list.h"
 #include "kernel/display/ui_menu.h"
 #include "kernel/display/ui_rect.h"
+#include "kernel/display/ui_settings.h"       /* 1.6a S4c */
 #include "kernel/display/ui_textfield.h"
-#include "kernel/display/ui_theme.h"          /* 1.6a S4b: the Light scenes */
+#include "kernel/display/ui_theme.h"        /* 1.6a S4b: the Light scenes */
 #include "kernel/display/ui_viewer.h"        /* 1.5 stage 15d: viewer_sel */
 #include "kernel/display/ui_trace.h"
 #include "kernel/display/ui_widget.h"
@@ -257,7 +258,7 @@ struct pair {
     uint32_t fg, bg;
     unsigned long n;
 };
-static struct pair pairs[512];
+static struct pair pairs[1024];         /* 1.6a S4c-2: was 512; the App grid's fourth label filled it */
 static int n_pairs, pairs_lost;
 static bool trace_off;                  /* 1.3 stage 5: the tiled scenes record nothing */
 
@@ -2250,6 +2251,83 @@ static int scene_appgrid(struct surface *s, const struct fbcon_layout *cl, const
     return 0;
 }
 
+/* 1.6a S4c: Madire Settings (ui_settings.h), centred above the taskbar on
+ * bg.deep, focused, 528 dp high where 552 do not fit (800x600); each scene
+ * a page and a state (tests/desktop_ref.py's SETTINGS_SCENES, the same
+ * table): the defaults on every page; the ring, the pointer, the notes, a
+ * greyed control, no desktop; and the Colours page in each accent with the
+ * background of the same number. */
+#define DUMP_SET_ABOUT "1.6", "Limine 12.9.3", "2560x1440x32", "127 MB", UI_ABOUT_MODE_DISK
+static const struct {
+    const char *name;
+    uint8_t page, accent, background, glass, note;
+    bool desk_off;
+    uint8_t size;
+    bool automatic, hidden;
+    uint8_t focus, hover;               /* focus: with the ring (0: none) */
+} dump_settings[17] = {
+    { "settings_home", US_HOME, 0, 0, 1, 0, false, 1, false, false, 0, 0 },
+    { "settings_home_key", US_HOME, 3, 2, 2, US_NOTE_LIVE, false, 1, false, true, US_CARD + 1, US_CARD + 3 },
+    { "settings_colours", US_COLOURS, 0, 0, 1, 0, false, 1, false, false, 0, 0 },
+    { "settings_background", US_BACKGROUND, 0, 0, 1, 0, false, 1, false, false, 0, 0 },
+    { "settings_background_key", US_BACKGROUND, 5, 7, 1, US_NOTE_READONLY, false, 1, false, false, US_TILE + 3, US_NAV },
+    { "settings_desktop", US_DESKTOP, 0, 0, 1, 0, false, 1, false, false, 0, 0 },
+    { "settings_desktop_key", US_DESKTOP, 2, 0, 1, 0, false, 2, true, true, US_AUTO, 0 },
+    { "settings_desktop_off", US_DESKTOP, 6, 0, 1, US_NOTE_LIVE, true, 1, false, false, US_NAV + 3, 0 },
+    { "settings_about", US_ABOUT, 0, 0, 1, 0, false, 1, false, false, 0, 0 },
+    { "settings_about_key", US_ABOUT, 7, 0, 1, 0, false, 1, false, false, US_COPY, US_COPY },
+    { "settings_teal", US_COLOURS, 1, 1, 1, 0, false, 1, false, false, US_ACCENT, US_MODE + 1 },
+    { "settings_green", US_COLOURS, 2, 2, 2, 0, false, 1, false, false, US_ACCENT + 1, US_MODE },
+    { "settings_amber", US_COLOURS, 3, 3, 0, 0, false, 1, false, false, US_GLASS, US_MODE + 1 },
+    { "settings_orange", US_COLOURS, 4, 4, 1, 0, false, 1, false, false, US_GLASS + 2, US_MODE },
+    { "settings_rose", US_COLOURS, 5, 5, 2, 0, false, 1, false, false, US_MODE, US_MODE + 1 },
+    { "settings_purple", US_COLOURS, 6, 6, 0, 0, false, 1, false, false, US_MODE + 1, US_MODE },
+    { "settings_slate", US_COLOURS, 7, 7, 1, 0, false, 1, false, false, US_ACCENT + 7, US_MODE + 1 },
+};
+
+static int scene_settings(struct surface *s, const struct fbcon_layout *cl, const char *name)
+{
+    struct desktop_layout l;
+    struct ui_fonts f;
+    if (!dump_layout(&l, s, cl) || !ui_fonts_for_scale(cl->scale, &f))
+        return 1;
+    int k = -1;
+    for (int i = 0; i < 17; i++)
+        if (strcmp(name, dump_settings[i].name) == 0)
+            k = i;
+    if (k < 0)
+        return 2;
+    uint32_t sc = cl->scale;
+    struct ui_settings u = { .scale = sc, .fonts = f, .note = dump_settings[k].note, .desk_on = !dump_settings[k].desk_off,
+                             .icon_size = dump_settings[k].size, .automatic = dump_settings[k].automatic, .align = true,
+                             .show = !dump_settings[k].hidden, .about = { DUMP_SET_ABOUT } };
+    u.set = (struct settings){ dump_light, dump_settings[k].accent, dump_settings[k].background, dump_settings[k].glass };
+    ui_settings_open(&u);
+    ui_settings_page(&u, dump_settings[k].page);
+    if (dump_settings[k].focus) {
+        u.focus = dump_settings[k].focus;
+        u.ring = true;
+    }
+    u.hover = dump_settings[k].hover;
+    ui_theme_accent(dump_settings[k].accent);
+    struct ui_window w = { .name = UI_SETTINGS_TITLE, .title = UI_SETTINGS_TITLE, .icon = UI_ICON_SETTINGS,
+                           .w = ui_px(UI_SETTINGS_W_DP, sc), .h = ui_px(UI_SETTINGS_H_DP, sc), .esc_closes = true,
+                           .buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE, .resizable = true, .grows = true, .header = true,
+                           .fx = true, .paint = ui_settings_paint, .ctx = &u };
+    if (w.h > l.bar.y)
+        w.h = ui_px(UI_SETTINGS_MIN_H_DP, sc);
+    struct ui_wm wm;
+    ui_wm_init(&wm, (int32_t)s->width, (int32_t)s->height, l.bar.y, sc, 0);
+    if (!ui_wm_open(&wm, &w))
+        return 1;
+    struct ui_canvas c;
+    ui_canvas_init(&c, s);
+    dump_window(&c, &w, 0, true, UI_BUTTON_NORMAL, sc, &f);
+    printf("SCENE %s: scale %u %%, the page %s, the window at (%d, %d) %dx%d\n", name, sc * 25,
+           ui_settings_page_name(u.page), w.r.x, w.r.y, w.r.w, w.r.h);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 6) {
@@ -2380,6 +2458,12 @@ int main(int argc, char **argv)
         rc = scene_panel(&s, &cl, argv[4]);
     } else if (strncmp(argv[4], "appgrid", 7) == 0 || strncmp(argv[4], "apps_", 5) == 0) {   /* 1.6a R4-3 */
         rc = scene_appgrid(&s, &cl, argv[4]);
+        if (rc == 2) {
+            fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
+            return 1;
+        }
+    } else if (strncmp(argv[4], "settings_", 9) == 0) {           /* 1.6a S4c */
+        rc = scene_settings(&s, &cl, argv[4]);
         if (rc == 2) {
             fprintf(stderr, "desktopdump: unknown scene %s\n", argv[4]);
             return 1;

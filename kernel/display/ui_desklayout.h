@@ -128,6 +128,9 @@
 #define DESK_LAYOUT_DIR2      "/home/user/.config/madire"
 #define DESK_LAYOUT_FILE      "/home/user/.config/madire/desktop-layout"
 #define DESK_LAYOUT_FILE_NEW  "/home/user/.config/madire/desktop-layout.new"
+/* 1.6a S4c-2 (R-26): a damaged file's copy, made before it is replaced. */
+#define DESK_LAYOUT_DAMAGED     "/home/user/.config/madire/desktop-layout.damaged"
+#define DESK_LAYOUT_DAMAGED_NEW "/home/user/.config/madire/desktop-layout.damaged.new"
 
 /* 1.6a D2: the desktop's settings (View), as the layout file holds them. */
 struct desk_settings {
@@ -255,8 +258,11 @@ bool desk_layout_is_later(const char *s, uint32_t n);
  * from desk_layout_is_later; review F3, the owner's option (a) of 27 Dec
  * 2026: moves then work for that boot but are not saved; review E); a
  * damaged file of this version, or a file that is no layout file at all,
- * is replaced by the next save. (A file that could not be read whole is
- * never written over either: the caller's rule, review D.) */
+ * is replaced by the next save. 1.6a S4c-2 (R-26): only once it is copied
+ * to DESK_LAYOUT_DAMAGED (the caller's rule), and so never one over
+ * DESK_LAYOUT_FILE_MAX bytes (E_BIG), which is not copied. (A file that
+ * could not be read whole is never written over either: the caller's
+ * rule, review D.) */
 bool desk_layout_may_save(enum desk_layout_result refused, bool later);
 
 /* A word for the log: "too big", "not a layout file", "a later version",

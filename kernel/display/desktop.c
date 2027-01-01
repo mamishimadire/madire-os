@@ -26,6 +26,7 @@
 #include "kernel/display/ui_frost.h"      /* 1.6a R4-2 */
 #include "kernel/display/ui_icon.h"
 #include "kernel/display/ui_menus.h"
+#include "kernel/display/ui_settings.h"   /* 1.6a S4c-2 */
 #include "kernel/display/ui_textclip.h"   /* 1.5 stage 15d: the text clipboard (Files' memory) */
 #include "kernel/display/ui_window.h"
 #include "kernel/fs/ext2_disk.h"
@@ -66,8 +67,13 @@ static int64_t desk_glass_a = UI_WINDOW_SEE_A;
 static bool desk_glass_off, desk_glass_nomem;
 /* 1.6a S4b: the theme asked for (theme=light on a test boot, or the
  * Console's "theme" command) and the one on the screen; the change is made
- * in desktop_poll, between two compositions (desk_theme_apply). */
-static bool desk_theme_want, desk_theme_light;
+ * in desktop_poll, between two compositions (desk_look_apply). 1.6a S4c-2
+ * (docs/plans/1.6.md, C4): all four settings: desk_saved what the user
+ * chose (read from the file at the start, saved at each change),
+ * desk_want what is asked for (desk_saved with a test boot's theme=light
+ * or glass= over it, never saved), desk_now what is on the screen. */
+static struct settings desk_saved, desk_want, desk_now;
+static bool desk_light_opt, desk_glass_opt;
 static char clock[DESKTOP_CLOCK_SIZE];
 static uint32_t clock_second = 0xFFFFFFFFu;
 
@@ -151,9 +157,18 @@ static struct desk_window files_win, viewer_win;
 static bool desk_files_was_open, desk_viewer_was_open;
 static bool desk_livehome, desk_files_nomem, desk_files_fill, desk_files_movehold;
 static bool desk_files_deskfail;        /* 1.6a D1 (review F1): test=desktop deskfail */
+static bool desk_files_stophold;        /* 1.6a S4c-2 (R2): test=desktop stophold */
+static bool desk_files_savehold;        /* 1.6a S4c-2 (V3): test=desktop savehold */
 static bool desk_perf;                  /* 1.6a R0: test=perf (perf_probe.h) */
 static uint8_t desk_mods;
 static struct files_app_env desk_files_env;
+
+/* 1.6a S4c-2: the Settings window (ui_settings.h: its content), painted in
+ * the screen's coordinates as Files is, and whether the left button is
+ * held (for its controls). */
+static struct desk_window settings_win;
+static struct ui_settings desk_set;
+static bool desk_set_left;
 
 /* 1.5 stage 14b (notes (11), (12)(b), (14), (15)): the pointer's last
  * position (the loop chooses its kind there too) and, while the busy
@@ -191,8 +206,11 @@ void desktop_options(bool w, bool default_path, bool l, bool n, bool ns, bool ab
     desk_panic = panic_opt;
 }
 
-void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold, bool deskfail)
+void desktop_files_options(bool livehome, bool nomem, bool fill, bool movehold, bool deskfail, bool stophold,
+                           bool savehold)
 {
+    desk_files_stophold = stophold;
+    desk_files_savehold = savehold;
     desk_livehome = livehome;
     desk_files_nomem = nomem;
     desk_files_fill = fill;
@@ -220,27 +238,37 @@ void desktop_mpanel_option(int size, bool search_nomem)
 
 void desktop_glass_option(bool subtle, bool strong, bool off, bool nomem)
 {
-    desk_glass_a = subtle ? UI_GLASS_SUBTLE : strong ? UI_GLASS_STRONG : UI_GLASS_MEDIUM;
+    desk_glass_opt = subtle || strong;
+    desk_want.glass = subtle ? SETTINGS_SUBTLE : SETTINGS_STRONG;   /* used only with desk_glass_opt */
     desk_glass_off = off;
     desk_glass_nomem = nomem;
 }
 
 void desktop_theme_option(bool light)
 {
-    desk_theme_want = light;
+    desk_light_opt = light;
+    desk_want.light = light;
 }
 
 bool desktop_theme_light(void)
 {
-    return desk_theme_want;
+    return desk_want.light;
 }
 
 bool desktop_theme_set(bool light)
 {
     if (!showing)
         return false;
-    desk_theme_want = light;
+    desk_saved.light = desk_want.light = light;
+    files_app_settings_save(&desk_saved, "the theme command");      /* 1.6a S4c-2 */
     return true;
+}
+
+bool desktop_theme_kept(void)
+{
+    struct settings next;
+    files_app_settings_next(&next);
+    return next.light == desk_want.light;
 }
 
 /* 1.6a R4-2: what a translucent window is mixed over: the frosted copy
@@ -1380,6 +1408,7 @@ static void plan_surfaces(uint32_t free_pages)
     plan_surface(&area, &files_win);
     files_win.w.resizable = true;
     plan_surface(&area, &about_win);
+    plan_surface(&area, &settings_win);     /* 1.6a S4c-2: last; on exposure where the share is full */
     uint32_t tables, pages;
     paging_slot_figures(VM_DISPLAY_INDEX, &tables, &pages);
     klogf("Desktop: slot 506 with the window surfaces: %u page tables, %u pages mapped (walked)\n", tables, pages);
@@ -1457,6 +1486,37 @@ static void setup_windows(const struct fb_info *fi, const struct fbcon_layout *c
     about_win.w.fx = true;              /* 1.6a R1 (decision Q2): the v0.3 frame; R3: every window */
     about_win.w.paint = ui_about_paint;
     about_win.w.ctx = &about;
+    /* 1.6a S4c-2: Settings: 720 x 552 dp, 528 high where that does not fit
+     * above the taskbar; the smallest 720 x 528 dp, or its own size. */
+    struct ui_window *sw = &settings_win.w;
+    sw->name = UI_SETTINGS_TITLE;
+    sw->title = UI_SETTINGS_TITLE;
+    sw->icon = UI_ICON_SETTINGS;
+    sw->w = ui_px(UI_SETTINGS_W_DP, scale);
+    sw->h = ui_px(UI_SETTINGS_H_DP, scale);
+    if (sw->h > lay.bar.y)
+        sw->h = ui_px(UI_SETTINGS_MIN_H_DP, scale);
+    if (sw->w > (int32_t)fi->width)
+        sw->w = (int32_t)fi->width;
+    if (sw->h > lay.bar.y)
+        sw->h = lay.bar.y;
+    sw->min_w = sw->w;
+    sw->min_h = ui_px(UI_SETTINGS_MIN_H_DP, scale);
+    if (sw->min_h > sw->h)
+        sw->min_h = sw->h;
+    sw->esc_closes = true;
+    sw->pin_key = UI_SETTINGS_TITLE;
+    sw->tile = UI_TILE_SETTINGS;
+    sw->buttons = UI_WIN_MINIMISE | UI_WIN_MAXIMISE;
+    sw->resizable = true;
+    sw->grows = true;
+    sw->header = true;                  /* no grip set: the whole header moves it */
+    sw->fx = true;
+    sw->paint = ui_settings_paint;
+    sw->ctx = &desk_set;
+    settings_win.screen_paint = true;
+    desk_set.scale = scale;
+    desk_set.fonts = fonts;
     size_t need = ui_about_scratch(scale, fi->width, fi->height);
     if (need > UI_ABOUT_SCRATCH)
         klogf("Desktop: the About window's wordmark needs %u coverage entries (%u kept): not drawn whole\n",
@@ -1598,12 +1658,13 @@ static void desk_console_menu(int32_t x, int32_t y, bool by_key)
     ui_menus_open_at(&desk_menus, UI_MENU_CONSOLE_WIN, x, y, by_key, g, 0);
 }
 
-/* The About window's Copy: its values in full, one "<label>: <value>" a line. */
-static void desk_about_copy(void)
+/* The About window's Copy: its values in full, one "<label>: <value>" a
+ * line (1.6a S4c-2: and that of Settings' About page; from: for the log). */
+static void desk_about_copy(const char *from)
 {
     struct ui_textclip *clip = files_app_textclip();
     if (!clip) {
-        (void)files_app_text_copied("", 0, "the About window");
+        (void)files_app_text_copied("", 0, from);
         return;
     }
     const char *full[UI_ABOUT_ROWS] = { MADIRE_OS_VERSION, loader_name, about_display, about_memory, about_mode };
@@ -1616,7 +1677,7 @@ static void desk_about_copy(void)
             for (const char *s = parts[p]; *s && k < UI_TEXTCLIP_MAX; s++)
                 clip->buf[k++] = *s;
     }
-    (void)files_app_text_copied(clip->buf, k, "the About window");
+    (void)files_app_text_copied(clip->buf, k, from);
 }
 
 static void desk_about_menu(int32_t x, int32_t y, bool by_key)
@@ -1657,21 +1718,27 @@ static bool desk_text_key(struct ui_window *w, uint8_t keycode, char ascii, bool
     return true;
 }
 
+/* 1.6a R4-2: r composed again, and window d's surface (Files'; 1.6a S4c-2:
+ * Settings' too) painted again there before it is drawn
+ * (refresh_screen_painted; the part on that window only, kept relative to
+ * it). */
+static void desk_screen_damage(struct desk_window *d, struct rect r)
+{
+    comp_damage(&comp, r);
+    if (d->has_surface) {
+        struct rect on = ui_rect_intersect(r, d->w.r);
+        if (!ui_rect_empty(on)) {
+            on.x -= d->w.r.x;
+            on.y -= d->w.r.y;
+            d->pend = ui_rect_union(d->pend, on);
+        }
+    }
+}
+
 /* 1.5 stage 12: files_app's calls into the desktop. */
 static void desk_files_damage(struct rect r)
 {
-    comp_damage(&comp, r);
-    /* 1.6a R4-2: Files' surface painted again there before it is drawn
-     * (refresh_screen_painted; the part on the Files window only, kept
-     * relative to the window). */
-    if (files_win.has_surface) {
-        struct rect on = ui_rect_intersect(r, files_win.w.r);
-        if (!ui_rect_empty(on)) {
-            on.x -= files_win.w.r.x;
-            on.y -= files_win.w.r.y;
-            files_win.pend = ui_rect_union(files_win.pend, on);
-        }
-    }
+    desk_screen_damage(&files_win, r);
 }
 
 static bool desk_files_open(struct ui_window *w)
@@ -1697,6 +1764,171 @@ static void desk_open_files(void)
     else
         files_app_open();
     log_events();
+}
+
+/* ---- 1.6a S4c-2 (docs/plans/1.6.md, C4, R-24 to R-26): Settings ---- */
+
+/* desktoplog: everything the window is drawn from; tests/qmp_desktop.py
+ * draws it from the last of these lines. */
+static void desk_settings_log(void)
+{
+    if (!logging)
+        return;
+    const struct ui_settings *u = &desk_set;
+    kserialf("settings: state page=%u focus=%u hover=%u ring=%u light=%u accent=%u bg=%u glass=%u note=%u desk=%u "
+             "size=%u auto=%u align=%u show=%u\n", u->page, u->focus, u->hover, u->ring, u->set.light, u->set.accent,
+             u->set.background, u->set.glass, u->note, u->desk_on, u->icon_size, u->automatic, u->align, u->show);
+}
+
+/* The values the window shows, as they are now: the settings on the
+ * screen, the desktop's View choices (its menu can change them) and how
+ * long changes last. True if any changed. */
+static bool desk_settings_sync(void)
+{
+    struct ui_settings *u = &desk_set;
+    uint16_t t = 0;
+    bool on = files_app_desk_child(UI_MENU_SUB_VIEW, &t) != 0x3Fu;
+    uint8_t note = !ext2_disk_mounted() ? US_NOTE_LIVE : ext2_disk_rw() ? US_NOTE_NONE : US_NOTE_READONLY;
+    uint8_t size = t & 1u ? 2 : t & 4u ? 0 : 1;
+    bool automatic = t & 1u << 3, align = t & 1u << 4, show = !on || (t & 1u << 5) != 0;
+    if (settings_same(&u->set, &desk_now) && u->note == note && u->desk_on == on && u->icon_size == size &&
+        u->automatic == automatic && u->align == align && u->show == show)
+        return false;
+    u->set = desk_now;
+    u->note = note;
+    u->desk_on = on;
+    u->icon_size = size;
+    u->automatic = automatic;
+    u->align = align;
+    u->show = show;
+    ui_settings_refresh(u);
+    return true;
+}
+
+/* While the window is open: painted again when a value it shows changed. */
+static void desk_settings_poll(void)
+{
+    if (!settings_win.w.open || !desk_settings_sync())
+        return;
+    desk_screen_damage(&settings_win, settings_win.w.r);
+    desk_settings_log();
+}
+
+/* The window opened on Home, or activated if it is open (one of it). */
+static void desk_open_settings(void)
+{
+    if (settings_win.w.open) {
+        ui_wm_activate(&wm, &settings_win.w);
+    } else {
+        const char *about_rows[UI_SETTINGS_ABOUT_ROWS] = { MADIRE_OS_VERSION, loader_name, about_display, about_memory,
+                                                           about_mode };
+        for (int i = 0; i < UI_SETTINGS_ABOUT_ROWS; i++)
+            desk_set.about[i] = about_rows[i];
+        ui_settings_open(&desk_set);
+        desk_set_left = false;
+        (void)desk_settings_sync();
+        settings_win.painted = false;
+        if (ui_wm_open(&wm, &settings_win.w)) {
+            desk_about_values();
+            desk_settings_log();
+        }
+    }
+    log_events();
+}
+
+/* Control `part` was used: its choice made (shown by the next
+ * desk_look_apply) and saved. A page is shown by ui_settings.c itself. */
+static void desk_settings_act(int part)
+{
+    const char *why;
+    if (part >= US_MODE && part < US_ACCENT) {
+        desk_saved.light = desk_want.light = part == US_MODE + 1;
+        why = "the mode";
+    } else if (part >= US_ACCENT && part < US_GLASS) {
+        desk_saved.accent = desk_want.accent = (uint8_t)(part - US_ACCENT);
+        why = "the accent";
+    } else if (part >= US_GLASS && part < US_TILE) {
+        desk_saved.glass = desk_want.glass = (uint8_t)(part - US_GLASS);
+        why = "the glass";
+    } else if (part >= US_TILE && part < US_SIZE) {
+        desk_saved.background = desk_want.background = (uint8_t)(part - US_TILE);
+        why = "the background";
+    } else {
+        if (part >= US_SIZE && part < US_AUTO)
+            files_app_view_do(part == US_SIZE ? UI_MENU_D_SMALL : part == US_SIZE + 1 ? UI_MENU_D_MEDIUM
+                                                                                      : UI_MENU_D_LARGE);
+        else if (part == US_AUTO || part == US_ALIGN || part == US_SHOW)
+            files_app_view_do(part == US_AUTO ? UI_MENU_D_AUTO : part == US_ALIGN ? UI_MENU_D_ALIGN : UI_MENU_D_SHOW);
+        else if (part == US_COPY)
+            desk_about_copy("the Settings window");
+        return;
+    }
+    files_app_settings_save(&desk_saved, why);
+}
+
+/* After a pointer packet or a key: what moved painted again, the control
+ * used. */
+static void desk_settings_after(const struct ui_settings_look *was, int part, bool changed)
+{
+    if (changed)
+        desk_screen_damage(&settings_win, ui_settings_moved(&desk_set, settings_win.w.r, was));
+    desk_settings_act(part);
+    desk_settings_poll();
+    if (changed)
+        desk_settings_log();
+}
+
+/* A pointer packet; `in`: over the window's body, nothing else has it. */
+static void desk_settings_pointer(int32_t x, int32_t y, bool in, bool down, bool up)
+{
+    if (down)
+        desk_set_left = true;
+    if (up)
+        desk_set_left = false;
+    if (!settings_win.w.open)
+        return;
+    struct ui_settings_look was;
+    bool changed = false;
+    ui_settings_look(&desk_set, &was);
+    int part = ui_settings_pointer(&desk_set, settings_win.w.r, x, y, in, desk_set_left, down || up, &changed);
+    desk_settings_after(&was, part, changed);
+}
+
+/* A key pressed with the window focused: true if it is one of its own. */
+static bool desk_settings_key(uint8_t keycode, uint8_t flags)
+{
+    enum ui_settings_key k;
+    if (flags & (KEY_CTRL | KEY_ALT))
+        return false;
+    switch (keycode) {
+    case KEY_TAB:
+        k = flags & KEY_SHIFT ? US_KEY_BACKTAB : US_KEY_TAB;
+        break;
+    case KEY_LEFT:
+        k = US_KEY_LEFT;
+        break;
+    case KEY_RIGHT:
+        k = US_KEY_RIGHT;
+        break;
+    case KEY_UP:
+        k = US_KEY_UP;
+        break;
+    case KEY_DOWN:
+        k = US_KEY_DOWN;
+        break;
+    case KEY_SPACE:
+    case KEY_ENTER:
+        k = US_KEY_ACT;
+        break;
+    default:
+        return false;
+    }
+    struct ui_settings_look was;
+    bool changed = false;
+    ui_settings_look(&desk_set, &was);
+    int part = ui_settings_key(&desk_set, k, &changed);
+    desk_settings_after(&was, part, changed);
+    return true;
 }
 
 /* 1.3 stage 5: after the menus had a packet or a key: the About values when
@@ -1779,6 +2011,8 @@ static bool desk_pin_open(int p)
     } else if (app == 2) {
         if (ui_wm_open(&wm, &about_win.w))
             desk_about_values();
+    } else if (app == 3) {              /* 1.6a S4c-2 */
+        desk_open_settings();
     }
     log_events();
     return false;
@@ -1808,11 +2042,14 @@ static enum ui_menu_action desk_menu_done(void)
     else if (a == UI_MENU_FILES) {      /* 1.5 stage 15b (D9): the M menu's Files row, as Super+E */
         klogf("Desktop: the M menu opened Files\n");
         desk_open_files();
+    } else if (a == UI_MENU_SETTINGS) { /* 1.6a S4c-2 */
+        klogf("Desktop: the M menu opened Settings\n");
+        desk_open_settings();
     } else if (a >= UI_MENU_E_CUT && a <= UI_MENU_E_SELECT_ALL &&
                (desk_menus.menu.kind == UI_MENU_CONSOLE_WIN || desk_menus.menu.kind == UI_MENU_ABOUT_WIN)) {
         /* 1.5 stage 15d: the Console window's and the About window's rows */
         if (desk_menus.menu.kind == UI_MENU_ABOUT_WIN)
-            desk_about_copy();
+            desk_about_copy("the About window");
         else if (a == UI_MENU_E_COPY)
             desk_console_copy();
         else if (a == UI_MENU_E_PASTE)
@@ -1833,17 +2070,16 @@ static enum ui_menu_action desk_menu_done(void)
         log_events();
     }
     if (desk_menus.shutdown) {
-        uint64_t clicked = timer_ticks();
         klogf("Desktop: Shut down chosen in the power dialog: shutting down\n");
         desk_pointer_busy_once("Shut down");    /* 1.5 stage 14b */
-        files_app_stop("shutting down");    /* 1.5 stage 13: no partial copy is saved */
-        (void)power_save(clicked);
+        files_app_end("shutting down");     /* 1.5 stage 13: no partial copy is saved; 1.6a S4c-2: the waiting saves */
+        (void)power_save(timer_ticks());    /* 1.6a S4c-2 (V3): its 10 s begin here, after the stop and those saves */
         power_off();                        /* does not return */
     }
     if (desk_menus.restart) {
         klogf("Desktop: Restart chosen in the power dialog: restarting\n");
         desk_pointer_busy_once("Restart");  /* 1.5 stage 14b */
-        files_app_stop("restarting");       /* 1.5 stage 13 */
+        files_app_end("restarting");        /* 1.5 stage 13; 1.6a S4c-2 (F3, R2) */
         /* 1.4 stage 10: in Disk mode /home is saved first (at most 10 s;
          * a failure is logged and the restart goes on, D9). */
         if (ext2_disk_rw())
@@ -2117,8 +2353,7 @@ static void desk_frost_start(void)
         klogf("Desktop: glass off (test option glass=off): windows opaque\n");
         return;
     }
-    klogf("Desktop: glass %s (%u/256)\n", desk_glass_a == UI_GLASS_SUBTLE ? "Subtle" :
-          desk_glass_a == UI_GLASS_STRONG ? "Strong" : "Medium", (uint32_t)desk_glass_a);
+    klogf("Desktop: glass %s (%u/256)\n", settings_glass_names[desk_now.glass], (uint32_t)desk_glass_a);
     desk_frost_build();
 }
 
@@ -2161,7 +2396,7 @@ static void desk_frost_build(void)
 
 /* 1.6a R4-2: the perf probe's frost-build: the copy built again in place,
  * in its own pages (nothing mapped), from the cache as it is now; false if
- * it is off. 1.6a S4b: also a theme change's (desk_theme_apply). */
+ * it is off. 1.6a S4b: also a theme change's (desk_look_apply). */
 static bool desk_frost_again(void)
 {
     if (desk_frost.w <= 0)
@@ -2170,28 +2405,58 @@ static bool desk_frost_again(void)
     return ui_frost_build(&desk_frost, (void *)(uintptr_t)DESK_FROST_BASE, bytes, &cache, scale);
 }
 
-/* 1.6a S4b: the colour table and the wallpaper's rule as desk_theme_want
- * says (nothing drawn yet). */
-static void desk_theme_colours(void)
+/* 1.6a S4b: the colour table and the wallpaper's rule as desk_want says
+ * (nothing drawn yet). 1.6a S4c-2: with the accent, the background and the
+ * glass strength. */
+static void desk_look_colours(void)
 {
-    desk_theme_light = desk_theme_want;
-    ui_theme_set(desk_theme_light ? &ui_palette_light : &ui_palette_dark);
-    wp.light_theme = desk_theme_light;
+    desk_now = desk_want;
+    ui_theme_set(desk_now.light ? &ui_palette_light : &ui_palette_dark);
+    (void)ui_theme_accent(desk_now.accent);
+    wp.light_theme = desk_now.light;
+    wp.solid = desk_now.background;     /* 0 the wallpaper, 1 to WP_SOLIDS one colour, both lists' order */
+    desk_glass_a = desk_now.glass == SETTINGS_SUBTLE ? UI_GLASS_SUBTLE :
+                   desk_now.glass == SETTINGS_STRONG ? UI_GLASS_STRONG : UI_GLASS_MEDIUM;
+}
+
+_Static_assert(SETTINGS_BACKGROUNDS == WP_SOLIDS + 1 && SETTINGS_ACCENTS == UI_ACCENTS,
+               "the saved settings' lists are the wallpaper's and the theme's");
+
+/* 1.6a S4c-2: the start's settings: the file's, with a test boot's options
+ * over them (never saved). Before the first frame, so nothing else shows. */
+static void desk_look_start(void)
+{
+    uint8_t glass = desk_want.glass;
+    files_app_settings_load(&desk_saved);
+    desk_want = desk_saved;
+    if (desk_light_opt)
+        desk_want.light = true;
+    if (desk_glass_opt)
+        desk_want.glass = glass;
+    desk_look_colours();
+    if (desk_now.light)
+        klogf("Desktop: theme Light (%s)\n", desk_light_opt ? "test option" : "saved");
+    if (desk_now.accent != SETTINGS_BLUE)
+        klogf("Desktop: accent %s (saved)\n", settings_accent_names[desk_now.accent]);
+    if (desk_now.background != SETTINGS_WALLPAPER)
+        klogf("Desktop: background %s (saved)\n", settings_background_names[desk_now.background]);
 }
 
 /* 1.6a S4b: the theme changed while the desktop shows: on the thread that
  * draws, between two compositions. Nothing is mapped or freed: the
  * background cache and its frosted copy are drawn again in their own
- * pages. Every window's surface is painted whole at its next paint, the
- * closed ones' too (they are kept, and opened again later; the Text Viewer
- * has none, it is painted at every composition), and the whole screen is
- * composed again. */
-static void desk_theme_apply(void)
+ * pages (1.6a S4c-2: for a mode or a background; the picture has no
+ * accent in it). Every window's surface is painted whole at its next
+ * paint, the closed ones' too (they are kept, and opened again later; the
+ * Text Viewer has none, it is painted at every composition), and the whole
+ * screen is composed again. */
+static void desk_look_apply(void)
 {
-    static struct desk_window *const all[] = { &console_win, &about_win, &files_win };
+    static struct desk_window *const all[] = { &console_win, &about_win, &files_win, &settings_win };
     struct rect screen = { 0, 0, (int32_t)lay.width, (int32_t)lay.height };
-    desk_theme_colours();
-    if (cached) {
+    struct settings was = desk_now;
+    desk_look_colours();
+    if (cached && (was.light != desk_now.light || was.background != desk_now.background)) {
         desktop_draw_background(&cache, &lay, &wp, screen);
         (void)desk_frost_again();
     }
@@ -2200,7 +2465,14 @@ static void desk_theme_apply(void)
         all[i]->w.dirty = true;
     }
     comp_damage(&comp, screen);
-    klogf("Desktop: theme %s\n", desk_theme_light ? "Light" : "Dark");
+    if (was.light != desk_now.light)
+        klogf("Desktop: theme %s\n", desk_now.light ? "Light" : "Dark");
+    if (was.accent != desk_now.accent)
+        klogf("Desktop: accent %s\n", settings_accent_names[desk_now.accent]);
+    if (was.background != desk_now.background)
+        klogf("Desktop: background %s\n", settings_background_names[desk_now.background]);
+    if (was.glass != desk_now.glass && !desk_glass_off)
+        klogf("Desktop: glass %s (%u/256)\n", settings_glass_names[desk_now.glass], (uint32_t)desk_glass_a);
 }
 
 /* 1.6a R2: the interface font (ui_font_aa.h): the module kernel.c claimed,
@@ -2257,9 +2529,7 @@ static void desk_uifont_open(uint32_t step)
 static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
 {
     wallpaper_setup_glow(&wp, fi->width, fi->height, cl->scale);   /* 1.6a R1: the Glow, the default */
-    desk_theme_colours();               /* 1.6a S4b: before the cache is drawn */
-    if (desk_theme_light)
-        klogf("Desktop: theme Light (test option)\n");
+    desk_look_start();                  /* 1.6a S4b, S4c-2: before the cache is drawn */
     read_clock(clock);
     clock_second = timer_uptime_seconds();
     klogf("Desktop: shown on %ux%ux%u (scale %u %%): the wallpaper with the M, the taskbar, the clock %s; "
@@ -2327,6 +2597,8 @@ static bool desk_begin(const struct fb_info *fi, const struct fbcon_layout *cl)
      * field (no struct copy the compiler could turn into a library call). */
     files_app_options(desk_files_nomem, desk_files_fill, desk_files_movehold);
     files_app_deskfail_option(desk_files_deskfail);     /* 1.6a D1 (review F1) */
+    files_app_stophold_option(desk_files_stophold);     /* 1.6a S4c-2 (R2) */
+    files_app_savehold_option(desk_files_savehold);     /* 1.6a S4c-2 (V3) */
     desk_files_env.files = &files_win.w;
     desk_files_env.viewer = &viewer_win.w;
     desk_files_env.scale = scale;
@@ -2398,8 +2670,9 @@ void desktop_poll(void)
     ui_menus_poll(&desk_menus, timer_ticks());
     if (wm.n_ev || desk_menus.n_ev)
         log_events();
-    if (desk_theme_want != desk_theme_light)
-        desk_theme_apply();             /* 1.6a S4b: the "theme" command */
+    if (!settings_same(&desk_want, &desk_now))
+        desk_look_apply();              /* 1.6a S4b: the "theme" command; 1.6a S4c-2: Settings */
+    desk_settings_poll();
     compose();
 }
 
@@ -2411,9 +2684,11 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
         deskkeys_pointer(&desk_keys);   /* 1.5 stage 9b: with Super held, the menu stays shut */
     ui_wm_set_now(&wm, timer_ticks());  /* 1.5 stage 8: the double click's clock */
     desk_dock_settle(x, y);             /* 1.6a R4-2c */
+    files_app_grip();                   /* 1.6a S4c-2: before any press is hit-tested */
     /* 1.5 stage 15b (D3): the desktop's dialog keeps every packet while open. */
     if (files_app_dialog_open()) {
         files_app_dialog_pointer(x, y, left_down, left_up);
+        desk_settings_pointer(x, y, false, left_down, left_up);
         log_events();
         desk_px = x;
         desk_py = y;
@@ -2480,8 +2755,14 @@ void desktop_pointer(int32_t x, int32_t y, bool left_down, bool left_up, bool ri
             files_app_right(top, x, y);
         if (icon_right)
             files_app_desk_right(x, y);     /* 1.5 stage 15b: the icon's menu */
-    } else if (icon_right) {
-        files_app_desk_right(x, y);
+        /* 1.6a S4c-2: Settings' controls (none under a window being moved
+         * or resized, or a drag of files) */
+        desk_settings_pointer(x, y, top == &settings_win.w && !wm.drag && !wm.resize && !files_app_gesture(),
+                              left_down, left_up);
+    } else {
+        if (icon_right)
+            files_app_desk_right(x, y);
+        desk_settings_pointer(x, y, false, left_down, left_up);
     }
     if (desk_menu_done() == UI_MENU_CONSOLE)
         desk_console_wanted = true;
@@ -2652,6 +2933,12 @@ static bool desk_keys_first(uint8_t keycode, char ascii, bool pressed, uint8_t f
         if (logging)
             kserialf("desktop: shortcut Super+E\n");     /* 1.5 stage 12 */
         desk_open_files();
+    } else if (a == DK_SETTINGS) {      /* 1.6a S4c-2: as Super+E */
+        if (desk_menus.menu_open || desk_menus.grid_open)
+            ui_menus_close(&desk_menus);
+        if (logging)
+            kserialf("desktop: shortcut Super+I\n");
+        desk_open_settings();
     } else if (a == DK_TASKBAR) {       /* 1.5 stage 15f: the taskbar's keyboard focus */
         if (desk_menus.menu_open || desk_menus.grid_open)   /* 1.6a R4-3: the App grid too */
             ui_menus_close(&desk_menus);
@@ -2783,6 +3070,8 @@ enum desktop_key_route desktop_key(uint8_t keycode, char ascii, bool pressed, ui
         } else if ((wm.focus == &console_win.w || wm.focus == &about_win.w) && !wm.switching &&
                    desk_text_key(wm.focus, keycode, ascii, pressed, flags)) {
             /* 1.5 stage 15d: Ctrl+Shift+C, Ctrl+Shift+V, the Menu key, Shift+F10 */
+        } else if (wm.focus == &settings_win.w && !wm.switching && pressed && desk_settings_key(keycode, flags)) {
+            /* 1.6a S4c-2: Tab, the arrows, Space and Enter (Esc below closes it) */
         } else {
             /* A focused window (the Console window: the console's key; About: Esc). */
             enum ui_key_route r = ui_wm_key(&wm, &console_win.w, pressed, keycode == KEY_ESC);

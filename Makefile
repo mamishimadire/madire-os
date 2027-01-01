@@ -466,11 +466,12 @@ DESKTOPDUMP := $(BUILD)/desktopdump
 $(DESKTOPDUMP): tests/desktopdump.c $(TOOLKIT_SRCS) $(wildcard kernel/display/*.h) kernel/display/wallpaper_core.c \
                 kernel/display/surface_core.c kernel/display/fbcon_core.c kernel/display/coverage_core.c \
                 kernel/display/desktop_core.c kernel/display/dock_core.c kernel/files/files_core.c \
-                kernel/files/files_core.h $(GEN)/splash_data.h $(GEN)/shadow_profile.h $(FONT_C)
+                kernel/files/files_core.h kernel/settings/settings_core.c kernel/settings/settings_core.h $(GEN)/splash_data.h $(GEN)/shadow_profile.h $(FONT_C)
 	@mkdir -p $(dir $@)
 	$(UNIT_CC) $(UNIT_CFLAGS) -DUI_TRACE -I$(GEN) tests/desktopdump.c $(TOOLKIT_SRCS) kernel/display/wallpaper_core.c \
 	    kernel/display/surface_core.c kernel/display/fbcon_core.c kernel/display/coverage_core.c \
-	    kernel/display/desktop_core.c kernel/display/dock_core.c kernel/files/files_core.c $(FONT_C) -o $@
+	    kernel/display/desktop_core.c kernel/display/dock_core.c kernel/files/files_core.c kernel/settings/settings_core.c \
+	    $(FONT_C) -o $@
 
 desktopdump: $(DESKTOPDUMP)
 
@@ -539,6 +540,10 @@ $(BUILD)/unit/test_files_core: $(FILES_DEPS) | $(FILESDUMP) $(FILESDUMP_ASAN)
 $(BUILD)/unit/test_trash_core: kernel/files/trash_core.c kernel/files/trash_core.h
 # 1.5 stage 15e: the M panel's pins (the suite includes their pure core).
 $(BUILD)/unit/test_pins_core: kernel/files/pins_core.c kernel/files/pins_core.h
+# 1.6a S4c-2: the saved settings (the suite includes their pure core).
+$(BUILD)/unit/test_settings_core: kernel/settings/settings_core.c kernel/settings/settings_core.h
+# ... and the Settings window's suite, with their names.
+$(BUILD)/unit/test_ui_settings: kernel/settings/settings_core.c kernel/settings/settings_core.h
 # 1.5 stage 12: the Files window's suite includes the Files core (the path bar).
 $(BUILD)/unit/test_ui_files: kernel/files/files_core.c kernel/files/files_core.h
 # 1.5 stage 13: the Files actions' suite includes their pure core and the
@@ -551,6 +556,7 @@ $(BUILD)/unit/test_ui_fileswire: kernel/display/files_app.c kernel/files/files_o
                                  $(FILES_SRCS) kernel/files/files_core.h kernel/files/trash_core.h \
                                  kernel/files/pins_core.c kernel/files/pins_core.h \
                                  kernel/files/undo_core.c kernel/files/undo_core.h \
+                                 kernel/settings/settings_core.c kernel/settings/settings_core.h \
                                  kernel/fs/path_core.c kernel/fs/mount_core.c kernel/fs/ramfs_core.c kernel/fs/vfs_core.c
 # 1.6 stage 3: undo and redo's pure core (its suite includes it).
 $(BUILD)/unit/test_undo_core: kernel/files/undo_core.c kernel/files/undo_core.h

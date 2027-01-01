@@ -19,7 +19,8 @@
  *     taken: Up DK_UP, Down DK_DOWN, Left DK_LEFT, Right DK_RIGHT, Pause
  *     DK_ABOUT, D DK_SHOW_DESKTOP, M DK_MINIMISE_ALL (with Shift
  *     DK_RESTORE_ALL), E DK_FILES (1.5 stage 12: Super+E opens Files),
- *     T DK_TASKBAR (1.5 stage 15f: Super+T, the taskbar's keyboard focus);
+ *     T DK_TASKBAR (1.5 stage 15f: Super+T, the taskbar's keyboard focus),
+ *     I DK_SETTINGS (1.6a S4c-2: Super+I opens Settings);
  *     any other key does nothing (DK_TAKEN); with the
  *     power dialog open, nothing (DK_TAKEN). Letters are matched whatever
  *     their case (Caps Lock), Shift by its flag. Releases pass (DK_PASS),
@@ -51,7 +52,8 @@ enum deskkeys_action {
     DK_CLOSE,           /* Alt+F4 */
     DK_FILES,           /* 1.5 stage 12: Super+E */
     DK_TASKBAR,         /* 1.5 stage 15f: Super+T */
-    DK_CONSOLE          /* 1.6 stage 2: Ctrl+Alt+T opens (or shows) the Console window */
+    DK_CONSOLE,         /* 1.6 stage 2: Ctrl+Alt+T opens (or shows) the Console window */
+    DK_SETTINGS         /* 1.6a S4c-2: Super+I opens (or shows) Settings */
 };
 
 #define DESKKEYS_SUPER_LEFT  0x1u

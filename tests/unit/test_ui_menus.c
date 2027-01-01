@@ -190,7 +190,7 @@ static void test_m_button(void)
     trelease(20, 748);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == -1 && !mn.menu.ring);
     CHECK(same_rect(mn.menu.r, 232, 48, 560, 672)); /* 1.5 stage 15e (CHANGED): the M panel; 1.6a R4-3 (CHANGED) */
-    CHECK_EQ(mn.menu.tiles, 3);                     /* no panel_tiles: the apps alone */
+    CHECK_EQ(mn.menu.tiles, 4);                     /* no panel_tiles: the apps alone; 1.6a S4c-2 (CHANGED): + Settings */
     CHECK(mn.menu.psize == UI_MPANEL_MEDIUM && !mn.menu.query && !mn.menu.field);   /* 1.6a R4-3: no search here */
     CHECK_EQ(mn.m_state, UI_M_OPEN);
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_MOUSE);
@@ -258,12 +258,18 @@ static void test_rows_by_pointer(void)
     CHECK(!mn.menu_open);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_FILES);
     clear();
+    /* 1.6a S4c-2: the Settings tile leaves its action for the caller, as Files'. */
+    click(20, 748);
+    click(550, 200);
+    CHECK(!mn.menu_open && wm.focus == &about);
+    CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_SETTINGS);
+    clear();
     /* 1.6a R4-3 (CHANGED, was: All apps left UI_MENU_M_ALL in done for
      * the caller): All apps closes the panel and opens the App grid itself
      * (by the mouse: nothing selected); nothing is left for the caller. */
     click(20, 748);
     move(700, 140);
-    CHECK_EQ(mn.menu.sel, 4);
+    CHECK_EQ(mn.menu.sel, 5);                       /* 1.6a S4c-2 (CHANGED): 4 -> 5 */
     click(700, 140);
     CHECK(!mn.menu_open && mn.grid_open);
     CHECK_EQ(last_why(UI_MEV_MENU_CLOSE), UI_WHY_CHOSEN);
@@ -713,26 +719,29 @@ static void test_s15e_panel(void)
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && !mn.panel_under);
     key(UI_MKEY_ESC);
     clear();
-    /* By the keyboard: the Menu key on tile 3 (512, 168) opens its menu at its centre. */
+    /* By the keyboard: the Menu key on tile 4 (596, 168) opens its menu at
+     * its centre. 1.6a S4c-2 (CHANGED): the first pin is tile 4 (was 3,
+     * (512, 168)): Settings is tile 3. */
     key(UI_MKEY_WINDOWS);
     key(UI_MKEY_RIGHT);
     key(UI_MKEY_RIGHT);
     key(UI_MKEY_RIGHT);
-    CHECK_EQ(mn.menu.sel, 3);
+    key(UI_MKEY_RIGHT);
+    CHECK_EQ(mn.menu.sel, 4);
     clear();
     CHECK_EQ(key(UI_MKEY_MENU), UI_MENUS_TAKEN);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN && mn.menu.sel == 0 && mn.menu.ring && mn.panel_under);
-    CHECK(same_rect(mn.menu.r, 512 + 42, 168 + 42, 264, 161));     /* 1.5 stage 15f (CHANGED); 1.6a R4-3 (CHANGED) */
+    CHECK(same_rect(mn.menu.r, 596 + 42, 168 + 42, 264, 161));     /* 1.5 stage 15f (CHANGED); 1.6a R4-3 (CHANGED) */
     CHECK_EQ(last_why(UI_MEV_MENU_OPEN), UI_WHY_KEYBOARD);
-    /* Esc: back to the panel, tile 3 still selected with the ring. */
+    /* Esc: back to the panel, tile 4 still selected with the ring. */
     CHECK_EQ(key(UI_MKEY_ESC), UI_MENUS_TAKEN);
-    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == 3 && mn.menu.ring && !mn.panel_under);
+    CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M && mn.menu.sel == 4 && mn.menu.ring && !mn.panel_under);
     CHECK_EQ(key(UI_MKEY_MENU), UI_MENUS_TAKEN);
     CHECK(mn.menu_open && mn.menu.kind == UI_MENU_M_PIN);
     CHECK_EQ(key(UI_MKEY_ENTER), UI_MENUS_TAKEN);
     CHECK(!mn.menu_open && !mn.panel_under);
     CHECK_EQ(ui_menus_take_done(&mn), UI_MENU_M_TILE);
-    CHECK_EQ(ui_menus_take_tile(&mn), 3);
+    CHECK_EQ(ui_menus_take_tile(&mn), 4);
     clear();
     /* The Super key closes a tile's menu and the panel under it. */
     key(UI_MKEY_WINDOWS);
@@ -1084,7 +1093,8 @@ static void test_keyboard(void)
      * 1.5 stage 15e (CHANGED): the M panel's grid (Files, Console, About,
      * then Power...): Right and Left through them, wrapping around; Down
      * from the row of tiles to Power... and back to the first; Up from
-     * Power... to the last tile. */
+     * Power... to the last tile. 1.6a S4c-2 (CHANGED): Settings is tile 3,
+     * the last one; Power... is row 4 (was 3). */
     key(UI_MKEY_RIGHT);
     CHECK(mn.menu.sel == 1 && mn.menu.ring);
     key(UI_MKEY_RIGHT);
@@ -1092,21 +1102,23 @@ static void test_keyboard(void)
     key(UI_MKEY_RIGHT);
     CHECK_EQ(mn.menu.sel, 3);
     key(UI_MKEY_RIGHT);
+    CHECK_EQ(mn.menu.sel, 4);
+    key(UI_MKEY_RIGHT);
     CHECK_EQ(mn.menu.sel, 0);
     key(UI_MKEY_LEFT);
-    CHECK_EQ(mn.menu.sel, 3);
+    CHECK_EQ(mn.menu.sel, 4);
     key(UI_MKEY_DOWN);
     CHECK_EQ(mn.menu.sel, 0);
     key(UI_MKEY_DOWN);
-    CHECK_EQ(mn.menu.sel, 3);
-    key(UI_MKEY_UP);
-    CHECK_EQ(mn.menu.sel, 2);
+    CHECK_EQ(mn.menu.sel, 4);
     key(UI_MKEY_UP);
     CHECK_EQ(mn.menu.sel, 3);
+    key(UI_MKEY_UP);
+    CHECK_EQ(mn.menu.sel, 4);
     clear();
     /* The pointer off the rows keeps the keyboard's selection. */
     move(700, 100);
-    CHECK(mn.menu.sel == 3 && mn.menu.ring);
+    CHECK(mn.menu.sel == 4 && mn.menu.ring);
     move(380, 200);                                 /* 1.6a R4-3 (CHANGED): Console's new place */
     CHECK(mn.menu.sel == 1 && !mn.menu.ring);
     move(700, 100);
@@ -1116,7 +1128,7 @@ static void test_keyboard(void)
     key(UI_MKEY_UP);                                /* 1.5 stage 15e (CHANGED): none selected: the first tile */
     CHECK(mn.menu.sel == 0 && mn.menu.ring);
     key(UI_MKEY_LEFT);
-    CHECK(mn.menu.sel == 3 && mn.menu.ring);
+    CHECK(mn.menu.sel == 4 && mn.menu.ring);
     key(UI_MKEY_ENTER);
     CHECK(!mn.menu_open && mn.dlg_open && mn.dlg.ring && mn.dlg.focus == UI_DLG_CANCEL);
     CHECK(same_rect(mn.dlg.w.r, 332, 278, 360, 172));
@@ -1201,10 +1213,11 @@ static void test_r4_3_search(void)
     key(UI_MKEY_WINDOWS);
     CHECK(mn.menu.sel == 0 && mn.menu.ring);
     key(UI_MKEY_TAB);
-    CHECK(mn.menu.sel == 4 && mn.menu.ring && !mn.menu.field);      /* All apps */
+    /* 1.6a S4c-2 (CHANGED here and below): All apps 4 -> 5, Power... 3 -> 4. */
+    CHECK(mn.menu.sel == 5 && mn.menu.ring && !mn.menu.field);      /* All apps */
     clear();
     key(UI_MKEY_TAB);
-    CHECK_EQ(mn.menu.sel, 3);                                       /* Power... */
+    CHECK_EQ(mn.menu.sel, 4);                                       /* Power... */
     key(UI_MKEY_TAB);
     CHECK(mn.menu.field && mn.menu.sel == -1);                      /* the field */
     clear();
@@ -1214,7 +1227,7 @@ static void test_r4_3_search(void)
     CHECK(mn.menu.field);
     clear();
     key(UI_MKEY_TAB_BACK);
-    CHECK(mn.menu.sel == 3 && !mn.menu.field);
+    CHECK(mn.menu.sel == 4 && !mn.menu.field);
     /* The arrows: in the field only Down moves; Up from the first row: the field. */
     key(UI_MKEY_TAB);
     CHECK(mn.menu.field);
@@ -1236,11 +1249,11 @@ static void test_r4_3_search(void)
     CHECK(last_state(UI_MEV_MENU_SEARCH) == 0);
     clear();
     key(UI_MKEY_TAB);
-    CHECK_EQ(mn.menu.sel, 4);
+    CHECK_EQ(mn.menu.sel, 5);
     key(UI_MKEY_TAB_BACK);
     clear();
     key(UI_MKEY_DOWN);
-    CHECK_EQ(mn.menu.sel, 3);
+    CHECK_EQ(mn.menu.sel, 4);
     key(UI_MKEY_ENTER);                             /* Power... chosen: the dialog */
     CHECK(!mn.menu_open && mn.dlg_open);
     CHECK(!ui_menus_type(&mn, 'a'));                /* the dialog open */
@@ -1280,7 +1293,7 @@ static void test_r4_3_search(void)
     key(UI_MKEY_TAB);
     CHECK(mn.menu.sel == 0 && !mn.menu.field);      /* All apps, Power..., the grid */
     key(UI_MKEY_UP);
-    CHECK_EQ(mn.menu.sel, 3);                       /* Up from the first row: Power..., as before */
+    CHECK_EQ(mn.menu.sel, 4);                       /* Up from the first row: Power..., as before */
     click(400, 90);
     CHECK(mn.menu_open && !mn.menu.field);
     key(UI_MKEY_ESC);
@@ -1628,11 +1641,12 @@ static void test_r4_3_grid(void)
     trelease(80, 748);
     CHECK(mn.grid_open);
     /* while open the window manager sees no packet (About's title bar, on
-     * no item: the empty click closes the grid; no drag starts) */
+     * no item: the empty click closes the grid; no drag starts). 1.6a
+     * S4c-2 (CHANGED): at x 644 (was 600): Settings' cell is 512..639 now */
     clear();
-    tpress(600, 190);
+    tpress(644, 190);
     CHECK(!mn.grid_open && !wm.left && !wm.drag);
-    trelease(600, 190);
+    trelease(644, 190);
     CHECK(!about.minimised && wevents(UI_EV_DRAG) == 0);
     /* All apps by the keyboard: the grid with its first item selected */
     click(80, 748);
@@ -1676,11 +1690,12 @@ static void test_r4_3_grid_keys(void)
     CHECK_EQ(mn.grid.sel, 1);
     key(UI_MKEY_RIGHT);
     key(UI_MKEY_RIGHT);
+    key(UI_MKEY_RIGHT);                             /* 1.6a S4c-2 (CHANGED): four apps, the last is 3 (was 2) */
     CHECK_EQ(mn.grid.sel, 0);                       /* wrapped round */
     key(UI_MKEY_LEFT);
-    CHECK_EQ(mn.grid.sel, 2);
+    CHECK_EQ(mn.grid.sel, 3);
     key(UI_MKEY_DOWN);
-    CHECK_EQ(mn.grid.sel, 2);                       /* the last row: stays */
+    CHECK_EQ(mn.grid.sel, 3);                       /* the last row: stays */
     clear();
     key(UI_MKEY_UP);
     CHECK(mn.grid.field && mn.grid.sel == -1 && mevents(UI_MEV_GRID_FIELD) == 1);
@@ -1763,7 +1778,7 @@ static void test_r4_3_typing_wins(void)
     click(20, 748);
     centre(ui_menu_row_rect(&mn.menu, 0), &x0, &y0);
     centre(ui_menu_row_rect(&mn.menu, 2), &x2, &y2);
-    centre(ui_menu_row_rect(&mn.menu, 3), &px, &py);
+    centre(ui_menu_row_rect(&mn.menu, 4), &px, &py);    /* 1.6a S4c-2 (CHANGED here and below): Power... 3 -> 4 */
     move(x2, y2);
     CHECK(mn.menu.sel == 2 && !mn.menu.ring);       /* About, by the pointer */
     clear();
@@ -1782,7 +1797,7 @@ static void test_r4_3_typing_wins(void)
     CHECK(mn.menu.sel == 1 && mn.menu.ring);
     clear();
     move(px, py);                                   /* hover-move after typing: Power... */
-    CHECK(mn.menu.sel == 3 && !mn.menu.ring);
+    CHECK(mn.menu.sel == 4 && !mn.menu.ring);
     key(UI_MKEY_ENTER);                             /* the highlighted, not the first match */
     CHECK(!mn.menu_open && mn.dlg_open && !console.open);
     key(UI_MKEY_ESC);
@@ -1792,10 +1807,11 @@ static void test_r4_3_typing_wins(void)
     move(x2, y2);
     CHECK(mn.menu.sel == 2 && !mn.menu.ring);       /* About, by the pointer */
     key(UI_MKEY_RIGHT);
-    CHECK(mn.menu.sel == 3 && mn.menu.ring);        /* Power..., by the keyboard */
+    key(UI_MKEY_RIGHT);                             /* 1.6a S4c-2 (CHANGED): past Settings */
+    CHECK(mn.menu.sel == 4 && mn.menu.ring);        /* Power..., by the keyboard */
     clear();
     move(x2, y2);                                   /* resting over About */
-    CHECK(mn.menu.sel == 3 && mn.menu.ring && mevents(UI_MEV_MENU_SELECT) == 0);
+    CHECK(mn.menu.sel == 4 && mn.menu.ring && mevents(UI_MEV_MENU_SELECT) == 0);
     key(UI_MKEY_ENTER);
     CHECK(!mn.menu_open && mn.dlg_open && !about.open);
     key(UI_MKEY_ESC);

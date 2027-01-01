@@ -167,6 +167,8 @@ static void pc_taskbar(void)
     CHECK_EQ(pins_app("Files", 5), 0);
     CHECK_EQ(pins_app("Console", 7), 1);
     CHECK_EQ(pins_app("About", 5), 2);
+    CHECK_EQ(pins_app("Settings", 8), 3);                       /* 1.6a S4c-2 */
+    CHECK_EQ(pins_app("Setting", 7), -1);
     CHECK_EQ(pins_app("Abou", 4), -1);
     CHECK_EQ(pins_app("files", 5), -1);
     /* The M panel's pins take no app name. */

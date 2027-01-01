@@ -101,6 +101,8 @@ struct wallpaper {
     int style;                  /* 1.6a R1: WP_STYLE_CURVES or WP_STYLE_GLOW */
     bool light_theme;           /* 1.6a S4b: the Glow's Light stops
                                  * (false after a setup; the desktop sets it) */
+    uint8_t solid;              /* 1.6a S4c-2: 0 the picture, 1 to WP_SOLIDS one
+                                 * flat colour (0 after a setup; likewise) */
     struct wp_rgb deep, low, base, glow, light;
     int64_t halo_w, core_r;     /* 24.8 */
     int64_t ccx, ccy, rx, ry;   /* whole pixels */
@@ -125,8 +127,16 @@ void wallpaper_setup(struct wallpaper *wp, uint32_t width, uint32_t height, uint
  */
 void wallpaper_setup_glow(struct wallpaper *wp, uint32_t width, uint32_t height, uint32_t scale);
 
+/* 1.6a S4c-2 (R-25): the eight background colours, each with a Dark and a
+ * Light version that follows light_theme, in settings_core.h's order
+ * (Night, Ocean, Pine, Sand, Clay, Rose, Plum, Graphite): the Design Guide,
+ * section 19. solid k (1 to WP_SOLIDS): 0xRRGGBB; any other k: Night's. */
+#define WP_SOLIDS 8
+uint32_t wallpaper_solid_rgb(bool light, uint32_t k);
+
 /* Draws the part of the wallpaper inside `r` on `s` (a screen of the
- * wallpaper's size; r clipped to it). */
+ * wallpaper's size; r clipped to it). 1.6a S4c-2: with wp->solid that one
+ * colour, no gradient and no dither. */
 void wallpaper_render(struct surface *s, const struct wallpaper *wp, struct rect r);
 
 struct splash_layout {

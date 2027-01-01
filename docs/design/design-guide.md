@@ -337,6 +337,7 @@ Every text and icon colour against each background it appears on. Ratios are WCA
 | `tile.icon` | `tile.files` / `tile.files.pressed` | the white icon on Files' taskbar tile (its folder as a white silhouette), at rest / pressed (1.6a R4-2c; pressed mixes 0.12 toward black, the owner's decision of 26 Dec 2026) | 4.85 / 5.93:1 | N | pass |
 | `tile.icon` | `tile.console` / `tile.console.pressed` / `tile.pin` / `tile.pin.pressed` | the white icon on the Console's tile and on a slate tile (a window or a pin with no app colour), at rest / pressed (1.6a R4-2c) | 10.35 / 11.68 / 10.35 / 11.68:1 | N | pass |
 | `tile.icon` | `tile.about` / `tile.about.pressed` | the white icon on About's tile, at rest / pressed (1.6a R4-2c) | 14.48 / 15.46:1 | N | pass |
+| `tile.icon` | `tile.settings` / `tile.settings.pressed` | the white gear on Settings' tile, at rest / pressed (1.6a S4c-2) | 7.58 / 8.88:1 | N | pass |
 | `icon.tint.folder` | `tile.pin` / `tile.pin.pressed` | a pinned folder's icon on its slate tile, at rest / pressed (1.6a R4-2c) | 4.02 / 4.54:1 | N | pass |
 | `icon.tint.home` | `tile.pin` / `tile.pin.pressed` | a pinned Home's icon on its slate tile (1.6a R4-2c) | 5.73 / 6.46:1 | N | pass |
 | `icon.tint.trash` | `tile.pin` / `tile.pin.pressed` | a pinned Trash's icon on its slate tile (1.6a R4-2c) | 3.67 / 4.14:1 | N | pass |
@@ -574,4 +575,40 @@ Madire OS has two themes: **Dark** (the default: sections 2 and 12) and **Light*
 
 **Contrast in Light:** every pair of section 12 whose result is "pass" also passes its rule in Light, computed from the table above (part 11 computes each row; `tests/unit/test_ui_theme.c` and `test_ui_contrast.c` the tiles, the edges and the glass over the Light wallpaper). The lowest text pair is at least 4.50:1, the lowest icon or control pair at least 3.00:1.
 
-**Choosing the theme:** the Console's `theme light` and `theme dark` change it at once, until the computer restarts; every boot starts Dark. Settings (stage S4c) will save the choice.
+**The accents (1.6a S4c, R-25):** one of eight, chosen in Settings; **Blue is the default and is the tables' own colours.** Another accent changes exactly these seven tokens, to the set of its theme (`kernel/display/ui_theme.c`; part 11's check compares it with this table). Every passing pair of section 12 that names one of the seven passes its rule with every accent in both themes.
+
+| Accent | Theme | `accent` | `accent.hover` | `accent.pressed` | `surface.hover` | `text.selected` | `row.sel` | `cell.sel` |
+|---|---|---|---|---|---|---|---|---|
+| Blue | Dark | `#1E90FF` | `#56ABFF` | `#166CBF` | `#143F75` | `#5CB8FF` | `#102B4C` | `#133257` |
+| Teal | Dark | `#14B8A6` | `#4FCABC` | `#0D786C` | `#12495F` | `#4FCABC` | `#0E333D` | `#123A46` |
+| Green | Dark | `#3FB950` | `#6FCA7C` | `#297A34` | `#1C4949` | `#6FCA7C` | `#16332E` | `#1A3A35` |
+| Amber | Dark | `#F0A020` | `#F4B858` | `#916013` | `#49433D` | `#F4B858` | `#362F25` | `#3D352B` |
+| Orange | Dark | `#FF8A4C` | `#FFA779` | `#A15730` | `#4C3E48` | `#FFA779` | `#382B2D` | `#403134` |
+| Rose | Dark | `#FF7A90` | `#FF9BAC` | `#A74F5E` | `#4C3A59` | `#FF9BAC` | `#382839` | `#402E42` |
+| Purple | Dark | `#B08CFF` | `#C4A9FF` | `#755DAA` | `#393E75` | `#C4A9FF` | `#2A2B4D` | `#313258` |
+| Slate | Dark | `#94A9C4` | `#AFBED3` | `#5E6C7D` | `#324566` | `#AFBED3` | `#253042` | `#2B374C` |
+| Blue | Light | `#0F62C4` | `#0D56AC` | `#4A93E6` | `#C3D8F1` | `#0A4FA3` | `#D0DFF2` | `#D2E1F3` |
+| Teal | Light | `#0B6B62` | `#095D55` | `#5A9B95` | `#C1D9D9` | `#095750` | `#D0E1E7` | `#D1E3E4` |
+| Green | Light | `#1B6E2E` | `#176028` | `#649C71` | `#C5DACD` | `#165A25` | `#D2E1E0` | `#D4E3DB` |
+| Amber | Light | `#8A5200` | `#784700` | `#AF8952` | `#DFD3C3` | `#714300` | `#DFDEDB` | `#E6DED3` |
+| Orange | Light | `#A8430B` | `#933A09` | `#C47F59` | `#E6D0C5` | `#893609` | `#E3DCDC` | `#EBDCD5` |
+| Rose | Light | `#B4234A` | `#9D1E40` | `#D0748C` | `#E8C8D4` | `#931C3C` | `#E4D8E4` | `#EDD7E0` |
+| Purple | Light | `#6B3FC4` | `#5D37AB` | `#9D80D8` | `#D8CFF0` | `#5733A0` | `#DCDBF3` | `#E1DBF4` |
+| Slate | Light | `#44597A` | `#3B4D6A` | `#8290A6` | `#CFD5DF` | `#374864` | `#D7DFEA` | `#DAE0E8` |
+
+**The backgrounds (1.6a S4c, R-25):** the Madire wallpaper (the default), or one plain colour with no logo, in the version of the theme in use (`kernel/display/wallpaper_core.c`). The desktop's icon names keep at least 4.5:1 on every one.
+
+| Background | Dark | Light |
+|---|---|---|
+| Night | `#0B1220` | `#C6D3E8` |
+| Ocean | `#16406E` | `#CFE0F4` |
+| Pine | `#0F4440` | `#CFE6DF` |
+| Sand | `#3D3222` | `#EFE6D6` |
+| Clay | `#4A2A20` | `#F3DDD3` |
+| Rose | `#4A1F32` | `#F3DAE2` |
+| Plum | `#3B1F4A` | `#E6DAF0` |
+| Graphite | `#2B3442` | `#E2E6EC` |
+
+**The switch (1.6a S4c, R-24):** 40 x 22 dp, fully round, a 16 dp knob 3 dp inside it: on, `accent` with the knob in `text.on.accent` at the right; off, `switch.off` with a white knob at the left. White on the Dark accents would be only 2.15 to 3.24:1.
+
+**Choosing them:** Madire Settings (the M panel's tile Settings, or Super+I) changes the theme, the accent, the background and the glass strength at once and saves them; the Console's `theme light` and `theme dark` do the same for the theme. In Live mode, or with `/home` read-only, a change lasts until the computer restarts.

@@ -1323,8 +1323,9 @@ else
 fi
 # 1.6a R4-2 (CHANGED: Files' surface, the owner's option (a)): Console, Files, then About.
 # 1.6a R4-2c (CHANGED): 1024x696, 696 pages (the area above the floating bar).
+# 1.6a S4c-2 (CHANGED): Settings' surface is planned last, where the share has room.
 if grep -qE "^Desktop: slot 506: window surface About at 0xfffffd00[0-9a-f]{8} \(696 pages of free RAM, 1024x696, pitch 4096\), [0-9]+ page tables; " "$R9_L" &&
-   grep -qE "^PAGETABLES_SURFACES label=window-resize cache=present surfaces=Console,Files,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$R9_PT" &&
+   grep -qE "^PAGETABLES_SURFACES label=window-resize cache=present surfaces=Console,Files,About,Settings computed=([0-9]+/[0-9]+) logged=\1 MATCH$" <<< "$R9_PT" &&
    ! grep -q "^Desktop: window About drawn on exposure" "$R9_L" && r9_ws 4 "$R9_OUT" && r9_ws 7 "$R9_OUT"; then
     pass "[1.5] window resize: About's surface is the screen's width by the area above the taskbar (1024x696, 696 pages, pitch 4096), so its resized and maximised screens are drawn from it (pixel for pixel); tests/pagetables.py models slot 506 with it (and Files' surface before it, 1.6a R4-2): tables and pages equal the kernel's walk"
 else
@@ -1488,7 +1489,7 @@ else
     fail "[1.5] window snapping and shortcuts (boot A): the lines: $(grep -E '^(EVENTS|MENUS|PACKETS|qmp_desktop)' <<< "$R9B_AOUT" | tr '\n' ' ')"
 fi
 if r9b_ws 1 "$R9B_BOUT" && r9b_ws 2 "$R9B_BOUT" && r9b_ws 3 "$R9B_BOUT" &&
-   [ "$(grep -cE "^desktop: menu M panel opened by the Super key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 3 tiles, Files selected$" "$R9B_B")" -eq 1 ] &&
+   [ "$(grep -cE "^desktop: menu M panel opened by the Super key at \([0-9]+, [0-9]+\) [0-9]+x[0-9]+, 4 tiles, Files selected$" "$R9B_B")" -eq 1 ] &&
    grep -qxF "desktop: menu M panel closed (Esc)" "$R9B_B"; then
     pass "[1.5] the Super key: held, no menu (the screen pixel for pixel); released alone, the M menu opens with its first row selected (1.5 stage 15e, CHANGED: the M panel with its first tile, Files, focused; pixel for pixel); held while the mouse clicks, no menu when it is released (one menu line in the boot; the screen pixel for pixel)"
 else

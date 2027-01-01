@@ -141,7 +141,7 @@
  * UI_MENU_E_* in done (ui_menus.h) for the caller.
  * 1.5 stage 15e (docs/plans/1.5.md, note (17)(d)): the M menu becomes the
  * M panel (kind UI_MENU_M), a grid of tiles, `tiles` of them (the apps
- * Files, Console and About first, UI_MENU_APPS, then the pins; at most
+ * Files, Console, About and (1.6a S4c-2) Settings first, UI_MENU_APPS, then the pins; at most
  * UI_MENU_TILES_MAX), then Power... (the owner's decision, 2026-12-07:
  * Windows 11's size) It is 640 dp wide and 720 dp tall, or, where 720 dp
  * does not fit, the height of the area above the taskbar less 8 dp above
@@ -214,7 +214,7 @@
 #include "kernel/display/ui_font.h"
 
 #define UI_MENU_ROWS_MAX 10         /* 1.5 stage 13: 3 -> 7 (the Files item menu); 1.5 stage 15d: 8; 15e: 9; 15f: 10 */
-#define UI_MENU_APPS 3              /* 1.5 stage 15e: the M panel's app tiles (Files, Console, About) */
+#define UI_MENU_APPS 4              /* 1.5 stage 15e: the M panel's app tiles (Files, Console, About; 1.6a S4c-2: Settings) */
 #define UI_MENU_PINS_MAX 32         /* its pins (pins_core.h's PINS_MAX) */
 #define UI_MENU_TILES_MAX (UI_MENU_APPS + UI_MENU_PINS_MAX)
 #define UI_MENU_COLS 6              /* its tiles a row (the owner's decision, 2026-12-07: Windows 11's) */
@@ -282,7 +282,9 @@ enum ui_menu_action { UI_MENU_NONE, UI_MENU_ABOUT, UI_MENU_CONSOLE, UI_MENU_POWE
                        * (files_app_menu) */
                       UI_MENU_D_LARGE, UI_MENU_D_MEDIUM, UI_MENU_D_SMALL, UI_MENU_D_AUTO, UI_MENU_D_ALIGN,
                       UI_MENU_D_SHOW, UI_MENU_D_SORT_NAME, UI_MENU_D_SORT_SIZE, UI_MENU_D_SORT_TYPE,
-                      UI_MENU_D_SORT_DATE };
+                      UI_MENU_D_SORT_DATE,
+                      /* 1.6a S4c-2: the Settings tile (desktop.c opens Settings, as Super+I) */
+                      UI_MENU_SETTINGS };
 
 /* 1.6a D2 (the owner's GO on D2's pre-code report, 31 Dec 2026): child
  * menus, a part of the toolkit any menu can use: a row whose action has a

@@ -54,11 +54,11 @@ enum pins_result pins_check(const char *path, uint32_t len)
     return PINS_OK;
 }
 
-static const char *const pins_app_names[3] = { "Files", "Console", "About" };
+static const char *const pins_app_names[PINS_APPS] = { "Files", "Console", "About", "Settings" };
 
 int pins_app(const char *path, uint32_t len)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < PINS_APPS; i++) {
         const char *n = pins_app_names[i];
         uint32_t k = 0;
         while (n[k])

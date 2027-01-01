@@ -93,6 +93,17 @@ void files_app_options(bool nomem, bool fill, bool movehold);
  * part 10 can show a failed reading leave the icons' places alone. */
 #define FA_DESKFAIL_FILE "/tmp/deskfail"
 void files_app_deskfail_option(bool on);
+/* 1.6a S4c-2 (R2, the owner's condition): the test option stophold (a
+ * test=desktop boot only): a move across filesystems holds once its copy
+ * has begun (logged), and the removal of that copy before a power-off or a
+ * restart never ends, so that part 11 can show the machine still goes off. */
+void files_app_stophold_option(bool on);
+/* 1.6a S4c-2 (V3, the owner's condition): the test option savehold (a
+ * test=desktop boot only): a save made before a power-off or a restart
+ * never ends by itself, only by its limit (logged), so that part 11 can
+ * test the worst case: the stop, the saves and the final save each run out
+ * of their time, and the machine still goes off. */
+void files_app_savehold_option(bool on);
 void files_app_setup(const struct files_app_env *env);
 
 /* Live mode's home folders (vfs_live_home), logged; with filesfill, the
@@ -117,6 +128,11 @@ void files_app_poll(uint64_t now);
 void files_app_pointer(struct ui_window *top, int32_t x, int32_t y, bool down, bool up, uint8_t mods,
                        uint64_t now);
 
+/* 1.6a S4c-2 (backlog 192): before the window manager sees a pointer
+ * packet: the part of Files' header that moves the window (ui_window.h,
+ * grip) set again if the window's width changed since it was last set. */
+void files_app_grip(void);
+
 /* 1.5 stage 13: the right button pressed at (x, y), `top` the window there
  * (no menu or dialog open): in the Files window's content, the item there
  * is selected (alone, unless it is selected already) and its menu opens,
@@ -129,6 +145,33 @@ void files_app_menu(enum ui_menu_action a);
 /* 1.5 stage 13: Shut down or Restart is coming: an action stops after its
  * current step, a partial copy is removed (logged with why). */
 void files_app_stop(const char *why);
+
+/* 1.6a S4c-2 (the reviews' F3 and R2, the owner's conditions): before the
+ * save of the power-off or the restart (desktop.c's Shut down and Restart,
+ * the Console's poweroff and reboot): the action stopped (files_app_stop),
+ * for at most FILES_APP_STOP_TICKS (3 s): what is left of its half-made
+ * copy then stays, and is logged; then the settings' and the icon places'
+ * saves that wait (for an action, a dialog, or another program to close
+ * the file: that one is skipped) made at once, for at most
+ * FILES_APP_FLUSH_TICKS (2 s) from the end of the stop: no text is
+ * written, no disk save begun and nothing renamed after that (an empty .new
+ * may still be made and removed in memory); a save that
+ * fails or is out of time is only logged, its old file as it was. It always
+ * returns; the final save's own 10 s begin after it (V3: about 15 s in all
+ * at most). */
+#define FILES_APP_STOP_TICKS  (3u * TIMER_HZ)
+#define FILES_APP_FLUSH_TICKS (2u * TIMER_HZ)
+void files_app_end(const char *why);
+
+/* 1.6a S4c-2 (R-26, F4, F5): the desktop's messages that say what to do
+ * while the icon places are not being saved: a line each (the second of
+ * the first two is the file's path), set as they are, never wrapped: each
+ * within the dialog's 312 dp at every interface size (test_ui_desktop). */
+#define FILES_APP_LAY_DAMAGED "Icon places are not being saved. Damaged file:"
+#define FILES_APP_LAY_UNREAD  "Icon places are not being saved. Can't read:"
+#define FILES_APP_LAY_MOVE    "Move it to the Trash or a folder to save again."
+#define FILES_APP_LAY_FULL    "Icon places are not being saved: the disk is full."
+#define FILES_APP_LAY_FREE    "Delete some files, then move an icon."
 
 /* A key for the focused window w (Files or the Text Viewer): true if it
  * was used (false: Esc that nothing in the window took). */
@@ -312,7 +355,8 @@ void files_app_panel_action(enum ui_menu_action a, int tile);
  *     most)." and nothing changes;
  *   - files_app_tile_key: a pinned M panel tile's path (null for none);
  *   - files_app_tpin_open: pin i's button clicked (or its menu's Open):
- *     an app's index (0 Files, 1 Console, 2 About; the desktop opens it),
+ *     an app's index (0 Files, 1 Console, 2 About, 3 Settings (1.6a
+ *     S4c-2); the desktop opens it),
  *     else -1: a folder opened in Files, a text file in the Text Viewer,
  *     any other file as Files' info panel in its folder (never run); a
  *     pin whose item is gone dropped with the dialog "This item is no
@@ -330,5 +374,31 @@ void files_app_tpin_key(const char *key, bool unpin);
 const char *files_app_tile_key(int tile);
 int files_app_tpin_open(int i);
 void files_app_tpin_remove(int i);
+
+/*
+ * 1.6a S4c-2 (docs/plans/1.6.md, C4 and R-26): the saved settings' file
+ * calls (settings_core.h: the file, its strict reader; desktop.c: what is
+ * shown). None needs Files' memory.
+ *   - files_app_settings_load: before the desktop's first frame; *s the
+ *     file's settings, or the defaults when there is no file or it is
+ *     ignored (logged "settings: ...");
+ *   - files_app_settings_save: after a change (why: for the log): settings
+ *     .new written, read back and renamed over the file. Nothing to do when
+ *     the file holds s already. In Live mode nothing is written (logged).
+ *     While an action runs, the desktop's dialog is open or a program has
+ *     the file open it waits (files_app_poll; files_app_end). A later version's file, one that
+ *     could not be read at the start and is still there, or one that is not
+ *     a regular file is never written over. A failed save is logged and said
+ *     once a boot in the desktop's dialog;
+ *   - files_app_settings_next: the settings the next start will show (the
+ *     file's, or those of a save that waits);
+ *   - files_app_view_do: a View choice of the desktop menu (UI_MENU_D_LARGE
+ *     to UI_MENU_D_SHOW) made in Settings: the same function, the same save.
+ */
+struct settings;
+void files_app_settings_load(struct settings *s);
+void files_app_settings_save(const struct settings *s, const char *why);
+void files_app_settings_next(struct settings *s);
+void files_app_view_do(enum ui_menu_action a);
 
 #endif

@@ -56,6 +56,7 @@ enum {
     ICON_PIN, ICON_UNPIN,                                           /* 1.5 stage 15f: the Pin rows */
     ICON_MORE,                                                      /* 1.6a R3: Files' "..." */
     ICON_SEARCH, ICON_APPS,                                         /* 1.6a R4-3: search, the App grid */
+    ICON_SETTINGS, ICON_PALETTE,                                    /* 1.6a S4c-2: Settings, its Colours page */
     ICON_S12_COUNT
 };
 

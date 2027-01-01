@@ -15,6 +15,7 @@
 #include "kernel/display/display.h"
 #include "kernel/display/fbcon.h"
 #include "kernel/display/fbcon_core.h"
+#include "kernel/display/files_app.h"    /* 1.6a S4c-2: the waiting saves before a power-off */
 #include "kernel/files/files_core.h"     /* 1.5 stage 15d: the protected folders */
 #include "kernel/fs/ext2_disk.h"
 #include "kernel/fs/fs_errno.h"
@@ -1121,7 +1122,7 @@ static void build_context(struct shell_context *c)
     /* 1.5 stage 6: "poweroff" (power.h). */
     c->power = true;
     /* 1.6a S4b: "theme" (desktop.h). */
-    static const struct shell_theme theme = { desktop_theme_light, desktop_theme_set };
+    static const struct shell_theme theme = { desktop_theme_light, desktop_theme_set, desktop_theme_kept };
     c->theme = &theme;
 }
 
@@ -1295,6 +1296,7 @@ static void copy_step(void)
 static void answer_reboot(const char *answer)
 {
     if (shell_reboot_confirmed(answer)) {
+        files_app_end("restarting");        /* 1.6a S4c-2 (F3, R2): as the desktop's Restart */
         /* 1.4 stage 10: in Disk mode the files in /home are saved first
          * (at most 10 s); a failure is logged and the restart goes on (D9).
          * Live mode and a read-only /home: as before. */
@@ -1316,13 +1318,15 @@ static void answer_reboot(const char *answer)
 /* 1.5 stage 6: "poweroff" answered "yes", or "poweroff -y" (docs/plans/1.5.md,
  * C3): the save before power-off in Disk mode (its line, as reboot's), then
  * the power-off (power.h; it does not return: the machine powers off, or
- * the fallback screen shows). `clicked`: the timer tick of the answer, from
- * which the save's 10 s count. */
-static void __attribute__((noreturn)) do_poweroff(uint64_t clicked, const char *how)
+ * the fallback screen shows). The save's 10 s count from the end of the
+ * action's stop and the waiting saves (1.6a S4c-2, V3: about 15 s in all at
+ * most). */
+static void __attribute__((noreturn)) do_poweroff(const char *how)
 {
     klogf("console: power-off confirmed (%s)\n", how);
+    files_app_end("shutting down");         /* 1.6a S4c-2 (F3, R2): as the desktop's Shut down */
     bool rw = ext2_disk_rw();
-    enum ext2_disk_save s = power_save(clicked);
+    enum ext2_disk_save s = power_save(timer_ticks());     /* V3: its 10 s begin here */
     if (rw)
         shell_sink(0, s == EXT2_DISK_SAVED ? "Saving files... done.\n"
                                            : "Saving files... failed (see the log); powering off anyway.\n",
@@ -1336,7 +1340,7 @@ static void __attribute__((noreturn)) do_poweroff(uint64_t clicked, const char *
 static void answer_poweroff(const char *answer)
 {
     if (shell_reboot_confirmed(answer))
-        do_poweroff(timer_ticks(), "yes");
+        do_poweroff("yes");
     shell_sink(0, SHELL_POWEROFF_CANCELLED "\n", SHELL_TEXT);
 }
 
@@ -1432,7 +1436,7 @@ static void run_line(char *line, uint32_t scrolls_before)
         storage_asked = r == SHELL_ASK;
         poweroff_asked = r == SHELL_POWEROFF;   /* 1.5 stage 6 */
         if (r == SHELL_POWEROFF_NOW)            /* 1.5 stage 6: "poweroff -y" */
-            do_poweroff(timer_ticks(), "-y");
+            do_poweroff("-y");
         if (session.timed) {                /* 0.12 stage 2: "time <command>" */
             timing = true;
             timing_start = started;

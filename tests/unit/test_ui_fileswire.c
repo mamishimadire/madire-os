@@ -55,6 +55,7 @@
 #include "kernel/files/trash_core.c"
 #include "kernel/files/pins_core.c"         /* 1.5 stage 15e: the M panel's pins */
 #include "kernel/files/undo_core.c"         /* 1.6 stage 3: undo and redo */
+#include "kernel/settings/settings_core.c" /* 1.6a S4c-2: the saved settings */
 #include "kernel/files/files_ops.c"
 #include "kernel/fs/path_core.c"
 #include "kernel/fs/mount_core.c"
@@ -127,11 +128,55 @@ void fd_vfs_release(void)
     fw_holds--;
 }
 
+/* 1.6a S4c-2 (F3): the timer, fw_tick ticks on at each look at it. */
+static uint64_t fw_ticks, fw_tick;
+static uint32_t fw_looks;
+
+uint64_t timer_ticks(void)
+{
+    fw_looks++;
+    return fw_ticks += fw_tick;
+}
+
 bool ext2_disk_retry(int *r, uint32_t *tries)
 {
     (void)r;
     (void)tries;
     return false;
+}
+
+/* As ext2_disk.c: a call answered -FS_EAGAIN is tried again after a save
+ * (one takes fw_save_ticks), at most 3 times and never past deadline. */
+static uint64_t fw_save_ticks;
+static uint32_t fw_saves;
+/* V4: a short write only waits for a save (ext2_disk_again), which then
+ * makes the room: no limit on the writes any more. */
+static bool fw_again;
+static uint64_t fw_wmax;
+static int fw_wleft = -1;
+
+bool ext2_disk_again(void)
+{
+    return fw_again;
+}
+
+bool ext2_disk_retry_by(int *r, uint32_t *tries, uint64_t deadline)
+{
+    if (*r != -FS_EAGAIN || (deadline && fw_ticks >= deadline))
+        return false;
+    if (*tries >= 3u) {
+        *r = -FS_ENOSPC;
+        return false;
+    }
+    (*tries)++;
+    fw_saves++;
+    if (fw_again) {
+        fw_again = false;
+        fw_wmax = 0;
+        fw_wleft = -1;
+    }
+    fw_ticks += fw_save_ticks;
+    return !(deadline && fw_ticks >= deadline);
 }
 
 bool ext2_disk_mounted(void)
@@ -315,9 +360,7 @@ static int64_t fw_clock(void)
  * fw_wmax bytes a write (a short write; 0 no limit); after fw_wleft
  * writes, nothing moves (0, or -FS_ENOSPC with fw_wnospc; -1 never);
  * -FS_EIO for every write with fw_weio. Otherwise the RAM filesystem's. */
-static struct vfs_ops fw_ops;
-static uint64_t fw_wmax;
-static int fw_wleft = -1;
+static struct vfs_ops fw_ops;           /* fw_wmax, fw_wleft: above */
 static bool fw_wnospc, fw_weio;
 static int fw_writes;
 
@@ -331,9 +374,30 @@ static bool fw_wover;
  * guard's read back does not find). */
 static bool fw_wdrop;
 
+/* 1.6a S4c-2: with fw_wflip, a write holding "zz" (a damaged layout file's
+ * copy) stores "zy" and says it wrote every byte. */
+static bool fw_wflip;
+/* ... and with fw_wset, a settings file with "accent=teal" stores "rose":
+ * as good a file, with another choice in it. */
+static bool fw_wset;
+/* ... and the next fw_wagain writes ask for a save first (-FS_EAGAIN). */
+static uint32_t fw_wagain;
+
 static int64_t fw_write(void *fs, struct vnode *file, uint64_t off, const void *buf, uint64_t len)
 {
     static char over[8192];
+    for (uint64_t i = 0; fw_wset && len <= sizeof(over) && i + 11u < len; i++)
+        if (memcmp((const char *)buf + i, "accent=teal", 11) == 0) {
+            memcpy(over, buf, len);
+            memcpy(over + i + 7u, "rose", 4);
+            return ramfs_ops.write(fs, file, off, over, len);
+        }
+    for (uint64_t i = 0; fw_wflip && len <= sizeof(over) && i + 1u < len; i++)
+        if (((const char *)buf)[i] == 'z' && ((const char *)buf)[i + 1u] == 'z') {
+            memcpy(over, buf, len);
+            over[i + 1u] = 'y';
+            return ramfs_ops.write(fs, file, off, over, len);
+        }
     /* 1.6a D2: version 2's head and settings line (was version 1's head). */
     static const char start[] = DESK_LAYOUT_HEAD2 "\nsize=medium auto=0 align=1 show=1\n20 22 /trash\n20 22 ";
     if (fw_wover && off == 0 && len > sizeof(start) && len <= sizeof(over) &&
@@ -354,6 +418,10 @@ static int64_t fw_write(void *fs, struct vnode *file, uint64_t off, const void *
     fw_writes++;
     if (fw_weio)
         return -FS_EIO;
+    if (fw_wagain) {
+        fw_wagain--;
+        return -FS_EAGAIN;
+    }
     if (fw_wleft == 0)
         return fw_wnospc ? -FS_ENOSPC : 0;
     if (fw_wleft > 0)
@@ -368,12 +436,22 @@ static int64_t fw_write(void *fs, struct vnode *file, uint64_t off, const void *
  * most fw_rmax bytes a read (0: no limit). */
 static bool fw_reio, fw_rzero;
 static uint64_t fw_rmax;
+/* 1.6a S4c-2 (F1, F4): every read of one file (its node's number; 0:
+ * none) fails; with fw_rback the two faults above are for the layout
+ * file being written only (desktop-layout.new, read back before it
+ * replaces the old one). */
+static uint64_t fw_rino;
+static bool fw_rback;
+static int fw_reads;
 
 static int64_t fw_read(void *fs, struct vnode *file, uint64_t off, void *buf, uint64_t len)
 {
-    if (fw_reio)
+    struct vnode *back = NULL;
+    fw_reads++;
+    bool on = !fw_rback || (vfs_lookup(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE_NEW, &back) == 0 && back == file);
+    if ((fw_reio && on) || (fw_rino && file->ino == fw_rino))
         return -FS_EIO;
-    if (fw_rzero)
+    if (fw_rzero && on)
         return 0;
     if (fw_rmax && len > fw_rmax)
         len = fw_rmax;
@@ -1097,11 +1175,12 @@ static void test_s15c_wired(void)
  * in the desktop's dialog (Esc: nothing deleted; Tab, Enter: deleted). */
 static void fw_desk_settle(void)
 {
-    /* 1.6a D1 (the third review): a places save that waited for an action, too. */
-    for (int k = 0; k < 4000 && (fa_reading || fa_job != FA_JOB_NONE || fa_dreading || fa_dwant || (fa_d && fa_d->lay_wait));
-         k++)
+    /* 1.6a D1 (the third review): a places save that waited for an action, too
+     * (S4c-2, R1: not one that waits for another program to close the file). */
+#define FW_LAY_WAITS (fa_d && fa_d->lay_wait && !fa_d->lay_open)
+    for (int k = 0; k < 4000 && (fa_reading || fa_job != FA_JOB_NONE || fa_dreading || fa_dwant || FW_LAY_WAITS); k++)
         files_app_poll(++fw_now);
-    CHECK(!fa_reading && fa_job == FA_JOB_NONE && !fa_dreading && !fa_dwant && !(fa_d && fa_d->lay_wait));
+    CHECK(!fa_reading && fa_job == FA_JOB_NONE && !fa_dreading && !fa_dwant && !FW_LAY_WAITS);
     CHECK_EQ(fw_holds, 0);
 }
 
@@ -1383,7 +1462,7 @@ static void test_pins_wired(void)
     struct vnode *n = NULL;
     CHECK(fa_m != 0 && fa_d != 0);
     CHECK_EQ(fa_m->pins.n, 0);                  /* no pins file at the start: the apps alone */
-    CHECK_EQ(files_app_panel_count(), 3);
+    CHECK_EQ(files_app_panel_count(), 4);       /* 1.6a S4c-2 (CHANGED, here and below): Settings, a fourth app */
     fw_dir("/home/user/Desktop/Pinned");
     files_app_desk_focus();
     fw_desk_settle();
@@ -1418,18 +1497,19 @@ static void test_pins_wired(void)
     CHECK(strcmp(ui_menu_label_alt(UI_MENU_DESK_ITEM, 8, fw_alt), "Unpin from M panel") == 0);
     fw_close();
     /* The panel's tiles: the apps, then the pin. */
-    CHECK_EQ(files_app_panel_count(), 4);
+    CHECK_EQ(files_app_panel_count(), 5);
     const struct ui_menu_tile *t = files_app_panel_tiles();
     CHECK(t != 0);
     if (!t)
         return;
     CHECK(strcmp(t[0].label, "Files") == 0 && strcmp(t[2].label, "About") == 0);
-    CHECK(strcmp(t[3].label, "Pinned") == 0 && t[3].icon == UI_ICON_FOLDER);
+    CHECK(strcmp(t[3].label, "Settings") == 0 && t[3].icon == UI_ICON_SETTINGS && t[3].tile == UI_TILE_SETTINGS);
+    CHECK(strcmp(t[4].label, "Pinned") == 0 && t[4].icon == UI_ICON_FOLDER);
     files_app_panel_action(UI_MENU_M_TILE, 7);  /* no such tile: nothing */
     CHECK_EQ(fa_m->pins.n, 1);
     /* Its item gone: dropped when the panel opens, the file saved again. */
     CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/Desktop/Pinned"), 0);
-    CHECK_EQ(files_app_panel_count(), 3);
+    CHECK_EQ(files_app_panel_count(), 4);
     CHECK_EQ(fa_m->pins.n, 0);
     CHECK_EQ(fw_cat(PINS_FILE, buf, sizeof(buf)), 0);
     files_app_desk_focus();
@@ -1443,8 +1523,8 @@ static void test_pins_wired(void)
     fw_file(PINS_FILE, "/home/user/Desktop\n");
     fa_pins_load();
     CHECK_EQ(fa_m->pins.n, 1);
-    CHECK_EQ(files_app_panel_count(), 4);
-    CHECK(strcmp(t[3].label, "Desktop") == 0 && t[3].icon == UI_ICON_DESKTOP);     /* a home folder's emblem */
+    CHECK_EQ(files_app_panel_count(), 5);
+    CHECK(strcmp(t[4].label, "Desktop") == 0 && t[4].icon == UI_ICON_DESKTOP);     /* a home folder's emblem */
     pins_init(&fa_m->pins);
     fw_clear();
     /* The owner's decision (2026-12-07): pins that can't be saved (/home
@@ -4592,13 +4672,19 @@ static void test_desk_places_kept(void)
         CHECK_EQ(fa_lay_save("a move"), 0);
         CHECK(fw_klog_has("Files: desktop: the icon places not saved (a move): the file could not be read whole, "
                           "it is kept"));
+        /* 1.6a S4c-2 (F4, the owner's decision): said too (it was only logged) */
+        CHECK(fw_dlg_says("Icon places are not being saved. Can't read: " DESK_LAYOUT_FILE
+                          " Move it to the Trash or a folder to save again."));
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+        fa_d->lay_said = 0;
         CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0);
         CHECK(strcmp(now, d_file) == 0);
         fa_d->lay_on = false;
         CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
     }
-    /* Review E: a later version's file too big to read is kept too; one
-     * of this version too big is replaced by the next save. */
+    /* Review E: a later version's file too big to read is kept too. 1.6a
+     * S4c-2 (R-26): one of this version too big is kept as well (it was
+     * replaced by the next save), and the message says what to do. */
     static char e_file[40000];
     for (int k = 0; k < 2; k++) {
         memset(e_file, 'x', sizeof(e_file) - 1u);
@@ -4615,18 +4701,22 @@ static void test_desk_places_kept(void)
         files_app_desk_focus();
         fw_desk_settle();
         CHECK(fw_klog_has("Files: desktop: the icon places file was refused (too big): the icons arranged"));
-        CHECK(fa_d->lay_read && !fa_d->lay_on && fa_d->lay_keep == (k == 0 ? FA_KEEP_LATER : FA_KEEP_NONE));
+        CHECK(fa_d->lay_read && !fa_d->lay_on && fa_d->lay_keep == (k == 0 ? FA_KEEP_LATER : FA_KEEP_BIG));
         fa_d->lay_on = true;
         fw_klog_clear();
         CHECK_EQ(fa_lay_save("a move"), 0);
         CHECK(fw_klog_has(k == 0 ? "Files: desktop: the icon places not saved (a move): a later version's file is kept"
-                                 : "Files: desktop: the icon places saved (a move): "));
+                                 : "Files: desktop: the icon places not saved (a move): the damaged file is too big to "
+                                   "copy, it is kept"));
         struct vnode *ev = NULL;
         CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, &ev), 0);
-        if (ev && k == 0)
+        if (ev)
             CHECK_EQ(ev->size, sizeof(e_file) - 1u);    /* kept whole */
-        if (ev && k == 1)
-            CHECK(ev->size < 4096u);                    /* replaced by the save */
+        CHECK(!fw_exists(DESK_LAYOUT_DAMAGED));
+        CHECK(files_app_dialog_open() == (k == 1));
+        if (k == 1)
+            CHECK(files_app_dialog_key(KEY_ESC, true));
+        fa_d->lay_said = false;
         fa_d->lay_on = false;
         CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
     }
@@ -4781,10 +4871,11 @@ static void test_desk_third(void)
         fw_wover = k == 0;
         fw_reio = k == 1;
         fw_rzero = k == 2;
+        fw_rback = true;        /* 1.6a S4c-2 (F1): the new file's reading fails, not the old one's (then kept, F4) */
         fw_wdrop = k == 3;
         fw_klog_clear();
         int sr = fa_lay_save("a test");
-        fw_wover = fw_reio = fw_rzero = fw_wdrop = false;
+        fw_wover = fw_reio = fw_rzero = fw_rback = fw_wdrop = false;
         CHECK(sr != 0);
         ksnprintf(msg, sizeof(msg), "Files: desktop: layout not saved: the new file failed its check (%s)", bad[k]);
         CHECK(fw_klog_has(msg));
@@ -4877,6 +4968,8 @@ static void test_desk_third(void)
     fw_klog_clear();
     CHECK_EQ(fa_lay_save("a move"), 0);
     CHECK(fw_klog_has("Files: desktop: the icon places not saved (a move): the file could not be read whole, it is kept"));
+    CHECK(files_app_dialog_open() && files_app_dialog_key(KEY_ESC, true));  /* 1.6a S4c-2: F4's message */
+    fa_d->lay_said = 0;
     struct vnode *bv = NULL;
     CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, &bv), 0);
     if (bv)
@@ -4892,10 +4985,11 @@ static void test_desk_third(void)
     } vc[] = {
         { "madire-desktop-layout 3", "not a layout file", FA_KEEP_LATER },   /* followed by 300 bytes; 1.6a D2: 3 (was 2) */
         { "madire-desktop-layout 3\r", "a later version", FA_KEEP_LATER },
-        { "madire-desktop-layout 2\r", "not a layout file", FA_KEEP_NONE },  /* 1.6a D2: ours, damaged */
-        { "madire-desktop-layout 2", "a bad line", FA_KEEP_NONE },   /* 1.6a D2: no settings line */
-        { "madire-desktop-layout 1\r", "not a layout file", FA_KEEP_NONE },
-        { "madire-desktop-layout 1 ", "not a layout file", FA_KEEP_NONE },
+        /* 1.6a S4c-2: FA_KEEP_DAMAGED (was FA_KEEP_NONE): copied, then replaced */
+        { "madire-desktop-layout 2\r", "not a layout file", FA_KEEP_DAMAGED },  /* 1.6a D2: ours, damaged */
+        { "madire-desktop-layout 2", "a bad line", FA_KEEP_DAMAGED },   /* 1.6a D2: no settings line */
+        { "madire-desktop-layout 1\r", "not a layout file", FA_KEEP_DAMAGED },
+        { "madire-desktop-layout 1 ", "not a layout file", FA_KEEP_DAMAGED },
     };
     for (uint32_t k = 0; k < sizeof(vc) / sizeof(vc[0]); k++) {
         uint64_t n = 0;
@@ -4926,6 +5020,10 @@ static void test_desk_third(void)
             CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): "));
             CHECK(got >= 24 && memcmp(now, DESK_LAYOUT_HEAD2 "\n", 24) == 0);  /* replaced (no place in use) */
             CHECK(got != (int64_t)n || memcmp(now, big, n) != 0);
+            /* 1.6a S4c-2 (R-26): what it held is kept in the copy */
+            got = fw_cat(DESK_LAYOUT_DAMAGED, now, sizeof(now));
+            CHECK(got == (int64_t)n && memcmp(now, big, n) == 0);
+            CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_DAMAGED), 0);
         }
         fa_d->lay_on = false;
         CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
@@ -4953,7 +5051,8 @@ static void fw_d2_clean(void)
         (void)files_app_dialog_key(KEY_ESC, true);
     if (fw_exists(DESK_LAYOUT_FILE))
         CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE), 0);
-    fa_d->lay_on = fa_d->lay_set_on = fa_d->lay_said = false;
+    fa_d->lay_on = fa_d->lay_set_on = false;
+    fa_d->lay_said = 0;
     fa_d->lay_keep = FA_KEEP_NONE;
     desk_settings_default(&fa_d->lay_set);
     for (uint32_t i = 0; i < DESK_ICONS_MAX; i++)
@@ -5609,9 +5708,10 @@ static void test_d2_upgrade(void)
         fw_wover = k == 0;
         fw_reio = k == 1;
         fw_rzero = k == 2;
+        fw_rback = true;        /* 1.6a S4c-2 (F1): the new file's reading fails, not the old one's */
         fw_wdrop = k == 3;
         int r = fa_lay_save("a test");
-        fw_wover = fw_reio = fw_rzero = fw_wdrop = false;
+        fw_wover = fw_reio = fw_rzero = fw_rback = fw_wdrop = false;
         CHECK(r != 0 && fw_dlg_says("Icon places not saved: the new file failed its check."));
         CHECK(files_app_dialog_open() && files_app_dialog_key(KEY_ESC, true));
         CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strcmp(now, v1) == 0);
@@ -5816,6 +5916,2074 @@ static void test_d2_waits(void)
     fw_d2_end();
 }
 
+/* ---- 1.6a S4c-2 (docs/plans/1.6.md R-26): a damaged layout file is copied
+ * before it is replaced, and there is no dead end ---- */
+
+#define FW_DAMAGED     DESK_LAYOUT_FILE ".damaged"
+#define FW_DAMAGED_NEW DESK_LAYOUT_FILE ".damaged.new"
+#define FW_DEAD_END "Icon places are not being saved. Damaged file: " DESK_LAYOUT_FILE \
+                    " Move it to the Trash or a folder to save again."
+/* This version's file with two good places, then a line no reader takes. */
+#define FW_BROKEN "madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n20 22 /trash\n326 298 d2-a.txt\n" \
+                  "zz-broken line\n"
+
+static void fw_gone(const char *path)
+{
+    if (fw_exists(path))
+        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, path), 0);
+}
+
+static bool fw_same_file(const char *path, const char *want, uint64_t n)
+{
+    static char got[40960];
+    int64_t r = fw_cat(path, got, sizeof(got));
+    return r == (int64_t)n && memcmp(got, want, n) == 0;
+}
+
+/* The layout file moved to /home/user/kept-layout, as a user would in Files. */
+static void fw_lay_away(void)
+{
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, fw_vfs.root, "/home/user/kept-layout"), 0);
+}
+
+/* The layout file as given (n bytes), then the boot's reading of it. */
+static void fw_lay_boot(const char *text, uint64_t n)
+{
+    fw_gone(DESK_LAYOUT_FILE);
+    fw_lay_file(text, n);
+    fa_d->lay_said = false;
+    fa_d->lay_keep = FA_KEEP_NONE;
+    fw_klog_clear();
+    fw_lay_again();
+}
+
+static void fw_drag_a(uint32_t col, uint32_t row)
+{
+    fw_desk_drop(fw_desk_icon("d2-a.txt"), 20 + (int32_t)col * 102, 22 + (int32_t)row * 92);
+}
+
+/* Written first (reproduced on S4c-1's code, 1 Jan 2027: the readable
+ * places were lost at the first icon move). */
+static void test_s4c_damaged(void)
+{
+    static char now[8192];
+    uint64_t n = strlen(FW_BROKEN);
+    fw_d2_begin();
+    fw_lay_boot(FW_BROKEN, n);
+    CHECK(fw_klog_has("Files: desktop: the icon places file was refused (a bad line): the icons arranged"));
+    CHECK(fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, n) && !fw_exists(FW_DAMAGED));     /* reading alone changes nothing */
+    fw_drag_a(5, 5);
+    CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 5, 5));
+    CHECK(fw_same_file(FW_DAMAGED, FW_BROKEN, n));                  /* the damaged file, byte for byte */
+    CHECK(!fw_exists(FW_DAMAGED_NEW));
+    CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && strstr(now, "\n530 482 d2-a.txt\n") && !strstr(now, "zz"));
+    CHECK(!files_app_dialog_open());
+    /* The next moves copy nothing more: the copy is the damaged file still. */
+    fw_drag_a(6, 5);
+    CHECK(fw_same_file(FW_DAMAGED, FW_BROKEN, n));
+    fw_lay_again();
+    CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 6, 5));          /* and it comes back */
+    fw_gone(FW_DAMAGED);
+    fw_d2_end();
+}
+
+/* The copy fails (a write error, a full disk, a write that stores other
+ * bytes than it says, a folder in the copy's place): the damaged file and
+ * an earlier copy stay as they were, and the message names the file, says
+ * the places are not being saved, and what to do; once a boot. */
+static void test_s4c_copy_fails(void)
+{
+    uint64_t n = strlen(FW_BROKEN);
+    fw_d2_begin();
+    fw_gone(FW_DAMAGED);
+    fw_file(FW_DAMAGED, "an earlier copy\n");
+    for (int k = 0; k < 4; k++) {
+        fw_lay_boot(FW_BROKEN, n);
+        if (k == 3) {
+            fw_gone(FW_DAMAGED);
+            fw_dir(FW_DAMAGED);
+            fw_dir(FW_DAMAGED "/in");
+        }
+        fw_weio = k == 0;
+        fw_wleft = k == 1 ? 0 : -1;
+        fw_wnospc = fw_disk = k == 1;
+        fw_wflip = k == 2;
+        fw_drag_a(5, 5);
+        fw_weio = fw_wnospc = fw_wflip = fw_disk = false;
+        fw_wleft = -1;
+        /* F5: on a full disk (k 1) moving the file frees nothing: its own words */
+        CHECK(fw_dlg_says(k == 1 ? "Icon places are not being saved: the disk is full. Delete some files, then move an icon."
+                                 : FW_DEAD_END));
+        CHECK(fw_klog_has("Files: desktop: the damaged icon places file could not be copied to " FW_DAMAGED " ("));
+        CHECK(fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, n));
+        CHECK(!fw_exists(FW_DAMAGED_NEW) && !fw_exists(DESK_LAYOUT_FILE_NEW));
+        if (k < 3)
+            CHECK(fw_same_file(FW_DAMAGED, "an earlier copy\n", 16));
+        CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 5, 5));      /* the change stays on the screen */
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+        /* Once a boot; the next change tries the copy again. */
+        fw_drag_a(4, 5);
+        CHECK(!files_app_dialog_open());
+        if (k < 3) {
+            CHECK(fw_same_file(FW_DAMAGED, FW_BROKEN, n) && !fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, n));
+            fw_gone(FW_DAMAGED);
+            fw_file(FW_DAMAGED, "an earlier copy\n");
+        } else {
+            CHECK(fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, n));
+        }
+    }
+    /* No dead end: the file moved to the Trash's or another folder, and
+     * saving works again without a restart. */
+    fw_lay_away();
+    fw_klog_clear();
+    fw_drag_a(6, 5);
+    CHECK(!files_app_dialog_open() && fw_klog_has("Files: desktop: the icon places saved ("));
+    fw_lay_again();
+    CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 6, 5));
+    CHECK(fw_same_file("/home/user/kept-layout", FW_BROKEN, n));
+    fw_gone("/home/user/kept-layout");
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, FW_DAMAGED "/in"), 0);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, FW_DAMAGED), 0);
+    fw_d2_end();
+}
+
+/* A file over the limit is never copied and never written over; moved
+ * away, an icon move is saved and comes back, with no message. A file of
+ * exactly the limit is copied whole. */
+static void test_s4c_oversize(void)
+{
+    static char big[DESK_LAYOUT_FILE_MAX + 1u];
+    memset(big, 'q', sizeof(big));
+    memcpy(big, "madire-desktop-layout 2\n", 24);
+    fw_d2_begin();
+    fw_gone(FW_DAMAGED);
+    fw_lay_boot(big, sizeof(big));
+    CHECK(fw_klog_has("Files: desktop: the icon places file was refused (too big): the icons arranged"));
+    fw_drag_a(5, 5);
+    CHECK(fw_dlg_says(FW_DEAD_END));
+    CHECK(files_app_dialog_key(KEY_ESC, true));
+    CHECK(fw_same_file(DESK_LAYOUT_FILE, big, sizeof(big)) && !fw_exists(FW_DAMAGED) && !fw_exists(FW_DAMAGED_NEW));
+    fw_drag_a(4, 5);
+    CHECK(!files_app_dialog_open() && fw_same_file(DESK_LAYOUT_FILE, big, sizeof(big)));
+    fw_lay_away();
+    fw_drag_a(6, 5);
+    fa_d->lay_said = false;
+    fw_lay_again();
+    CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 6, 5) && !files_app_dialog_open());
+    CHECK(fw_same_file("/home/user/kept-layout", big, sizeof(big)) && !fw_exists(FW_DAMAGED));
+    fw_gone("/home/user/kept-layout");
+    /* The limit itself. */
+    fw_d2_clean();
+    fw_lay_boot(big, sizeof(big) - 1u);
+    fw_drag_a(5, 5);
+    CHECK(!files_app_dialog_open() && fw_same_file(FW_DAMAGED, big, sizeof(big) - 1u));
+    CHECK(!fw_same_file(DESK_LAYOUT_FILE, big, sizeof(big) - 1u));
+    fw_gone(FW_DAMAGED);
+    fw_d2_end();
+}
+
+/* The file refused at the start is another one by the save: a good one, a
+ * later version's: neither is copied or written over. */
+static void test_s4c_changed_since(void)
+{
+    static const char good[] = "madire-desktop-layout 2\nsize=small auto=0 align=1 show=1\n";
+    static const char later[] = "madire-desktop-layout 3\nwhatever\n";
+    const char *const put[2] = { good, later };
+    fw_d2_begin();
+    fw_gone(FW_DAMAGED);
+    for (int k = 0; k < 2; k++) {
+        fw_lay_boot(FW_BROKEN, strlen(FW_BROKEN));
+        fw_gone(DESK_LAYOUT_FILE);
+        fw_file(DESK_LAYOUT_FILE, put[k]);
+        fw_drag_a(5, 5);
+        CHECK(fw_same_file(DESK_LAYOUT_FILE, put[k], strlen(put[k])) && !fw_exists(FW_DAMAGED));
+        if (k == 0) {
+            CHECK(fw_dlg_says("Icon places not saved: the file changed since the start. Restart to use it."));
+            CHECK(files_app_dialog_key(KEY_ESC, true));
+        } else {
+            CHECK(!files_app_dialog_open());    /* F4's decision: a later version's stays silent, only logged */
+            CHECK(fw_klog_has("Files: desktop: the icon places not saved (a move): a later version's file is kept"));
+        }
+    }
+    fw_d2_end();
+}
+
+/* ---- 1.6a S4c-2 (docs/plans/1.6.md, C4): the saved settings' file ---- */
+
+#define FW_SET_TEXT(m, a, b, g) "madire-settings 1\nmode=" m "\naccent=" a "\nbackground=" b "\nglass=" g "\n"
+
+static const struct settings fw_set_default = { false, SETTINGS_BLUE, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+
+static bool fw_set_is(const struct settings *s, bool light, int accent, int background, int glass)
+{
+    return s->light == light && s->accent == accent && s->background == background && s->glass == glass;
+}
+
+/* The file as given (null: none), then a start's reading of it. */
+static struct settings fw_set_boot(const char *text)
+{
+    struct settings s = { true, 99, 99, 99 };
+    fw_gone(SETTINGS_FILE);
+    if (text)
+        fw_file(SETTINGS_FILE, text);
+    fw_klog_clear();
+    files_app_settings_load(&s);
+    return s;
+}
+
+static void test_s4c_set_load(void)
+{
+    static const struct {
+        const char *text, *why;
+    } bad[] = {
+        { "", "not a settings file" },
+        { "madire-settings 2\n", "a later version" },
+        { FW_SET_TEXT("light", "teal", "pink", "strong"), "a wrong value" },
+        { "madire-settings 1\nmode=light\n", "a line missing" },
+    };
+    fw_d2_begin();
+    fw_disk = true;
+    struct settings s = fw_set_boot(0);
+    CHECK(settings_same(&s, &fw_set_default));
+    CHECK(fw_klog_has("settings: no settings file; the defaults used"));
+    s = fw_set_boot(FW_SET_TEXT("light", "teal", "ocean", "strong"));
+    CHECK(fw_set_is(&s, true, SETTINGS_TEAL, SETTINGS_OCEAN, SETTINGS_STRONG));
+    CHECK(fw_klog_has("settings: read from /home/user/.config/madire/settings: Light, Teal, Ocean, Strong"));
+    files_app_settings_next(&s);
+    CHECK(fw_set_is(&s, true, SETTINGS_TEAL, SETTINGS_OCEAN, SETTINGS_STRONG));
+    for (uint32_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        s = fw_set_boot(bad[k].text);
+        CHECK(settings_same(&s, &fw_set_default));
+        char line[120];
+        ksnprintf(line, sizeof(line), "settings: /home/user/.config/madire/settings ignored (%s); the defaults used",
+                  bad[k].why);
+        CHECK(fw_klog_has(line));
+        CHECK(fw_same_file(SETTINGS_FILE, bad[k].text, strlen(bad[k].text)));      /* reading changes nothing */
+    }
+    /* Not read: an I/O error, a short read, a folder in its place. */
+    for (int k = 0; k < 3; k++) {
+        fw_gone(SETTINGS_FILE);
+        if (k == 2)
+            fw_dir(SETTINGS_FILE);
+        else
+            fw_file(SETTINGS_FILE, FW_SET_TEXT("light", "teal", "ocean", "strong"));
+        fw_reio = k == 0;
+        fw_rzero = k == 1;
+        fw_klog_clear();
+        s.light = true;
+        files_app_settings_load(&s);
+        fw_reio = fw_rzero = false;
+        CHECK(settings_same(&s, &fw_set_default));
+        CHECK(fw_klog_has(k == 2 ? "settings ignored (not a regular file); the defaults used"
+                                 : "settings ignored (a disk error occurred); the defaults used"));
+    }
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, SETTINGS_FILE), 0);
+    /* A read that gives a few bytes at a time is read whole. */
+    fw_file(SETTINGS_FILE, FW_SET_TEXT("light", "slate", "graphite", "subtle"));
+    fw_rmax = 7;
+    files_app_settings_load(&s);
+    fw_rmax = 0;
+    CHECK(fw_set_is(&s, true, SETTINGS_SLATE, SETTINGS_GRAPHITE, SETTINGS_SUBTLE));
+    fw_gone(SETTINGS_FILE);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+static void test_s4c_set_save(void)
+{
+    const char *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium");
+    struct settings s, teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    (void)fw_set_boot(0);
+    /* Nothing new: nothing written. */
+    files_app_settings_save(&fw_set_default, "the mode");
+    CHECK(!fw_exists(SETTINGS_FILE));
+    /* A change: the file whole, no settings.new left, one left before removed and never read. */
+    fw_file(SETTINGS_FILE_NEW, FW_SET_TEXT("dark", "rose", "sand", "subtle") "left");
+    fa_d->lay_on = true;            /* icon places there are, which a save of theirs would write */
+    files_app_settings_save(&teal, "the accent");
+    fa_d->lay_on = false;
+    CHECK(fw_same_file(SETTINGS_FILE, want, strlen(want)) && !fw_exists(SETTINGS_FILE_NEW));
+    CHECK(fw_klog_has("settings: saved: the accent: Light, Teal, Wallpaper, Medium"));
+    files_app_settings_load(&s);
+    CHECK(settings_same(&s, &teal));
+    /* m11: the layout file is never touched by it. */
+    CHECK(!fw_exists(DESK_LAYOUT_FILE) && !fw_exists(DESK_LAYOUT_FILE_NEW));
+    /* A damaged file is replaced by a change, and only then. */
+    s = fw_set_boot("madire-settings 1\nnonsense\n");
+    files_app_settings_save(&s, "the mode");
+    CHECK(fw_same_file(SETTINGS_FILE, "madire-settings 1\nnonsense\n", 27));
+    files_app_settings_save(&teal, "the accent");
+    CHECK(fw_same_file(SETTINGS_FILE, want, strlen(want)) && !files_app_dialog_open());
+    /* Live mode: nothing written, and the next start has the defaults. */
+    fw_gone(SETTINGS_FILE);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    files_app_settings_save(&teal, "the accent");
+    CHECK(!fw_exists(SETTINGS_FILE) && !files_app_dialog_open());
+    CHECK(fw_klog_has("settings: not saved (the accent): Live mode: kept until the power-off"));
+    files_app_settings_next(&s);
+    CHECK(settings_same(&s, &fw_set_default));
+    fw_d2_end();
+}
+
+/* A save that fails leaves the old file, and is said once a boot. */
+static void test_s4c_set_fails(void)
+{
+    static const char *const said[5] = { "a disk error occurred", "the disk is full", "a disk error occurred",
+                                         "/home is read-only", "the disk is full" };
+    const char *old = FW_SET_TEXT("dark", "blue", "night", "medium");
+    struct settings s, teal = { false, SETTINGS_TEAL, SETTINGS_NIGHT, SETTINGS_MEDIUM };
+    char msg[200];
+    fw_d2_begin();
+    fw_disk = true;
+    for (int k = 0; k < 5; k++) {
+        (void)fw_set_boot(old);
+        int (*rw)(void *) = fw_ops.writable;
+        fw_weio = k == 0;
+        fw_wleft = k == 1 ? 0 : -1;
+        fw_wnospc = k == 1;
+        fw_wset = k == 2;                           /* a good file, but not what was chosen */
+        if (k == 3)
+            fw_ops.writable = fw_readonly;
+        fw_wmax = k == 4 ? 20 : 0;                  /* a short write, then nothing more: full (V4) */
+        fw_wleft = k == 4 ? 1 : fw_wleft;
+        files_app_settings_save(&teal, "the accent");
+        ksnprintf(msg, sizeof(msg), "Settings can't be saved because %s. They'll last until you turn Madire off.", said[k]);
+        CHECK(fw_dlg_says(msg));
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+        CHECK(fw_klog_has("settings: not saved (the accent): "));
+        files_app_settings_save(&teal, "the accent");
+        CHECK(!files_app_dialog_open());            /* once a boot */
+        fw_weio = fw_wnospc = fw_wset = false;
+        fw_wleft = -1;
+        fw_wmax = 0;
+        fw_ops.writable = rw;
+        CHECK(fw_same_file(SETTINGS_FILE, old, strlen(old)) && !fw_exists(SETTINGS_FILE_NEW));
+        files_app_settings_next(&s);
+        CHECK(fw_set_is(&s, false, SETTINGS_BLUE, SETTINGS_NIGHT, SETTINGS_MEDIUM));
+        files_app_settings_save(&teal, "the accent");       /* the next change is saved again */
+        CHECK(!fw_same_file(SETTINGS_FILE, old, strlen(old)));
+    }
+    fw_gone(SETTINGS_FILE);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* A later version's file, one not read at the start and a folder in its
+ * place are never written over; moved away, saving works again. */
+static void test_s4c_set_kept(void)
+{
+    static const char later[] = "madire-settings 2\nmode=light\nfont=large\n";
+    const char *good = FW_SET_TEXT("light", "rose", "sand", "strong");
+    struct settings s, teal = { false, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    for (int k = 0; k < 2; k++) {
+        const char *there = k ? good : later;
+        fw_gone(SETTINGS_FILE);
+        fw_file(SETTINGS_FILE, there);
+        fw_reio = k == 1;
+        files_app_settings_load(&s);
+        fw_reio = false;
+        files_app_settings_save(&teal, "the accent");
+        CHECK(fw_same_file(SETTINGS_FILE, there, strlen(there)) && !fw_exists(SETTINGS_FILE_NEW));
+        CHECK(fw_dlg_says(k ? "Settings can't be saved because the settings file can't be read. They'll last until you "
+                              "turn Madire off."
+                            : "Settings can't be saved because a later version's file is there. They'll last until you "
+                              "turn Madire off."));      /* whole: the dialog's three lines hold it */
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+        files_app_settings_next(&s);
+        CHECK(settings_same(&s, &fw_set_default));
+        fw_gone(SETTINGS_FILE);
+        files_app_settings_save(&teal, "the accent");
+        files_app_settings_next(&s);
+        CHECK(settings_same(&s, &teal) && fw_exists(SETTINGS_FILE) && !files_app_dialog_open());
+    }
+    /* A later version's file put there after the start. */
+    (void)fw_set_boot(0);
+    fw_file(SETTINGS_FILE, later);
+    files_app_settings_save(&teal, "the accent");
+    CHECK(fw_same_file(SETTINGS_FILE, later, strlen(later)) && files_app_dialog_open());
+    CHECK(files_app_dialog_key(KEY_ESC, true));
+    fw_gone(SETTINGS_FILE);
+    fw_dir(SETTINGS_FILE);
+    files_app_settings_load(&s);
+    files_app_settings_save(&teal, "the accent");
+    CHECK(fw_dlg_says("Settings can't be saved because its settings file is not a regular file. They'll last until you "
+                      "turn Madire off."));
+    CHECK(files_app_dialog_key(KEY_ESC, true));
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, SETTINGS_FILE), 0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* Shut down, Restart, the Console's poweroff and reboot, as desktop.c and
+ * console.c make it: the action stopped, then the waiting saves (F3, R2). */
+static void fw_shutdown(void)
+{
+    files_app_end("shutting down");
+}
+
+/* A save waits while an action runs (its guard sees no foreign change) and
+ * under the desktop's dialog; the newest choice is the one saved; a choice
+ * taken back while it waits needs no save. View from Settings. */
+static void test_s4c_set_waits(void)
+{
+    static char big[FW_BIG + 1];
+    const char *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium");
+    struct settings s, teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    struct settings rose = { true, SETTINGS_ROSE, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    memset(big, 'p', FW_BIG);
+    fw_file("/home/user/Desktop/d2-big.bin", big);
+    fw_desk_fresh();
+    for (int k = 0; k < 3; k++) {
+        (void)fw_set_boot(0);
+        fw_desk_click(fw_desk_icon("d2-big.bin"));
+        CHECK(fw_desk_key(KEY_CHAR, 'c', KEY_CTRL) && fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+        files_app_poll(++fw_now);
+        files_app_poll(++fw_now);
+        CHECK(fa_job == FA_JOB_PASTE);
+        files_app_settings_save(&rose, "the accent");
+        files_app_settings_save(&teal, "the mode");
+        CHECK(!fw_exists(SETTINGS_FILE) && fw_klog_has("settings: the save waits for the action to end (the accent)"));
+        files_app_settings_next(&s);
+        CHECK(settings_same(&s, &teal));            /* the next start's, once saved */
+        if (k == 1)
+            files_app_settings_save(&fw_set_default, "the accent");    /* back as it was */
+        if (k == 2) {
+            fw_shutdown();                          /* Shut down while it runs: saved then */
+            CHECK(fw_same_file(SETTINGS_FILE, want, strlen(want)));     /* by the flush, no pass after it */
+        } else
+            fw_desk_settle();
+        files_app_poll(++fw_now);
+        CHECK(!files_app_dialog_open() && fa_job == FA_JOB_NONE);
+        if (k == 1)
+            CHECK(!fw_exists(SETTINGS_FILE));
+        else
+            CHECK(fw_same_file(SETTINGS_FILE, want, strlen(want)) && fw_klog_has("settings: saved: the accent: Light, Teal,"));
+        fw_desk_settle();
+        fw_gone("/home/user/Desktop/d2-big 2.bin");
+        fw_desk_fresh();
+    }
+    fw_gone("/home/user/Desktop/d2-big.bin");
+    fw_desk_fresh();
+    (void)fw_set_boot(0);
+    fa_dlg_message("A question.");
+    files_app_settings_save(&teal, "the mode");
+    CHECK(fw_dlg_says("A question.") && !fw_exists(SETTINGS_FILE));
+    files_app_poll(++fw_now);
+    CHECK(!fw_exists(SETTINGS_FILE));
+    CHECK(files_app_dialog_key(KEY_ESC, true));
+    files_app_poll(++fw_now);
+    CHECK(fw_same_file(SETTINGS_FILE, want, strlen(want)));
+    fw_gone(SETTINGS_FILE);
+    /* The View choices, as the desktop menu's rows; any other action: nothing. */
+    uint16_t t = 0;
+    fw_damage_calls = 0;
+    struct rect was = ui_desk_bounds(&fa_di, fa_di.n);
+    files_app_view_do(UI_MENU_D_LARGE);
+    CHECK(fw_damaged(was) && fw_damaged(ui_desk_bounds(&fa_di, fa_di.n)));  /* painted again at once: before and now */
+    files_app_view_do(UI_MENU_D_AUTO);
+    CHECK_EQ(files_app_desk_child(UI_MENU_SUB_VIEW, &t), 1u << 4);
+    CHECK_EQ(t, 1u | 1u << 3 | 1u << 4 | 1u << 5);
+    files_app_view_do(UI_MENU_D_ALIGN);             /* greyed by Auto arrange */
+    files_app_view_do(UI_MENU_D_SORT_NAME);
+    files_app_view_do(UI_MENU_F_TRASH);
+    (void)files_app_desk_child(UI_MENU_SUB_VIEW, &t);
+    CHECK_EQ(t, 1u | 1u << 3 | 1u << 4 | 1u << 5);
+    CHECK(fw_exists(DESK_LAYOUT_FILE) && !fw_exists(SETTINGS_FILE));    /* its own file, never the settings' */
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* 1.6a S4c-2 (docs/plans/1.6.md, section H2: S4c-m4 and S4c-m25): a stop
+ * after EVERY file operation of a save (a name made, taken out or moved,
+ * half a write, a write). The stress part cuts between disk
+ * writes, but Madire sends a whole save to the disk at once, so a cut
+ * inside a save is judged here: the settings file is the old or the new
+ * one; the damaged icon places file is whole under its name or in the
+ * copy; the copy is the earlier one or the new one; the icon places file
+ * is the damaged one or the new one: each whole, never missing. */
+static bool fw_cut_on;
+static uint32_t fw_cut_n, fw_cut_bad[4];
+static char fw_cut_lay[8192], fw_cut_set[512];
+
+static void fw_cut(void)
+{
+    if (!fw_cut_on)
+        return;
+    bool broken = fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, strlen(FW_BROKEN));
+    bool copied = fw_same_file(FW_DAMAGED, FW_BROKEN, strlen(FW_BROKEN));
+    fw_cut_n++;
+    fw_cut_bad[0] += !fw_same_file(SETTINGS_FILE, FW_SET_TEXT("dark", "blue", "wallpaper", "medium"),
+                                   strlen(FW_SET_TEXT("dark", "blue", "wallpaper", "medium"))) &&
+                     !fw_same_file(SETTINGS_FILE, fw_cut_set, strlen(fw_cut_set));
+    fw_cut_bad[1] += !broken && !copied;
+    fw_cut_bad[2] += !copied && !fw_same_file(FW_DAMAGED, "an earlier copy\n", 16);
+    fw_cut_bad[3] += !broken && !fw_same_file(DESK_LAYOUT_FILE, fw_cut_lay, strlen(fw_cut_lay));
+}
+
+static int fw_cut_create(void *fs, struct vnode *dir, const char *name, size_t len, enum vnode_type type, uint32_t mode,
+                         struct vnode **out)
+{
+    int r = ramfs_ops.create(fs, dir, name, len, type, mode, out);
+    fw_cut();
+    return r;
+}
+
+static void fw_cut_detach(void *fs, struct vnode *node)
+{
+    ramfs_ops.detach(fs, node);
+    fw_cut();
+}
+
+static int fw_cut_move(void *fs, struct vnode *node, struct vnode *dir, const char *name, size_t len,
+                       struct vnode *victim)
+{
+    int r = ramfs_ops.move(fs, node, dir, name, len, victim);
+    fw_cut();
+    return r;
+}
+
+static int64_t fw_cut_write(void *fs, struct vnode *file, uint64_t off, const void *buf, uint64_t len)
+{
+    uint64_t half = len / 2u;
+    int64_t r = fw_write(fs, file, off, buf, half);
+    fw_cut();
+    if (r == (int64_t)half)
+        r = fw_write(fs, file, off + half, (const char *)buf + half, len - half);
+    fw_cut();
+    return r == (int64_t)(len - half) ? (int64_t)len : r;
+}
+
+static void test_s4c_cut(void)
+{
+    const struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    const struct vfs_ops was = fw_ops;
+    fw_d2_begin();
+    fw_disk = true;
+    for (int k = 0; k < 2; k++) {       /* 0: what the saves leave; 1: the same, judged after each operation */
+        fw_gone(FW_DAMAGED);
+        fw_file(FW_DAMAGED, "an earlier copy\n");
+        fw_lay_boot(FW_BROKEN, strlen(FW_BROKEN));
+        (void)fw_set_boot(FW_SET_TEXT("dark", "blue", "wallpaper", "medium"));
+        fw_ops.create = fw_cut_create;
+        fw_ops.detach = fw_cut_detach;
+        fw_ops.move = fw_cut_move;
+        fw_ops.write = fw_cut_write;
+        fw_cut_on = k == 1;
+        files_app_settings_save(&teal, "the accent");
+        fw_drag_a(5, 5);
+        fw_cut_on = false;
+        fw_ops = was;
+        CHECK(!files_app_dialog_open() && fw_same_file(FW_DAMAGED, FW_BROKEN, strlen(FW_BROKEN)));
+        if (k == 0) {
+            CHECK(fw_cat(SETTINGS_FILE, fw_cut_set, sizeof(fw_cut_set)) > 0);
+            CHECK(fw_cat(DESK_LAYOUT_FILE, fw_cut_lay, sizeof(fw_cut_lay)) > 0 && strstr(fw_cut_lay, "530 482 d2-a.txt\n"));
+        }
+    }
+    CHECK(strstr(fw_cut_set, "accent=teal\n") && fw_cut_n >= 12);   /* T2: the operations were seen */
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(fw_cut_bad[i], 0);
+    fw_gone(FW_DAMAGED);
+    fw_gone(SETTINGS_FILE);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* ---- 1.6a S4c-2: the fresh-eyes review's F1 to F7 (the owner's decision
+ * of 1 Jan 2027): written first, each shown to fail on the code before ---- */
+
+#define FW_CHANGED "Icon places not saved: the file changed since the start. Restart to use it."
+#define FW_CANT_READ "Icon places are not being saved. Can't read: " DESK_LAYOUT_FILE \
+                     " Move it to the Trash or a folder to save again."
+#define FW_FULL "Icon places are not being saved: the disk is full. Delete some files, then move an icon."
+/* This version's file, whole: d2-a.txt in column 4, row 4. */
+#define FW_GOOD "madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n20 22 /trash\n428 390 d2-a.txt\n"
+#define FW_LATER "madire-desktop-layout 3\nwhatever\n"
+
+static uint64_t fw_ino(const char *path)
+{
+    struct vnode *n = NULL;
+    return vfs_lookup(&fw_vfs, fw_vfs.root, path, &n) == 0 ? n->ino : 0;
+}
+
+/* As fw_same_file, the reading fault of fw_rino left out. */
+static bool fw_holds_text(const char *path, const char *want, uint64_t n)
+{
+    uint64_t was = fw_rino;
+    fw_rino = 0;
+    bool same = fw_same_file(path, want, n);
+    fw_rino = was;
+    return same;
+}
+
+static void fw_dlg_shut(void)
+{
+    if (files_app_dialog_open())
+        CHECK(files_app_dialog_key(KEY_ESC, true));
+}
+
+/* F1 and F1b: the file there now is judged before every save. Put in
+ * place: a later version's file, one too big, a damaged one, one that
+ * can't be read, a good one; 0: it was there at the start, moved away, a
+ * save failed, put back; 1: the same, the save between succeeded; 2: put
+ * in the place of Madire's own. Never written over (the damaged one is
+ * copied first); only Madire's own last file is (the good one it read at
+ * the start, put back before any save). */
+static void test_s4c_put_back(void)
+{
+    static char big[DESK_LAYOUT_FILE_MAX + 1u];
+    const struct {
+        const char *text, *says;
+        uint64_t n;
+    } f[5] = {
+        { FW_LATER, 0, sizeof(FW_LATER) - 1u },
+        { big, FW_DEAD_END, sizeof(big) },
+        { FW_BROKEN, 0, sizeof(FW_BROKEN) - 1u },
+        { FW_GOOD, FW_CANT_READ, sizeof(FW_GOOD) - 1u },
+        { FW_GOOD, FW_CHANGED, sizeof(FW_GOOD) - 1u },
+    };
+    memset(big, 'q', sizeof(big));
+    memcpy(big, "madire-desktop-layout 2\n", 24);
+    fw_d2_begin();
+    for (int s = 0; s < 3; s++)
+        for (int k = 0; k < 5; k++) {
+            bool ours = s == 0 && k == 4;
+            fw_gone(FW_DAMAGED);
+            fw_gone(DESK_LAYOUT_FILE);
+            fa_d->lay_said = false;
+            if (s < 2) {
+                fw_lay_file(f[k].text, f[k].n);
+                fw_rino = k == 3 ? fw_ino(DESK_LAYOUT_FILE) : 0;
+                fw_lay_again();
+                fw_lay_away();
+                fw_weio = s == 0;
+                fw_drag_a(4, 5);
+                fw_weio = false;
+                CHECK(files_app_dialog_open() == (s == 0) && fw_exists(DESK_LAYOUT_FILE) == (s == 1));
+                fw_dlg_shut();
+                fw_gone(DESK_LAYOUT_FILE);
+                CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/kept-layout", fw_vfs.root, DESK_LAYOUT_FILE), 0);
+            } else {
+                fw_lay_again();
+                fw_drag_a(4, 5);
+                CHECK(!files_app_dialog_open() && fw_exists(DESK_LAYOUT_FILE));
+                fw_gone(DESK_LAYOUT_FILE);
+                fw_lay_file(f[k].text, f[k].n);
+                fw_rino = k == 3 ? fw_ino(DESK_LAYOUT_FILE) : 0;
+            }
+            fw_drag_a(6, 5);
+            CHECK(fw_holds_text(DESK_LAYOUT_FILE, f[k].text, f[k].n) == (k != 2 && !ours));
+            CHECK(k == 2 ? fw_same_file(FW_DAMAGED, f[k].text, f[k].n) : !fw_exists(FW_DAMAGED));
+            CHECK(f[k].says && !ours ? fw_dlg_says(f[k].says) : !files_app_dialog_open());
+            CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 6, 5));      /* shown, if not saved */
+            fw_dlg_shut();
+            fw_drag_a(3, 5);                    /* again: as before, said once */
+            CHECK(fw_holds_text(DESK_LAYOUT_FILE, f[k].text, f[k].n) == (k != 2 && !ours) && !files_app_dialog_open());
+            fw_rino = 0;
+            if (k == 4 && !ours) {              /* the restart uses it, and saves again */
+                fw_lay_again();
+                CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 4, 4));
+                fw_drag_a(6, 5);
+                CHECK(!fw_same_file(DESK_LAYOUT_FILE, FW_GOOD, f[k].n) && !files_app_dialog_open());
+            }
+        }
+    /* Edited where it lies: longer; then as long, in the same second. */
+    for (int k = 0; k < 2; k++) {
+        static char now[8192];
+        struct vnode *n = NULL;
+        fw_gone(DESK_LAYOUT_FILE);
+        fa_d->lay_said = false;
+        fw_lay_again();
+        fw_drag_a(4, 5);
+        CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, DESK_LAYOUT_FILE, &n), 0);
+        const char *add = k ? "madire-desktop-layout 2\nsize=medium auto=1" : "836 574 mine.txt\n";
+        CHECK(n && vfs_write(&fw_vfs, n, k ? 0 : n->size, add, strlen(add)) == (int64_t)strlen(add));
+        int64_t len = fw_cat(DESK_LAYOUT_FILE, now, sizeof(now));
+        CHECK(len > 0);
+        fw_drag_a(6, 5);
+        CHECK(fw_same_file(DESK_LAYOUT_FILE, now, (uint64_t)len) && fw_dlg_says(FW_CHANGED));
+        fw_dlg_shut();
+    }
+    /* Left alone, Madire's own file is saved over, move after move. */
+    fw_gone(DESK_LAYOUT_FILE);
+    fw_lay_again();
+    for (uint32_t c = 3; c < 7; c++) {
+        fw_klog_clear();
+        fw_drag_a(c, 5);
+        CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): ") && !files_app_dialog_open());
+    }
+    fw_gone(FW_DAMAGED);
+    fw_d2_end();
+}
+
+/* F2: another program puts a later version's file there at the start of
+ * any hold of the file lock during a save: it is never lost. 0: Madire's
+ * own file, 1: a damaged one, 2: the settings file (the same helper). */
+static uint32_t fw_sw_n, fw_sw_at;
+static const char *fw_sw_path, *fw_sw_text;
+
+static void fw_sw_hook(void)
+{
+    if (++fw_sw_n != fw_sw_at)
+        return;
+    fw_gone(fw_sw_path);
+    fw_file(fw_sw_path, fw_sw_text);
+}
+
+static void test_s4c_swap(void)
+{
+    static const char later_set[] = "madire-settings 2\nmode=sepia\n";
+    struct settings teal = { false, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    for (int p = 0; p < 4; p++) {       /* 3: a settings file of this version, judged again and replaced (C4) */
+        uint32_t lost = 0, at = 0;
+        fw_sw_path = p < 2 ? DESK_LAYOUT_FILE : SETTINGS_FILE;
+        fw_sw_text = p < 2 ? FW_LATER : p == 2 ? later_set : FW_SET_TEXT("light", "rose", "ocean", "strong");
+        do {
+            at++;
+            fw_gone(FW_DAMAGED);
+            if (p < 2)
+                fw_lay_boot(p ? FW_BROKEN : FW_GOOD, strlen(p ? FW_BROKEN : FW_GOOD));
+            else
+                (void)fw_set_boot(FW_SET_TEXT("light", "rose", "sand", "strong"));
+            fa_d->lay_on = true;
+            fw_sw_n = 0;
+            fw_sw_at = at;
+            fw_klog_clear();
+            fw_hold_hook = fw_sw_hook;
+            if (p < 2)
+                CHECK_EQ(fa_lay_save("a test"), 0);
+            else
+                files_app_settings_save(&teal, "a test");
+            fw_hold_hook = NULL;
+            if (p == 3 ? !fw_klog_has("settings: saved: a test: ") || fw_klog_has("settings: not saved")
+                       : fw_sw_n >= at && !fw_same_file(fw_sw_path, fw_sw_text, strlen(fw_sw_text)))
+                lost++;
+            fw_dlg_shut();
+        } while (fw_sw_n >= at && at < 200);
+        CHECK_EQ(lost, 0);
+        CHECK(at > 8 && at < 200);              /* T2: the holds were seen */
+        if (lost)
+            printf("  S4c: F2: case %d: the other program's file lost at %u of %u holds\n", p, lost, at - 1u);
+    }
+    fw_gone(FW_DAMAGED);
+    fw_gone(DESK_LAYOUT_FILE_NEW);
+    fw_gone(SETTINGS_FILE);
+    fw_gone(SETTINGS_FILE_NEW);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* F4: a layout file that can't be read at the start (a disk error; a
+ * folder of its name): nothing at the start; the first change that would
+ * be saved says so, once, in words that fit; moved away, saving works. */
+static void test_s4c_unread_says(void)
+{
+    fw_d2_begin();
+    for (int k = 0; k < 3; k++) {       /* 2: a View choice, not a move */
+        fw_gone(DESK_LAYOUT_FILE);
+        fa_d->lay_said = false;
+        if (k == 1) {
+            fw_dir(DESK_LAYOUT_FILE);
+        } else {
+            fw_lay_file(FW_GOOD, sizeof(FW_GOOD) - 1u);
+            fw_rino = fw_ino(DESK_LAYOUT_FILE);
+        }
+        fw_lay_again();
+        CHECK(!files_app_dialog_open());
+        if (k == 2)
+            files_app_view_do(UI_MENU_D_SMALL);
+        else
+            fw_drag_a(5, 5);
+        CHECK(fw_dlg_says(FW_CANT_READ));       /* that the lines fit: test_ui_desktop, with the real font */
+        CHECK(strcmp(fa_dlg_l1, "Icon places are not being saved. Can't read:") == 0 &&
+              strcmp(fa_dlg_l2, DESK_LAYOUT_FILE) == 0);
+        fw_dlg_shut();
+        fw_drag_a(4, 5);
+        CHECK(!files_app_dialog_open());
+        CHECK(k == 1 || fw_holds_text(DESK_LAYOUT_FILE, FW_GOOD, sizeof(FW_GOOD) - 1u));
+        fw_lay_away();
+        fw_klog_clear();
+        fw_drag_a(6, 5);
+        CHECK(!files_app_dialog_open() && fw_klog_has("Files: desktop: the icon places saved (a move): "));
+        fw_rino = 0;
+        if (k == 1)
+            CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/kept-layout"), 0);
+        else
+            fw_gone("/home/user/kept-layout");
+    }
+    /* /home read-only: moving the file can't work, so its own words. */
+    fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+    fw_rino = fw_ino(DESK_LAYOUT_FILE);
+    fw_lay_again();
+    fw_disk = fw_disk_ro = true;
+    fw_drag_a(5, 5);
+    fw_disk = fw_disk_ro = false;
+    CHECK(fw_dlg_says("Icon places not saved: /home is read-only."));
+    fw_dlg_shut();
+    fw_rino = 0;
+    fw_d2_end();
+}
+
+/* F5: another save error said first never hides the dead end's message;
+ * each is said once. (The full disk's words: test_s4c_copy_fails.) */
+static void test_s4c_dead_mark(void)
+{
+    static char big[DESK_LAYOUT_FILE_MAX + 1u];
+    memset(big, 'q', sizeof(big));
+    memcpy(big, "madire-desktop-layout 2\n", 24);
+    fw_d2_begin();
+    fw_lay_boot(big, sizeof(big));
+    fw_lay_away();
+    fw_weio = true;
+    fw_drag_a(5, 5);
+    fw_weio = false;
+    CHECK(fw_dlg_says("Icon places not saved: a disk error occurred."));
+    fw_dlg_shut();
+    fw_gone(DESK_LAYOUT_FILE);
+    CHECK_EQ(vfs_rename(&fw_vfs, fw_vfs.root, "/home/user/kept-layout", fw_vfs.root, DESK_LAYOUT_FILE), 0);
+    fw_drag_a(4, 5);
+    CHECK(fw_dlg_says(FW_DEAD_END));
+    fw_dlg_shut();
+    fw_drag_a(6, 5);
+    CHECK(!files_app_dialog_open());
+    fw_d2_end();
+}
+
+/* The owner's condition on F3: a flush has 2 s. Time up after any number
+ * of looks at the clock: each file is its old one or its new one, whole,
+ * and nothing is renamed any more; a disk that wants saves first gets them
+ * only while there is time; then it returns. */
+static void test_s4c_flush_late(void)
+{
+    const char *old = FW_SET_TEXT("dark", "rose", "sand", "medium"), *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium");
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    uint32_t both = 0, one = 0, none = 0, looks = 0;
+    fw_d2_begin();
+    fw_disk = true;
+    CHECK_EQ(FILES_APP_FLUSH_TICKS, 200);
+    for (uint32_t at = 0; at < 40; at++) {      /* the at-th look is the first past the limit */
+        fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+        (void)fw_set_boot(old);
+        fa_dlg_message("A question.");
+        files_app_settings_save(&teal, "the mode");
+        fa_d->lay_wait = true;
+        fa_d->lay_why = "a move";
+        fw_klog_clear();
+        fw_ticks = 1000;
+        fw_tick = 1;
+        fw_looks = 0;
+        fa_flush_saves(1000u + at);
+        looks = fw_looks > looks ? fw_looks : looks;
+        fw_tick = 0;
+        bool sn = fw_same_file(SETTINGS_FILE, want, strlen(want)), so = fw_same_file(SETTINGS_FILE, old, strlen(old));
+        bool lo = fw_same_file(DESK_LAYOUT_FILE, FW_GOOD, sizeof(FW_GOOD) - 1u);
+        bool ln = !lo && fw_klog_has("Files: desktop: the icon places saved (a move): ");
+        CHECK((sn || so) && (ln || lo));
+        CHECK(sn || fw_klog_has("settings: not saved (the mode): no time was left: kept until the power-off"));
+        CHECK(ln || fw_klog_has("Files: desktop: the icon places not saved (a move): "));
+        CHECK(fw_dlg_says("A question.") && fa_end_at == 0);
+        both += sn && ln;
+        one += sn != ln;
+        none += !sn && !ln;
+        fw_dlg_shut();
+        fa_d->lay_wait = false;
+        fw_gone(DESK_LAYOUT_FILE_NEW);
+    }
+    CHECK(both > 0 && one > 0 && none > 0 && looks > 3 && looks < 40);  /* T2: every kind was seen */
+    /* Three saves of 90 ticks asked for: two fit in the time. */
+    for (int k = 0; k < 2; k++) {
+        (void)fw_set_boot(old);
+        fa_dlg_message("A question.");
+        files_app_settings_save(&teal, "the mode");
+        fw_ticks = 1000;
+        fw_saves = 0;
+        fw_save_ticks = k ? 90 : 10;
+        fw_wagain = 3;
+        fa_flush_saves(1000u + FILES_APP_FLUSH_TICKS);
+        fw_wagain = 0;
+        fw_save_ticks = 0;
+        CHECK_EQ(fw_saves, 3);
+        CHECK(fw_same_file(SETTINGS_FILE, k ? old : want, strlen(k ? old : want)));
+        CHECK(fw_ticks < 1000u + FILES_APP_FLUSH_TICKS + 90u);          /* at most one save over */
+        fw_dlg_shut();
+    }
+    /* Nothing waits: nothing done. */
+    fw_klog_clear();
+    fw_looks = 0;
+    fa_flush_saves(1);
+    CHECK(fw_looks == 0 && !fw_klog_has("Files: the saves that wait"));
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* F3: a settings change and an icon move that wait (under a message, 0;
+ * while a copy runs, 1) are saved by the shutdown itself, with no pass of
+ * the desktop after it; a save that fails then (the owner's condition)
+ * leaves both files as they were, opens no dialog and returns. */
+static void test_s4c_flush(void)
+{
+    static char big[FW_BIG + 1];
+    const char *old = FW_SET_TEXT("dark", "rose", "sand", "medium"), *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium");
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    memset(big, 'p', FW_BIG);
+    fw_file("/home/user/Desktop/d2-big.bin", big);
+    fw_desk_fresh();
+    for (int fail = 0; fail < 2; fail++)
+        for (int k = 0; k < 2; k++) {
+            char was[8192], now[8192];
+            fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+            (void)fw_set_boot(old);
+            if (k == 0) {
+                fa_dlg_message("A question.");
+                fa_d->lay_wait = true;
+                fa_d->lay_why = "a move";
+            } else {
+                fw_desk_click(fw_desk_icon("d2-big.bin"));
+                CHECK(fw_desk_key(KEY_CHAR, 'c', KEY_CTRL) && fw_desk_key(KEY_CHAR, 'v', KEY_CTRL));
+                files_app_poll(++fw_now);
+                files_app_poll(++fw_now);
+                CHECK(fa_job == FA_JOB_PASTE);
+                files_app_menu(UI_MENU_D_SMALL);
+            }
+            files_app_settings_save(&teal, "the mode");
+            CHECK(fa_d->lay_wait && fw_same_file(SETTINGS_FILE, old, strlen(old)));
+            CHECK(fw_cat(DESK_LAYOUT_FILE, was, sizeof(was)) == (int64_t)(sizeof(FW_GOOD) - 1u));
+            fw_klog_clear();
+            fw_weio = fail;
+            fw_shutdown();
+            fw_weio = false;
+            CHECK(fa_job == FA_JOB_NONE);
+            CHECK(fw_same_file(SETTINGS_FILE, fail ? old : want, strlen(fail ? old : want)));
+            CHECK(fw_cat(DESK_LAYOUT_FILE, now, sizeof(now)) > 0 && (strcmp(was, now) == 0) == fail &&
+                  fw_klog_has("Files: desktop: the icon places saved (") == !fail);
+            CHECK(!fail || (fw_klog_has("settings: not saved (the mode): a disk error occurred") &&
+                            fw_klog_has("Files: desktop: the icon places not saved (")));
+            CHECK(k == 0 ? fw_dlg_says("A question.") : !files_app_dialog_open());   /* nothing said: no one reads it */
+            fw_dlg_shut();
+            fa_d->lay_wait = false;
+            files_app_poll(++fw_now);
+            fw_desk_settle();
+            fw_gone("/home/user/Desktop/d2-big 2.bin");
+            fw_desk_fresh();
+        }
+    fw_gone("/home/user/Desktop/d2-big.bin");
+    fw_desk_fresh();
+    /* An action still marked as running: the last saves never wait for it. */
+    fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+    fa_job = FA_JOB_PASTE;
+    (void)fa_lay_save("a move");
+    CHECK(fa_d->lay_wait);
+    fw_klog_clear();
+    fa_flush_saves(fw_ticks + FILES_APP_FLUSH_TICKS);
+    fa_job = FA_JOB_NONE;
+    CHECK(!fa_d->lay_wait && fw_klog_has("Files: desktop: the icon places saved (a move): "));
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* F7: what the message says to do, done in Files: hidden items shown, the
+ * file moved to the Trash; an icon move is saved; then Restore brings it
+ * back in place of nothing (the new file removed first): never written
+ * over by the next move. */
+static void test_s4c_files_trash(void)
+{
+    static char big[DESK_LAYOUT_FILE_MAX + 1u];
+    memset(big, 'q', sizeof(big));
+    memcpy(big, "madire-desktop-layout 2\n", 24);
+    fw_d2_begin();
+    fw_lay_boot(big, sizeof(big));
+    fw_drag_a(5, 5);
+    CHECK(fw_dlg_says(FW_DEAD_END));
+    fw_dlg_shut();
+    fw_home();
+    CHECK(fw_index(".config") < 0);
+    fa_button(UF_HIDDEN);
+    fw_settle();
+    CHECK(fw_index(".config") >= 0);
+    fw_go("/home/user/.config/madire");
+    CHECK(fw_select("desktop-layout"));
+    fw_key(KEY_DELETE, 0, 0);
+    fw_settle();
+    CHECK(!fw_exists(DESK_LAYOUT_FILE) && fw_same_file(TRASH_DIR "/files/desktop-layout", big, sizeof(big)));
+    fw_klog_clear();
+    fw_drag_a(6, 5);
+    CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): ") && !files_app_dialog_open());
+    fw_lay_again();
+    CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 6, 5));
+    /* Restore: the new file's name freed first (else Restore keeps both). */
+    fw_gone(DESK_LAYOUT_FILE);
+    fa_go(FILES_VIEW_TRASH, FA_TFILES);
+    fw_settle();
+    CHECK(fw_select("desktop-layout"));
+    fa_button(UF_RESTORE);
+    fw_settle();
+    CHECK(fw_same_file(DESK_LAYOUT_FILE, big, sizeof(big)) && !fw_exists(TRASH_DIR "/files/desktop-layout"));
+    fw_drag_a(4, 5);
+    CHECK(fw_same_file(DESK_LAYOUT_FILE, big, sizeof(big)));
+    fw_dlg_shut();
+    fw_home();
+    fa_button(UF_HIDDEN);
+    fw_settle();
+    fw_d2_end();
+}
+
+/* ---- 1.6a S4c-2: the second review's R1 to R5 (the owner's decision of
+ * 1 Jan 2027): written first, each shown to fail on the code before ---- */
+
+#define FW_EARLIER "an earlier copy\n"
+/* As FW_GOOD, with d2-a.txt in column 5, row 1 (never Madire's own). */
+#define FW_GOOD2 "madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n20 22 /trash\n530 114 d2-a.txt\n"
+#define FW_LATER_SET "madire-settings 2\nmode=sepia\nfont=large\n"
+
+static struct vnode *fw_held;           /* the file another program has open */
+
+static void fw_held_open(const char *path)
+{
+    fw_held = NULL;
+    if (vfs_lookup(&fw_vfs, fw_vfs.root, path, &fw_held) == 0 && fw_held)
+        vfs_hold(fw_held);
+}
+
+static void fw_held_close(void)
+{
+    if (fw_held)
+        vfs_drop(&fw_vfs, fw_held);
+    fw_held = NULL;
+}
+
+static void fw_polls(int n)
+{
+    while (n-- > 0)
+        files_app_poll(++fw_now);
+}
+
+/* R1: another program (cp, a program's output) has the layout file (set 0)
+ * or the settings file (1) open and has emptied it (part 0), written half
+ * of it (1) or only reads it (2) when a change is to be saved: the change
+ * stays in memory, the file and an earlier copy are left as they are. Then
+ * it finishes (end 0: a good file; 1: a later version's) or ends half way
+ * (2): the save is made then, by the rules of every save; or the computer
+ * is shut down while it is open (3): not saved, logged, the file intact. */
+static void test_s4c_held(void)
+{
+    struct settings s, teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    const char *old = FW_SET_TEXT("dark", "rose", "sand", "medium"), *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium");
+    fw_d2_begin();
+    fw_disk = true;
+    for (int i = 0; i < 2 * 3 * 4; i++) {
+        int set = i / 12, part = i / 4 % 3, end = i % 4;
+        const char *path = set ? SETTINGS_FILE : DESK_LAYOUT_FILE;
+        const char *text = part == 2 ? (set ? old : FW_GOOD)
+                           : end == 1 ? (set ? FW_LATER_SET : FW_LATER)
+                                      : set ? FW_SET_TEXT("light", "rose", "ocean", "strong") : FW_GOOD2;
+        size_t all = strlen(text), n = part == 2 ? all : part ? all / 2u : 0;
+        fw_gone(FW_DAMAGED);
+        fw_file(FW_DAMAGED, FW_EARLIER);
+        fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+        (void)fw_set_boot(old);
+        fw_held_open(path);
+        CHECK(fw_held != NULL);
+        if (!fw_held)
+            return;
+        if (part < 2) {
+            while (vfs_truncate_step(&fw_vfs, fw_held, 0, 16) > 0) {
+            }
+            CHECK_EQ(vfs_write(&fw_vfs, fw_held, 0, text, n), (int64_t)n);
+        }
+        fw_klog_clear();
+        if (set)
+            files_app_settings_save(&teal, "the mode");
+        else
+            fw_drag_a(6, 5);
+        fw_polls(5);
+        CHECK(fw_held->nlink == 1 && fw_same_file(path, text, n));
+        CHECK(fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u) && !fw_exists(FW_DAMAGED_NEW));
+        CHECK(!files_app_dialog_open() && !fw_exists(DESK_LAYOUT_FILE_NEW) && !fw_exists(SETTINGS_FILE_NEW));
+        CHECK_EQ(fw_count(set ? "settings: the save waits for another program to close the file (the mode)"
+                              : "Files: desktop: the icon places wait for another program to close the file (a move)"), 1);
+        files_app_settings_next(&s);
+        CHECK(set ? settings_same(&s, &teal) : fw_in_cell(fw_desk_icon("d2-a.txt"), 6, 5));     /* kept in memory */
+        if (end == 3) {
+            fw_shutdown();
+            CHECK(fw_held->nlink == 1 && fw_same_file(path, text, n) && !files_app_dialog_open());
+            CHECK(fw_klog_has(set ? "settings: not saved (the mode): another program has the file open: kept until the "
+                                    "power-off"
+                                  : "Files: desktop: the icon places not saved (a move): another program has the file "
+                                    "open, it is kept"));
+            CHECK(fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u));
+            fw_held_close();
+            CHECK(!fa_set_wait && !fa_d->lay_wait);
+            continue;
+        }
+        if (end < 2 && part < 2)
+            CHECK_EQ(vfs_write(&fw_vfs, fw_held, n, text + n, all - n), (int64_t)(all - n));
+        else
+            all = n;
+        fw_held_close();
+        fw_polls(3);
+        if (part == 2 || (set && end != 1)) {       /* its own, or C4's: replaced */
+            CHECK(set ? fw_same_file(path, want, strlen(want))
+                      : fw_klog_has("Files: desktop: the icon places saved (a move): "));
+            CHECK(!files_app_dialog_open());
+        } else if (set || end < 2) {                /* a later version's, or a good one put there */
+            CHECK(fw_same_file(path, text, all));
+            CHECK(set ? files_app_dialog_open() : end ? !files_app_dialog_open() : fw_dlg_says(FW_CHANGED));
+        } else {                                    /* half a file: damaged, copied first */
+            CHECK(fw_same_file(FW_DAMAGED, text, all));
+            CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): ") && !files_app_dialog_open());
+        }
+        CHECK(!fa_set_wait && !fa_d->lay_wait);
+        fw_dlg_shut();
+    }
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* R1: the file opened at the start of any hold of the file lock during a
+ * save (0: Madire's own, 1: a damaged one, 2: the settings): never
+ * replaced while it is open; closed, the save is made. 3: a later
+ * version's file put in the place of the damaged one while it is copied:
+ * an earlier copy is not replaced any more. */
+static bool fw_open_early;              /* the earlier copy was still there then */
+
+static void fw_open_hook(void)
+{
+    if (++fw_sw_n != fw_sw_at)
+        return;
+    fw_open_early = fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
+    if (fw_sw_text) {
+        fw_gone(fw_sw_path);
+        fw_file(fw_sw_path, fw_sw_text);
+    } else {
+        fw_held_open(fw_sw_path);
+    }
+}
+
+static void test_s4c_held_late(void)
+{
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    for (int p = 0; p < 4; p++) {
+        uint32_t lost = 0, at = 0, waits = 0;
+        const char *text = p == 0 ? FW_GOOD : FW_BROKEN;
+        fw_sw_path = p == 2 ? SETTINGS_FILE : DESK_LAYOUT_FILE;
+        fw_sw_text = p == 3 ? FW_LATER : NULL;
+        do {
+            at++;
+            fw_gone(FW_DAMAGED);
+            fw_file(FW_DAMAGED, FW_EARLIER);
+            fw_lay_boot(text, strlen(text));
+            (void)fw_set_boot(FW_SET_TEXT("light", "rose", "sand", "strong"));
+            fa_d->lay_on = true;
+            fa_d->lay_wait = false;
+            fw_held = NULL;
+            fw_open_early = false;
+            fw_sw_n = 0;
+            fw_sw_at = at;
+            fw_hold_hook = fw_open_hook;
+            if (p == 2)
+                files_app_settings_save(&teal, "a test");
+            else
+                CHECK_EQ(fa_lay_save("a test"), 0);
+            fw_hold_hook = NULL;
+            bool early = fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
+            if (p == 3) {
+                lost += fw_sw_n >= at && fw_open_early && !early;
+                fw_dlg_shut();
+                continue;
+            }
+            lost += fw_held && fw_held->nlink != 1;
+            CHECK(early || fw_same_file(FW_DAMAGED, FW_BROKEN, sizeof(FW_BROKEN) - 1u));
+            waits += p == 2 ? fa_set_wait : fa_d->lay_wait;
+            fw_held_close();
+            fw_polls(3);
+            CHECK(!fa_set_wait && !fa_d->lay_wait && !files_app_dialog_open());
+            CHECK(fw_klog_has(p == 2 ? "settings: saved: a test: " : "Files: desktop: the icon places saved (a test): "));
+            CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW) && !fw_exists(SETTINGS_FILE_NEW) && !fw_exists(FW_DAMAGED_NEW));
+        } while (fw_sw_n >= at && at < 200);
+        CHECK_EQ(lost, 0);
+        CHECK(at > 8 && at < 200 && (p == 3 || waits > 4));     /* T2: the holds were seen */
+    }
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* R4: a full disk's words, whatever folder Files shows. R5: a save that
+ * fails removes the .new it wrote, and only that one: another program's
+ * file put in its place meanwhile (at any hold) stays. */
+static bool fw_swap_made;
+
+static void fw_new_hook(void)
+{
+    if (++fw_sw_n < fw_sw_at || fw_swap_made || !fw_exists(fw_sw_path))
+        return;
+    bool weio = fw_weio;
+    fw_weio = false;                    /* only Madire's own writes fail */
+    fw_gone(fw_sw_path);
+    fw_file(fw_sw_path, "another program's\n");
+    fw_weio = weio;
+    fw_swap_made = true;
+}
+
+/* A removal a disk answers with "a save first", always. */
+static int fw_busy_remove(void *fs, struct vnode *dir, struct vnode *node)
+{
+    (void)fs;
+    (void)dir;
+    (void)node;
+    return -FS_EAGAIN;
+}
+
+static void test_s4c_new_left(void)
+{
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_files_fresh();
+    fw_go("/");
+    fw_disk = fw_wnospc = true;
+    fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+    fw_wleft = 0;
+    fw_drag_a(5, 5);
+    CHECK(fw_dlg_says("Icon places not saved: the disk is full."));
+    CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW));
+    fw_dlg_shut();
+    fw_wnospc = false;
+    fw_wleft = -1;
+    for (int set = 0; set < 2; set++) {
+        uint32_t at = 0, seen = 0;
+        const char *path = set ? SETTINGS_FILE_NEW : DESK_LAYOUT_FILE_NEW;
+        do {
+            struct vnode *n = NULL;
+            at++;
+            fw_gone(path);
+            fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+            (void)fw_set_boot(FW_SET_TEXT("light", "rose", "sand", "strong"));
+            fa_d->lay_on = true;
+            fw_sw_path = path;
+            fw_sw_n = 0;
+            fw_sw_at = at;
+            fw_swap_made = false;
+            fw_hold_hook = fw_new_hook;
+            fw_weio = true;
+            if (set)
+                files_app_settings_save(&teal, "a test");
+            else
+                CHECK(fa_lay_save("a test") < 0);
+            fw_weio = false;
+            fw_hold_hook = NULL;
+            CHECK_EQ(vfs_lookup(&fw_vfs, fw_vfs.root, path, &n) == 0, fw_swap_made);
+            seen += fw_swap_made;
+            fw_dlg_shut();
+        } while (fw_sw_n >= at && at < 200);
+        CHECK(at > 6 && at < 200 && seen > 0);
+        fw_gone(path);
+    }
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_files_close();
+    fw_d2_end();
+}
+
+/* R2 (the owner's condition): stopping the action has its own limit, then
+ * the saves that wait have theirs. A move to another filesystem is
+ * stopped with its copy half made: 0, the clock stands: the copy is
+ * removed whole; 1, each look at the clock takes 0.6 s: time runs out, the
+ * rest of the copy is left and logged; 2, the test option stophold: a
+ * removal that never ends. Each time it returns within both limits, and
+ * the source is whole; the settings and the icon places are saved (1:
+ * or logged, their time as short). */
+static void test_s4c_stop_limit(void)
+{
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    const char *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium"), *tmp = "/home/user/x2/.madire-move-1";
+    char p[96];
+    fw_xfs_mount();
+    fw_d2_begin();
+    fw_undo_empty();
+    fw_gone("/home/user/x2/h1.txt (partial copy by move)");     /* an earlier test's: it fills the small disk */
+    CHECK_EQ(FILES_APP_STOP_TICKS, 300);
+    for (int k = 0; k < 3; k++) {
+        fw_disk = true;
+        fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+        (void)fw_set_boot(FW_SET_TEXT("dark", "rose", "sand", "medium"));
+        fw_files_fresh();
+        fw_dir("/home/user/x1/Big");
+        for (int i = 0; i < 10; i++) {
+            ksnprintf(p, sizeof(p), "/home/user/x1/Big/f%u", (unsigned)i);
+            fw_file(p, "source\n");
+        }
+        files_app_stophold_option(k == 2);
+        fw_xmove_begin();
+        ksnprintf(p, sizeof(p), "%s%s", tmp, k == 2 ? "" : "/f8");
+        for (int i = 0; i < 5000 && !fw_exists(p); i++)
+            files_app_poll(++fw_now);
+        fw_polls(k == 2 ? 50 : 0);
+        CHECK(fw_exists(p) && fa_job == FA_JOB_PASTE && fa_step == FA_ST_MCOPY);
+        files_app_settings_save(&teal, "the mode");
+        fa_d->lay_wait = true;
+        fa_d->lay_why = "a move";
+        fw_klog_clear();
+        fw_ticks = 1000;
+        fw_tick = k == 1 ? 60 : k == 2 ? 1 : 0;
+        files_app_end("shutting down");
+        fw_tick = 0;
+        files_app_stophold_option(false);
+        CHECK(fw_ticks <= 1000u + FILES_APP_STOP_TICKS + FILES_APP_FLUSH_TICKS + (k == 1 ? 480u : 40u));
+        CHECK(fa_job == FA_JOB_NONE && fa_end_at == 0);
+        CHECK_EQ(fw_exists(tmp), k != 0);
+        CHECK_EQ(fw_klog_has("Files: move: no time was left to remove the temporary copy /home/user/x2/.madire-move-1 "
+                             "(shutting down): left as it is"), k != 0);
+        CHECK(fw_klog_has("Files: action stopped (shutting down)"));
+        bool sn = fw_same_file(SETTINGS_FILE, want, strlen(want));
+        bool ln = fw_klog_has("Files: desktop: the icon places saved (a move): ");
+        CHECK(k == 1 || (sn && ln));
+        CHECK(sn || fw_klog_has("settings: not saved (the mode): no time was left: kept until the power-off"));
+        CHECK(ln || fw_klog_has("Files: desktop: the icon places not saved (a move): "));
+        for (int i = 0; i < 10; i++) {
+            ksnprintf(p, sizeof(p), "/home/user/x1/Big/f%u", (unsigned)i);
+            CHECK(fw_same_file(p, "source\n", 7));
+            fw_gone(p);
+            ksnprintf(p, sizeof(p), "%s/f%u", tmp, (unsigned)i);
+            fw_gone(p);
+        }
+        CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/Big"), 0);
+        if (fw_exists(tmp))
+            CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, tmp), 0);
+        fw_disk = false;
+        fw_dlg_shut();
+        fw_files_close();
+    }
+    /* A copy's half-made file on a disk that wants a save at every try: the
+     * tries end with the time; the file is left, and the log says so. */
+    fw_files_fresh();
+    fw_disk = true;
+    fw_bigfile("/home/user/x1/h1.txt", 16000);
+    fw_go("/home/user/x1");
+    fw_ctrl('a');
+    fw_ctrl('c');
+    fw_go("/home/user/x2");
+    fw_ctrl('v');
+    for (int i = 0; i < 500 && !fw_exists("/home/user/x2/h1.txt"); i++)
+        files_app_poll(++fw_now);
+    CHECK(fa_job == FA_JOB_PASTE && fw_exists("/home/user/x2/h1.txt"));
+    fw_klog_clear();
+    fw_ticks = 1000;
+    fw_save_ticks = 160;
+    fw_ops.remove = fw_busy_remove;
+    files_app_end("restarting");
+    fw_ops.remove = NULL;
+    fw_save_ticks = 0;
+    CHECK(fw_ticks <= 1000u + FILES_APP_STOP_TICKS + 160u && fa_job == FA_JOB_NONE);
+    CHECK(fw_exists("/home/user/x2/h1.txt") && fw_size("/home/user/x1/h1.txt") == 16000);
+    CHECK(fw_klog_has("Files: the partial copy /home/user/x2/h1.txt could not be removed (no time was left): left as it is"));
+    CHECK(fw_klog_has("Files: action stopped (restarting)") && !fw_klog_has("the partial copy removed"));
+    fw_gone("/home/user/x2/h1.txt");
+    fw_gone("/home/user/x1/h1.txt");
+    fw_gone(SETTINGS_FILE);
+    fw_disk = false;
+    fw_files_close();
+    fw_d2_end();
+}
+
+/* ---- 1.6a S4c-2: the third review's V1 to V8 (the owner's decision of
+ * 1 Jan 2027): written first, each shown to fail on the code before ---- */
+
+/* V1: Files' own copy of a file named as the icon places' (set 0) or the
+ * settings' file (1), half made when it ends, its removal failing: at Shut
+ * down (way 0), or Files' window closed (1) and a change after it. What is
+ * left is never taken for a damaged file: an earlier copy of one is kept,
+ * nothing written over it; removed by the user, the next save is made. */
+static void test_s4c_half_left(void)
+{
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    fw_dir("/home/user/hl");
+    for (int i = 0; i < 4; i++) {
+        int set = i / 2, way = i % 2;
+        const char *at = set ? SETTINGS_FILE : DESK_LAYOUT_FILE, *src = set ? "/home/user/hl/settings" : "/home/user/hl/desktop-layout";
+        fw_gone(FW_DAMAGED);
+        fw_file(FW_DAMAGED, FW_EARLIER);
+        fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+        (void)fw_set_boot(FW_SET_TEXT("dark", "rose", "sand", "medium"));
+        fw_files_fresh();
+        fw_bigfile(src, 16000);
+        fw_gone(at);
+        fw_go("/home/user/hl");
+        fw_ctrl('a');
+        fw_ctrl('c');
+        fw_go("/home/user/.config/madire");
+        fw_ctrl('v');
+        CHECK(fw_poll_paste_copying(60) && fw_exists(at));
+        int64_t half = fw_size(at);
+        CHECK(half > 0 && half < 16000);
+        if (way == 0) {
+            files_app_settings_save(&teal, "the mode");
+            fa_d->lay_on = fa_d->lay_wait = true;
+            fa_d->lay_why = "a move";
+        }
+        fw_klog_clear();
+        fw_ops.remove = fw_busy_remove;
+        if (way == 0)
+            fw_shutdown();
+        else
+            fw_files_close();
+        fw_ops.remove = NULL;
+        CHECK(fa_job == FA_JOB_NONE && fw_size(src) == 16000);
+        CHECK(fw_klog_has("Files: the partial copy ") && fw_klog_has(" could not be removed ("));
+        if (way == 1) {
+            fw_desk_settle();
+            if (set)
+                files_app_settings_save(&teal, "the mode");
+            else
+                fw_drag_a(6, 5);
+            CHECK(set ? fw_dlg_says("Settings can't be saved because a half-made copy is there. They'll last until you "
+                                    "turn Madire off.") : fw_dlg_says(FW_DEAD_END));
+            fw_dlg_shut();
+        }
+        CHECK(fw_size(at) == half);
+        CHECK(fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u) && !fw_exists(FW_DAMAGED_NEW));
+        CHECK(fw_klog_has(set ? "settings: not saved (the mode): a half-made copy is there"
+                              : "Files: desktop: the icon places not saved (a move): a half-made copy is there, it is kept"));
+        if (way == 1) {
+            fw_gone(at);
+            fw_klog_clear();
+            if (set)
+                files_app_settings_save(&teal, "the mode");
+            else
+                fw_drag_a(5, 5);
+            CHECK(fw_klog_has(set ? "settings: saved: the mode: " : "Files: desktop: the icon places saved (a move): "));
+            CHECK(!files_app_dialog_open());
+        }
+        fw_gone(src);
+        fw_dlg_shut();
+    }
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/hl"), 0);
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_files_close();
+    fw_d2_end();
+}
+
+/* V2: the file rewritten where it lies, as long and in the same second, at
+ * the start of any hold during a save: its new text is never lost (at its
+ * path still, or for a damaged one in the copy). 0: Madire's own, 1: a
+ * damaged one, 2: the settings (rewritten to a later version's), 3: a
+ * damaged one of three reads, another only after the part judged, 4: a
+ * damaged one made good again: that one stays at its path. */
+static void fw_rw_hook(void)
+{
+    struct vnode *n = NULL;
+    if (++fw_sw_n != fw_sw_at || vfs_lookup(&fw_vfs, fw_vfs.root, fw_sw_path, &n) != 0)
+        return;
+    CHECK_EQ(vfs_write(&fw_vfs, n, 0, fw_sw_text, strlen(fw_sw_text)), (int64_t)strlen(fw_sw_text));
+}
+
+static bool fw_begins(const char *path, const char *text)
+{
+    static char got[40960];
+    int64_t r = fw_cat(path, got, sizeof(got));
+    return r >= (int64_t)strlen(text) && memcmp(got, text, strlen(text)) == 0;
+}
+
+static void test_s4c_same_second(void)
+{
+    static char other[sizeof(FW_BROKEN)], late[200], bad[sizeof(FW_GOOD)], rest[2][9001];
+    const char *set_was = FW_SET_TEXT("light", "rose", "sand", "strong");
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    memcpy(other, FW_BROKEN, sizeof(FW_BROKEN));
+    memcpy(strstr(other, "broken"), "BROKEN", 6);
+    memcpy(late, set_was, strlen(set_was) + 1u);
+    late[16] = '2';
+    memcpy(bad, FW_GOOD, sizeof(FW_GOOD));
+    memcpy(strstr(bad, "size="), "sise=", 5);
+    for (int i = 0; i < 2; i++) {
+        memset(rest[i], 'r', 9000);
+        memcpy(rest[i], FW_BROKEN, sizeof(FW_BROKEN) - 1u);
+        rest[i][8990] = (char)('0' + i);
+    }
+    const char *const was[5] = { FW_GOOD, FW_BROKEN, FW_GOOD, rest[0], bad };
+    const char *const then[5] = { FW_GOOD2, other, late, rest[1], FW_GOOD };
+    CHECK(strlen(FW_GOOD) == strlen(FW_GOOD2) && strncmp(late, "madire-settings 2\n", 18) == 0);
+    fw_d2_begin();
+    fw_disk = true;
+    for (int p = 0; p < 5; p++) {
+        uint32_t lost = 0, at = 0;
+        fw_sw_path = p == 2 ? SETTINGS_FILE : DESK_LAYOUT_FILE;
+        fw_sw_text = then[p];
+        do {
+            at++;
+            fw_gone(FW_DAMAGED);
+            fw_lay_boot(was[p], strlen(was[p]));
+            (void)fw_set_boot(set_was);
+            fa_d->lay_on = true;
+            fw_sw_n = 0;
+            fw_sw_at = at;
+            fw_hold_hook = fw_rw_hook;
+            if (p != 2)
+                CHECK_EQ(fa_lay_save("a test"), 0);
+            else
+                files_app_settings_save(&teal, "a test");
+            fw_hold_hook = NULL;
+            if (fw_sw_n >= at && !fw_begins(fw_sw_path, fw_sw_text) &&
+                !((p == 1 || p == 3) && fw_begins(FW_DAMAGED, fw_sw_text)))
+                lost++;
+            fw_dlg_shut();
+        } while (fw_sw_n >= at && at < 200);
+        CHECK_EQ(lost, 0);
+        CHECK(at > 8 && at < 200);
+        if (lost)
+            printf("  S4c: V2: case %d: the rewritten file lost at %u of %u holds\n", p, lost, at - 1u);
+    }
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* V4: a write the disk takes a part of is gone on with: 0, the layout; 1,
+ * a damaged one's copy and then the layout; 2, the settings. how 0: every
+ * write 30 bytes at most: saved whole. 1: after one short write nothing
+ * more fits: "the disk is full", the old files as they were. 2: the same,
+ * but a save of the disk makes room: one save, then the rest. */
+static void test_s4c_short_writes(void)
+{
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    const char *old = FW_SET_TEXT("dark", "rose", "sand", "medium"), *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium");
+    fw_d2_begin();
+    fw_disk = true;
+    for (int i = 0; i < 9; i++) {
+        int what = i / 3, how = i % 3;
+        const char *text = what == 1 ? FW_BROKEN : FW_GOOD;
+        fw_gone(FW_DAMAGED);
+        fw_lay_boot(text, strlen(text));
+        (void)fw_set_boot(old);
+        fa_set_said = false;
+        fa_d->lay_on = true;
+        fw_klog_clear();
+        fw_saves = 0;
+        fw_wmax = 30;
+        fw_wleft = how ? 1 : -1;
+        fw_again = how == 2;
+        if (what == 2)
+            files_app_settings_save(&teal, "a test");
+        else
+            (void)fa_lay_save("a test");
+        fw_wmax = 0;
+        fw_wleft = -1;
+        fw_again = false;
+        CHECK_EQ(fw_saves, how == 2);
+        CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW) && !fw_exists(FW_DAMAGED_NEW) && !fw_exists(SETTINGS_FILE_NEW));
+        if (how == 1) {
+            CHECK(what == 2 ? fw_same_file(SETTINGS_FILE, old, strlen(old))
+                            : fw_same_file(DESK_LAYOUT_FILE, text, strlen(text)) && !fw_exists(FW_DAMAGED));
+            CHECK(fw_dlg_says(what == 0 ? "Icon places not saved: the disk is full." : what == 1 ? FW_FULL :
+                              "Settings can't be saved because the disk is full. They'll last until you turn Madire off."));
+        } else {
+            CHECK(what == 2 ? fw_same_file(SETTINGS_FILE, want, strlen(want))
+                            : fw_klog_has("Files: desktop: the icon places saved (a test): "));
+            CHECK(what != 1 || fw_same_file(FW_DAMAGED, FW_BROKEN, sizeof(FW_BROKEN) - 1u));
+            CHECK(!files_app_dialog_open());
+        }
+        fw_dlg_shut();
+    }
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* V6 and V8: another program has one of the files a save removes first or
+ * renames over open: 0, desktop-layout.new; 1, desktop-layout.damaged.new;
+ * 2, desktop-layout.damaged; 3, settings.new; 4, desktop-layout.new with a
+ * damaged file to copy first: the save waits for it, with nothing written
+ * meanwhile (nor the old file even read: 0, 3, 4), and the open file is
+ * never removed or replaced; then it closes the file: saved; or Shut down
+ * comes first (end 1): not saved, the old file as it was. */
+static void test_s4c_new_open(void)
+{
+    static const char *const path[5] = { DESK_LAYOUT_FILE_NEW, FW_DAMAGED_NEW, FW_DAMAGED, SETTINGS_FILE_NEW,
+                                        DESK_LAYOUT_FILE_NEW };
+    const char *old = FW_SET_TEXT("dark", "rose", "sand", "medium"), *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium");
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    for (int i = 0; i < 10; i++) {
+        int k = i / 2, end = i % 2;
+        const char *text = k != 0 && k != 3 ? FW_BROKEN : FW_GOOD;
+        fw_lay_boot(text, strlen(text));
+        (void)fw_set_boot(old);
+        fa_d->lay_on = true;
+        fw_gone(path[k]);
+        fw_file(path[k], "another program's\n");
+        fw_held_open(path[k]);
+        CHECK(fw_held != NULL);
+        if (!fw_held)
+            return;
+        fw_klog_clear();
+        fw_writes = fw_reads = 0;
+        if (k == 3)
+            files_app_settings_save(&teal, "a test");
+        else
+            (void)fa_lay_save("a test");
+        fw_polls(5);
+        CHECK_EQ(fw_writes, 0);
+        CHECK(k == 1 || k == 2 || fw_reads == 0);
+        CHECK(fw_held->nlink == 1 && fw_same_file(path[k], "another program's\n", 18));
+        CHECK(fw_same_file(DESK_LAYOUT_FILE, text, strlen(text)) && fw_same_file(SETTINGS_FILE, old, strlen(old)));
+        CHECK(k == 3 ? fa_set_wait : fa_d->lay_wait);
+        CHECK(!files_app_dialog_open());
+        CHECK_EQ(fw_count(k == 3 ? "settings: the save waits for another program to close the file (a test)"
+                                 : "Files: desktop: the icon places wait for another program to close the file (a test)"), 1);
+        if (end) {
+            fw_shutdown();
+            CHECK(fw_held->nlink == 1 && fw_same_file(path[k], "another program's\n", 18) && fw_writes == 0);
+            CHECK(fw_same_file(DESK_LAYOUT_FILE, text, strlen(text)) && fw_same_file(SETTINGS_FILE, old, strlen(old)));
+            CHECK(fw_klog_has(k == 3 ? "settings: not saved (a test): another program has the file open"
+                                     : "Files: desktop: the icon places not saved (a test): another program has the file open"));
+            fw_held_close();
+        } else {
+            fw_held_close();
+            fw_polls(3);
+            CHECK(k == 3 ? fw_same_file(SETTINGS_FILE, want, strlen(want))
+                         : fw_klog_has("Files: desktop: the icon places saved (a test): "));
+            CHECK(k == 0 || k == 3 || fw_same_file(FW_DAMAGED, FW_BROKEN, sizeof(FW_BROKEN) - 1u));
+            CHECK(!fw_exists(DESK_LAYOUT_FILE_NEW) && !fw_exists(FW_DAMAGED_NEW) && !fw_exists(SETTINGS_FILE_NEW));
+        }
+        CHECK(!fa_set_wait && !fa_d->lay_wait && !files_app_dialog_open());
+        fw_gone(path[k]);
+        fw_gone(FW_DAMAGED);
+    }
+    /* A failed save whose own .new can't be removed either: logged. */
+    for (int k = 0; k < 3; k++) {
+        fw_gone(FW_DAMAGED);
+        fw_lay_boot(k == 1 ? FW_BROKEN : FW_GOOD, strlen(k == 1 ? FW_BROKEN : FW_GOOD));
+        (void)fw_set_boot(old);
+        fa_d->lay_on = true;
+        fw_klog_clear();
+        fw_weio = true;
+        fw_ops.remove = fw_busy_remove;
+        if (k == 2)
+            files_app_settings_save(&teal, "a test");
+        else
+            (void)fa_lay_save("a test");
+        fw_weio = false;
+        fw_ops.remove = NULL;
+        CHECK_EQ(fw_count("could not be removed ("), 1);
+        CHECK(fw_klog_has(k == 0 ? "Files: the file " DESK_LAYOUT_FILE_NEW " of a save could not be removed ("
+                          : k == 1 ? "Files: the file " FW_DAMAGED_NEW " of a save could not be removed ("
+                                   : "Files: the file " SETTINGS_FILE_NEW " of a save could not be removed ("));
+        fw_dlg_shut();
+        fw_gone(DESK_LAYOUT_FILE_NEW);
+        fw_gone(FW_DAMAGED_NEW);
+        fw_gone(SETTINGS_FILE_NEW);
+    }
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* R5 (the mutations of the third review's round): another program's file
+ * takes the place of a save's .new at any hold (0, desktop-layout.new; 1,
+ * desktop-layout.damaged.new; 2, settings.new): it is never written into,
+ * renamed or removed, and the old files stay. */
+static void test_s4c_new_taken(void)
+{
+    static const char *const path[3] = { DESK_LAYOUT_FILE_NEW, FW_DAMAGED_NEW, SETTINGS_FILE_NEW };
+    const char *old = FW_SET_TEXT("dark", "rose", "sand", "medium");
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    for (int k = 0; k < 3; k++) {
+        const char *text = k == 1 ? FW_BROKEN : FW_GOOD;
+        uint32_t at = 0, seen = 0, lost = 0;
+        do {
+            at++;
+            fw_gone(path[k]);
+            fw_gone(FW_DAMAGED);
+            fw_file(FW_DAMAGED, FW_EARLIER);
+            fw_lay_boot(text, strlen(text));
+            (void)fw_set_boot(old);
+            fa_d->lay_on = true;
+            fw_sw_path = path[k];
+            fw_sw_n = 0;
+            fw_sw_at = at;
+            fw_swap_made = false;
+            fw_hold_hook = fw_new_hook;
+            if (k == 2)
+                files_app_settings_save(&teal, "a test");
+            else
+                (void)fa_lay_save("a test");
+            fw_hold_hook = NULL;
+            seen += fw_swap_made;
+            lost += fw_swap_made && !fw_same_file(path[k], "another program's\n", 18);
+            lost += fw_swap_made && !(k == 2 ? fw_same_file(SETTINGS_FILE, old, strlen(old))
+                                             : fw_same_file(DESK_LAYOUT_FILE, text, strlen(text)));
+            lost += fw_swap_made && !fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
+            fw_dlg_shut();
+        } while (fw_sw_n >= at && at < 200);
+        CHECK(at > 6 && at < 200 && seen > 2);
+        CHECK_EQ(lost, 0);
+        fw_gone(path[k]);
+    }
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* V7: a damaged file is another damaged one at the start of any hold of a
+ * save: judged again in the same save: its text is at its path or in the
+ * copy, the places are saved and nothing is said. Another one at every
+ * hold: given up after three times, in the changed file's words. */
+static uint32_t fw_an;
+
+static void fw_always_hook(void)
+{
+    char text[200];
+    ksnprintf(text, sizeof(text), "%sagain %u\n", FW_BROKEN, 1000u + ++fw_an);
+    fw_gone(DESK_LAYOUT_FILE);
+    fw_file(DESK_LAYOUT_FILE, text);
+}
+
+static void test_s4c_judged_again(void)
+{
+    static const char other[] = FW_BROKEN "another damaged one\n";
+    uint32_t at = 0, lost = 0, unsaved = 0, copied = 0;
+    fw_d2_begin();
+    fw_sw_path = DESK_LAYOUT_FILE;
+    fw_sw_text = other;
+    do {
+        at++;
+        fw_gone(FW_DAMAGED);
+        fw_lay_boot(FW_BROKEN, sizeof(FW_BROKEN) - 1u);
+        fa_d->lay_on = true;
+        fw_sw_n = 0;
+        fw_sw_at = at;
+        fw_klog_clear();
+        fw_hold_hook = fw_sw_hook;
+        CHECK_EQ(fa_lay_save("a test"), 0);
+        fw_hold_hook = NULL;
+        bool here = fw_same_file(DESK_LAYOUT_FILE, other, sizeof(other) - 1u);
+        bool copy = fw_same_file(FW_DAMAGED, other, sizeof(other) - 1u);
+        lost += fw_sw_n >= at && !here && !copy;
+        copied += copy;
+        unsaved += !fw_klog_has("Files: desktop: the icon places saved (a test): ") || files_app_dialog_open();
+        fw_dlg_shut();
+    } while (fw_sw_n >= at && at < 200);
+    CHECK_EQ(lost, 0);
+    CHECK_EQ(unsaved, 0);
+    CHECK(at > 8 && at < 200 && copied > 4);
+    fw_gone(FW_DAMAGED);
+    fw_file(FW_DAMAGED, FW_EARLIER);
+    fw_lay_boot(FW_BROKEN, sizeof(FW_BROKEN) - 1u);
+    fa_d->lay_on = true;
+    fw_an = 0;
+    fw_hold_hook = fw_always_hook;
+    CHECK_EQ(fa_lay_save("a test"), 0);
+    fw_hold_hook = NULL;
+    CHECK(fw_dlg_says(FW_CHANGED) && fw_an > 3 && fw_an < 200);
+    CHECK(fw_begins(DESK_LAYOUT_FILE, FW_BROKEN "again 1"));
+    CHECK(fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u) && !fw_exists(FW_DAMAGED_NEW));
+    fw_dlg_shut();
+    fw_gone(FW_DAMAGED);
+    fw_d2_end();
+}
+
+/* R1's second looks (V8): another program opens the file at the start of
+ * any hold of a save and begins to write (k, the part it has written: 0,
+ * none; 1, a later version's first line; 2, half a file): while it is open
+ * nothing is said and nothing of it is taken, and a file open at the first
+ * look is not even read; it writes the rest and closes: the save is made
+ * or refused then. 0 to 1: a good and a damaged layout file; 2: settings. */
+static const char *fw_ow_part;
+
+static void fw_openwrite_hook(void)
+{
+    if (++fw_sw_n != fw_sw_at)
+        return;
+    fw_held_open(fw_sw_path);
+    if (!fw_held)
+        return;
+    while (vfs_truncate_step(&fw_vfs, fw_held, 0, 16) > 0) {
+    }
+    CHECK_EQ(vfs_write(&fw_vfs, fw_held, 0, fw_ow_part, strlen(fw_ow_part)), (int64_t)strlen(fw_ow_part));
+}
+
+static void test_s4c_opened_written(void)
+{
+    static const char *const part[2][3] = { { "", "madire-desktop-layout 3\n", "madire-desktop-layout 2\nsize=med" },
+                                            { "", "madire-settings 2\n", "madire-settings 1\nmode=li" } };
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    for (int i = 0; i < 9; i++) {
+        int p = i / 3;
+        uint32_t at = 0, held = 0, said = 0, lost = 0;
+        const char *text = p == 1 ? FW_BROKEN : FW_GOOD;
+        fw_sw_path = p == 2 ? SETTINGS_FILE : DESK_LAYOUT_FILE;
+        fw_ow_part = part[p == 2][i % 3];
+        do {
+            at++;
+            fw_gone(FW_DAMAGED);
+            fw_file(FW_DAMAGED, FW_EARLIER);
+            fw_lay_boot(text, strlen(text));
+            (void)fw_set_boot(FW_SET_TEXT("dark", "rose", "sand", "strong"));
+            fa_set_said = false;
+            fa_d->lay_on = true;
+            fa_d->lay_wait = false;
+            fw_held = NULL;
+            fw_sw_n = 0;
+            fw_sw_at = at;
+            fw_hold_hook = fw_openwrite_hook;
+            if (p == 2)
+                files_app_settings_save(&teal, "a test");
+            else
+                CHECK_EQ(fa_lay_save("a test"), 0);
+            fw_hold_hook = NULL;
+            bool waits = p == 2 ? fa_set_wait : fa_d->lay_wait;
+            bool early = fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
+            lost += fw_held && fw_held->nlink != 1;
+            lost += !early && !fw_same_file(FW_DAMAGED, FW_BROKEN, sizeof(FW_BROKEN) - 1u);     /* never half a file */
+            /* open and not replaced before: the change is not given up, it waits */
+            lost += fw_held && !waits && !fw_klog_has(p == 2 ? "settings: saved: a test: "
+                                                             : "Files: desktop: the icon places saved (a test): ");
+            if (fw_held && waits) {
+                held++;
+                fw_reads = fw_writes = 0;
+                fw_polls(3);
+                said += files_app_dialog_open() || fw_reads != 0 || fw_writes != 0;
+                CHECK(fw_same_file(fw_sw_path, fw_ow_part, strlen(fw_ow_part)));
+            }
+            said += files_app_dialog_open();
+            fw_held_close();
+            fw_gone(fw_sw_path);                /* and it is done: its file moved away */
+            fw_polls(3);
+            CHECK(!fa_set_wait && !fa_d->lay_wait && !files_app_dialog_open());
+            fw_dlg_shut();
+        } while (fw_sw_n >= at && at < 200);
+        CHECK(at > 8 && at < 200 && held > 4);
+        CHECK_EQ(lost, 0);
+        CHECK_EQ(said, 0);
+        if (said || lost)
+            printf("  S4c: V8: case %d: said or read %u, lost %u times of %u holds\n", i, said, lost, at - 1u);
+    }
+    /* Opened at any hold of a copy that fails (the disk is full): it waits
+     * for the program first, nothing said yet; closed, the disk's words. */
+    uint32_t at = 0;
+    fw_sw_path = DESK_LAYOUT_FILE;
+    fw_sw_text = NULL;
+    do {
+        at++;
+        fw_gone(FW_DAMAGED);
+        fw_lay_boot(FW_BROKEN, sizeof(FW_BROKEN) - 1u);
+        fa_d->lay_on = true;
+        fw_held = NULL;
+        fw_sw_n = 0;
+        fw_sw_at = at;
+        fw_wleft = 0;
+        fw_wnospc = true;
+        fw_hold_hook = fw_open_hook;
+        CHECK_EQ(fa_lay_save("a test"), 0);
+        fw_hold_hook = NULL;
+        CHECK(fw_held ? fa_d->lay_wait && !files_app_dialog_open() : fw_dlg_says(FW_FULL));
+        fw_held_close();
+        fw_polls(3);
+        CHECK(fw_dlg_says(FW_FULL) && !fa_d->lay_wait);
+        fw_wnospc = false;
+        fw_wleft = -1;
+        CHECK(fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, sizeof(FW_BROKEN) - 1u));
+        fw_dlg_shut();
+    } while (fw_sw_n >= at && at < 200);
+    CHECK(at > 6 && at < 200);
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* V8: the stop's limit for the other actions, each at Shut down with the
+ * time running out: 0, an undo's copy back to the other filesystem, its
+ * removal failing; 1, a move at the delete of its original: the whole
+ * original keeps its hidden name; 2, the same move's copy changed by
+ * another program: left under its own name, not renamed any more; 3, Move
+ * to Trash at its info file. It returns, and no item is lost. */
+static void test_s4c_stop_others(void)
+{
+    char head[4];
+    fw_xfs_mount();
+    fw_d2_begin();
+    for (int k = 0; k < 4; k++) {
+        fw_undo_empty();
+        fw_files_fresh();
+        fw_disk = true;
+        fw_bigfile("/home/user/x1/so.txt", 9000);
+        fw_ticks = 1000;
+        if (k == 0) {
+            fw_xmove_all();
+            fw_ctrl('z');
+            CHECK(fw_poll_copying(40));
+        } else if (k == 1) {
+            fw_xmove_begin();
+            CHECK(fw_poll_move_del(200));
+        } else if (k == 2) {
+            fw_xmove_begin();
+            CHECK(fw_poll_paste_copying(40));
+            fw_overwrite("/home/user/x2/.madire-move-1", 'z', 4);
+        } else {
+            fw_go("/home/user/x1");
+            fw_ctrl('a');
+            fw_key(KEY_DELETE, 0, 0);
+            for (int i = 0; i < 50 && !fa_jinfo_made; i++)
+                files_app_poll(++fw_now);
+            CHECK(fa_jinfo_made);
+        }
+        fw_klog_clear();
+        fw_ticks = 1000;
+        fw_save_ticks = 160;
+        fw_tick = k == 1 ? FILES_APP_STOP_TICKS : k == 2 ? 160 : 0;     /* 2: late after the removal's first step */
+        if (k == 0 || k == 3)
+            fw_ops.remove = fw_busy_remove;
+        uint32_t looks = fw_looks;
+        fw_shutdown();
+        looks = fw_looks - looks;
+        fw_tick = 0;
+        fw_ops.remove = NULL;
+        fw_save_ticks = 0;
+        CHECK(fa_job == FA_JOB_NONE && fa_end_at == 0 && fw_holds == 0);
+        CHECK(looks < 40 && (k == 1 || k == 2 || fw_ticks <= 1000u + FILES_APP_STOP_TICKS + 160u));
+        CHECK(fw_klog_has("Files: action stopped (shutting down)"));
+        if (k == 0) {
+            CHECK(fw_size("/home/user/x2/so.txt") == 9000 && !fw_exists("/home/user/x1/so.txt"));
+            CHECK(fw_exists("/home/user/x1/.madire-undo-1"));
+            CHECK(fw_klog_has("Files: undo: no time was left to remove the temporary copy /home/user/x1/.madire-undo-1 "
+                              "(shutting down): left as it is"));
+        } else if (k == 1) {
+            CHECK(fw_size("/home/user/x2/so.txt") == 9000 && fw_size("/home/user/x1/.madire-move-del-1") == 9000);
+            CHECK(!fw_exists("/home/user/x1/so.txt (kept by move)"));
+            CHECK(fw_klog_has("it is kept as '/home/user/x1/.madire-move-del-1'"));
+        } else if (k == 2) {
+            CHECK(fw_size("/home/user/x1/so.txt") == 9000);
+            CHECK(fw_cat("/home/user/x2/.madire-move-1", head, sizeof(head)) >= 3 && head[0] == 'z');
+            CHECK(!fw_exists("/home/user/x2/so.txt (partial copy by move)"));
+            CHECK(fw_klog_has("Files: move: the temporary copy /home/user/x2/.madire-move-1 is left as it is"));
+        } else {
+            CHECK(fw_size("/home/user/x1/so.txt") == 9000 && !fw_exists(TRASH_DIR "/files/so.txt"));
+            CHECK(fw_exists(TRASH_DIR "/info/so.txt.trashinfo"));
+            CHECK(fw_klog_has("Files: the info file " TRASH_DIR "/info/so.txt.trashinfo could not be removed (no time was "
+                              "left): left as it is"));
+        }
+        fw_gone("/home/user/x1/so.txt");
+        fw_gone("/home/user/x2/so.txt");
+        fw_gone("/home/user/x1/.madire-undo-1");
+        fw_gone("/home/user/x1/.madire-move-del-1");
+        fw_gone("/home/user/x2/.madire-move-1");
+        fw_gone(TRASH_DIR "/info/so.txt.trashinfo");
+        fw_gone("/home/user/x1/so.txt (kept by move)");
+        fw_gone("/home/user/x2/so.txt (partial copy by move)");
+        fw_disk = false;
+        fw_dlg_shut();
+        fw_files_close();
+    }
+    fw_d2_end();
+}
+
+/* V3 (the worst case): a stop that never ends (the test option stophold),
+ * then saves that never end (savehold): each ends at its own limit, the
+ * old files and the source whole, and files_app_end returns. */
+static void test_s4c_worst(void)
+{
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    const char *old = FW_SET_TEXT("dark", "rose", "sand", "medium");
+    fw_xfs_mount();
+    fw_d2_begin();
+    fw_undo_empty();
+    fw_disk = true;
+    fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+    (void)fw_set_boot(old);
+    fw_files_fresh();
+    fw_dir("/home/user/x1/Big");
+    fw_file("/home/user/x1/Big/f0", "source\n");
+    files_app_stophold_option(true);
+    files_app_savehold_option(true);
+    fw_xmove_begin();
+    for (int i = 0; i < 5000 && !fw_exists("/home/user/x2/.madire-move-1"); i++)
+        files_app_poll(++fw_now);
+    fw_polls(20);
+    CHECK(fa_job == FA_JOB_PASTE);
+    files_app_settings_save(&teal, "the mode");
+    fa_d->lay_wait = true;
+    fa_d->lay_why = "a move";
+    fw_klog_clear();
+    fw_ticks = 1000;
+    fw_tick = 1;
+    files_app_end("shutting down");
+    fw_tick = 0;
+    files_app_stophold_option(false);
+    files_app_savehold_option(false);
+    CHECK(fw_ticks >= 1000u + FILES_APP_STOP_TICKS + FILES_APP_FLUSH_TICKS &&
+          fw_ticks <= 1000u + FILES_APP_STOP_TICKS + FILES_APP_FLUSH_TICKS + 40u);
+    CHECK(fw_klog_has("Files: the saves that wait are held (the test option savehold)"));
+    CHECK(fw_klog_has("settings: not saved (the mode): no time was left") &&
+          fw_klog_has("Files: desktop: the icon places not saved (a move): no time was left"));
+    CHECK(fw_same_file(SETTINGS_FILE, old, strlen(old)) && fw_same_file(DESK_LAYOUT_FILE, FW_GOOD, sizeof(FW_GOOD) - 1u));
+    CHECK(fw_same_file("/home/user/x1/Big/f0", "source\n", 7) && fa_job == FA_JOB_NONE && fa_end_at == 0);
+    fw_gone("/home/user/x1/Big/f0");
+    fw_gone("/home/user/x2/.madire-move-1/f0");
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x1/Big"), 0);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/x2/.madire-move-1"), 0);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_dlg_shut();
+    fw_files_close();
+    fw_d2_end();
+}
+
+/* 1.6a S4c-2 (backlog 192): the part of the header that moves the window,
+ * right before the next paint after a change of width; none left: -1. */
+static void test_s4c_grip(void)
+{
+    struct rect r = fa_env.files->r, g = fa_env.files->grip;
+    bool open = fa_env.files->open;
+    fa_env.files->open = true;
+    fa_grip_w = 0;
+    files_app_grip();
+    g = fa_env.files->grip;
+    CHECK(g.w > 0 && g.h == 48);
+    fa_env.files->r.w = r.w + 200;
+    files_app_grip();
+    CHECK(fa_env.files->grip.x != g.x || fa_env.files->grip.w != g.w);
+    fa_env.files->r.x += 7;                     /* a move alone: the same grip, relative to the window */
+    g = fa_env.files->grip;
+    files_app_grip();
+    CHECK(fa_env.files->grip.x == g.x && fa_env.files->grip.w == g.w);
+    fa_env.files->r.w = 200;                    /* narrower than any window gets */
+    files_app_grip();
+    CHECK_EQ(fa_env.files->grip.w, -1);
+    fa_env.files->r = r;
+    files_app_grip();
+    fa_env.files->open = open;
+}
+
 int main(void)
 {
     printf("test_ui_fileswire\n");
@@ -5878,5 +8046,36 @@ int main(void)
     RUN(test_d2_upgrade);
     RUN(test_d2_renamed);
     RUN(test_d2_waits);
+    RUN(test_s4c_damaged);              /* 1.6a S4c-2: R-26 (written first) */
+    RUN(test_s4c_copy_fails);
+    RUN(test_s4c_oversize);
+    RUN(test_s4c_changed_since);
+    RUN(test_s4c_set_load);             /* 1.6a S4c-2: C4's saved settings */
+    RUN(test_s4c_set_save);
+    RUN(test_s4c_set_fails);
+    RUN(test_s4c_set_kept);
+    RUN(test_s4c_set_waits);
+    RUN(test_s4c_cut);
+    RUN(test_s4c_put_back);             /* 1.6a S4c-2: the review's F1 to F7 (written first) */
+    RUN(test_s4c_swap);
+    RUN(test_s4c_unread_says);
+    RUN(test_s4c_dead_mark);
+    RUN(test_s4c_flush);
+    RUN(test_s4c_flush_late);
+    RUN(test_s4c_files_trash);
+    RUN(test_s4c_held);                 /* 1.6a S4c-2: the second review's R1 to R5 (written first) */
+    RUN(test_s4c_held_late);
+    RUN(test_s4c_new_left);
+    RUN(test_s4c_stop_limit);
+    RUN(test_s4c_half_left);
+    RUN(test_s4c_same_second);
+    RUN(test_s4c_short_writes);
+    RUN(test_s4c_new_open);
+    RUN(test_s4c_new_taken);
+    RUN(test_s4c_judged_again);
+    RUN(test_s4c_opened_written);
+    RUN(test_s4c_stop_others);
+    RUN(test_s4c_worst);
+    RUN(test_s4c_grip);
     return unit_report("test_ui_fileswire");
 }

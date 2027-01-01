@@ -395,6 +395,46 @@ static void test_glow_light(void)
     free(pix);
 }
 
+/* 1.6a S4c-2: the eight background colours: each fills only the area asked
+ * for with its theme's one colour; a setup gives the picture again; a
+ * number out of the list gives the first colour. */
+static void test_solids(void)
+{
+    static const uint32_t want[2][WP_SOLIDS] = {
+        { 0x0B1220, 0x16406E, 0x0F4440, 0x3D3222, 0x4A2A20, 0x4A1F32, 0x3B1F4A, 0x2B3442 },
+        { 0xC6D3E8, 0xCFE0F4, 0xCFE6DF, 0xEFE6D6, 0xF3DDD3, 0xF3DAE2, 0xE6DAF0, 0xE2E6EC },
+    };
+    struct wallpaper wp;
+    uint8_t *pix = malloc(64 * 48 * 4);
+    struct surface s;
+    CHECK(surface_init(&s, pix, 64, 48, 64 * 4, 4));
+    wallpaper_setup_glow(&wp, 64, 48, 4);
+    CHECK_EQ(wp.solid, 0);
+    for (int light = 0; light < 2; light++)
+        for (uint8_t k = 1; k <= WP_SOLIDS; k++) {
+            CHECK_EQ(wallpaper_solid_rgb(light == 1, k), want[light][k - 1]);
+            memset(pix, 0, 64 * 48 * 4);
+            wp.light_theme = light == 1;
+            wp.solid = k;
+            wallpaper_render(&s, &wp, (struct rect){ 5, 6, 20, 10 });
+            int in = 0, out = 0;
+            for (uint32_t y = 0; y < 48; y++)
+                for (uint32_t x = 0; x < 64; x++) {
+                    bool inside = x >= 5 && x < 25 && y >= 6 && y < 16;
+                    uint32_t v = surface_get(&s, x, y);
+                    in += inside && v == want[light][k - 1];
+                    out += !inside && v != 0;
+                }
+            CHECK_EQ(in, 200);
+            CHECK_EQ(out, 0);
+        }
+    CHECK_EQ(wallpaper_solid_rgb(false, 0), want[0][0]);
+    CHECK_EQ(wallpaper_solid_rgb(true, WP_SOLIDS + 1), want[1][0]);
+    wallpaper_setup_glow(&wp, 64, 48, 4);
+    CHECK_EQ(wp.solid, 0);
+    free(pix);
+}
+
 /* 1.6a S4b: the smooth faint logo. Against the stepped one on the same
  * ground: exactly the same pixels are touched (the shape and outline);
  * every smooth colour lies between the first and the last of the six; at
@@ -479,6 +519,7 @@ int main(void)
     RUN(test_generated);
     RUN(test_glow);
     RUN(test_glow_light);
+    RUN(test_solids);
     RUN(test_logo_smooth);
     return unit_report("wallpaper");
 }

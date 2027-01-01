@@ -213,6 +213,8 @@ void desktop_draw_background(struct surface *s, const struct desktop_layout *l, 
     if (ui_rect_empty(c.clip))
         return;
     wallpaper_render(s, wp, c.clip);
+    if (wp->solid)                      /* 1.6a S4c-2: a plain colour, no logo */
+        return;
     /* 1.6a R1: the faint logo; no colour steps in Light since S4b, in both
      * themes since S4c (R-25). */
     wp_logo_paint_smooth(s, c.clip, l->lox, l->loy, l->ls, WP_GLOW_LOGO_OPACITY);

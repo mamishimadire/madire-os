@@ -237,6 +237,7 @@
 #define UI_TILE_FILES       0x1E6FD9u   /* 1.6a R4-2c: the apps' tile colours (C7.3) */
 #define UI_TILE_CONSOLE     0x334155u
 #define UI_TILE_ABOUT       0x0F2A4Au
+#define UI_TILE_SETTINGS    0x475569u   /* 1.6a S4c-2 (R-24) */
 #define UI_TILE_PIN         0x334155u   /* a tile with no app colour (a pinned item, a window): slate */
 #define UI_TILE_ICON        0xFFFFFFu   /* an icon on an app's tile (1.6a S4b: the edge is the theme's) */
 #define UI_WM_TIP_TICKS  50u    /* 1.5 stage 15f: the tooltip after 500 ms at 100 Hz */
@@ -280,7 +281,8 @@ struct ui_window {
     /* 1.6a R3: the 48 dp integrated header (Files): no icon or title drawn
      * (the client paints its header there), the title-bar buttons d(8)
      * down; only `grip` (relative to r; set by the client as it lays out;
-     * empty: the whole header left of the buttons) drags, double-clicks
+     * empty: the whole header left of the buttons; 1.6a S4c-2: a width
+     * below 0: no part of it) drags, double-clicks
      * and takes the window menu, the rest of the header is the body's. */
     bool header;
     struct rect grip;

@@ -698,7 +698,7 @@ if [ -n "$DT_ISO" ]; then
     DT_UNTIL="" desktop_boot "$S4B_L1" "$DT_ISO" 1024x768 screen rel:-1000,-1000 "type:{ctrl+alt+t}" \
         "type:theme{ret}" "wait:Theme: Light." fsync wshot "kseq:meta_l:down,e,meta_l:up" fsync wshot \
         to:m click fsync wshot "kseq:esc" \
-        to:apps click "wait:desktop: App grid opened by the mouse, 3 apps, 6 x 4 a page" fsync wshot "kseq:esc" \
+        to:apps click "wait:desktop: App grid opened by the mouse, 4 apps, 6 x 4 a page" fsync wshot "kseq:esc" \
         to:dspace rpress rrelease fsync wshot "kseq:esc" \
         to:m click "to:row@Power..." click fsync wshot "kseq:esc" --shadow "$S4B_SHP"
 else : > "$S4B_L1"; fi
@@ -836,3 +836,561 @@ else
     fail "[1.6] S4b: T6: no cache and no surfaces: $(grep -E '^Desktop: (theme|window|background)' "$S4B_L6" | cut -c1-120 | tr '\n' ' ') $(s4b_bad "$S4B_O6")"
 fi
 echo "      [1.6] S4b: the sessions: $(( $(date +%s) - S4B_T0 )) s (report only)"
+
+# ---- 1.6a S4c-2 (docs/plans/1.6.md R-24 to R-27, C4; the owner's GO of 1 Jan 2027) ----
+
+# Its 17 scenes and their contrast are at the end of part static (for this
+# part's time: docs/plans/1.6.md, section H3, "S4c after its pre-code report").
+S4C_W=$OUT/s4c
+rm -rf "$S4C_W"
+mkdir -p "$S4C_W"
+
+section "[1.6] S4c: Settings in the real kernel: kept across a restart (session U1, U2); every control by the pointer (U3); the theme command and the View menu agree with it, at 800x600 with no cache and no surfaces (U4); damaged files (U5); a later version's file, an icon places file too big to copy (U6, U7); /home read-only (U8); turned off and restarted while saves wait (U9 to U12), a copy runs (U13, U14), a stop never ends (U15) or a program writes the icon places' file (U16)"
+# U1 (Disk mode, no settings file yet, the keyboard only): Super+I, then
+# Tab, the arrows and Enter: Light, Orange, Strong, Ocean, Small icons and
+# Auto arrange, each saved at once; Align to grid, greyed then, is skipped
+# by Tab; Super+I with the power dialog open does nothing; Shut down. U2
+# (the same disk): the very first frame is already right; the theme command
+# saves too; on the disk then the one change, the icon places' file as U1
+# left it. U3 (Live mode, the pointer; Files open behind): every page and
+# kind of control, the whole screen after each, the window minimised,
+# raised, made larger, maximised and closed, opened by the M panel's tile,
+# the App grid and Super+I. U4: a change made elsewhere shows in the open
+# window at once. U5: both files damaged: the defaults; a change of a
+# setting writes the settings file only; the first icon moved copies the
+# damaged icon places file, byte for byte, before it is replaced. U6: a
+# later version's settings file is never written over; an icon places file
+# over its limit (40,000 bytes) is not copied and not replaced, and the
+# message says what to do: the file moved away at the Console, the next
+# move of an icon is saved. U7 (the same disk): the place comes back and no
+# message appears. U8: a disk mounted read-only: the note, nothing saved.
+# U9 to U16: Madire turned off and restarted while saves wait, a file action
+# runs or a program has the icon places' file open (below).
+S4C_T0=$(date +%s)
+S4C_CONF=/home/user/.config/madire
+S4C_SAVED="settings: saved"
+S4C_LAYNO="Files: desktop: the icon places not saved"
+s4c_log() { printf '%s/serial-s4c-%s.log' "$OUT" "$1"; }
+# s4c_show <log> <output> <session>: the lines the checks read, into the job's log.
+s4c_show() {
+    grep -E "^(settings: |Desktop: (theme|accent|background|glass|shown|text|the M menu)|Theme: |Files: desktop: |files: (dialog|desk (cells|layout))|desktop: shortcut|Power: )" "$1" |
+        head -n 90 | cut -c1-200 | sed 's/^/      /'
+    grep -E "^(SCREEN|WSCREEN|WSAME|WAIT|EVENTS|MENUS|PACKETS|RESIZE|qmp_desktop)" <<< "$2" | cut -c1-200 | sed "s/^/      $3: /"
+}
+s4c_lines() { grep -E "^(settings: [^s]|settings: saved|Desktop: (theme|accent|background|glass)|files: dialog text|Files: desktop: the (icon places|damaged))" "$1" | tail -n 14 | cut -c1-170 | tr '\n' ' '; }
+# s4c_mk <name> <tree> [KiB]: a partitioned image of the tree.
+S4C_OK=1
+s4c_mk() {
+    disk_mkfs "$S4C_W/$1-fs.img" "${3:-4096}" 1024 256 256 "$2" > "$S4C_W/$1-mkfs.txt" 2>&1 &&
+        disk_image mbr "$S4C_W/$1-fs.img" "$S4C_W/$1.img" > /dev/null 2>&1 || S4C_OK=0
+}
+# s4c_tree <name>: a home with a.txt and b.txt on the Desktop.
+s4c_tree() {
+    local d
+    for d in Desktop Documents Downloads Pictures Music Videos; do mkdir -p "$S4C_W/$1/user/$d"; done
+    printf 'alpha\n' > "$S4C_W/$1/user/Desktop/a.txt"
+    printf 'beta\n' > "$S4C_W/$1/user/Desktop/b.txt"
+}
+# s4c_disk <name>: what the disk holds: S4C_SET and S4C_LAY (the files, | for
+# a line end), S4C_LS (the folder's names), S4C_DSK (the Desktop's files),
+# S4C_FRC and S4C_FX (e2fsck -fn); the partition stays in part.img.
+s4c_disk() {
+    local p=$S4C_W/part.img fsck
+    disk_image extract "$S4C_W/$1.img" "$p" > /dev/null 2>&1 || S4C_OK=0
+    S4C_SET=$(disk_debugfs "$p" "cat /user/.config/madire/settings" 2>/dev/null | tr '\n' '|')
+    S4C_LAY=$(disk_debugfs "$p" "cat /user/.config/madire/desktop-layout" 2>/dev/null | tr '\n' '|')
+    S4C_LS=$(disk_debugfs "$p" "ls -p /user/.config/madire" 2>/dev/null | awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 }' | LC_ALL=C sort | tr '\n' ' ')
+    S4C_DSK="a.txt=$(disk_debugfs "$p" "cat /user/Desktop/a.txt") b.txt=$(disk_debugfs "$p" "cat /user/Desktop/b.txt")"
+    fsck=$(disk_fsck "$p"); S4C_FRC=$?
+    S4C_FX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$fsck")
+    echo "      on disk: [$S4C_LS] settings [$S4C_SET] places [$(cut -c1-300 <<< "$S4C_LAY")] $(tr '\n' ' ' <<< "$S4C_DSK"); e2fsck -fn exit $S4C_FRC${S4C_FX:+: $S4C_FX}"
+}
+# s4c_sha <path in the partition just read>: the file's SHA-256.
+s4c_sha() { disk_debugfs "$S4C_W/part.img" "cat $1" 2>/dev/null | sha256sum | cut -d' ' -f1; }
+s4c_clean() { [ "$S4C_OK" -eq 1 ] && [ "$S4C_FRC" -eq 0 ] && [ -z "$S4C_FX" ] && [ "$S4C_DSK" = "a.txt=alpha b.txt=beta" ]; }
+S4C_OFF=(to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)")
+S4C_OPEN="kseq:meta_l:down,i,meta_l:up"
+desktop_iso "s4cdisk" "test=desktop desktoplog mouselog" ""
+S4C_ISO=$DT_ISO
+s4c_tree u1
+s4c_mk u1 "$S4C_W/u1"
+S4C_L1=$(s4c_log 1)
+DT_OUT=""; DT_EXITED=no
+if [ -n "$S4C_ISO" ] && [ "$S4C_OK" -eq 1 ]; then
+    DT_DISK="$S4C_W/u1.img" desktop_boot_end "$S4C_L1" "$S4C_ISO" 1024x768 ready rel:-1000,-1000 "wait:$(d2_read 2)" fsync \
+        "$S4C_OPEN" fsync wshot "kseq:down,ret" fsync "kseq:tab,right,ret" "wait:$S4C_SAVED: the mode: Light, Blue, Wallpaper, Medium" fsync wshot \
+        "kseq:tab,right,right,right,right,ret" "wait:$S4C_SAVED: the accent: Light, Orange, Wallpaper, Medium" fsync \
+        "kseq:tab,right,ret" "wait:$S4C_SAVED: the glass: Light, Orange, Wallpaper, Strong" fsync wshot \
+        "kseq:tab,down,ret" fsync "kseq:tab,right,right,ret" "wait:$S4C_SAVED: the background: Light, Orange, Ocean, Strong" fsync wshot \
+        "kseq:tab,down,ret" fsync "kseq:tab,left,ret" "wait:$(d2_set "the icons' size" Small off on shown)" fsync \
+        "kseq:tab,ret" "wait:$(d2_set "Auto arrange" Small on on shown)" fsync "kseq:tab" fsync wshot \
+        to:m click "to:row@Power..." click "$S4C_OPEN" fsync wshot "kseq:esc" "kseq:esc" fsync wshot "${S4C_OFF[@]}" --diskmode rw
+else : > "$S4C_L1"; fi
+S4C_O1=$DT_OUT
+s4c_show "$S4C_L1" "$S4C_O1" U1
+s4c_disk u1
+S4C_LAY1=$S4C_LAY
+if [ "$(grep -cxF "settings: no settings file; the defaults used" "$S4C_L1")" -eq 1 ] &&
+   d2_order "$S4C_L1" "settings: no settings file; the defaults used" "desktop: shortcut Super+I" "$S4C_SAVED: the mode: Light, Blue, Wallpaper, Medium" "Desktop: theme Light" \
+       "$S4C_SAVED: the accent: Light, Orange, Wallpaper, Medium" "Desktop: accent Orange" "$S4C_SAVED: the glass: Light, Orange, Wallpaper, Strong" "Desktop: glass Strong (160/256)" \
+       "$S4C_SAVED: the background: Light, Orange, Ocean, Strong" "Desktop: background Ocean" "$(d2_set "the icons' size" Small off on shown)" "files: desk view size=2 auto=0 align=1 show=1 free=0" \
+       "$(d2_set "Auto arrange" Small on on shown)" "files: desk view size=2 auto=1 align=1 show=1 free=0" &&
+   [ "$(grep -c "^$S4C_SAVED: " "$S4C_L1")" -eq 4 ] && d2_all_ws 1 5 1024x768 "$S4C_O1"; then
+    pass "[1.6] S4c: U1: with no settings file the defaults; Settings opened by Super+I and used with the keyboard alone (Tab, the arrows, Enter): Light, Orange, Strong glass, the Ocean background, Small icons and Auto arrange change the whole desktop at once, each setting saved once; Tab then skips Align to grid, greyed; five screens pixel for pixel"
+else
+    fail "[1.6] S4c: U1: the keyboard: $(s4c_lines "$S4C_L1") $(s4b_bad "$S4C_O1")"
+fi
+if [ "$(grep -cxF "desktop: shortcut Super+I" "$S4C_L1")" -eq 1 ] && d2_all_ws 6 7 1024x768 "$S4C_O1" && d2_health "$S4C_L1" "$S4C_O1" &&
+   d2_order "$S4C_L1" "desktop: dialog Power closed (Esc)" "desktop: close Settings (Esc)" && s4c_clean && [ "$S4C_LS" = "desktop-layout settings " ] &&
+   [ "$S4C_SET" = "madire-settings 1|mode=light|accent=orange|background=ocean|glass=strong|" ] &&
+   grep -q '^madire-desktop-layout 2|size=small auto=1 align=1 show=1|' <<< "$S4C_LAY"; then
+    pass "[1.6] S4c: U1: Super+I with the power dialog open does nothing; Esc closes the dialog, then Settings; after Shut down the disk holds the settings file (its five lines) and the icon choices in desktop-layout, no .new left, the user's files unchanged, e2fsck -fn clean; the lines equal the model's, no panic"
+else
+    fail "[1.6] S4c: U1: the dialog and the disk: [$S4C_LS] [$S4C_SET] [$S4C_LAY] e2fsck $S4C_FRC $S4C_FX $(grep -E '^desktop: (shortcut|dialog|close)' "$S4C_L1" | tr '\n' ' ') $(s4b_bad "$S4C_O1")"
+fi
+S4C_L2=$(s4c_log 2)
+DT_OUT=""; DT_EXITED=no
+if [ -n "$S4C_ISO" ] && [ "$S4C_OK" -eq 1 ]; then
+    DT_DISK="$S4C_W/u1.img" desktop_boot_end "$S4C_L2" "$S4C_ISO" 1024x768 screen rel:-1000,-1000 "wait:$(d2_read 2)" fsync wshot \
+        "$S4C_OPEN" fsync to:set@nav-Colours click fsync wshot to:close@Settings click \
+        "type:{ctrl+alt+t}" "type:theme dark{ret}" "wait:$S4C_SAVED: the theme command: Dark, Orange, Ocean, Strong" "type:clear{ret}" fsync wshot \
+        "${S4C_OFF[@]}" --shadow "$S4B_SHP"
+else : > "$S4C_L2"; fi
+S4C_O2=$DT_OUT
+s4c_show "$S4C_L2" "$S4C_O2" U2
+s4c_disk u1
+if awk '/^settings: read from .*\/settings: Light, Orange, Ocean, Strong$/ { r = NR } /^Desktop: theme Light \(saved\)$/ { t = NR } /^Desktop: accent Orange \(saved\)$/ { a = NR }
+        /^Desktop: background Ocean \(saved\)$/ { b = NR } /^Desktop: shown on 1024x768x32 / { s = NR } /^display: frame / && !f { f = NR }
+        END { exit !(r && t && a && b && s && f && r < t && t < s && a < s && b < s && s < f) }' "$S4C_L2" &&
+   grep -qE "^SCREEN 1 size=1024x768 differ=0 " <<< "$S4C_O2" && d2_all_ws 1 2 1024x768 "$S4C_O2"; then
+    pass "[1.6] S4c: U2: after the restart the settings are read before the first frame, which is already Light, Orange, on Ocean: never a Dark flash; the icons Small and packed, Settings shows every choice: three screens pixel for pixel"
+else
+    fail "[1.6] S4c: U2: the restart: $(s4c_lines "$S4C_L2") $(grep -E '^(SCREEN|MARKER)' <<< "$S4C_O2" | cut -c1-200 | tr '\n' ' ') $(s4b_bad "$S4C_O2")"
+fi
+if d2_order "$S4C_L2" "madire> theme dark" "$S4C_SAVED: the theme command: Dark, Orange, Ocean, Strong" "Theme: Dark." &&
+   [ "$(grep -c "^$S4C_SAVED: " "$S4C_L2")" -eq 1 ] && s4c_clean && [ "$S4C_LS" = "desktop-layout settings " ] &&
+   [ "$S4C_SET" = "madire-settings 1|mode=dark|accent=orange|background=ocean|glass=strong|" ] && [ -n "$S4C_LAY" ] && [ "$S4C_LAY" = "$S4C_LAY1" ] &&
+   d2_ws 3 1024x768 "$S4C_O2" && d2_health "$S4C_L2" "$S4C_O2"; then
+    pass "[1.6] S4c: U2: theme dark at the Console answers Theme: Dark. and is saved as Settings' choice is; on the disk only the mode changed, the icon places' file byte for byte as it was; the screen pixel for pixel, the lines equal the model's, e2fsck -fn clean, no panic"
+else
+    fail "[1.6] S4c: U2: the theme command: $(grep '^Theme: ' "$S4C_L2" | tr '\n' ' ') [$S4C_LS] [$S4C_SET] e2fsck $S4C_FRC $(s4b_bad "$S4C_O2")"
+fi
+S4C_L3=$(s4c_log 3)
+desktop_iso "s4clive" "test=desktop livehome desktoplog mouselog" ""
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$S4C_L3" "$DT_ISO" 1024x768 ready rel:-1000,-1000 "wait:$(d2_read 0)" "kseq:meta_l:down,e,meta_l:up" fsync \
+        to:m click "to:row@Settings" click fsync wshot to:set@card-0 click fsync to:set@mode-1 click "wait:Desktop: theme Light" fsync wshot \
+        to:set@accent-6 click "wait:Desktop: accent Purple" fsync wshot to:set@glass-0 click "wait:Desktop: glass Subtle (220/256)" fsync wshot \
+        to:set@nav-Background click fsync to:set@tile-7 click "wait:Desktop: background Plum" fsync wshot to:set@tile-0 click "wait:Desktop: background Wallpaper" fsync wshot \
+        to:set@nav-Desktop click fsync to:set@size-2 click "wait:$(d2_set "the icons' size" Large off on shown)" fsync to:set@auto click "wait:$(d2_set "Auto arrange" Large on on shown)" fsync \
+        to:set@align click fsync wshot to:set@show click "wait:$(d2_set "Show desktop icons" Large on on hidden)" fsync wshot \
+        to:set@nav-About click fsync to:set@copy click "wait:Desktop: text copied: 100 bytes (the Settings window)" fsync wshot \
+        to:min@Settings click fsync "$S4C_OPEN" fsync wshot to:edge-right@Settings resize:60,0 fsync wshot \
+        to:max@Settings click fsync wshot to:close@Settings click fsync \
+        to:apps click "wait:desktop: App grid opened by the mouse, 4 apps, 6 x 4 a page" to:gitem@Settings click fsync wshot "kseq:esc" fsync wshot
+else : > "$S4C_L3"; fi
+S4C_O3=$DT_OUT
+s4c_show "$S4C_L3" "$S4C_O3" U3
+if d2_order "$S4C_L3" "Desktop: the M menu opened Settings" "settings: not saved (the mode): Live mode: kept until the power-off" "Desktop: theme Light" "Desktop: accent Purple" \
+       "Desktop: glass Subtle (220/256)" "Desktop: background Plum" "Desktop: background Wallpaper" && d2_all_ws 1 6 1024x768 "$S4C_O3"; then
+    pass "[1.6] S4c: U3: in Live mode, opened by the M panel's tile, with Files behind it: Light, Purple, Subtle glass, the Plum background and the wallpaper again, each by a click, change every window and the taskbar at once; the note says changes last until Madire is turned off and nothing is written: six screens pixel for pixel"
+else
+    fail "[1.6] S4c: U3: the look by the pointer: $(s4c_lines "$S4C_L3") $(s4b_bad "$S4C_O3")"
+fi
+if d2_order "$S4C_L3" "$(d2_set "the icons' size" Large off on shown)" "files: desk view size=1 auto=0 align=1 show=1 free=0" "$(d2_set "Auto arrange" Large on on shown)" \
+       "files: desk view size=1 auto=1 align=1 show=1 free=0" "$(d2_set "Show desktop icons" Large on on hidden)" "files: desk view size=1 auto=1 align=1 show=0 free=0" &&
+   ! grep -q '^Files: desktop: Align to grid: ' "$S4C_L3" && grep -qE '^Desktop: text copied: [1-9][0-9]* bytes \(the Settings window\)$' "$S4C_L3" && d2_all_ws 7 9 1024x768 "$S4C_O3"; then
+    pass "[1.6] S4c: U3: the Desktop page makes the View menu's own changes: Large icons, Auto arrange, no icons shown; a click on Align to grid, greyed, does nothing; About copies its values: three screens pixel for pixel"
+else
+    fail "[1.6] S4c: U3: the Desktop and About pages: $(grep -E '^(Files: desktop: .*icons|Desktop: text)' "$S4C_L3" | tr '\n' ' ') $(s4b_bad "$S4C_O3")"
+fi
+if [ "$(grep -c '^desktop: open Settings ' "$S4C_L3")" -eq 2 ] && ! grep -q "^$S4C_SAVED" "$S4C_L3" && d2_all_ws 10 14 1024x768 "$S4C_O3" && d2_health "$S4C_L3" "$S4C_O3"; then
+    pass "[1.6] S4c: U3: minimised, then back by Super+I (one window only), made 60 wider, maximised, closed, and opened again from the App grid, on Home; Esc closes it: five screens pixel for pixel; the lines equal the model's, no panic"
+else
+    fail "[1.6] S4c: U3: the window: $(grep -E '^desktop: (open|minimise|restore|resize|maximise|close) ' "$S4C_L3" | tr '\n' ' ') $(s4b_bad "$S4C_O3")"
+fi
+S4C_L4=$(s4c_log 4)
+desktop_iso "s4cplain" "test=desktop desktopnocache desktopnosurface livehome desktoplog mouselog" "resolution: 800x600x24"
+DT_OUT=""
+if [ -n "$DT_ISO" ]; then
+    DT_UNTIL="" desktop_boot "$S4C_L4" "$DT_ISO" 800x600 ready rel:-1000,-1000 "wait:$(d2_read 0)" fsync "type:{ctrl+alt+t}" "$S4C_OPEN" fsync \
+        to:set@nav-Colours click fsync wshot to:task@Console click "type:theme light{ret}" "wait:Desktop: theme Light" "type:clear{ret}" fsync to:task@Settings click fsync wshot \
+        to:set@accent-1 click "wait:Desktop: accent Teal" fsync wshot to:set@nav-Background click fsync to:set@tile-3 click "wait:Desktop: background Pine" fsync wshot \
+        to:set@nav-Desktop click fsync to:min@Settings click to:min@Console click fsync \
+        "kseq:ctrl:down,shift:down,2,shift:up,ctrl:up" "wait:$(d2_set "the icons' size" Large off on shown)" fsync \
+        to:dspace rpress rrelease to:row@View "to:row@Large icons" "to:row@Auto arrange icons" click "wait:$(d2_set "Auto arrange" Large on on shown)" fsync \
+        to:task@Settings click fsync wshot --shadow "$S4B_SHP"
+else : > "$S4C_L4"; fi
+S4C_O4=$DT_OUT
+s4c_show "$S4C_L4" "$S4C_O4" U4
+if grep -qxF "Desktop: window Settings drawn on exposure (test option desktopnosurface)" "$S4C_L4" &&
+   d2_order "$S4C_L4" "Theme: Light (until the computer restarts)." "Desktop: theme Light" "Desktop: accent Teal" "Desktop: background Pine" \
+       "$(d2_set "the icons' size" Large off on shown)" "$(d2_set "Auto arrange" Large on on shown)" &&
+   d2_all_ws 1 5 800x600 "$S4C_O4" && d2_health "$S4C_L4" "$S4C_O4"; then
+    pass "[1.6] S4c: U4: at 800x600x24, with no background cache and no window surfaces: theme light typed at the Console while Settings is open turns its Mode to Light; the size and Auto arrange chosen on the desktop show on its Desktop page; an accent and a background change the whole screen: five screens pixel for pixel; the lines equal the model's, no panic"
+else
+    fail "[1.6] S4c: U4: changes made elsewhere: $(grep -E '^(Theme: |Desktop: (theme|accent|window Settings|background [A-Z])|Files: desktop: .*icons)' "$S4C_L4" | cut -c1-120 | tr '\n' ' ') $(s4b_bad "$S4C_O4")"
+fi
+# U5: the damaged icon places file holds a good place for a.txt, then a bad
+# line; an older copy and a settings.new cut short lie beside it.
+s4c_tree u5
+mkdir -p "$S4C_W/u5/user/.config/madire"
+printf 'madire-settings 1\nmode=light\naccent=pink\nbackground=ocean\nglass=strong\n' > "$S4C_W/u5/user/.config/madire/settings"
+printf 'madire-settings 1\nmode=li' > "$S4C_W/u5/user/.config/madire/settings.new"
+printf 'madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n326 206 a.txt\n20 b.txt\n' > "$S4C_W/u5/user/.config/madire/desktop-layout"
+printf 'an older copy\n' > "$S4C_W/u5/user/.config/madire/desktop-layout.damaged"
+S4C_SHA5=$(sha256sum < "$S4C_W/u5/user/.config/madire/desktop-layout" | cut -d' ' -f1)
+S4C_N5=$(stat -c %s "$S4C_W/u5/user/.config/madire/desktop-layout")
+s4c_mk u5 "$S4C_W/u5"
+S4C_L5=$(s4c_log 5)
+# A test boot's glass=subtle is on the screen, and never in the file.
+desktop_iso "s4cglass" "test=desktop desktoplog mouselog glass=subtle" ""
+S4C_ISO5=$DT_ISO
+DT_OUT=""; DT_EXITED=no
+if [ -n "$S4C_ISO5" ] && [ "$S4C_OK" -eq 1 ]; then
+    DT_DISK="$S4C_W/u5.img" desktop_boot_end "$S4C_L5" "$S4C_ISO5" 1024x768 screen rel:-1000,-1000 "wait:$(d2_read 2)" fsync \
+        "$S4C_OPEN" fsync to:set@nav-Colours click fsync to:set@accent-2 click "wait:$S4C_SAVED: the accent: Dark, Green, Wallpaper, Medium" fsync wshot \
+        to:close@Settings click fsync to:dicon@1 press to:dcell@8,2 release "wait:$D2_SAVED (a move): 3 places, 98 bytes" fsync wshot \
+        to:dicon@2 press to:dcell@8,3 release "wait:$D2_SAVED (a move): 3 places, 99 bytes" fsync "${S4C_OFF[@]}"
+else : > "$S4C_L5"; fi
+S4C_O5=$DT_OUT
+s4c_show "$S4C_L5" "$S4C_O5" U5
+s4c_disk u5
+if grep -qxF "settings: $S4C_CONF/settings ignored (a wrong value); the defaults used" "$S4C_L5" && ! grep -qE '^Desktop: (theme|accent .*saved|background [A-Z])' "$S4C_L5" &&
+   grep -qE "^SCREEN 1 size=1024x768 differ=0 " <<< "$S4C_O5" && grep -qxF "Desktop: glass Subtle (220/256)" "$S4C_L5" &&
+   d2_order "$S4C_L5" "$S4C_SAVED: the accent: Dark, Green, Wallpaper, Medium" "Desktop: accent Green" &&
+   ! awk -v m="$S4C_SAVED: the accent: Dark, Green, Wallpaper, Medium" '{ l = l "\n" $0 } $0 == m { print l; exit }' "$S4C_L5" | grep -qE '^Files: desktop: the (icon places (saved|not saved)|damaged)' &&
+   [ "$S4C_SET" = "madire-settings 1|mode=dark|accent=green|background=wallpaper|glass=medium|" ] && d2_ws 1 1024x768 "$S4C_O5"; then
+    pass "[1.6] S4c: U5: a damaged settings file (a colour that is not in the list) is ignored whole: the defaults, the first frame too, the file left alone until a setting changes, then replaced by a good one; the test boot's glass=subtle is shown but not saved; the settings' save never touches the icon places' file; two screens pixel for pixel"
+else
+    fail "[1.6] S4c: U5: a damaged settings file: $(s4c_lines "$S4C_L5") [$S4C_SET] $(s4b_bad "$S4C_O5")"
+fi
+if s4c_clean && d2_order "$S4C_L5" "Files: desktop: the icon places file was refused (a bad line): the icons arranged" \
+       "Files: desktop: the damaged icon places file copied to $S4C_CONF/desktop-layout.damaged: $S4C_N5 bytes" "$D2_SAVED (a move): 3 places, 98 bytes" "$D2_SAVED (a move): 3 places, 99 bytes" &&
+   [ "$(grep -c '^Files: desktop: the damaged icon places file copied' "$S4C_L5")" -eq 1 ] && [ "$(s4c_sha /user/.config/madire/desktop-layout.damaged)" = "$S4C_SHA5" ] &&
+   [ "$S4C_LS" = "desktop-layout desktop-layout.damaged settings " ] &&
+   [ "$S4C_LAY" = "madire-desktop-layout 2|size=medium auto=0 align=1 show=1|20 22 /trash|836 206 a.txt|836 298 b.txt|" ] &&
+   ! grep -q '^files: dialog text' "$S4C_L5" && d2_ws 2 1024x768 "$S4C_O5" && d2_health "$S4C_L5" "$S4C_O5"; then
+    pass "[1.6] S4c: U5: a damaged icon places file is copied once to desktop-layout.damaged, byte for byte ($S4C_N5 bytes, the same SHA-256; the older copy replaced), before the first save replaces it; a second move copies nothing more; on the disk the new places, no .new left (the settings.new cut short removed), e2fsck -fn clean; no message; the screen pixel for pixel, the lines equal the model's, no panic"
+else
+    fail "[1.6] S4c: U5: the damaged icon places file: [$S4C_LS] [$S4C_LAY] copy $(s4c_sha /user/.config/madire/desktop-layout.damaged) (want $S4C_SHA5) e2fsck $S4C_FRC $S4C_FX $(s4c_lines "$S4C_L5") $(s4b_bad "$S4C_O5")"
+fi
+# U6 and U7: 40,000 bytes: a good version line, then lines of places.
+s4c_tree u6
+mkdir -p "$S4C_W/u6/user/.config/madire"
+printf 'madire-settings 2\nmode=sepia\nfont=large\n' > "$S4C_W/u6/user/.config/madire/settings"
+{ printf 'madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n'; yes '20 114 an-old-place.txt'; } | head -c 40000 > "$S4C_W/u6/user/.config/madire/desktop-layout"
+S4C_SHA6=$(sha256sum < "$S4C_W/u6/user/.config/madire/desktop-layout" | cut -d' ' -f1)
+s4c_mk u6 "$S4C_W/u6"
+S4C_L6=$(s4c_log 6)
+S4C_BIG="$S4C_LAYNO (a move): the damaged file is too big to copy, it is kept"
+DT_OUT=""; DT_EXITED=no
+if [ -n "$S4C_ISO" ] && [ "$S4C_OK" -eq 1 ]; then
+    DT_DISK="$S4C_W/u6.img" desktop_boot_end "$S4C_L6" "$S4C_ISO" 1024x768 ready rel:-1000,-1000 "wait:$(d2_read 2)" fsync \
+        to:dicon@1 press to:dcell@4,2 release "wait:$S4C_BIG" fsync wshot "kseq:ret" fsync \
+        "$S4C_OPEN" fsync to:set@nav-Colours click fsync to:set@mode-1 click "wait:Desktop: theme Light" fsync wshot "kseq:ret" fsync \
+        to:set@accent-3 click "wait:Desktop: accent Amber" fsync to:close@Settings click fsync \
+        "type:{ctrl+alt+t}" "type:mv $D2_LAY /home/user/old-layout{ret}{wait:1}" to:min@Console click fsync \
+        to:dicon@1 press to:dcell@8,4 release "wait:$D2_SAVED (a move): 3 places, 98 bytes" fsync wshot \
+        to:task@Console click "type:mv $D2_LAY /home/user/mine{ret}{wait:1}cp /home/user/old-layout $D2_LAY{ret}{wait:2}" to:min@Console click fsync \
+        to:dicon@1 press to:dcell@6,4 release "wait:$S4C_BIG" fsync \
+        to:task@Console click "type:mv $D2_LAY /home/user/put-back{ret}{wait:1}mv /home/user/mine $D2_LAY{ret}{wait:1}" to:min@Console click fsync "${S4C_OFF[@]}"
+else : > "$S4C_L6"; fi
+S4C_O6=$DT_OUT
+s4c_show "$S4C_L6" "$S4C_O6" U6
+s4c_disk u6
+S4C_LATER="the mode): a later version's file is there: kept until the power-off"
+if d2_order "$S4C_L6" "settings: $S4C_CONF/settings ignored (a later version); the defaults used" "settings: not saved ($S4C_LATER" \
+       "files: dialog text Settings can't be saved because a later version's" "Desktop: accent Amber" &&
+   [ "$(grep -c "^files: dialog text Settings can't be saved" "$S4C_L6")" -eq 1 ] && ! grep -q "^$S4C_SAVED" "$S4C_L6" &&
+   [ "$S4C_SET" = "madire-settings 2|mode=sepia|font=large|" ] && d2_ws 2 1024x768 "$S4C_O6"; then
+    pass "[1.6] S4c: U6: a later version's settings file: the defaults; a change is shown but not saved, the message says so once (a second change says nothing more); after Shut down the file is byte for byte as it was; the screen with the message pixel for pixel"
+else
+    fail "[1.6] S4c: U6: a later version's settings file: [$S4C_SET] $(s4c_lines "$S4C_L6") $(s4b_bad "$S4C_O6")"
+fi
+if s4c_clean && d2_order "$S4C_L6" "Files: desktop: the icon places file was refused (too big): the icons arranged" "$S4C_BIG" \
+       "files: dialog text Icon places are not being saved. Damaged file:" "files: dialog text2 $D2_LAY" \
+       "files: dialog text3 Move it to the Trash or a folder to save again." "$D2_SAVED (a move): 3 places, 98 bytes" "$S4C_BIG" &&
+   [ "$(grep -c '^files: dialog text Icon places' "$S4C_L6")" -eq 1 ] && ! grep -q 'damaged icon places file' "$S4C_L6" &&
+   [ "$(s4c_sha /user/old-layout)" = "$S4C_SHA6" ] && [ "$(s4c_sha /user/put-back)" = "$S4C_SHA6" ] && [ "$S4C_LS" = "desktop-layout settings " ] &&
+   [ "$S4C_LAY" = "madire-desktop-layout 2|size=medium auto=0 align=1 show=1|20 22 /trash|836 390 a.txt|20 206 b.txt|" ] &&
+   d2_all_ws 1 3 1024x768 "$S4C_O6" && d2_health "$S4C_L6" "$S4C_O6"; then
+    pass "[1.6] S4c: U6: no dead end: an icon places file too big to copy is never written over; the message, once, names the file, says icon places are not being saved and that moving it to the Trash or a folder lets saving work again; moved away with mv (byte for byte the same file there), the next move of an icon is saved; the same file put back while Madire runs is kept too, byte for byte, at the move after it (F1); the screens pixel for pixel, the lines equal the model's, e2fsck -fn clean, no panic"
+else
+    fail "[1.6] S4c: U6: the file too big to copy: [$S4C_LS] [$(cut -c1-300 <<< "$S4C_LAY")] moved $(s4c_sha /user/old-layout) put back $(s4c_sha /user/put-back) (want $S4C_SHA6) e2fsck $S4C_FRC $S4C_FX $(s4c_lines "$S4C_L6") $(s4b_bad "$S4C_O6")"
+fi
+S4C_L7=$(s4c_log 7)
+DT_OUT=""; DT_EXITED=no
+if [ -n "$S4C_ISO" ] && [ "$S4C_OK" -eq 1 ]; then
+    DT_DISK="$S4C_W/u6.img" desktop_boot_end "$S4C_L7" "$S4C_ISO" 1024x768 ready rel:-1000,-1000 "wait:Files: desktop: icon places read from $D2_LAY: 3 lines" \
+        "wait:$(d2_read 2)" fsync wshot to:dicon@2 press to:dcell@5,1 release "wait:$D2_SAVED (a move): 3 places, 99 bytes" fsync "${S4C_OFF[@]}"
+else : > "$S4C_L7"; fi
+S4C_O7=$DT_OUT
+s4c_show "$S4C_L7" "$S4C_O7" U7
+if d2_order "$S4C_L7" "Files: desktop: icon places read from $D2_LAY: 3 lines" "files: desk cells 0 0,60,2" "$D2_SAVED (a move): 3 places, 99 bytes" "Power: shutting down (Disk mode)" &&
+   ! grep -q '^files: dialog text' "$S4C_L7" && d2_ws 1 1024x768 "$S4C_O7" && d2_health "$S4C_L7" "$S4C_O7"; then
+    pass "[1.6] S4c: U7: after the restart a.txt is back in the place it was moved to, no message appears and the next move is saved too; the screen pixel for pixel, the lines equal the model's, no panic"
+else
+    fail "[1.6] S4c: U7: after the file was moved away: $(grep -E '^(files: (desk cells|dialog)|Files: desktop: (icon places|the icon places))' "$S4C_L7" | tr '\n' ' ') $(s4b_bad "$S4C_O7")"
+fi
+# U8: an unknown RO_COMPAT flag mounts the disk read-only (as part 1's home folders' case).
+s4c_tree u8
+mkdir -p "$S4C_W/u8/user/.config/madire"
+printf 'madire-settings 1\nmode=light\naccent=rose\nbackground=sand\nglass=subtle\n' > "$S4C_W/u8/user/.config/madire/settings"
+s4c_mk u8 "$S4C_W/u8"
+python3 -I -B "$(dirname "$0")/ext2_view.py" set "$S4C_W/u8-fs.img" "$S4C_W/u8-ro.img" $((1024 + 100)) 4 0x8 or > /dev/null 2>&1 &&
+    disk_image mbr "$S4C_W/u8-ro.img" "$S4C_W/u8.img" > /dev/null 2>&1 || S4C_OK=0
+S4C_RO0=$(sha256sum < "$S4C_W/u8.img")
+S4C_L8=$(s4c_log 8)
+DT_OUT=""
+if [ -n "$S4C_ISO" ] && [ "$S4C_OK" -eq 1 ]; then
+    DT_DISK="$S4C_W/u8.img" DT_UNTIL="" desktop_boot "$S4C_L8" "$S4C_ISO" 1024x768 ready rel:-1000,-1000 "wait:$(d2_read 2)" fsync \
+        "$S4C_OPEN" fsync to:set@nav-Colours click fsync to:set@mode-0 click "wait:Desktop: theme Dark" fsync wshot "kseq:ret" fsync \
+        to:set@accent-0 click "wait:Desktop: accent Blue" fsync wshot
+else : > "$S4C_L8"; fi
+S4C_O8=$DT_OUT
+s4c_show "$S4C_L8" "$S4C_O8" U8
+if d2_order "$S4C_L8" "settings: read from $S4C_CONF/settings: Light, Rose, Sand, Subtle" "Desktop: theme Dark" "Desktop: accent Blue" &&
+   [ "$(grep -c "^files: dialog text Settings can't be saved" "$S4C_L8")" -eq 1 ] && ! grep -q "^$S4C_SAVED" "$S4C_L8" &&
+   grep -qE '^settings: not saved \(the mode\): .*: kept until the power-off$' "$S4C_L8" &&
+   [ "$(sha256sum < "$S4C_W/u8.img")" = "$S4C_RO0" ] && d2_all_ws 1 2 1024x768 "$S4C_O8" && d2_health "$S4C_L8" "$S4C_O8"; then
+    pass "[1.6] S4c: U8: with /home read-only the saved settings are read; a change is shown with the note that it lasts until the restart, the message says so once, and the disk is unchanged to the byte; both screens pixel for pixel, the lines equal the model's, no panic"
+else
+    fail "[1.6] S4c: U8: /home read-only: $(s4c_lines "$S4C_L8") $(s4b_bad "$S4C_O8")"
+fi
+# U9 to U12 (finding F3): a Restore in Files asks about a name that is used
+# and is left open, so the settings' save (theme) and the icon places' save
+# (the icons' size, by its keys) wait; then Madire is turned off or
+# restarted in each of the four ways. U9 and U10 (one disk): both saves are
+# made first. U11 and U12 (one disk): a folder that is not empty lies in
+# each .new file's place, so both saves fail: Madire turns off all the same,
+# the old files as they were.
+s4c_held() {
+    local c=$S4C_W/$1/user/.config/madire t=$S4C_W/$1/user/.local/share/Trash
+    s4c_tree "$1"
+    mkdir -p "$c" "$t/files" "$t/info"
+    printf 'gone\n' > "$t/files/a.txt"
+    printf '[Trash Info]\nPath=%s/a.txt\nDeletionDate=2026-12-30T10:00:00\n' "$D2_D" > "$t/info/a.txt.trashinfo"
+    printf 'madire-settings 1\nmode=dark\naccent=rose\nbackground=sand\nglass=medium\n' > "$c/settings"
+    printf 'madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n20 22 /trash\n836 206 a.txt\n20 206 b.txt\n' > "$c/desktop-layout"
+}
+# s4c_off <n> <disk> <Light|Dark> <the size's key> <steps...>: one such session.
+s4c_off() {
+    local n=$1 disk=$2 mode=$3 key=$4 log
+    shift 4
+    log=$(s4c_log "$n")
+    DT_OUT=""; DT_EXITED=no
+    if [ -n "$S4C_ISO" ] && [ "$S4C_OK" -eq 1 ]; then
+        DT_DISK="$S4C_W/$disk.img" desktop_boot_end "$log" "$S4C_ISO" 1024x768 ready rel:-1000,-1000 "wait:$(d2_read 2 full)" fsync \
+            "type:{ctrl+alt+t}" to:min@Console click fsync "kseq:meta_l:down,e,meta_l:up" fsync \
+            to:fplace@7 click "wait:Files: the Trash's info files read: 1 items, 0 without a known original location" fsync \
+            to:fitem@0 click "to:fbtn@Restore" click "wait:Files: asks ''a.txt' already exists in Home > Desktop.' (Keep both, Cancel)" fsync \
+            to:min@Files click fsync to:dspace click "kseq:ctrl:down,shift:down,$key,shift:up,ctrl:up" "wait:$S4C_HOLD" fsync \
+            to:task@Console click "type:theme ${mode,,}{ret}" "wait:settings: the save waits for the action to end (the theme command)" \
+            "wait:Desktop: theme $mode" "$@"
+    else : > "$log"; fi
+    s4c_show "$log" "$DT_OUT" "U$n"
+    s4c_disk "$disk"
+}
+S4C_HOLD="Files: desktop: the icon places wait for the action to end (the icons' size)"
+S4C_NOW="Files: the saves that wait are made now: settings, icon places"
+# s4c_limits <log> <the least ms the stop takes>: the action's stop within its
+# 3 s and the saves within their 2 s (the second review's R2), each with 1 s
+# more for a disk command under way at the limit.
+s4c_limits() {
+    sed -nE 's/^Files: before (shutting down|restarting): the action stopped in ([0-9]+) ms, the saves that wait took ([0-9]+) ms$/\2 \3/p' "$1" |
+        awk -v least="$2" '{ n++; ok = $1 >= least && $1 <= 4000 && $2 <= 3000 } END { exit !(n == 1 && ok) }'
+}
+# s4c_offok <n> <the line that turns Madire off>: the action stopped (R3) and
+# nothing saved before it, both limits kept, QEMU ended by itself.
+s4c_offok() {
+    local log why="shutting down"
+    log=$(s4c_log "$1")
+    case "$1" in 10 | 12) why=restarting ;; esac
+    s4c_clean && [ "$DT_EXITED" = yes ] && d2_order "$log" "$S4C_HOLD" "$2" "Files: action stopped ($why)" "$S4C_NOW" && d2_health "$log" "$DT_OUT" && s4c_limits "$log" 0 &&
+        [ "$(grep -cxF "$S4C_NOW" "$log")" -eq 1 ] && ! grep -qE '^files: dialog text' "$log" &&
+        ! awk -v m="$S4C_NOW" '$0 == m { exit } { print }' "$log" | grep -qE '^(settings: saved|Files: desktop: the icon places saved)'
+}
+s4c_held u9; s4c_mk u9 "$S4C_W/u9"
+s4c_held u11
+for s4c_k in settings.new desktop-layout.new; do
+    mkdir -p "$S4C_W/u11/user/.config/madire/$s4c_k"
+    printf 'keep me\n' > "$S4C_W/u11/user/.config/madire/$s4c_k/note.txt"
+done
+s4c_mk u11 "$S4C_W/u11"
+s4c_waits() {       # s4c_waits <n> <way> <off line> <Mode> <mode> <size> <a.txt's and b.txt's places in that size's grid> <bytes>: both saves made
+    local log
+    log=$(s4c_log "$1")
+    if s4c_offok "$1" "$3" && d2_order "$log" "$S4C_NOW" "$S4C_SAVED: the theme command: $4, Rose, Sand, Medium" "$D2_SAVED (the icons' size): 3 places, $8 bytes" &&
+       [ "$S4C_SET" = "madire-settings 1|mode=$5|accent=rose|background=sand|glass=medium|" ] &&
+       [ "$S4C_LAY" = "madire-desktop-layout 2|size=$6 auto=0 align=1 show=1|20 22 /trash|$7|" ] &&
+       [ "$S4C_LS" = "desktop-layout settings " ]; then
+        pass "[1.6] S4c: U$1: $2 while a question in Files is open and a new theme and icon size wait to be saved: both are saved first (on the disk mode=$5 and size=$6 with every place, no .new left, the Desktop's files unchanged, e2fsck -fn clean), then the computer stops, no panic"
+    else
+        fail "[1.6] S4c: U$1: $2 with saves that wait: [$S4C_LS] [$S4C_SET] [$S4C_LAY] QEMU exited: $DT_EXITED; $(s4c_lines "$log") $(s4b_bad "$DT_OUT")"
+    fi
+}
+s4c_fails() {       # s4c_fails <n> <way> <off line>: both saves fail
+    local log
+    log=$(s4c_log "$1")
+    if s4c_offok "$1" "$3" && grep -qE '^settings: not saved \(the theme command\): ' "$log" && grep -qF "$S4C_LAYNO (the icons' size): " "$log" &&
+       ! grep -qE "^($S4C_SAVED|$D2_SAVED)" "$log" && [ "$S4C_SET" = "madire-settings 1|mode=dark|accent=rose|background=sand|glass=medium|" ] &&
+       [ "$S4C_LAY" = "madire-desktop-layout 2|size=medium auto=0 align=1 show=1|20 22 /trash|836 206 a.txt|20 206 b.txt|" ] && [ "$S4C_LS" = "desktop-layout desktop-layout.new settings settings.new " ]; then
+        pass "[1.6] S4c: U$1: $2 when those saves fail (a folder in the place of each .new file): each failure is logged, the computer stops all the same, and both old files are on the disk as they were, e2fsck -fn clean, no panic"
+    else
+        fail "[1.6] S4c: U$1: $2 with saves that fail: [$S4C_LS] [$S4C_SET] [$S4C_LAY] QEMU exited: $DT_EXITED; $(s4c_lines "$log") $(s4b_bad "$DT_OUT")"
+    fi
+}
+s4c_off 9 u9 Light 4 "type:poweroff -y{ret}" "wait:$S4C_NOW"
+s4c_waits 9 "poweroff -y at the Console" "console: power-off confirmed (-y)" Light light small "692 174 a.txt|20 174 b.txt" 97
+s4c_off 10 u9 Dark 2 fsync to:m click "to:row@Power..." click "to:btn@Restart" click "wait:$S4C_NOW"
+s4c_waits 10 "Restart in the power dialog" "Desktop: Restart chosen in the power dialog: restarting" Dark dark large "1020 246 a.txt|20 246 b.txt" 98
+s4c_off 11 u11 Light 4 fsync "${S4C_OFF[@]}"
+s4c_fails 11 "Shut down in the power dialog" "Desktop: Shut down chosen in the power dialog: shutting down"
+s4c_off 12 u11 Light 4 "type:reboot{ret}{wait:1}yes{ret}" "wait:console: restart confirmed"
+s4c_fails 12 "reboot at the Console" "madire> reboot"
+# U13 to U16 (one disk; the second review's R1 to R3): U13 and U14: an 8 MiB
+# copy runs when poweroff -y and reboot come: it is stopped, its partial file
+# removed, the theme that waits saved. U15 (the test option stophold): a
+# folder's move into /tmp whose stop would never finish: after the stop's
+# limit the computer turns off all the same, the half-made copy left and
+# logged, the folder whole. U16: cp at the Console is writing the icon
+# places' file when the icons' size changes and Madire is turned off: the
+# save waits, then is skipped: the file is cp's alone, no copy made of it.
+S4C_DL=/home/user/Downloads
+S4C_DOC=/home/user/Documents
+s4c_held u13
+mkdir -p "$S4C_W/u13/user/Downloads/Mv"
+yes 'a copy that runs' | head -c 8388608 > "$S4C_W/u13/user/Downloads/big.bin"
+for s4c_k in 1 2 3; do yes "moved file $s4c_k" | head -c 300000 > "$S4C_W/u13/user/Downloads/Mv/f$s4c_k.bin"; done
+yes 'a file for U17 and U18' | head -c 4194304 > "$S4C_W/u13/user/Music/mid.bin"
+s4c_mk u13 "$S4C_W/u13" 32768
+cp "$S4C_W/u13.img" "$S4C_W/u17.img"; cp "$S4C_W/u13.img" "$S4C_W/u18.img"     # U17's and U18's, never booted before
+desktop_iso "s4cstop" "test=desktop stophold desktoplog mouselog" ""
+S4C_ISO2=$DT_ISO
+s4c_fread() { printf 'wait:Files: read %s: %s entries in 1 holds of at most 16, %s shown' "$1" "$2" "$2"; }
+# s4c_busy <n> <iso> <steps...>: one such session on the disk S4C_BD, Downloads shown in Files at its start.
+S4C_BD=u13
+s4c_busy() {
+    local n=$1 iso=$2 log
+    shift 2
+    log=$(s4c_log "$n")
+    DT_OUT=""; DT_EXITED=no
+    if [ -n "$iso" ] && [ "$S4C_OK" -eq 1 ]; then
+        DT_DISK="$S4C_W/$S4C_BD.img" desktop_boot_end "$log" "$iso" 1024x768 ready rel:-1000,-1000 "wait:$(d2_read 2 full)" fsync \
+            "type:{ctrl+alt+t}" to:min@Console click fsync "$@"
+    else : > "$log"; fi
+    s4c_show "$log" "$DT_OUT" "U$n"
+    grep -E '^(Files: (action stopped|before|move: |the partial|the saves that wait are held)|files: copy started|ext2: save before)' "$log" | sed 's/^/      /'
+    s4c_disk "$S4C_BD"
+    S4C_DOCS=$(disk_debugfs "$S4C_W/part.img" "ls -p /user/Documents" 2>/dev/null | awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 }' | tr '\n' ' ')
+}
+# s4c_whole: the files in Downloads are as they were made.
+s4c_whole() {
+    local k
+    for k in big.bin Mv/f1.bin Mv/f2.bin Mv/f3.bin; do
+        [ "$(s4c_sha "/user/Downloads/$k")" = "$(sha256sum < "$S4C_W/u13/user/Downloads/$k" | cut -d' ' -f1)" ] || return 1
+    done
+}
+# s4c_busyok <n>: the disk clean, Downloads whole, nothing in Documents, QEMU ended by itself.
+s4c_busyok() {
+    local log
+    log=$(s4c_log "$1")
+    s4c_whole && s4c_clean && [ "$DT_EXITED" = yes ] && [ -z "$S4C_DOCS" ] && d2_health "$log" "$DT_OUT"
+}
+S4C_FILES=("kseq:meta_l:down,e,meta_l:up" fsync to:fplace@3 click "$(s4c_fread $S4C_DL 2)" fsync)
+S4C_COPY=("${S4C_FILES[@]}" to:fitem@1 click "kseq:ctrl:down,c,ctrl:up" "wait:Files: 1 items copied from $S4C_DL"
+    to:fplace@2 click "$(s4c_fread $S4C_DOC 0)" fsync "kseq:ctrl:down,v,ctrl:up" "wait:files: copy started $S4C_DOC/big.bin" to:task@Console click)
+S4C_SETW="settings: the save waits for the action to end (the theme command)"
+s4c_stops() {       # s4c_stops <n> <way> <off line> <shutting down|restarting> <Mode>: the copy stopped, the theme saved
+    local log
+    log=$(s4c_log "$1")
+    if s4c_busyok "$1" && d2_order "$log" "files: copy started $S4C_DOC/big.bin" "$S4C_SETW" "$3" "Files: action stopped ($4): the partial copy removed" \
+           "Files: the saves that wait are made now: settings" "$S4C_SAVED: the theme command: $5, Rose, Sand, Medium" && s4c_limits "$log" 0 &&
+       ! grep -q '^Files: pasted ' "$log" && [ "$S4C_SET" = "madire-settings 1|mode=${5,,}|accent=rose|background=sand|glass=medium|" ]; then
+        pass "[1.6] S4c: U$1: $2 while Files copies an 8 MiB file: the copy is stopped and its partial file removed (Documents is empty, the file in Downloads is whole), the theme that waited for it is saved, the computer stops within the limits, e2fsck -fn clean, no panic"
+    else
+        fail "[1.6] S4c: U$1: $2 during a copy: [$S4C_SET] Documents [$S4C_DOCS] QEMU exited: $DT_EXITED; $(grep -E '^Files: (action|before|pasted)' "$log" | tr '\n' ' ') $(s4c_lines "$log") $(s4b_bad "$DT_OUT")"
+    fi
+}
+s4c_busy 13 "$S4C_ISO" "${S4C_COPY[@]}" "type:theme light{ret}" "wait:$S4C_SETW" "type:poweroff -y{ret}" "wait:Power: shutting down (Disk mode)"
+s4c_stops 13 "poweroff -y at the Console" "console: power-off confirmed (-y)" "shutting down" Light
+s4c_busy 14 "$S4C_ISO" "${S4C_COPY[@]}" "type:theme dark{ret}" "wait:$S4C_SETW" "type:reboot{ret}{wait:1}yes{ret}" "wait:console: restart confirmed"
+s4c_stops 14 "reboot at the Console" "madire> reboot" restarting Dark
+S4C_LEFT="Files: move: no time was left to remove the temporary copy /tmp/.madire-move-1 (shutting down): left as it is"
+s4c_busy 15 "$S4C_ISO2" "${S4C_FILES[@]}" to:fitem@0 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: 1 items cut from $S4C_DL" \
+    to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync to:fcard@0 dclick "$(s4c_fread / 2)" fsync \
+    to:fitem@1 dclick "$(s4c_fread /tmp 0)" fsync "kseq:ctrl:down,v,ctrl:up" \
+    "wait:Files: move: held, its copy begun (the test option stophold)" to:task@Console click "type:theme light{ret}" "wait:$S4C_SETW" \
+    "type:poweroff -y{ret}" "wait:Power: shutting down (Disk mode)"
+S4C_L15=$(s4c_log 15)
+if s4c_busyok 15 && d2_order "$S4C_L15" "Files: move: held, its copy begun (the test option stophold)" "$S4C_SETW" "console: power-off confirmed (-y)" "$S4C_LEFT" \
+       "Files: action stopped (shutting down)" "Files: the saves that wait are made now: settings" "$S4C_SAVED: the theme command: Light, Rose, Sand, Medium" &&
+   s4c_limits "$S4C_L15" 3000 && [ "$S4C_SET" = "madire-settings 1|mode=light|accent=rose|background=sand|glass=medium|" ]; then
+    pass "[1.6] S4c: U15: poweroff -y while a folder's move into /tmp can't be stopped (the test option stophold: the removal of its half-made copy never ends): after the stop's 3 s the copy is left and logged, the theme that waited is saved within its 2 s, the computer turns off, the folder in Downloads is whole, e2fsck -fn clean, no panic"
+else
+    fail "[1.6] S4c: U15: a stop that never ends: [$S4C_SET] QEMU exited: $DT_EXITED; $(grep -E '^Files: (action|before|move)' "$S4C_L15" | tr '\n' ' ') $(s4c_lines "$S4C_L15") $(s4b_bad "$DT_OUT")"
+fi
+S4C_LAYW="Files: desktop: the icon places wait for another program to close the file (the icons' size)"
+S4C_LAYO="$S4C_LAYNO (the icons' size): another program has the file open, it is kept"
+s4c_busy 16 "$S4C_ISO" to:task@Console click "type:cp -y Downloads/big.bin .config/madire/desktop-layout{ret}" to:min@Console click fsync \
+    to:dspace click "kseq:ctrl:down,shift:down,4,shift:up,ctrl:up" "wait:$S4C_LAYW" fsync "${S4C_OFF[@]}"
+S4C_L16=$(s4c_log 16)
+disk_debugfs "$S4C_W/part.img" "cat /user/.config/madire/desktop-layout" > "$S4C_W/u16.part" 2>/dev/null
+S4C_N16=$(stat -c %s "$S4C_W/u16.part")
+echo "      U16: the icon places' file on the disk: $S4C_N16 bytes"
+if s4c_busyok 16 && d2_order "$S4C_L16" "$S4C_LAYW" "Desktop: Shut down chosen in the power dialog: shutting down" "$S4C_LAYO" &&
+   [ "$(grep -cxF "$S4C_LAYW" "$S4C_L16")" -eq 1 ] && ! grep -qE "^($D2_SAVED|files: dialog text)" "$S4C_L16" && s4c_limits "$S4C_L16" 0 &&
+   [ "$S4C_N16" -gt 0 ] && cmp -s -n "$S4C_N16" "$S4C_W/u16.part" "$S4C_W/u13/user/Downloads/big.bin" && [ "$S4C_LS" = "desktop-layout settings " ]; then
+    pass "[1.6] S4c: U16: a new icon size while cp at the Console writes over the icon places' file: the save waits for it (said once in the log, no message), and Shut down skips it: on the disk the file holds only what cp wrote, no copy of it was made, no .new left, e2fsck -fn clean, no panic"
+else
+    fail "[1.6] S4c: U16: the icon places' file open in cp: [$S4C_LS] $S4C_N16 bytes QEMU exited: $DT_EXITED; $(grep -E '^Files: (before|desktop: the icon places)' "$S4C_L16" | tr '\n' ' ') $(s4b_bad "$DT_OUT")"
+fi
+# U17 and U18 (the third review's V3, the owner's condition): the worst case
+# end to end, a disk of its own each: 4 MiB copied by cp are not on the disk
+# yet, a folder's move can't be stopped (stophold), the waiting saves never
+# end (savehold) and the disk then takes only 4 writes a second, so the final
+# save can't finish either: each ends at its own limit (3 s, 2 s, 10 s; the
+# final save's 10 s begin after the other two) and the computer stops all the
+# same, about 15 s after it was asked to, the old files whole.
+desktop_iso "s4cworst" "test=desktop stophold savehold desktoplog mouselog" ""
+S4C_ISO3=$DT_ISO
+S4C_HELD="Files: the saves that wait are held (the test option savehold)"
+S4C_MV=("${S4C_FILES[@]}" to:fitem@0 click "kseq:ctrl:down,x,ctrl:up" "wait:Files: 1 items cut from $S4C_DL"
+    to:fplace@8 click "wait:Files: This PC: 2 storage areas" fsync to:fcard@0 dclick "$(s4c_fread / 2)" fsync
+    to:fitem@1 dclick "$(s4c_fread /tmp 0)" fsync "kseq:ctrl:down,v,ctrl:up"
+    "wait:Files: move: held, its copy begun (the test option stophold)")
+S4C_SLOW=("type:cp Music/mid.bin Videos/new.bin{ret}" "waitre:console: cp: 4194304 bytes in .*" to:min@Console click fsync)
+# s4c_worst <n> <way> <off line> <shutting down|restarting> <power-off|restart> [<the least ms from
+# "Power: shutting down" to QEMU's end: the final save's 10 s are its own, not what the stop and the saves left>]
+s4c_worst() {
+    local log ms bad tail=$DT_TAIL
+    log=$(s4c_log "$1")
+    # the final save is cut short: e2fsck may report 1.4's leaks and counts only, as after a power cut there
+    bad=$(python3 "$(dirname "$0")/ext2_cut.py" fsckstrict "$S4C_W/part.img" 2>&1 | grep -v '^  e2fsck: ')
+    echo "      U$1: $bad"
+    # the three times: the stop's, the saves' and the final save's (its limit
+    # is looked at between pieces of 8 disk commands, 2 s each here)
+    ms=$(sed -nE -e "s/^Files: before $4: the action stopped in ([0-9]+) ms, the saves that wait took ([0-9]+) ms\$/\\1 \\2/p" \
+        -e "s/^ext2: save before $5: not finished \\(not finished within 10 s after ([0-9]+) ms\\): (powering off|restarting) anyway \\(D9\\)\$/\\1/p" "$log" | tr '\n' ' ')
+    echo "      U$1: the stop, the waiting saves, the final save: $ms ms; from the last step to QEMU's end: $tail ms"
+    if [ "$tail" -ge "${6:-0}" ] && awk '{ ok = NF == 3 && $1 >= 3000 && $1 <= 4000 && $2 >= 2000 && $2 <= 3000 && $3 >= 10000 && $3 <= 13000 && $1 + $2 + $3 <= 18000 } END { exit !(NR == 1 && ok) }' <<< "$ms" &&
+       d2_order "$log" "$S4C_SETW" "$3" "Files: action stopped ($4)" "$S4C_HELD" "settings: not saved (the theme command): no time was left: kept until the power-off" &&
+       [[ "$bad" == "FSCK ok; "* ]] && s4c_whole && [ "$S4C_OK" -eq 1 ] && [ "$DT_EXITED" = yes ] && d2_health "$log" "$DT_OUT" && [ "$S4C_DSK" = "a.txt=alpha b.txt=beta" ] &&
+       [ "$S4C_SET" = "madire-settings 1|mode=dark|accent=rose|background=sand|glass=medium|" ] &&
+       [ "$S4C_LAY" = "madire-desktop-layout 2|size=medium auto=0 align=1 show=1|20 22 /trash|836 206 a.txt|20 206 b.txt|" ]; then
+        pass "[1.6] S4c: U$1: $2 in the worst case (a move that can't be stopped, saves that never end and a disk that takes 4 writes a second with 4 MiB not saved yet): each ends at its own limit of 3, 2 and 10 s, one after the other, and the computer stops within 18 s in all; the settings, the icon places, the Desktop's files and Downloads are whole, e2fsck -fn only 1.4's allowed leaks and counts, no panic"
+    else
+        fail "[1.6] S4c: U$1: $2 in the worst case: [$ms] ms [$S4C_SET] [$S4C_LAY] $bad; QEMU exited: $DT_EXITED; $(grep -E '^(Files: (action|before|move|the saves)|ext2: save before)' "$log" | tr '\n' ' ') $(s4b_bad "$DT_OUT")"
+    fi
+}
+S4C_BD=u17
+s4c_busy 17 "$S4C_ISO3" to:task@Console click "${S4C_SLOW[@]}" "${S4C_MV[@]}" to:task@Console click "type:theme light{ret}" "wait:$S4C_SETW" \
+    to:min@Console click fsync iops:4 "${S4C_OFF[@]}"
+s4c_worst 17 "Shut down in the power dialog" "Desktop: Shut down chosen in the power dialog: shutting down" "shutting down" power-off 9500
+S4C_BD=u18
+s4c_busy 18 "$S4C_ISO3" to:task@Console click "${S4C_SLOW[@]}" "${S4C_MV[@]}" to:task@Console click "type:theme light{ret}" "wait:$S4C_SETW" \
+    iops:4 "type:reboot{ret}{wait:1}yes{ret}" "wait:console: restart confirmed"
+s4c_worst 18 "reboot at the Console" "madire> reboot" restarting restart
+echo "      [1.6] S4c: the sessions: $(( $(date +%s) - S4C_T0 )) s (report only)"

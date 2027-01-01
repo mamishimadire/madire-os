@@ -12,7 +12,9 @@
  *                         power-off (ext2_disk_poweroff_save: the automatic
  *                         save stopped, the disk lock taken and KEPT from
  *                         then on, the final full save, the clean mark and
- *                         its save, within 10 s of `clicked`, timer ticks);
+ *                         its save, within 10 s of `clicked`, timer ticks:
+ *                         since 1.6a S4c-2 (V3) the callers give the tick
+ *                         after files_app_end, not the click's);
  *                         Live mode saves nothing and takes no lock (L6).
  *   power_off()           the ACPI S5 power-off (acpi.h); if the machine is
  *                         still running, the fallback screen (full screen,

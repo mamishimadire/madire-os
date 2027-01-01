@@ -99,6 +99,7 @@ static void test_shortcuts(void)
         { KEY_CHAR, 'e', 0, DK_FILES }, { KEY_CHAR, 'E', KEY_CAPS, DK_FILES }, { KEY_CHAR, 'q', 0, DK_TAKEN },
         { KEY_CHAR, 't', 0, DK_TASKBAR }, { KEY_CHAR, 'T', KEY_CAPS, DK_TASKBAR },     /* 1.5 stage 15f */
         { KEY_F4, 0, KEY_ALT, DK_TAKEN }, { KEY_ENTER, '\n', 0, DK_TAKEN },
+        { KEY_CHAR, 'i', 0, DK_SETTINGS }, { KEY_CHAR, 'I', KEY_CAPS, DK_SETTINGS },   /* 1.6a S4c-2 */
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         struct deskkeys k;
@@ -126,6 +127,7 @@ static void test_dialog(void)
     key(&k, KEY_LGUI, 0, true, 0, &dlg, 0);
     CHECK_EQ(key(&k, KEY_UP, 0, true, 0, &dlg, 0), DK_TAKEN);
     CHECK_EQ(key(&k, KEY_CHAR, 'd', true, 0, &dlg, 0), DK_TAKEN);
+    CHECK_EQ(key(&k, KEY_CHAR, 'i', true, 0, &dlg, 0), DK_TAKEN);   /* 1.6a S4c-2: no Settings over the dialog */
     CHECK_EQ(key(&k, KEY_LGUI, 0, false, 0, &dlg, 0), DK_TAKEN);
     CHECK_EQ(key(&k, KEY_F4, 0, true, KEY_ALT, &dlg, 0), DK_TAKEN);
     /* Pressed over the dialog, released after it closed, nothing else in

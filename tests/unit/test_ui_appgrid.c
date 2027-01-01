@@ -181,13 +181,15 @@ static void test_hit(void)
     ui_appgrid_init(&g, 4, 1024, 768, 696, UI_MENU_APPS, "");
     CHECK(ui_appgrid_at(&g, 192, 182) == 0 && ui_appgrid_at(&g, 320, 182) == 1 && ui_appgrid_at(&g, 448, 182) == 2);
     CHECK(ui_appgrid_at(&g, 128, 120) == 0 && ui_appgrid_at(&g, 127, 120) == -1 && ui_appgrid_at(&g, 128, 244) == -1);
-    CHECK_EQ(ui_appgrid_at(&g, 576, 182), -1);          /* the fourth cell: no item */
+    /* 1.6a S4c-2 (CHANGED): Settings is the fourth item; the fifth cell has none. */
+    CHECK_EQ(ui_appgrid_at(&g, 576, 182), 3);
+    CHECK_EQ(ui_appgrid_at(&g, 704, 182), -1);          /* the fifth cell: no item */
     CHECK_EQ(ui_appgrid_at(&g, 500, 68), -1);           /* the field */
     CHECK(ui_rect_contains(ui_appgrid_field(&g), 500, 68));
     CHECK_EQ(ui_appgrid_at(&g, 900, 600), -1);
 }
 
-/* The keyboard's moves (ui_appgrid.h): over the 3 apps (one row of 6
+/* The keyboard's moves (ui_appgrid.h): over the 4 apps (one row of 6
  * columns) Right and Left wrap, Down stays on the last row, Up goes to the
  * field (search on) or stays (off); from nothing or the field the first
  * item shown; over 30 items rows of 6 (Down 20 -> 26, 26 stays: the
@@ -199,15 +201,16 @@ static void test_moves(void)
     ui_appgrid_init(&g, 4, 1024, 768, 696, UI_MENU_APPS, "");
     CHECK_EQ(ui_appgrid_move(&g, 1, 0), 0);             /* nothing selected: the first */
     g.sel = 0;
-    CHECK(ui_appgrid_move(&g, 1, 0) == 1 && ui_appgrid_move(&g, -1, 0) == 2);
-    g.sel = 2;
-    CHECK(ui_appgrid_move(&g, 1, 0) == 0 && ui_appgrid_move(&g, 0, 1) == 2);
+    /* 1.6a S4c-2 (CHANGED): the last of four apps is 3 (was 2). */
+    CHECK(ui_appgrid_move(&g, 1, 0) == 1 && ui_appgrid_move(&g, -1, 0) == 3);
+    g.sel = 3;
+    CHECK(ui_appgrid_move(&g, 1, 0) == 0 && ui_appgrid_move(&g, 0, 1) == 3);
     CHECK_EQ(ui_appgrid_move(&g, 0, -1), UI_AGRID_TO_FIELD);
     g.field = true;
     CHECK_EQ(ui_appgrid_move(&g, 0, 1), 0);             /* the field: the first */
     g.field = false;
     ui_appgrid_search(&g, 0);                           /* search off: Up stays */
-    CHECK_EQ(ui_appgrid_move(&g, 0, -1), 2);
+    CHECK_EQ(ui_appgrid_move(&g, 0, -1), 3);
     ui_appgrid_init(&g, 4, 1024, 768, 696, 30, "");
     g.sel = 0;
     CHECK_EQ(ui_appgrid_move(&g, 0, 1), 6);

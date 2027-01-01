@@ -34,6 +34,10 @@
 # 9. The churn (1.4 stage 11, G5): test=diskchurn, 1000 create, write and
 #    delete cycles in /home with a sync every 50; then e2fsck -fn clean and
 #    the free block and inode counts back to the image's own; one check.
+# 10. Power cuts while Settings and the icon places are saved (1.6a S4c-2,
+#    docs/plans/1.6.md section H2): one desktop session's disk writes logged
+#    by QEMU, the disk judged after every one of them (tests/disklog_cut.py),
+#    and Madire started on two of those disks; five checks.
 # The always-on self-check (stage 2b) panics on a switch to a thread that is
 # not ready, a CR3 that is not a live address space, or a return to ring 3
 # without a live process; the stall capture records the tables if a boot
@@ -470,3 +474,120 @@ if [ "$SC_OK" -eq 1 ] && grep -qE '^diskchurn: DONE \(1000 cycles; the free bloc
 else
     fail "[stress] churn: not DONE, e2fsck -fn reported something, or the free counts differ (${SC_FREE0:-?} -> ${SC_FREE1:-?}; see serial-diskchurn.log)"
 fi
+
+section "[stress] Power cuts while Settings and the icon places are saved: every write of one desktop session (1.6a S4c-2)"
+# docs/plans/1.6.md, C4 and section H2. One session in Disk mode, every disk
+# write logged by QEMU (DT_DISKLOG, tests/qemu-lib.sh). The disk starts with
+# a good settings file, a damaged icon places file and an earlier copy. An
+# accent is chosen and a.txt moved (the damaged file is copied first), then
+# sync writes it all in one save; b.txt moved and theme dark, then Shut down
+# writes the second. tests/disklog_cut.py replays the writes and judges the
+# disk after EVERY one, as a power cut there would leave it, and where no
+# flush lies between writes with only some of them on the disk. Two of those
+# disks are then started: the last before the first save's folder write (the
+# old files still named, the damaged one too) and the one after it.
+S4S_T0=$(date +%s)
+S4S_W=$OUT/settings-cut
+S4S_U=$S4S_W/tree/user
+S4S_M=$S4S_U/.config/madire
+S4S_OK=1
+rm -rf "${S4S_W:?}" && mkdir -p "$S4S_M"
+for d in Desktop Documents Downloads Pictures Music Videos; do mkdir -p "$S4S_U/$d"; done
+printf 'alpha\n' > "$S4S_U/Desktop/a.txt"
+printf 'beta\n' > "$S4S_U/Desktop/b.txt"
+printf 'madire-settings 1\nmode=light\naccent=orange\nbackground=ocean\nglass=strong\n' > "$S4S_M/settings"
+printf 'madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n326 206 a.txt\n20 b.txt\n' > "$S4S_M/desktop-layout"
+printf 'an older copy\n' > "$S4S_M/desktop-layout.damaged"
+# The versions each file may be found in, in order.
+printf 'madire-settings 1\nmode=light\naccent=green\nbackground=ocean\nglass=strong\n' > "$S4S_W/settings-1"
+printf 'madire-settings 1\nmode=dark\naccent=green\nbackground=ocean\nglass=strong\n' > "$S4S_W/settings-2"
+S4S_HEAD='madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n20 22 /trash\n836 206 a.txt\n'
+printf "${S4S_HEAD}20 206 b.txt\n" > "$S4S_W/layout-1"
+printf "${S4S_HEAD}836 298 b.txt\n" > "$S4S_W/layout-2"
+disk_mkfs "$S4S_W/fs.img" 4096 1024 256 256 "$S4S_W/tree" > "$S4S_W/mkfs.txt" 2>&1 &&
+    disk_image mbr "$S4S_W/fs.img" "$S4S_W/disk.img" > /dev/null 2>&1 &&
+    disk_image extract "$S4S_W/disk.img" "$S4S_W/start.img" > /dev/null 2>&1 || S4S_OK=0
+truncate -s 64M "$S4S_W/writes.log" || S4S_OK=0        # sparse; the driver fills it from the start
+S4S_SAVED="settings: saved"
+S4S_PLACES="Files: desktop: the icon places saved (a move): 3 places"
+S4S_READ="Files: desktop: /home/user/Desktop read: 2 items (2 shown), the Trash empty"
+S4S_OFF=(to:m click "to:row@Power..." click "to:btn@Shut down" click "wait:Power: shutting down (Disk mode)")
+desktop_iso "s4sdisk" "test=desktop desktoplog mouselog" ""
+S4S_ISO=$DT_ISO
+S4S_L1=$OUT/serial-settings-cut-1.log
+DT_OUT=""; DT_EXITED=no
+if [ -n "$S4S_ISO" ] && [ "$S4S_OK" -eq 1 ]; then
+    DT_DISK="$S4S_W/disk.img" DT_DISKLOG="$S4S_W/writes.log" desktop_boot_end "$S4S_L1" "$S4S_ISO" 1024x768 ready \
+        rel:-1000,-1000 "wait:$S4S_READ" fsync "kseq:meta_l:down,i,meta_l:up" fsync to:set@nav-Colours click fsync \
+        to:set@accent-2 click "wait:$S4S_SAVED: the accent: Light, Green, Ocean, Strong" fsync to:close@Settings click fsync \
+        to:dicon@1 press to:dcell@8,2 release "wait:$S4S_PLACES, 98 bytes" fsync \
+        "type:{ctrl+alt+t}" "type:sync{ret}{wait:3}" to:min@Console click fsync \
+        to:dicon@2 press to:dcell@8,3 release "wait:$S4S_PLACES, 99 bytes" fsync \
+        to:task@Console click "type:theme dark{ret}" "wait:$S4S_SAVED: the theme command: Dark, Green, Ocean, Strong" fsync "${S4S_OFF[@]}"
+else : > "$S4S_L1"; fi
+grep -E "^(settings: [^s]|settings: saved|ext2: sync|Files: desktop: |Power: )" "$S4S_L1" | cut -c1-200 | sed 's/^/      /'
+python3 -I -B "$DISK_DIR/disklog_cut.py" "$S4S_W/start.img" "$S4S_W/writes.log" --offset 1048576 --work "$S4S_W/cuts" \
+    --settings "$S4S_M/settings" "$S4S_W/settings-1" "$S4S_W/settings-2" \
+    --layout "$S4S_M/desktop-layout" "$S4S_W/layout-1" "$S4S_W/layout-2" \
+    --copy "$S4S_M/desktop-layout.damaged" "$S4S_M/desktop-layout" \
+    --keep "/user/Desktop/a.txt=$S4S_U/Desktop/a.txt" --keep "/user/Desktop/b.txt=$S4S_U/Desktop/b.txt" > "$S4S_W/cuts.txt" 2>&1
+S4S_RC=$?
+head -n 60 "$S4S_W/cuts.txt" | cut -c1-240 | sed 's/^/      /'
+S4S_N=$(sed -nE 's/^CUTLOG writes=([0-9]+) .*/\1/p' "$S4S_W/cuts.txt")
+# s4s_ok <what>: the tool's verdict, for a session that saved twice and shut down.
+s4s_ok() { [ "${S4S_N:-0}" -gt 0 ] && [ "$DT_EXITED" = yes ] && grep -qxF "CUTRESULT $1 ok" "$S4S_W/cuts.txt"; }
+if s4s_ok settings; then
+    pass "[stress] settings save: a power cut after any of the session's $S4S_N disk writes leaves the settings file whole: the old one or the new one, never missing, never back to an older one; at the end the last"
+else
+    fail "[stress] settings save: the settings file at a power cut: $(grep -E '^CUT(BAD settings|LOG)' "$S4S_W/cuts.txt" | head -n 3 | tr '\n' ' ') (exit $S4S_RC; QEMU exited: $DT_EXITED; $S4S_W/cuts.txt)"
+fi
+if s4s_ok layout; then
+    pass "[stress] damaged icon places file: after any of the $S4S_N writes its bytes are whole in desktop-layout or in desktop-layout.damaged, and the copy is the earlier one or the new one, whole"
+else
+    fail "[stress] damaged icon places file: at a power cut: $(grep -E '^CUT(BAD layout|LOG)' "$S4S_W/cuts.txt" | head -n 3 | tr '\n' ' ') (exit $S4S_RC; $S4S_W/cuts.txt)"
+fi
+if s4s_ok keep && s4s_ok e2fsck; then
+    pass "[stress] settings and icon places saves: after any of the $S4S_N writes e2fsck -fn reports only the allowed list, for the saved files' own inodes, and the Desktop's files are byte for byte as they were; at the end nothing at all and no .new left"
+else
+    fail "[stress] settings and icon places saves: the disk at a power cut: $(grep -E '^CUT(BAD (keep|e2fsck)|LOG)' "$S4S_W/cuts.txt" | head -n 3 | tr '\n' ' ') (exit $S4S_RC; $S4S_W/cuts.txt)"
+fi
+# s4s_start <before|after> <n>: Madire started on a cut disk; an accent
+# chosen and a.txt moved, then Shut down: what the disk holds then.
+s4s_start() {
+    local log=$OUT/serial-settings-cut-$2.log disk=$S4S_W/cut-$1-disk.img part=$S4S_W/cut-$1-end.img fsck
+    S4S_L=$log S4S_GOT=""
+    DT_OUT=""; DT_EXITED=no
+    if [ -n "$S4S_ISO" ] && [ -s "$S4S_W/cuts/cut-$1.img" ] && disk_image mbr "$S4S_W/cuts/cut-$1.img" "$disk" > /dev/null 2>&1; then
+        DT_DISK="$disk" desktop_boot_end "$log" "$S4S_ISO" 1024x768 ready rel:-1000,-1000 "wait:$S4S_READ" fsync \
+            "kseq:meta_l:down,i,meta_l:up" fsync to:set@nav-Colours click fsync to:set@accent-6 click \
+            "wait:$S4S_SAVED: the accent: Light, Purple, Ocean, Strong" fsync to:close@Settings click fsync \
+            to:dicon@1 press to:dcell@8,3 release "wait:$S4S_PLACES, 98 bytes" fsync "${S4S_OFF[@]}"
+    else : > "$log"; fi
+    grep -E "^(ext2: warning|settings: [^s]|settings: saved|Files: desktop: |Power: )" "$log" | cut -c1-200 | sed 's/^/      /'
+    disk_image extract "$disk" "$part" > /dev/null 2>&1
+    fsck=$(disk_fsck "$part")
+    # Left out: what 1.4's allowed list (A8) says a cut may leave for good:
+    # inodes with no name (the cut save's new files, or the files it replaced).
+    S4S_FX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$fsck" |
+             grep -vE '^(Unattached (zero-length )?inode [0-9]+.*|Connect to /lost\+found\? no|(madire-test: )?\*+ WARNING: Filesystem still has errors \*+)$' | head -n 12 | tr '\n' ' ')
+    S4S_GOT="$(disk_debugfs "$part" "cat /user/.config/madire/settings" 2>/dev/null | tr '\n' '|') $(disk_debugfs "$part" "cat /user/.config/madire/desktop-layout.damaged" 2>/dev/null | sha256sum | cut -d' ' -f1) $(disk_debugfs "$part" "ls -p /user/.config/madire" 2>/dev/null | awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 }' | LC_ALL=C sort | tr '\n' ' ')"
+    echo "      started from cut-$1.img: [$S4S_GOT] e2fsck: [$S4S_FX] QEMU exited: $DT_EXITED"
+}
+S4S_WANT="madire-settings 1|mode=light|accent=purple|background=ocean|glass=strong| $(sha256sum < "$S4S_M/desktop-layout" | cut -d' ' -f1) desktop-layout desktop-layout.damaged settings "
+S4S_I=1
+for s4s_k in before after; do
+    S4S_I=$((S4S_I + 1))
+    s4s_start "$s4s_k" "$S4S_I"
+    S4S_AT=$(sed -nE "s/^CUTIMAGE $s4s_k N=(.*)/\1/p" "$S4S_W/cuts.txt")
+    if [ "$s4s_k" = before ]; then S4S_ACC=Orange S4S_COPIES=1 S4S_SAY="the old settings read, the damaged icon places file refused, then copied before the first save"
+    else S4S_ACC=Green S4S_COPIES=0 S4S_SAY="the new settings and the new icon places read, nothing copied again"; fi
+    if [ "$DT_EXITED" = yes ] && [ "$S4S_GOT" = "$S4S_WANT" ] && [ -z "$S4S_FX" ] && ! grep -qE 'PANIC|FAILED' "$S4S_L" && grep -qE "$DC_RECOUNT" "$S4S_L" &&
+       grep -qE "^settings: read from .*/settings: Light, $S4S_ACC, Ocean, Strong$" "$S4S_L" &&
+       [ "$(grep -cxF "Files: desktop: the icon places file was refused (a bad line): the icons arranged" "$S4S_L")" -eq "$S4S_COPIES" ] &&
+       [ "$(grep -c '^Files: desktop: the damaged icon places file copied' "$S4S_L")" -eq "$S4S_COPIES" ]; then
+        pass "[stress] settings and icon places saves: Madire started on the disk cut after write $S4S_AT, just $s4s_k the files' names are replaced: the free counts recounted, $S4S_SAY; a new accent and a moved icon saved, the damaged bytes whole in the copy; e2fsck -fn reports only inodes without a name (1.4's allowed A8), no .new left, no panic"
+    else
+        fail "[stress] settings and icon places saves: started on the disk cut after write ${S4S_AT:-?}: [$S4S_GOT] want [$S4S_WANT] e2fsck [$S4S_FX]; $(grep -E '^(settings: |PANIC)' "$S4S_L" | head -n 3 | tr '\n' ' ')"
+    fi
+done
+echo "      [stress] the Settings and icon places cuts: $(( $(date +%s) - S4S_T0 )) s (report only)"

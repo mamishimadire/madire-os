@@ -712,7 +712,7 @@ bool desk_layout_may_save(enum desk_layout_result refused, bool later)
 {
     if (refused == DESK_LAYOUT_OK)
         return true;
-    return refused != DESK_LAYOUT_E_VERSION && !later;
+    return refused != DESK_LAYOUT_E_VERSION && refused != DESK_LAYOUT_E_BIG && !later;
 }
 
 const char *desk_layout_reason(enum desk_layout_result r)

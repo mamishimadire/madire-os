@@ -37,7 +37,11 @@ differences, each named in the output:
              the desktop starts; kernel.c's "uifont: module N is
              another ..." is not fb-only; the twins' ISO has no modules, so it
              reads "uifont: no module madire-ui.font; the bitmap font
-             used"; R2's WSL pre-check twin found it);
+             used"; R2's WSL pre-check twin found it); since 1.6a S4c-2
+             also the line "settings: no settings file; ..." (the saved
+             settings are read when the desktop starts, docs/plans/1.6.md,
+             C4; the twins have no disk, so no file; S4c-2's WSL part 1
+             found it);
   frames     the walk-check's free-frame items ("Paging check: PML4 frame
              (free RAM) ..." and "Paging check: page table frame (free
              RAM) ..."), one pair per page table: slot 506 adds page
@@ -85,7 +89,7 @@ import sys
 FB_ONLY = re.compile(r"^(Display: slot 506: |Display: console on the framebuffer: |Paging check: display |Mouse: |"
                      r"Desktop: |home: Live mode: |Files: memory for Files and the desktop's icons |"
                      r"Files: not enough memory for Files and the desktop's icons |Files: desktop: |M panel: |Taskbar: |"
-                     r"Files: undo history: |uifont: (no module |madire-ui\.font ))")
+                     r"Files: undo history: |settings: no settings file; |uifont: (no module |madire-ui\.font ))")
 FRAMES = re.compile(r"^Paging check: (PML4 frame|page table frame) \(free RAM\) ")
 DISPLAY = re.compile(r"^Display: (framebuffer |VGA text )")
 FIGURES = re.compile(r"^(Paging|Kernel heap self-test: no page leak|Scheduler self-test: everything returned|"

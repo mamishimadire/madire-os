@@ -26,7 +26,7 @@
  * 1.5 stage 15f (docs/plans/1.5.md, note (17)(e)): the taskbar's pins use
  * the same rules through pins_setup: at most `max` pins (TPINS_MAX: 9; 0
  * keeps PINS_MAX) and, with `apps`, a line may also be one of the app
- * names "Files", "Console" or "About" (pins_app), whole; the file
+ * names "Files", "Console", "About" or "Settings" (pins_app), whole; the file
  * TPINS_FILE, at most PINS_FILE_MAX bytes as the M panel's. pins_init
  * keeps the limits pins_setup set.
  */
@@ -68,7 +68,8 @@ void pins_init(struct pins *p);
 void pins_setup(struct pins *p, uint32_t max, bool apps);
 
 /* 1.5 stage 15f: path (len bytes) is one of the app names "Files",
- * "Console", "About": its index (0, 1, 2), else -1. */
+ * "Console", "About", "Settings" (1.6a S4c-2): its index (0 to 3), else -1. */
+#define PINS_APPS 4
 int pins_app(const char *path, uint32_t len);
 
 /* 1.5 stage 15f: the checks on one line of p's file (pins_check, or with

@@ -137,6 +137,19 @@ static inline uint32_t ui_col_alpha(enum ui_colour_token t)
 
 bool ui_theme_set(const struct ui_palette *p);
 
+/* 1.6a S4c-2 (R-25): the eight accents in settings_core.h's order (Blue,
+ * Teal, Green, Amber, Orange, Rose, Purple, Slate), each seven colours per
+ * theme (the Design Guide, section 19): accent, accent.hover,
+ * accent.pressed, surface.hover, text.selected, row.sel, cell.sel. Blue's
+ * are the two palettes' own. ui_theme_accent writes accent `a`'s seven for
+ * the theme of the palette in use into it (after ui_theme_set, which gives
+ * Blue); false and nothing changed for no such accent. */
+#define UI_ACCENTS 8
+#define UI_ACCENT_TOKENS 7
+bool ui_theme_accent(uint32_t a);
+/* Accent a's own colour in a theme (Blue's for no such accent). */
+uint32_t ui_theme_accent_rgb(bool light, uint32_t a);
+
 #define UI_TOK_TAG 0xFD000000u
 #define UI_TOK(t) (UI_TOK_TAG | (uint32_t)(t))
 

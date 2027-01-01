@@ -580,7 +580,7 @@ static void menus_app(struct ui_menus *m, int tile)
     if (a == UI_MENU_ABOUT || a == UI_MENU_CONSOLE) {
         if (ui_wm_open(m->wm, a == UI_MENU_ABOUT ? m->about : m->console))
             m->done = a;
-    } else if (a == UI_MENU_FILES) {
+    } else if (a == UI_MENU_FILES || a == UI_MENU_SETTINGS) {  /* 1.6a S4c-2: Settings, for the caller too */
         m->done = a;
     }
 }
