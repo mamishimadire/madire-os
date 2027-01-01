@@ -823,7 +823,9 @@
 # out of their time). 2 unit suites
 # (settings_core, ui_settings). The stress part has 5 more (power cuts
 # while settings are saved), counted apart. Moved unchanged from part 10 to
-# part static: the Trash and clipboard section (34 [1.5] checks). Changed,
+# part static: the Trash and clipboard section (34 [1.5] checks); from part
+# 11 to part static: D2's and S4b's scenes and contrast (8 and 27) and
+# S4c-1's band check (1); from part 11 to part 10: fdsys (18 [1.0]). Changed,
 # not added: every M panel and App grid with their tiles (Settings is the
 # fourth app).
 1.6 249

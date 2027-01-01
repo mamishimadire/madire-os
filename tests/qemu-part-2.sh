@@ -8,7 +8,7 @@
 # splash-to-desktop handover at 1024x768x32 at the end. 1.5 stage 12: the
 # SMEP and SMAP enforced boots (0.10) moved unchanged to part 5 (A3).
 # 1.6a D2: test=fdsys (1.0 stage 4) moved unchanged to part 11
-# (docs/plans/1.6.md R-20).
+# (docs/plans/1.6.md R-20), and in S4c-2 on to part 10.
 
 fixture_normal_boot     # 0.12: tests/qemu-lib.sh (the normal boot is read below)
 

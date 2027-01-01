@@ -10,7 +10,7 @@
  * every page painted in tiles equal to the page painted whole, with
  * nothing drawn outside the window, and every choice, hover and ring seen
  * in the picture. The pixels themselves are compared with the Python
- * model's (tests/desktop_ref.py, part 11). Fonts are made here. The
+ * model's (tests/desktop_ref.py, part static). Fonts are made here. The
  * toolkit's modules are included directly; surface_core.c,
  * wallpaper_core.c and coverage_core.c are linked (the Makefile). */
 #include <stdint.h>

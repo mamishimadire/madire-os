@@ -1,71 +1,17 @@
 # Madire OS QEMU tests, part 11 (1.6a D2; docs/plans/1.6.md R-20 and the
 # owner's GO on the D2 pre-code report, 31 Dec 2026: a thirteenth job, for
 # part 2's headroom and D2's sessions). Sourced by tests/qemu-tests.sh (a
-# full run, or --shard 11). Apart from this header, its first two sections
-# were moved unchanged (A3): from part 2 the file descriptors' test=fdsys
-# (1.0 stage 4), from part 5 the menus at 800x600x24 (1.3 stage 5). Each
-# section boots or builds what it reads itself (no file or variable from
-# another part). D2's own sections follow: the static scenes (8 checks) and
-# sessions S1 to S6 (15 checks). 1.6a S4b (R-21): two sections moved
-# unchanged from part 1, after the menus (0.4's timer rate, 1.2 stage 7's
-# mouse give-up path), and S4b's own after D2's: the Light scenes (27
-# checks) and sessions T1 to T6 (11 checks). 1.6a S4c-1: the desktop's
-# selection band on the bare wallpaper (1 check), before S4b's sessions.
-
-# ---- 1.0 stage 4: test=fdsys (moved unchanged from part 2 in 1.6a D2; the
-# stage's deviations are at part 2's "Descriptors at boot") ----
-
-section "[1.0] test=fdsys: read, write, close, dup, dup2 from fdops (-m 32M; files given at start)"
-LOG=$OUT/serial-fdsys.log
-boot_text "$LOG" 120 "System ready." "x{ret}version{ret}echo end-of-fd-test{ret}" 0.05 \
-    $'\nend-of-fd-test\n' -m 32M -kernel "$KERNEL" -append "test=fdsys"
-grep -E "^Descriptor test: " "$LOG" | sed 's/^/      /'
-# fdsys_case <arg> <regex after the status> <description>: fdops <arg>
-# exited with status 0 (every result it checked was right) and the
-# kernel's own conditions after it held.
-fdsys_case() {
-    expect "$LOG" "^Descriptor test: fdops $1 \(.*\): process [0-9]+ exited, status 0 \(expected 0\)$2: OK$" "$3"
-}
-fdsys_case 0 "" \
-    "[1.0] fdsys: fds 0, 1, 2 open at start: write(1) and write(2) as before, write(0) EBADF (read-only), read(0) returns 0, read(1) EBADF (write-only)"
-fdsys_case 1 "" \
-    "[1.0] fdsys: close(2) returns 0, then write(2) and close(2) EBADF; close(16), close(-1), close(2^32+1) EBADF"
-P=$(grep -m1 -E "^Descriptor test: fdops 2 " "$LOG" | sed -nE 's/.*: process ([0-9]+) exited.*/\1/p')
-if grep -qE "^Descriptor test: fdops 2 \(.*\): process [0-9]+ exited, status 0 \(expected 0\): OK$" "$LOG" &&
-   [ -n "$P" ] && grep -qxF "[pid $P] fdops: through a dup" "$LOG"; then
-    pass "[1.0] fdsys: dup returns the lowest free fd (3 with 0-2 open, 2 after close(2)); a write through it reaches the log with the [pid N] prefix"
-else
-    fail "[1.0] fdsys: dup case not OK, or no '[pid ${P:-?}] fdops: through a dup' line, in $LOG"
-fi
-fdsys_case 3 "" \
-    "[1.0] fdsys: dup2: oldfd = newfd returns newfd; an open newfd is closed first and reused; newfd 16 or -1 EBADF; oldfd not open EBADF, newfd left open"
-fdsys_case 4 "" \
-    "[1.0] fdsys: EMFILE: 13 dups fill fds 3-15, the next dup returns EMFILE and changes nothing; after a close the next dup gets that fd"
-fdsys_case 5 "" \
-    "[1.0] fdsys: a 5000-byte write through a dup of fd 1 returns 4096 (the console's short count, unchanged)"
-fdsys_case 10 "; offset 10000" \
-    "[1.0] fdsys: a 10000-byte read through an inherited file fd returns 10000 in one call (3 chunks), bytes identical; the next read returns 0 at end of file"
-fdsys_case 11 "; the file holds 9000 bytes, each as written" \
-    "[1.0] fdsys: a 9000-byte write through an inherited O_RDWR file fd returns 9000 (the full count, 3 chunks); the kernel reads the same bytes back"
-fdsys_case 12 "; the shared offset 200" \
-    "[1.0] fdsys: dup'd descriptors share one offset: 100 bytes through fd 3, then 100 through its dup, read bytes 0-99 and 100-199"
-fdsys_case 13 "; both files unchanged \(offsets 0, 0; sizes 10000 and 9000\)" \
-    "[1.0] fdsys: files: write to a read-only fd EBADF, read from a write-only fd EBADF; nothing changed"
-fdsys_case 14 "; offset 100 \(unchanged by the 3 EFAULT reads\)" \
-    "[1.0] fdsys: read into an unmapped, read-only (text) or kernel buffer returns EFAULT; no byte written, the offset unchanged"
-expect "$LOG" "^Descriptor test: busy mark: the second read waited \([1-9][0-9]* wait steps\) until the first call \(40960 bytes, 10 chunks\) ended, then read at its end offset \(status 10, in 4096-byte units\); 3 sharers: 192 reads, final offset 786432, takes 192, after waiting [0-9]+, most tickets ahead [0-2] \(at most 2\), longest wait [0-9]+ ticks: OK$" \
-    "[1.0] fdsys: the busy mark: a second read on an open file shared by two processes waited until the first call ended and continued at its end offset"
-expect "$LOG" "^Descriptor test: VFS lock holds of the chunk loop: [1-9][0-9]* chunks, longest hold [0-2] ticks \(at most 2\): OK$" \
-    "[1.0] fdsys: the console path and the chunk loop held the VFS lock only in bounded chunks: longest hold at most 2 ticks"
-expect "$LOG" "^Descriptor test: cleanup: open files ([0-9]+) -> \1, nodes ([0-9]+) -> \2, data pages ([0-9]+) -> \3, heap in use ([0-9]+) -> \4 bytes, processes left 0, the VFS lock free with no ticket out: OK$" \
-    "[1.0] fdsys: cleanup: open files, fd entries, node holds, data pages, heap bytes and VFS lock tickets back to the start"
-expect "$LOG" "^Descriptor test: PASS$"              "[1.0] fdsys: PASS"
-reject "$LOG" "PANIC"                                 "[1.0] fdsys: no crash screen, no panic"
-expect_next "$LOG" "[1.0] fdsys: the console still works afterwards (version)" \
-    "^madire> version$" "^Madire OS v$VRE \(64-bit x86-64, Multiboot 1\)$"
-LOG=$OUT/serial-fdsys-smap.log
-boot "$LOG" 90 -m 32M -cpu qemu64,+smep,+smap -kernel "$KERNEL" -append "test=fdsys"
-expect "$LOG" "^Descriptor test: PASS$"              "[1.0] fdsys with SMEP and SMAP on: PASS (copy_to_user's stac/clac)"
+# full run, or --shard 11). Apart from this header, its first section was
+# moved unchanged (A3) from part 5: the menus at 800x600x24 (1.3 stage 5).
+# Each section boots or builds what it reads itself (no file or variable
+# from another part). D2's sessions S1 to S6 follow (15 checks). 1.6a S4b
+# (R-21): two sections moved unchanged from part 1, after the menus (0.4's
+# timer rate, 1.2 stage 7's mouse give-up path), and S4b's sessions T1 to
+# T6 (11 checks) after D2's. 1.6a S4c-2: Settings' sessions U1 to U18 (24
+# checks). Its first Actions run took 906 s here (line 892), so four
+# sections left this part, unchanged (the owner's decision, 2027-01-01):
+# test=fdsys (1.0 stage 4; here since D2) to part 10; D2's scenes and
+# contrast (8 checks), S4b's (27) and S4c-1's band check (1) to part static.
 
 # ---- 1.3 stage 5: the menus at 800x600x24 (moved unchanged from part 3 in
 # 1.5 stage 10, A3, and from part 5 in 1.6a D2) ----
@@ -138,71 +84,6 @@ mousefail_case 6 "the configuration with IRQ12 on: no reply (test=mousefail=6)"
 mousefail_case 7 "port 1 back on: no reply (test=mousefail=7)"
 
 # ---- 1.6a D2 (docs/plans/1.6.md R-18, R-20; the D2 pre-code report, the owner's GO of 31 Dec 2026) ----
-
-section "[1.6] D2: the desktop's child menus, the icon sizes and free places against tests/desktop_ref.py; their contrast"
-# build/desktopdump draws, with the kernel's toolkit, the desktop menu with
-# a child menu beside its row (submenu_view at the right edge, so View opens
-# to its left, Auto arrange on: Align greyed; submenu_sort by the keyboard;
-# submenu_new with Folder greyed) and the desktop's icons at the Large and
-# Small sizes (desk_large, desk_small) and at free places (desk_free);
-# desktop_ref.py draws the same. Five modes, both pixel formats. Every
-# colour pair they draw against the Design Guide's section 12; --places: a
-# name, its plate and ring against every colour of the wallpaper above the
-# taskbar (with Align icons to grid off an icon may lie anywhere).
-D2S_T0=$(date +%s)
-D2_REF=$(dirname "$0")/desktop_ref.py
-D2S_PAIRS=$OUT/desktop-pairs-d2.txt
-D2S_SCENES="submenu_view submenu_sort submenu_new desk_large desk_small desk_free"
-rm -f "$D2S_PAIRS"
-declare -A D2S_OK=()
-# d2s_scene <W> <H> <bytes per pixel> <scene>: the C and Python renderings, compared.
-d2s_scene() {
-    local a=$OUT/d2-c-$1x$2-$4.ppm b=$OUT/d2-py-$1x$2-$4.ppm n
-    rm -f "$a" "$b"
-    DESKTOP_PAIRS=$D2S_PAIRS "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
-    python3 "$D2_REF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
-    if [ -s "$a" ] && [ "$(stat -c %s "$a")" -gt 100 ] && cmp -s "$a" "$b"; then n=same; else n=differ; fi
-    echo "      $1x$2x$(($3 * 8)), scene $4: $n"
-    [ "$n" = same ] && D2S_OK[$4]=$(( ${D2S_OK[$4]:-0} + 1 ))
-}
-for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
-    for scene in $D2S_SCENES; do
-        # shellcheck disable=SC2086
-        d2s_scene $mode $scene
-    done
-done
-for scene in $D2S_SCENES; do
-    case $scene in
-        submenu_view) what="the desktop menu at the right edge, View open to its left: the dot at Medium icons, ticks at Auto arrange icons and Show desktop icons, Align icons to grid greyed" ;;
-        submenu_sort) what="Sort by open beside its row by the keyboard (the ring on Name)" ;;
-        submenu_new) what="New open beside its row, Folder greyed" ;;
-        desk_large) what="the Large icons (55 dp, cells 115 x 102 dp)" ;;
-        desk_small) what="the Small icons (35 dp, cells 74 x 66 dp)" ;;
-        *) what="Medium icons at free places (Align icons to grid off)" ;;
-    esac
-    if [ "${D2S_OK[$scene]:-0}" -eq 5 ]; then
-        pass "[1.6] D2: the scene $scene in five modes (both pixel formats): $what equals tests/desktop_ref.py's rendering pixel for pixel"
-    else
-        fail "[1.6] D2: the scene $scene: ${D2S_OK[$scene]:-0} of 5 modes equal (see the lines above)"
-    fi
-done
-D2S_CONTRAST=$(python3 "$D2_REF" --contrast "$D2S_PAIRS" 2>&1)
-printf '%s\n' "$D2S_CONTRAST" | sed 's/^/      /'
-if [ "$(printf '%s\n' "$D2S_CONTRAST" | tail -n 1)" = "CONTRAST result: PASS" ] &&
-   printf '%s\n' "$D2S_CONTRAST" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 6 scenes \(desk_free desk_large desk_small submenu_new submenu_sort submenu_view\)$'; then
-    pass "[1.6] D2: contrast: every colour pair the child menus and the three icon sizes draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h"
-else
-    fail "[1.6] D2: contrast: a colour pair of the D2 scenes is not in section 12 or does not pass (see the CONTRAST lines)"
-fi
-D2S_PLACES=$(python3 "$D2_REF" --places 800 600 1024 768 1280 800 1920 1080 2560 1440 2>&1)
-printf '%s\n' "$D2S_PLACES" | sed 's/^/      /'
-if [ "$(printf '%s\n' "$D2S_PLACES" | tail -n 1)" = "PLACES result: PASS" ] &&
-   [ "$(grep -c '^PLACES pass ' <<< "$D2S_PLACES")" -eq 5 ]; then
-    pass "[1.6] D2: an icon's name at any place of the desktop, not only the grid's: against every colour of the wallpaper above the taskbar in five modes, the name and the name on its selected plate at least 4.5:1, the plate's edge and the focus ring at least 3:1"
-else
-    fail "[1.6] D2: names at any place: $(grep -E '^PLACES (FAIL|result)' <<< "$D2S_PLACES" | tr '\n' ' ')"
-fi
-echo "      [1.6] D2: the static section: $(( $(date +%s) - D2S_T0 )) s (report only)"
 
 section "[1.6] D2: the desktop's View, Sort by and New menus in the real kernel: by the pointer and the keys, icon sizes, the sorts, Auto arrange, hidden icons (sessions S1, S2, Live); at 800x600 (S3); free places, renames and settings on a disk (S4-S6)"
 D2_T0=$(date +%s)
@@ -574,90 +455,6 @@ fi
 echo "      [1.6] D2: the sessions: $(( $(date +%s) - D2_T0 )) s (report only)"
 
 # ---- 1.6a S4b (docs/plans/1.6.md R-21 to R-23; the S4b pre-code report, the owner's GO of 1 Jan 2027) ----
-
-section "[1.6] S4b: the Light theme: 25 scenes against tests/desktop_ref.py; the Design Guide's section 19; their contrast"
-# build/desktopdump draws a scene named <scene>_light with the kernel's
-# toolkit and the Light palette; desktop_ref.py draws the same from the
-# Design Guide's section 19. Two modes, one of each pixel format. Each
-# scene's colour pairs go to a file of its own, so that four scenes are
-# drawn at a time (the background records none: as in Dark, its logo is
-# more colours than the trace holds). --light: section 19's tables and
-# wallpaper stops against tokens_light.h, ui_theme.c, wallpaper_core.c and
-# make-wallpaper.py. --contrast-light: every recorded pair, and every
-# passing row of section 12, computed in Light against its rule.
-S4BS_T0=$(date +%s)
-S4B_REF=$(dirname "$0")/desktop_ref.py
-S4B_W=$OUT/s4b
-S4B_SCENES="taskglass_subtle taskglass_medium taskglass_strong taskpins files files_grid files_cut files_thispc files_more viewer_sel textfield windows console menu_key dialog_key submenu_view panel_pins panel_search appgrid appgrid_key desk_selected desk_drop desk_rename desk_icons background"
-rm -rf "$S4B_W"
-mkdir -p "$S4B_W"
-# s4b_scene <W> <H> <bytes per pixel> <scene>: the C and Python renderings,
-# compared; the result in <scene>-<W>.txt (run in the background).
-s4b_scene() {
-    local b=$S4B_W/$4-$1 pairs=(env "DESKTOP_PAIRS=$S4B_W/$4-$1.pairs")
-    [ "$4" = background ] && pairs=(env -u DESKTOP_PAIRS)
-    {
-        "${pairs[@]}" "$OUT/desktopdump" "$1" "$2" "$3" "$4_light" "$b-c.ppm"
-        python3 "$S4B_REF" "$1" "$2" "$4_light" "$b-py.ppm"
-        if [ -s "$b-c.ppm" ] && [ "$(stat -c %s "$b-c.ppm")" -gt 100 ] && cmp -s "$b-c.ppm" "$b-py.ppm"; then
-            echo "RESULT same"
-        else
-            echo "RESULT differ"
-        fi
-    } > "$b.txt" 2>&1
-}
-for mode in "1024 768 4" "800 600 3"; do
-    for scene in $S4B_SCENES; do
-        while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
-        # shellcheck disable=SC2086
-        s4b_scene $mode "$scene" &
-    done
-done
-wait
-for scene in $S4B_SCENES; do
-    if [ "$(cat "$S4B_W/$scene-1024.txt" "$S4B_W/$scene-800.txt" 2>/dev/null | grep -cx "RESULT same")" -eq 2 ]; then
-        pass "[1.6] S4b: the scene $scene in Light at 1024x768x32 and 800x600x24 equals tests/desktop_ref.py's rendering pixel for pixel"
-    else
-        fail "[1.6] S4b: the scene $scene in Light: $(cat "$S4B_W/$scene-1024.txt" "$S4B_W/$scene-800.txt" 2>&1 | tr '\n' ' ' | cut -c1-600)"
-    fi
-done
-S4B_LIGHT=$(python3 "$S4B_REF" --light 2>&1)
-printf '%s\n' "$S4B_LIGHT" | sed 's/^/      /'
-if [ "$(printf '%s\n' "$S4B_LIGHT" | tail -n 1)" = "LIGHT result: PASS" ] &&
-   grep -qxF "LIGHT section 19: 41 tokens, 9 amounts, 3 wallpaper stops" <<< "$S4B_LIGHT"; then
-    pass "[1.6] S4b: the Design Guide's section 19 equals the code: its 41 Light colours tokens_light.h's, its 9 amounts both palettes' in ui_theme.c, its wallpaper stops wallpaper_core.c's and make-wallpaper.py's"
-else
-    fail "[1.6] S4b: section 19 and the code differ: $(grep -E '^LIGHT (FAIL|section|result)' <<< "$S4B_LIGHT" | tr '\n' ' ' | cut -c1-800)"
-fi
-cat "$S4B_W"/*.pairs > "$S4B_W/all-pairs.txt" 2>/dev/null
-S4B_CON=$(python3 "$S4B_REF" --contrast-light "$S4B_W/all-pairs.txt" 2>&1)
-printf '%s\n' "$S4B_CON" | grep -vE '^CONTRAST pass (text|icon|state) ' | cut -c1-260 | sed 's/^/      /'
-if [ "$(printf '%s\n' "$S4B_CON" | tail -n 1)" = "CONTRAST result: PASS" ] &&
-   grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 24 scenes ' <<< "$S4B_CON" &&
-   grep -qE '^CONTRAST light rows: 1[0-9][0-9] pairs of section 12 computed in Light, 0 failures; ' <<< "$S4B_CON"; then
-    pass "[1.6] S4b: contrast in Light: every colour pair the 24 scenes draw, and every passing pair of the Design Guide's section 12, is at least 4.5:1 for text and 3:1 for icons and controls, computed from tokens_light.h ($(grep '^CONTRAST light rows:' <<< "$S4B_CON" | cut -d: -f2-))"
-else
-    fail "[1.6] S4b: contrast in Light: $(grep -E 'FAIL|^CONTRAST (tables|result|light rows)' <<< "$S4B_CON" | tr '\n' ' ' | cut -c1-900)"
-fi
-echo "      [1.6] S4b: the static section: $(( $(date +%s) - S4BS_T0 )) s (report only)"
-
-# ---- 1.6a S4c-1 (docs/plans/1.6.md R-25) ----
-
-section "[1.6] S4c: the desktop's box-selection band on the bare wallpaper, both themes"
-# desktop_ref.py --band: the colour its desk_draw gives the band (the same
-# constant) against every colour of the rendered wallpaper above the
-# taskbar. Ten lines must say pass: two themes, five modes. That the kernel
-# draws the band in that colour: in Dark part 8's scene desk_band, in both
-# themes the unit suite ui_contrast (test_band_bare, the real ui_desk_draw).
-S4C_BAND=$(python3 "$S4B_REF" --band 800 600 1024 768 1280 800 1920 1080 2560 1440 2>&1)
-printf '%s\n' "$S4C_BAND" | sed 's/^/      /'
-if [ "$(printf '%s\n' "$S4C_BAND" | tail -n 1)" = "BAND result: PASS" ] &&
-   [ "$(grep -cE '^BAND pass Dark [0-9]+x[0-9]+: [1-9][0-9]* colours: ' <<< "$S4C_BAND")" -eq 5 ] &&
-   [ "$(grep -cE '^BAND pass Light [0-9]+x[0-9]+: [1-9][0-9]* colours: ' <<< "$S4C_BAND")" -eq 5 ]; then
-    pass "[1.6] S4c: the desktop's box-selection band is at least 3:1 against every colour of the bare wallpaper above the taskbar, in Dark and in Light, in five modes"
-else
-    fail "[1.6] S4c: the box-selection band on the bare wallpaper: $(grep -vE '^BAND pass' <<< "$S4C_BAND" | tr '\n' ' ' | cut -c1-800)"
-fi
 
 section "[1.6] S4b: the theme in the real kernel: theme=light (session T1), the Console's theme command at 800x600x24 (T2), theme=light ignored on a normal boot (T3); no desktop (T4); open and closed windows (T5); no background cache and no surfaces (T6)"
 # T1: test=desktop theme=light: the desktop's very first frame is Light;

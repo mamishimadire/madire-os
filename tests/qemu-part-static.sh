@@ -48,8 +48,10 @@
 # 1.6a S4c-2 (the owner's GO, 2027-01-01): the Trash, Cut, Copy and Paste,
 # the rename field's selection and the Files menus (1.5 stage 13: four
 # boots, 34 checks) moved, unchanged, from part 10 to the end of this part;
-# after them the Settings window's scenes and contrast (18 [1.6] checks;
-# its sessions are in part 11).
+# after them, for part 11's time, where their sessions stay: D2's and S4b's
+# scenes and contrast and S4c-1's band check (8, 27 and 1 [1.6] checks;
+# moved unchanged from part 11; the owner's decision, 2027-01-01) and the
+# Settings window's scenes and contrast (18 [1.6] checks).
 
 section "Multiboot header"
 # 0.13: scripts/check-multiboot.py (Madire's own, at least as strict as
@@ -2504,6 +2506,157 @@ else
 fi
 echo "      [1.5] the Trash and the clipboard (part 5): $(( $(date +%s) - F13_T0 )) s (report only)"
 
+# ---- 1.6a D2, S4b and S4c-1: their scenes, contrast and band check (moved
+# unchanged from part 11 in 1.6a S4c-2, for that part's time; their
+# sessions stay there) ----
+
+section "[1.6] D2: the desktop's child menus, the icon sizes and free places against tests/desktop_ref.py; their contrast"
+# build/desktopdump draws, with the kernel's toolkit, the desktop menu with
+# a child menu beside its row (submenu_view at the right edge, so View opens
+# to its left, Auto arrange on: Align greyed; submenu_sort by the keyboard;
+# submenu_new with Folder greyed) and the desktop's icons at the Large and
+# Small sizes (desk_large, desk_small) and at free places (desk_free);
+# desktop_ref.py draws the same. Five modes, both pixel formats. Every
+# colour pair they draw against the Design Guide's section 12; --places: a
+# name, its plate and ring against every colour of the wallpaper above the
+# taskbar (with Align icons to grid off an icon may lie anywhere).
+D2S_T0=$(date +%s)
+D2_REF=$(dirname "$0")/desktop_ref.py
+D2S_PAIRS=$OUT/desktop-pairs-d2.txt
+D2S_SCENES="submenu_view submenu_sort submenu_new desk_large desk_small desk_free"
+rm -f "$D2S_PAIRS"
+declare -A D2S_OK=()
+# d2s_scene <W> <H> <bytes per pixel> <scene>: the C and Python renderings, compared.
+d2s_scene() {
+    local a=$OUT/d2-c-$1x$2-$4.ppm b=$OUT/d2-py-$1x$2-$4.ppm n
+    rm -f "$a" "$b"
+    DESKTOP_PAIRS=$D2S_PAIRS "$OUT/desktopdump" "$1" "$2" "$3" "$4" "$a" 2>&1 | sed 's/^/      /'
+    python3 "$D2_REF" "$1" "$2" "$4" "$b" 2>&1 | sed 's/^/      /'
+    if [ -s "$a" ] && [ "$(stat -c %s "$a")" -gt 100 ] && cmp -s "$a" "$b"; then n=same; else n=differ; fi
+    echo "      $1x$2x$(($3 * 8)), scene $4: $n"
+    [ "$n" = same ] && D2S_OK[$4]=$(( ${D2S_OK[$4]:-0} + 1 ))
+}
+for mode in "800 600 4" "1024 768 4" "1280 800 3" "1920 1080 4" "2560 1440 4"; do
+    for scene in $D2S_SCENES; do
+        # shellcheck disable=SC2086
+        d2s_scene $mode $scene
+    done
+done
+for scene in $D2S_SCENES; do
+    case $scene in
+        submenu_view) what="the desktop menu at the right edge, View open to its left: the dot at Medium icons, ticks at Auto arrange icons and Show desktop icons, Align icons to grid greyed" ;;
+        submenu_sort) what="Sort by open beside its row by the keyboard (the ring on Name)" ;;
+        submenu_new) what="New open beside its row, Folder greyed" ;;
+        desk_large) what="the Large icons (55 dp, cells 115 x 102 dp)" ;;
+        desk_small) what="the Small icons (35 dp, cells 74 x 66 dp)" ;;
+        *) what="Medium icons at free places (Align icons to grid off)" ;;
+    esac
+    if [ "${D2S_OK[$scene]:-0}" -eq 5 ]; then
+        pass "[1.6] D2: the scene $scene in five modes (both pixel formats): $what equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.6] D2: the scene $scene: ${D2S_OK[$scene]:-0} of 5 modes equal (see the lines above)"
+    fi
+done
+D2S_CONTRAST=$(python3 "$D2_REF" --contrast "$D2S_PAIRS" 2>&1)
+printf '%s\n' "$D2S_CONTRAST" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$D2S_CONTRAST" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   printf '%s\n' "$D2S_CONTRAST" | grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 6 scenes \(desk_free desk_large desk_small submenu_new submenu_sort submenu_view\)$'; then
+    pass "[1.6] D2: contrast: every colour pair the child menus and the three icon sizes draw (five modes) is a row of the Design Guide's section 12 table with a passing ratio, recomputed from tokens.h"
+else
+    fail "[1.6] D2: contrast: a colour pair of the D2 scenes is not in section 12 or does not pass (see the CONTRAST lines)"
+fi
+D2S_PLACES=$(python3 "$D2_REF" --places 800 600 1024 768 1280 800 1920 1080 2560 1440 2>&1)
+printf '%s\n' "$D2S_PLACES" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$D2S_PLACES" | tail -n 1)" = "PLACES result: PASS" ] &&
+   [ "$(grep -c '^PLACES pass ' <<< "$D2S_PLACES")" -eq 5 ]; then
+    pass "[1.6] D2: an icon's name at any place of the desktop, not only the grid's: against every colour of the wallpaper above the taskbar in five modes, the name and the name on its selected plate at least 4.5:1, the plate's edge and the focus ring at least 3:1"
+else
+    fail "[1.6] D2: names at any place: $(grep -E '^PLACES (FAIL|result)' <<< "$D2S_PLACES" | tr '\n' ' ')"
+fi
+echo "      [1.6] D2: the static section: $(( $(date +%s) - D2S_T0 )) s (report only)"
+
+section "[1.6] S4b: the Light theme: 25 scenes against tests/desktop_ref.py; the Design Guide's section 19; their contrast"
+# build/desktopdump draws a scene named <scene>_light with the kernel's
+# toolkit and the Light palette; desktop_ref.py draws the same from the
+# Design Guide's section 19. Two modes, one of each pixel format. Each
+# scene's colour pairs go to a file of its own, so that four scenes are
+# drawn at a time (the background records none: as in Dark, its logo is
+# more colours than the trace holds). --light: section 19's tables and
+# wallpaper stops against tokens_light.h, ui_theme.c, wallpaper_core.c and
+# make-wallpaper.py. --contrast-light: every recorded pair, and every
+# passing row of section 12, computed in Light against its rule.
+S4BS_T0=$(date +%s)
+S4B_REF=$(dirname "$0")/desktop_ref.py
+S4B_W=$OUT/s4b
+S4B_SCENES="taskglass_subtle taskglass_medium taskglass_strong taskpins files files_grid files_cut files_thispc files_more viewer_sel textfield windows console menu_key dialog_key submenu_view panel_pins panel_search appgrid appgrid_key desk_selected desk_drop desk_rename desk_icons background"
+rm -rf "$S4B_W"
+mkdir -p "$S4B_W"
+# s4b_scene <W> <H> <bytes per pixel> <scene>: the C and Python renderings,
+# compared; the result in <scene>-<W>.txt (run in the background).
+s4b_scene() {
+    local b=$S4B_W/$4-$1 pairs=(env "DESKTOP_PAIRS=$S4B_W/$4-$1.pairs")
+    [ "$4" = background ] && pairs=(env -u DESKTOP_PAIRS)
+    {
+        "${pairs[@]}" "$OUT/desktopdump" "$1" "$2" "$3" "$4_light" "$b-c.ppm"
+        python3 "$S4B_REF" "$1" "$2" "$4_light" "$b-py.ppm"
+        if [ -s "$b-c.ppm" ] && [ "$(stat -c %s "$b-c.ppm")" -gt 100 ] && cmp -s "$b-c.ppm" "$b-py.ppm"; then
+            echo "RESULT same"
+        else
+            echo "RESULT differ"
+        fi
+    } > "$b.txt" 2>&1
+}
+for mode in "1024 768 4" "800 600 3"; do
+    for scene in $S4B_SCENES; do
+        while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
+        # shellcheck disable=SC2086
+        s4b_scene $mode "$scene" &
+    done
+done
+wait
+for scene in $S4B_SCENES; do
+    if [ "$(cat "$S4B_W/$scene-1024.txt" "$S4B_W/$scene-800.txt" 2>/dev/null | grep -cx "RESULT same")" -eq 2 ]; then
+        pass "[1.6] S4b: the scene $scene in Light at 1024x768x32 and 800x600x24 equals tests/desktop_ref.py's rendering pixel for pixel"
+    else
+        fail "[1.6] S4b: the scene $scene in Light: $(cat "$S4B_W/$scene-1024.txt" "$S4B_W/$scene-800.txt" 2>&1 | tr '\n' ' ' | cut -c1-600)"
+    fi
+done
+S4B_LIGHT=$(python3 "$S4B_REF" --light 2>&1)
+printf '%s\n' "$S4B_LIGHT" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$S4B_LIGHT" | tail -n 1)" = "LIGHT result: PASS" ] &&
+   grep -qxF "LIGHT section 19: 41 tokens, 9 amounts, 3 wallpaper stops" <<< "$S4B_LIGHT"; then
+    pass "[1.6] S4b: the Design Guide's section 19 equals the code: its 41 Light colours tokens_light.h's, its 9 amounts both palettes' in ui_theme.c, its wallpaper stops wallpaper_core.c's and make-wallpaper.py's"
+else
+    fail "[1.6] S4b: section 19 and the code differ: $(grep -E '^LIGHT (FAIL|section|result)' <<< "$S4B_LIGHT" | tr '\n' ' ' | cut -c1-800)"
+fi
+cat "$S4B_W"/*.pairs > "$S4B_W/all-pairs.txt" 2>/dev/null
+S4B_CON=$(python3 "$S4B_REF" --contrast-light "$S4B_W/all-pairs.txt" 2>&1)
+printf '%s\n' "$S4B_CON" | grep -vE '^CONTRAST pass (text|icon|state) ' | cut -c1-260 | sed 's/^/      /'
+if [ "$(printf '%s\n' "$S4B_CON" | tail -n 1)" = "CONTRAST result: PASS" ] &&
+   grep -qE '^CONTRAST tables: .*; [1-9][0-9]* distinct pairs from 24 scenes ' <<< "$S4B_CON" &&
+   grep -qE '^CONTRAST light rows: 1[0-9][0-9] pairs of section 12 computed in Light, 0 failures; ' <<< "$S4B_CON"; then
+    pass "[1.6] S4b: contrast in Light: every colour pair the 24 scenes draw, and every passing pair of the Design Guide's section 12, is at least 4.5:1 for text and 3:1 for icons and controls, computed from tokens_light.h ($(grep '^CONTRAST light rows:' <<< "$S4B_CON" | cut -d: -f2-))"
+else
+    fail "[1.6] S4b: contrast in Light: $(grep -E 'FAIL|^CONTRAST (tables|result|light rows)' <<< "$S4B_CON" | tr '\n' ' ' | cut -c1-900)"
+fi
+echo "      [1.6] S4b: the static section: $(( $(date +%s) - S4BS_T0 )) s (report only)"
+
+section "[1.6] S4c: the desktop's box-selection band on the bare wallpaper, both themes"
+# desktop_ref.py --band: the colour its desk_draw gives the band (the same
+# constant) against every colour of the rendered wallpaper above the
+# taskbar. Ten lines must say pass: two themes, five modes. That the kernel
+# draws the band in that colour: in Dark part 8's scene desk_band, in both
+# themes the unit suite ui_contrast (test_band_bare, the real ui_desk_draw).
+S4C_BAND=$(python3 "$S4B_REF" --band 800 600 1024 768 1280 800 1920 1080 2560 1440 2>&1)
+printf '%s\n' "$S4C_BAND" | sed 's/^/      /'
+if [ "$(printf '%s\n' "$S4C_BAND" | tail -n 1)" = "BAND result: PASS" ] &&
+   [ "$(grep -cE '^BAND pass Dark [0-9]+x[0-9]+: [1-9][0-9]* colours: ' <<< "$S4C_BAND")" -eq 5 ] &&
+   [ "$(grep -cE '^BAND pass Light [0-9]+x[0-9]+: [1-9][0-9]* colours: ' <<< "$S4C_BAND")" -eq 5 ]; then
+    pass "[1.6] S4c: the desktop's box-selection band is at least 3:1 against every colour of the bare wallpaper above the taskbar, in Dark and in Light, in five modes"
+else
+    fail "[1.6] S4c: the box-selection band on the bare wallpaper: $(grep -vE '^BAND pass' <<< "$S4C_BAND" | tr '\n' ' ' | cut -c1-800)"
+fi
+
 # ---- 1.6a S4c-2 (docs/plans/1.6.md R-24 to R-27, C4; the owner's GO of 1 Jan 2027) ----
 
 section "[1.6] S4c: Settings: 17 scenes in both themes against tests/desktop_ref.py; the accents' and the backgrounds' contrast"
@@ -2521,7 +2674,7 @@ S4C_W=$OUT/s4c-scenes
 S4C_SCENES="home home_key colours background background_key desktop desktop_key desktop_off about about_key teal green amber orange rose purple slate"
 rm -rf "$S4C_W"
 mkdir -p "$S4C_W"
-# s4c_scene <W> <H> <bytes per pixel> <scene>: as part 11's s4b_scene, its files here.
+# s4c_scene <W> <H> <bytes per pixel> <scene>: as s4b_scene, its files here.
 s4c_scene() {
     local b=$S4C_W/$4-$1
     {

@@ -459,7 +459,7 @@ static void test_appgrid(void)
 
 /* 1.6a S4b: the same pairs at the same strengths in Light, over the frosted
  * Light wallpaper (the rules only; section 19's "every pair of section 12
- * passes" is tests/desktop_ref.py's, part 11): the taskbar's tiles and
+ * passes" is tests/desktop_ref.py's, part static): the taskbar's tiles and
  * their Light edges, the M's edge, both dots, the clock, the windows'
  * text, the App grid; and the icons on a slate pin, which keep Dark's
  * tints. */
