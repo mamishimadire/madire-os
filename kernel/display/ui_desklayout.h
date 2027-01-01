@@ -128,7 +128,10 @@
 #define DESK_LAYOUT_DIR2      "/home/user/.config/madire"
 #define DESK_LAYOUT_FILE      "/home/user/.config/madire/desktop-layout"
 #define DESK_LAYOUT_FILE_NEW  "/home/user/.config/madire/desktop-layout.new"
-/* 1.6a S4c-2 (R-26): a damaged file's copy, made before it is replaced. */
+/* 1.6a S4c-2 (R-26): a damaged file's copy, made before it is replaced.
+ * 1.6a S5-1 (R-28): an earlier copy is never replaced: the next ones are
+ * called the same with "-2" to "-9" after it. */
+#define DESK_LAYOUT_DAMAGED_MAX 9u
 #define DESK_LAYOUT_DAMAGED     "/home/user/.config/madire/desktop-layout.damaged"
 #define DESK_LAYOUT_DAMAGED_NEW "/home/user/.config/madire/desktop-layout.damaged.new"
 

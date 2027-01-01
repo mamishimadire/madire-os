@@ -3,7 +3,7 @@
 S4c-2; docs/plans/1.6.md section H2, "Stress").
 
 disklog_cut.py <start partition> <log> --offset <bytes> --work <folder>
-    --settings <file>... --layout <file>... --copy <file>... [--keep <path>=<file>]...
+    --settings <file>... --layout <file>... --copy <file> --second <file> [--keep <path>=<file>]...
 
 One desktop session runs in QEMU with the disk under QEMU's own blklogwrites
 driver, which logs every write (its bytes) in order. This tool replays the
@@ -12,9 +12,12 @@ log on the partition as it was before the session, and after EVERY write N
 
   settings  /user/.config/madire/settings is one of the --settings files,
             whole, and never goes back to an earlier one;
-  layout    desktop-layout and desktop-layout.damaged the same with the
-            --layout and --copy files; the first --layout file (the damaged
-            one) is whole in desktop-layout or in the copy;
+  layout    desktop-layout the same with the --layout files;
+            desktop-layout.damaged (an earlier copy) is always the --copy
+            file (1.6a S5-1); desktop-layout.damaged-2 is not there, or is
+            the --second file whole, and once there it stays; the first
+            --layout file (the damaged one) is whole in desktop-layout or in
+            that second copy;
   keep      the --keep files are byte for byte as they were;
   e2fsck    -fn reports only 1.4's allowed list (tests/ext2_cut.py,
             classify): no block or inode in use marked free, and a name or
@@ -51,7 +54,8 @@ import ext2_cut  # noqa: E402  (tests/ext2_cut.py: e2fsck's allowed list, debugf
 MAGIC = 0x6A736677736872
 FLUSH, FUA, DISCARD, MARK = 1, 2, 4, 8
 FOLDER = "/user/.config/madire"
-NAMES = ("settings", "desktop-layout", "desktop-layout.damaged")
+SECOND = "desktop-layout.damaged-2"
+NAMES = ("settings", "desktop-layout", "desktop-layout.damaged", SECOND)
 
 
 def read_log(path):
@@ -126,13 +130,15 @@ def main():
     ap.add_argument("--work", required=True)
     ap.add_argument("--settings", nargs="+", required=True)
     ap.add_argument("--layout", nargs="+", required=True)
-    ap.add_argument("--copy", nargs="+", required=True)
+    ap.add_argument("--copy", required=True)
+    ap.add_argument("--second", required=True)
     ap.add_argument("--keep", action="append", default=[])
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
     lists = {}
-    for name, files in zip(NAMES, (a.settings, a.layout, a.copy)):
+    for name, files in zip(NAMES, (a.settings, a.layout, [a.copy], [a.second])):
         lists[name] = [open(f, "rb").read() for f in files]
+    lists[SECOND].insert(0, None)       # version 0: not there yet
     keep = [(k.split("=", 1)[0], open(k.split("=", 1)[1], "rb").read()) for k in a.keep]
     writes, flushes = read_log(a.log)
     size = os.path.getsize(a.start)
@@ -174,12 +180,13 @@ def main():
             what = "settings" if name == "settings" else "layout"
             got = content(img, FOLDER + "/" + name, a.work) if name in names else None
             at[name] = lists[name].index(got) if got in lists[name] else -1
+            if got is None and name in names:
+                at[name] = -1           # named, but its bytes cannot be read
             if at[name] < 0:
                 fault(what, n, "%s is %s" % (name, "missing" if got is None else "none of its versions (%d bytes)" % len(got)))
             elif at[name] < last[name]:
                 fault(what, n, "%s went back from version %d to %d" % (name, last[name], at[name]))
-        damaged = lists["desktop-layout"][0]
-        copied = at["desktop-layout.damaged"] >= 0 and lists["desktop-layout.damaged"][at["desktop-layout.damaged"]] == damaged
+        copied = at[SECOND] > 0 and lists[SECOND][at[SECOND]] == lists["desktop-layout"][0]
         if at["desktop-layout"] != 0 and not copied:
             fault("layout", n, "the damaged file's bytes are in neither file")
         for path, want in keep:
@@ -214,8 +221,8 @@ def main():
                         g.write(writes[i][1])
                 judge(part, "%s of %d-%d" % (",".join(str(i + 1) for i in kept), first + 1, end), last)
             new = sorted(x for x in names if x.endswith(".new"))
-            state = "settings=%d layout=%d copy=%d new=%s" % (at["settings"], at["desktop-layout"],
-                                                              at["desktop-layout.damaged"], ",".join(new) or "-")
+            state = "settings=%d layout=%d copy=%d second=%d new=%s" % (at["settings"], at["desktop-layout"],
+                                                                        at["desktop-layout.damaged"], at[SECOND], ",".join(new) or "-")
             if state != shown:
                 print("CUTSTATE N=%d %s" % (n, state))
                 shown = state

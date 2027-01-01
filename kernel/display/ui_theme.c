@@ -151,8 +151,8 @@ bool ui_theme_set(const struct ui_palette *p)
     return true;
 }
 
-/* 1.6a S4c-2: the accents (the Design Guide, section 19; part 11's check
- * compares this table with it). */
+/* 1.6a S4c-2: the accents (the Design Guide, section 19; part static's
+ * check compares this table with it). */
 static const uint8_t theme_accent_tokens[UI_ACCENT_TOKENS] = {
     UI_C_ACCENT, UI_C_ACCENT_HOVER, UI_C_ACCENT_PRESSED, UI_C_SURFACE_HOVER, UI_C_TEXT_SELECTED, UI_C_ROW_SEL, UI_C_CELL_SEL
 };

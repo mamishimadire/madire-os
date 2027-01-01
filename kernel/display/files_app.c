@@ -834,6 +834,11 @@ static bool fa_is_copy_file(const char *path)
     return fa_m && path == fa_m->walk.dst;
 }
 
+static void fa_left_note(const char *path, int r, const char *what);    /* below */
+
+/* 1.6a S5-1 (B2): a half-made copy that can't be removed is logged and
+ * remembered here, for every caller: the walk and copy_chunk ignore the
+ * result. */
 static int fa_fs_unlink(void *ctx, const char *path)
 {
     (void)ctx;
@@ -860,6 +865,8 @@ static int fa_fs_unlink(void *ctx, const char *path)
     if (copy) {
         if (other && fa_u->con)
             klogf("Files: the partial copy %s is not removed: another program put a file under its name\n", path);
+        if (!other && r < 0 && r != -FS_ENOENT)
+            fa_left_note(path, r, "partial copy");
         fa_u->con = false;
     }
     return r;
@@ -1063,19 +1070,13 @@ struct fa_judged {
     uint32_t sum, n;
 };
 
-/* The file at path is still the one judged (the lock held): 0, -FS_EBUSY
- * (changed), or the reading's error. */
-static int fa_judged_locked(const char *path, const struct fa_judged *was)
+/* The first was->n bytes of the file at path are the ones of the checksum
+ * (the lock held): 0, -FS_EBUSY (others), or the reading's error. */
+static int fa_sum_locked(const char *path, const struct fa_judged *was)
 {
     uint8_t part[256];
-    struct undo_ident at;
     struct vnode *vn = 0;
     uint32_t sum = FA_SUM_START, off = 0;
-    fa_ident_locked(path, &at);
-    if (was->id.kind == FILES_K_NONE)
-        return at.kind == FILES_K_NONE ? 0 : -FS_EBUSY;
-    if (!undo_same_exact(&at, &was->id))
-        return -FS_EBUSY;
     int r = fa_lookup_locked(path, &vn);
     while (r == 0 && off < was->n) {
         uint32_t want = was->n - off < sizeof(part) ? was->n - off : (uint32_t)sizeof(part);
@@ -1089,31 +1090,57 @@ static int fa_judged_locked(const char *path, const struct fa_judged *was)
     return r < 0 ? r : sum == was->sum ? 0 : -FS_EBUSY;
 }
 
-/* 1.6a S4c-2 (F2): from (made: the file this save wrote) renamed over to
- * only if the file judged (path judged: to itself, or the damaged file a
- * copy is made of) is still `was`, its bytes too (V2: fa_judged_locked),
- * and no program has it or to open (R1), looked at in the same hold of
- * the lock, so that no other program's change comes between; now: to's
- * identity then. 0; FA_HELD: open; -FS_EBUSY: changed; -FS_EEXIST: from is
- * another program's file; -FS_EAGAIN: no time left (nothing done in
- * these); or the reading's or the rename's error. */
-static int fa_replace(const char *from, const struct undo_ident *made, const char *to, const char *judged,
+/* The file at path is still the one judged (the lock held): 0, -FS_EBUSY
+ * (changed), or the reading's error. */
+static int fa_judged_locked(const char *path, const struct fa_judged *was)
+{
+    struct undo_ident at;
+    fa_ident_locked(path, &at);
+    if (was->id.kind == FILES_K_NONE)
+        return at.kind == FILES_K_NONE ? 0 : -FS_EBUSY;
+    return undo_same_exact(&at, &was->id) ? fa_sum_locked(path, was) : -FS_EBUSY;
+}
+
+/* fa_replace: the name `to` is taken (1.6a S5-1, R-28). */
+#define FA_TAKEN (-1001)
+
+/* 1.6a S4c-2 (F2): from (mine: the file this save wrote, its identity and
+ * all its bytes' checksum) renamed over to only if the file judged (path
+ * judged: to itself, or the damaged file a copy is made of) is still `was`,
+ * its bytes too (V2: fa_judged_locked), and no program has it open (R1),
+ * looked at in the same hold of the lock, so that no other program's
+ * change comes between; now: to's identity then. 1.6a S5-1: in that hold
+ * too, no program has from open and its bytes are the ones this save wrote
+ * (B3); and a damaged file's copy (to is not the file judged) never
+ * replaces anything (R-28). 0; FA_HELD: open; FA_TAKEN: something is at
+ * to; -FS_EBUSY: changed (from's bytes too: written again by the next try);
+ * -FS_EEXIST: from is another program's file; -FS_EAGAIN: no time left
+ * (nothing done in these); or the reading's or the rename's error. */
+static int fa_replace(const char *from, const struct fa_judged *mine, const char *to, const char *judged,
                       const struct fa_judged *was, struct undo_ident *now)
 {
+    bool copy = !fa_same(judged, to);
     uint32_t tries = 0;
     int r;
     do {
-        struct undo_ident mine;
+        struct undo_ident at, there;
         fd_vfs_acquire();
-        fa_ident_locked(from, &mine);
+        fa_ident_locked(from, &at);
+        fa_ident_locked(to, &there);
         if (fa_late()) {
             r = -FS_EAGAIN;
-        } else if (fa_open_locked(judged) || fa_open_locked(to)) {
+        } else if (fa_open_locked(judged)) {
             r = FA_HELD;
         } else if ((r = fa_judged_locked(judged, was)) != 0) {
             /* changed, or not read: nothing renamed */
-        } else if (!undo_same(&mine, made)) {
+        } else if (!undo_same(&at, &mine->id)) {
             r = -FS_EEXIST;
+        } else if (fa_open_locked(from)) {
+            r = FA_HELD;
+        } else if ((r = at.size == mine->n ? fa_sum_locked(from, mine) : -FS_EBUSY) != 0) {
+            /* not the bytes this save wrote, or not read: nothing renamed */
+        } else if (copy && there.kind != FILES_K_NONE) {
+            r = FA_TAKEN;
         } else {
             struct vfs *v = vfs_root();
             r = vfs_rename(v, v->root, from, v->root, to);
@@ -2707,8 +2734,8 @@ static void fa_job_end(bool keep)
 /* V1 (data safety): Files' own half-made copy that could not be removed,
  * when it is the icon places' file (0) or the settings' (1): as it was
  * left; while the file there is still exactly that, a save neither judges,
- * copies nor replaces it (it would take the place of an earlier damaged
- * copy the user still has). */
+ * copies nor replaces it (it is not the user's damaged file, and would use
+ * up one of the copies' nine names, R-28). */
 static struct undo_ident fa_left[2];
 
 static bool fa_is_left(uint32_t k, const struct undo_ident *at)
@@ -2716,23 +2743,30 @@ static bool fa_is_left(uint32_t k, const struct undo_ident *at)
     return fa_left[k].kind != FILES_K_NONE && undo_same_exact(at, &fa_left[k]);
 }
 
-/* One of fa_job_clean's files removed; if it can't be (no time left
- * before the power-off, R2; an error): left and logged. */
-static bool fa_clean_one(const char *path, const char *what)
+/* Files' own file at path (what: for the log) could not be removed (r):
+ * left, logged, and remembered when it is one of the two. */
+static void fa_left_note(const char *path, int r, const char *what)
 {
     static const char *const own[2] = { DESK_LAYOUT_FILE, SETTINGS_FILE };
     char rb[24];
-    int r = fa_fs_unlink(0, path);
-    if (r < 0 && r != -FS_ENOENT && r != -FS_EBUSY) {   /* -FS_EBUSY: another program's, logged there */
-        klogf("Files: the %s %s could not be removed (%s): left as it is\n", what, path, fa_reason(r, rb, sizeof(rb)));
-        for (uint32_t k = 0; k < 2; k++) {
-            struct undo_ident at, mine;
-            fa_fs_ident(0, path, &mine);
-            fa_fs_ident(0, own[k], &at);
-            if (undo_same(&at, &mine))
-                fa_left[k] = at;
-        }
+    klogf("Files: the %s %s could not be removed (%s): left as it is\n", what, path, fa_reason(r, rb, sizeof(rb)));
+    for (uint32_t k = 0; k < 2; k++) {
+        struct undo_ident at, mine;
+        fa_fs_ident(0, path, &mine);
+        fa_fs_ident(0, own[k], &at);
+        if (undo_same(&at, &mine))
+            fa_left[k] = at;
     }
+}
+
+/* One of fa_job_clean's files removed; if it can't be (no time left
+ * before the power-off, R2; an error): left and logged (1.6a S5-1: a
+ * partial copy by fa_fs_unlink itself). */
+static bool fa_clean_one(const char *path, const char *what)
+{
+    int r = fa_fs_unlink(0, path);
+    if (!fa_is_copy_file(path) && r < 0 && r != -FS_ENOENT && r != -FS_EBUSY)
+        fa_left_note(path, r, what);
     return r == 0;
 }
 
@@ -7945,15 +7979,19 @@ static void fa_lay_arrange(void)
     }
 }
 
-/* n bytes at offset off of the file being written (path; made: the one
- * this save made, R5: never another program's put there meanwhile), with
- * the disk's retries; 0 or the error. V4: a short write is gone on with (as
+/* n bytes at offset off of the file being written (path; mine: the one
+ * this save made, R5: never another program's put there meanwhile; 1.6a
+ * S5-1, B3: and the checksum of all it wrote, for fa_replace), with the
+ * disk's retries; 0 or the error. V4: a short write is gone on with (as
  * the Console's cp); one that moves nothing is a full disk, unless the
  * filesystem only needs a save first (ext2_disk_again). */
-static int fa_lay_put(const char *path, const struct undo_ident *made, uint64_t off, const uint8_t *buf, uint32_t n)
+static int fa_lay_put(const char *path, struct fa_judged *mine, uint64_t off, const uint8_t *buf, uint32_t n)
 {
     int r = 0;
     uint32_t tries = 0, done = 0;
+    for (uint32_t i = 0; i < n; i++)
+        mine->sum = FA_SUM(mine->sum, buf[i]);
+    mine->n += n;
     do {
         struct vfs *v = vfs_root();
         struct vnode *vn = 0;
@@ -7970,7 +8008,7 @@ static int fa_lay_put(const char *path, const struct undo_ident *made, uint64_t 
         fd_vfs_acquire();
         r = fa_lookup_locked(path, &vn);
         fa_ident_locked(path, &at);
-        if (r == 0 && !undo_same(&at, made))
+        if (r == 0 && !undo_same(&at, &mine->id))
             r = -FS_EEXIST;
         if (r == 0) {
             put = vfs_write(v, vn, off + done, buf + done, n - done);
@@ -8026,59 +8064,111 @@ static int64_t fa_lay_get(const char *path, uint64_t off, uint8_t *buf, uint32_t
     return got;
 }
 
-/* The damaged layout file (at most DESK_LAYOUT_FILE_MAX bytes) copied to
- * DESK_LAYOUT_DAMAGED as every save is made: written whole as
- * desktop-layout.damaged.new, read back and compared with the file byte
- * for byte, then renamed (over an earlier copy only then, and only while
- * the file is still the one judged, was, and no program has either open,
- * R1: fa_replace): 0, FA_HELD, -FS_EBUSY (the file is another one since:
- * V7), or the error, the file and an earlier copy as they were. was: judged
- * as far as its first bad line; its checksum is the whole file's then. */
-static int fa_lay_copy_damaged(struct fa_judged *was)
+/* 1.6a S5-1 (R-28): the damaged copies' names: k 1 DESK_LAYOUT_DAMAGED
+ * itself, 2 to DESK_LAYOUT_DAMAGED_MAX with "-<k>" after it. */
+#define FA_DAMAGED_NAME (sizeof(DESK_LAYOUT_DAMAGED) + 2u)
+
+static void fa_lay_damaged_name(char *out, uint32_t k)
+{
+    if (k == 1)
+        fa_copy(out, FA_DAMAGED_NAME, DESK_LAYOUT_DAMAGED);
+    else
+        ksnprintf(out, FA_DAMAGED_NAME, DESK_LAYOUT_DAMAGED "-%u", k);
+}
+
+/* The layout file and the one at path, byte for byte: 0 the same (*sum and
+ * *n: the checksum and number of all their bytes), 1 not (or path not read),
+ * -FS_EBUSY (the layout file's bytes are not the ones judged, was: V2), or
+ * the layout file's reading error. */
+static int fa_lay_compare(const char *path, const struct fa_judged *was, uint32_t *sum, uint32_t *n)
 {
     const uint32_t half = FA_CHUNK / 2u;
     uint8_t *a = fa_m->chunk, *b = fa_m->chunk + half;
-    uint64_t size = 0, size2 = 0, off = 0, at = 0;
-    uint32_t sum = FA_SUM_START;
-    struct undo_ident made = { 0 }, now;
-    if (fa_is_open(DESK_LAYOUT_DAMAGED))
-        return FA_HELD;                 /* before any write: a waiting save comes here at every poll */
+    uint64_t size = 0, size2 = 0, at = 0;
+    *sum = FA_SUM_START;
+    do {
+        int64_t g1 = fa_lay_get(DESK_LAYOUT_FILE, at, a, half, &size);
+        int64_t g2 = fa_lay_get(path, at, b, half, &size2);
+        int64_t g = g1 < g2 ? g1 : g2;
+        if (g1 < 0)
+            return (int)g1;
+        if (g2 < 0 || size != size2 || (g == 0 && at < size))
+            return 1;
+        for (int64_t i = 0; i < g; i++) {
+            if (a[i] != b[i])
+                return 1;
+            *sum = FA_SUM(*sum, a[i]);
+            if (at + (uint64_t)i + 1u == was->n && *sum != was->sum)
+                return -FS_EBUSY;
+        }
+        at += (uint64_t)g;
+    } while (at < size);
+    *n = (uint32_t)at;
+    return 0;
+}
+
+/* The damaged layout file (at most DESK_LAYOUT_FILE_MAX bytes) copied as
+ * every save is made: written whole as desktop-layout.damaged.new, read
+ * back and compared with the file byte for byte, then renamed, only while
+ * the file is still the one judged, was, and no program has it open (R1:
+ * fa_replace): 0, FA_HELD, FA_TAKEN, -FS_EBUSY (the file is another one
+ * since: V7), or the error, the file as it was. was: judged as far as its
+ * first bad line; its checksum is the whole file's then. 1.6a S5-1 (R-28):
+ * an earlier copy is never replaced: the first of the nine names that is
+ * free is taken (FA_TAKEN: none is); a copy that holds these very bytes, and
+ * that no program has open, is enough (*kept). name: the copy's path. */
+static int fa_lay_copy_damaged(struct fa_judged *was, char *name, bool *kept)
+{
+    uint64_t size = 0, off = 0;
+    uint32_t sum = 0, n = 0, room = 0;
+    struct fa_judged mine = { .sum = FA_SUM_START };
+    struct undo_ident now;
+    *kept = false;
     int r = fa_new_clear(DESK_LAYOUT_DAMAGED_NEW);          /* left by a copy cut short */
+    for (uint32_t k = 1; r == 0 && k <= DESK_LAYOUT_DAMAGED_MAX; k++) {
+        struct undo_ident there;
+        fa_lay_damaged_name(name, k);
+        fa_fs_ident(0, name, &there);
+        if (there.kind == FILES_K_NONE)
+            room++;
+        if (there.kind != FILES_K_FILE || fa_is_open(name))
+            continue;
+        r = fa_lay_compare(name, was, &sum, &n);
+        if (r == 0) {
+            was->sum = sum;
+            was->n = n;
+            *kept = true;
+            return 0;
+        }
+        r = r == 1 ? 0 : r;
+    }
     if (r == 0)
-        r = fa_new_make(DESK_LAYOUT_DAMAGED_NEW, &made);
-    if (r < 0)
-        return r;
+        r = room ? fa_new_make(DESK_LAYOUT_DAMAGED_NEW, &mine.id) : FA_TAKEN;
     while (r == 0) {
-        int64_t got = fa_lay_get(DESK_LAYOUT_FILE, off, a, half, &size);
+        int64_t got = fa_lay_get(DESK_LAYOUT_FILE, off, fa_m->chunk, FA_CHUNK, &size);
         if (got <= 0) {
             r = (int)got;
             break;
         }
         r = off + (uint64_t)got > DESK_LAYOUT_FILE_MAX
-                ? -FS_EIO : fa_lay_put(DESK_LAYOUT_DAMAGED_NEW, &made, off, a, (uint32_t)got);
+                ? -FS_EIO : fa_lay_put(DESK_LAYOUT_DAMAGED_NEW, &mine, off, fa_m->chunk, (uint32_t)got);
         off += (uint64_t)got;
     }
     if (r == 0 && off != size)
         r = -FS_EIO;                    /* not read whole */
-    while (r == 0 && at < off) {
-        int64_t g1 = fa_lay_get(DESK_LAYOUT_FILE, at, a, half, &size);
-        int64_t g2 = fa_lay_get(DESK_LAYOUT_DAMAGED_NEW, at, b, half, &size2);
-        int64_t n = g1 < g2 ? g1 : g2;
-        if (n <= 0 || size != off || size2 != off)
-            r = n < 0 ? (int)n : -FS_EIO;
-        for (int64_t i = 0; r == 0 && i < n; i++) {
-            if (a[i] != b[i])
-                r = -FS_EIO;
-            sum = FA_SUM(sum, a[i]);
-            if (at + (uint64_t)i + 1u == was->n && sum != was->sum)
-                r = -FS_EBUSY;          /* V2: not the bytes judged */
-        }
-        at += r == 0 ? (uint64_t)n : 0u;
+    if (r == 0) {
+        r = fa_lay_compare(DESK_LAYOUT_DAMAGED_NEW, was, &sum, &n);
+        if (r == 1 || (r == 0 && n != off))
+            r = -FS_EIO;
     }
     if (r == 0) {
         was->sum = sum;
-        was->n = (uint32_t)off;
-        r = fa_replace(DESK_LAYOUT_DAMAGED_NEW, &made, DESK_LAYOUT_DAMAGED, DESK_LAYOUT_FILE, was, &now);
+        was->n = n;
+        r = FA_TAKEN;
+        for (uint32_t k = 1; r == FA_TAKEN && k <= DESK_LAYOUT_DAMAGED_MAX; k++) {
+            fa_lay_damaged_name(name, k);
+            r = fa_replace(DESK_LAYOUT_DAMAGED_NEW, &mine, name, DESK_LAYOUT_FILE, was, &now);
+        }
     } else if (r != FA_HELD && !fa_late()) {
         fd_vfs_acquire();               /* V7: failed since the file changed meanwhile? */
         if (fa_judged_locked(DESK_LAYOUT_FILE, was) == -FS_EBUSY)
@@ -8086,7 +8176,7 @@ static int fa_lay_copy_damaged(struct fa_judged *was)
         fd_vfs_release();
     }
     if (r < 0)
-        fa_new_drop(DESK_LAYOUT_DAMAGED_NEW, &made);
+        fa_new_drop(DESK_LAYOUT_DAMAGED_NEW, &mine.id);
     return r;
 }
 
@@ -8197,20 +8287,22 @@ static int fa_lay_settle(const char *why, struct fa_judged *at)
         fa_lay_changed(why);
         return -1;
     } else {
-        r = fa_lay_copy_damaged(at);
+        char name[FA_DAMAGED_NAME];
+        bool kept = false;
+        r = fa_lay_copy_damaged(at, name, &kept);
         if (r == FA_HELD || (r < 0 && fa_is_open(DESK_LAYOUT_FILE)))
             return FA_HELD;
         if (r == -FS_EBUSY)
             return r;
         if (r == 0) {
-            klogf("Files: desktop: the damaged icon places file copied to " DESK_LAYOUT_DAMAGED ": %llu bytes\n",
-                  (ull)size);
+            klogf("Files: desktop: the damaged icon places file %s %s: %llu bytes\n",
+                  kept ? "is kept already as" : "copied to", name, (ull)size);
             if (fa_env.logging)
-                kserialf("files: desk layout damaged copied %llu\n", (ull)size);
+                kserialf("files: desk layout damaged %s %llu\n", kept ? "kept" : "copied", (ull)size);
             return 0;
         }
         klogf("Files: desktop: the damaged icon places file could not be copied to " DESK_LAYOUT_DAMAGED " (%s)\n",
-              fa_home_reason(r, rb, sizeof(rb)));
+              r == FA_TAKEN ? "all nine names are taken" : fa_home_reason(r, rb, sizeof(rb)));
         log = "the damaged file could not be copied, it is kept";
         serial = "nocopy";
         said = r == -FS_ENOSPC ? FA_SAID_FULL : FA_SAID_DEAD;
@@ -8229,8 +8321,8 @@ static int fa_lay_settle(const char *why, struct fa_judged *at)
     return -1;
 }
 
-/* R1 (the owner's condition): a program has the layout file (or an earlier
- * damaged copy) open: the places stay in memory and the save waits for it
+/* R1 (the owner's condition): a program has the layout file (or one of the
+ * save's own .new files) open: the places stay in memory and the save waits for it
  * to be closed (files_app_poll; logged once); in the last saves before the
  * power-off it is skipped, the file as it is. */
 static int fa_lay_hold(const char *why, bool waited, bool said)
@@ -8293,7 +8385,7 @@ static int fa_lay_save_try(const char *why, bool waited, bool open)
     struct desk_place *done = fa_d->lay_new;     /* the places written (lay_new is free here) */
     uint32_t used = 0, places = 0, skipped = 0, longer = 0, crowded = 0;
     uint64_t off = 0;
-    struct undo_ident made = { 0 };     /* R5: the desktop-layout.new this save makes */
+    struct fa_judged mine = { .sum = FA_SUM_START };    /* R5: the desktop-layout.new this save makes */
     int r = fa_create(DESK_LAYOUT_DIR1, true);
     if (r == -FS_EEXIST)
         r = 0;
@@ -8305,7 +8397,7 @@ static int fa_lay_save_try(const char *why, bool waited, bool open)
     if (r == 0)
         r = fa_new_clear(DESK_LAYOUT_FILE_NEW);        /* left by a save cut short */
     if (r == 0)
-        r = fa_new_make(DESK_LAYOUT_FILE_NEW, &made);
+        r = fa_new_make(DESK_LAYOUT_FILE_NEW, &mine.id);
     if (r == 0) {
         const char *h = DESK_LAYOUT_HEAD2 "\n";
         for (; *h; h++)
@@ -8338,7 +8430,7 @@ static int fa_lay_save_try(const char *why, bool waited, bool open)
         }
         uint32_t k = desk_layout_line((char *)fa_m->chunk + used, FA_CHUNK - used, p, nm, len);
         if (k == 0) {                   /* the chunk full: written, then the line again */
-            r = fa_lay_put(DESK_LAYOUT_FILE_NEW, &made, off, fa_m->chunk, used);
+            r = fa_lay_put(DESK_LAYOUT_FILE_NEW, &mine, off, fa_m->chunk, used);
             off += used;
             used = 0;
             if (r == 0)
@@ -8349,7 +8441,7 @@ static int fa_lay_save_try(const char *why, bool waited, bool open)
             done[places++] = p;
     }
     if (r == 0 && used)
-        r = fa_lay_put(DESK_LAYOUT_FILE_NEW, &made, off, fa_m->chunk, used);
+        r = fa_lay_put(DESK_LAYOUT_FILE_NEW, &mine, off, fa_m->chunk, used);
     off += used;
     const char *bad = 0;                /* the owner's guard: why the new file failed its check */
     if (r == 0) {
@@ -8374,13 +8466,13 @@ static int fa_lay_save_try(const char *why, bool waited, bool open)
                 kserialf("files: desk layout not saved check\n");
             r = -FS_EIO;
         } else {
-            r = fa_replace(DESK_LAYOUT_FILE_NEW, &made, DESK_LAYOUT_FILE, DESK_LAYOUT_FILE, &at, &fa_d->lay_seen);
+            r = fa_replace(DESK_LAYOUT_FILE_NEW, &mine, DESK_LAYOUT_FILE, DESK_LAYOUT_FILE, &at, &fa_d->lay_seen);
             if (r == 0)
-                fa_d->lay_seen_sum = fa_d->lay_sum;     /* of the new file, just read back */
+                fa_d->lay_seen_sum = mine.sum;          /* of the new file, just looked at again */
         }
     }
     if (r < 0)
-        fa_new_drop(DESK_LAYOUT_FILE_NEW, &made);       /* R5: nothing of a failed save is left */
+        fa_new_drop(DESK_LAYOUT_FILE_NEW, &mine.id);      /* R5: nothing of a failed save is left */
     if (r == FA_HELD)
         return fa_lay_hold(why, waited, open);
     if (r == -FS_EBUSY)                 /* F2: another program's file is there now */
@@ -10993,7 +11085,8 @@ static int fa_set_write(const struct settings *s, const struct fa_judged *was)
 {
     char buf[SETTINGS_FILE_MAX];
     struct settings back;
-    struct undo_ident now, made = { 0 };
+    struct undo_ident now;
+    struct fa_judged mine = { .sum = FA_SUM_START };
     uint32_t n = settings_format(s, buf, sizeof(buf));
     int r = n ? fa_create(DESK_LAYOUT_DIR1, true) : -FS_EINVAL, rr = 0;
     if (r == -FS_EEXIST)
@@ -11006,16 +11099,16 @@ static int fa_set_write(const struct settings *s, const struct fa_judged *was)
     if (r == 0)
         r = fa_new_clear(SETTINGS_FILE_NEW);           /* left by a save cut short: never read */
     if (r == 0)
-        r = fa_new_make(SETTINGS_FILE_NEW, &made);
+        r = fa_new_make(SETTINGS_FILE_NEW, &mine.id);
     if (r < 0)
         return r;
-    r = fa_lay_put(SETTINGS_FILE_NEW, &made, 0, (const uint8_t *)buf, n);
+    r = fa_lay_put(SETTINGS_FILE_NEW, &mine, 0, (const uint8_t *)buf, n);
     if (r == 0 && (fa_set_read(SETTINGS_FILE_NEW, &back, &rr, 0) != SETTINGS_OK || rr != 0 || !settings_same(&back, s)))
         r = rr < 0 ? rr : -FS_EIO;
     if (r == 0)
-        r = fa_replace(SETTINGS_FILE_NEW, &made, SETTINGS_FILE, SETTINGS_FILE, was, &now);
+        r = fa_replace(SETTINGS_FILE_NEW, &mine, SETTINGS_FILE, SETTINGS_FILE, was, &now);
     if (r < 0)
-        fa_new_drop(SETTINGS_FILE_NEW, &made);
+        fa_new_drop(SETTINGS_FILE_NEW, &mine.id);
     return r;
 }
 

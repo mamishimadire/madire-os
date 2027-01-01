@@ -5927,10 +5927,27 @@ static void test_d2_waits(void)
 #define FW_BROKEN "madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n20 22 /trash\n326 298 d2-a.txt\n" \
                   "zz-broken line\n"
 
+#define FW_DAMAGED_2   FW_DAMAGED "-2"
+
+/* 1.6a S5-1 (R-28): the damaged copies' names: k 1 desktop-layout.damaged, 2 to 9 with "-<k>" after it. */
+static const char *fw_copy_name(int k)
+{
+    static char p[80];
+    if (k == 1)
+        return FW_DAMAGED;
+    ksnprintf(p, sizeof(p), FW_DAMAGED "-%u", (unsigned)k);
+    return p;
+}
+
+/* path removed if it is there; FW_DAMAGED: every damaged copy (R-28). */
 static void fw_gone(const char *path)
 {
-    if (fw_exists(path))
-        CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, path), 0);
+    bool copies = strcmp(path, FW_DAMAGED) == 0;
+    for (int k = 1; k <= (copies ? 9 : 1); k++) {
+        const char *p = copies ? fw_copy_name(k) : path;
+        if (fw_exists(p))
+            CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, p), 0);
+    }
 }
 
 static bool fw_same_file(const char *path, const char *want, uint64_t n)
@@ -5938,6 +5955,23 @@ static bool fw_same_file(const char *path, const char *want, uint64_t n)
     static char got[40960];
     int64_t r = fw_cat(path, got, sizeof(got));
     return r == (int64_t)n && memcmp(got, want, n) == 0;
+}
+
+/* How many damaged copies there are, and how many hold exactly these bytes. */
+static int fw_copies(void)
+{
+    int n = 0;
+    for (int k = 1; k <= 9; k++)
+        n += fw_exists(fw_copy_name(k));
+    return n;
+}
+
+static int fw_copied(const char *want, uint64_t n)
+{
+    int c = 0;
+    for (int k = 1; k <= 9; k++)
+        c += fw_exists(fw_copy_name(k)) && fw_same_file(fw_copy_name(k), want, n);
+    return c;
 }
 
 /* The layout file moved to /home/user/kept-layout, as a user would in Files. */
@@ -5988,27 +6022,36 @@ static void test_s4c_damaged(void)
 }
 
 /* The copy fails (a write error, a full disk, a write that stores other
- * bytes than it says, a folder in the copy's place): the damaged file and
- * an earlier copy stay as they were, and the message names the file, says
- * the places are not being saved, and what to do; once a boot. */
+ * bytes than it says, a folder in the place of the copy's .new, R-28: all
+ * nine names taken, one by a folder): the damaged file and the earlier
+ * copies stay as they were, and the message names the file, says the
+ * places are not being saved, and what to do; once a boot. */
 static void test_s4c_copy_fails(void)
 {
     uint64_t n = strlen(FW_BROKEN);
     fw_d2_begin();
     fw_gone(FW_DAMAGED);
     fw_file(FW_DAMAGED, "an earlier copy\n");
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 5; k++) {
         fw_lay_boot(FW_BROKEN, n);
         if (k == 3) {
-            fw_gone(FW_DAMAGED);
-            fw_dir(FW_DAMAGED);
-            fw_dir(FW_DAMAGED "/in");
+            fw_dir(FW_DAMAGED_NEW);
+            fw_dir(FW_DAMAGED_NEW "/in");
+        }
+        if (k == 4) {
+            CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, FW_DAMAGED_NEW "/in"), 0);
+            CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, FW_DAMAGED_NEW), 0);
+            fw_dir(FW_DAMAGED_2);
+            for (int i = 3; i <= 9; i++)
+                fw_file(fw_copy_name(i), "an earlier copy\n");
         }
         fw_weio = k == 0;
         fw_wleft = k == 1 ? 0 : -1;
         fw_wnospc = fw_disk = k == 1;
         fw_wflip = k == 2;
+        fw_writes = 0;
         fw_drag_a(5, 5);
+        CHECK(k != 4 || fw_writes == 0);        /* no free name: nothing is written for it */
         fw_weio = fw_wnospc = fw_wflip = fw_disk = false;
         fw_wleft = -1;
         /* F5: on a full disk (k 1) moving the file frees nothing: its own words */
@@ -6016,16 +6059,18 @@ static void test_s4c_copy_fails(void)
                                  : FW_DEAD_END));
         CHECK(fw_klog_has("Files: desktop: the damaged icon places file could not be copied to " FW_DAMAGED " ("));
         CHECK(fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, n));
-        CHECK(!fw_exists(FW_DAMAGED_NEW) && !fw_exists(DESK_LAYOUT_FILE_NEW));
-        if (k < 3)
-            CHECK(fw_same_file(FW_DAMAGED, "an earlier copy\n", 16));
+        CHECK(fw_exists(FW_DAMAGED_NEW) == (k == 3) && !fw_exists(DESK_LAYOUT_FILE_NEW));
+        CHECK_EQ(fw_copied("an earlier copy\n", 16), k == 4 ? 8 : 1);
+        CHECK_EQ(fw_copies(), k == 4 ? 9 : 1);
+        CHECK(k < 4 || fw_klog_has("(all nine names are taken)"));
         CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 5, 5));      /* the change stays on the screen */
         CHECK(files_app_dialog_key(KEY_ESC, true));
         /* Once a boot; the next change tries the copy again. */
         fw_drag_a(4, 5);
         CHECK(!files_app_dialog_open());
         if (k < 3) {
-            CHECK(fw_same_file(FW_DAMAGED, FW_BROKEN, n) && !fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, n));
+            CHECK(fw_same_file(FW_DAMAGED_2, FW_BROKEN, n) && !fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, n));
+            CHECK(fw_same_file(FW_DAMAGED, "an earlier copy\n", 16));       /* R-28: never replaced */
             fw_gone(FW_DAMAGED);
             fw_file(FW_DAMAGED, "an earlier copy\n");
         } else {
@@ -6042,8 +6087,56 @@ static void test_s4c_copy_fails(void)
     CHECK(fw_in_cell(fw_desk_icon("d2-a.txt"), 6, 5));
     CHECK(fw_same_file("/home/user/kept-layout", FW_BROKEN, n));
     fw_gone("/home/user/kept-layout");
-    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, FW_DAMAGED "/in"), 0);
-    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, FW_DAMAGED), 0);
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, FW_DAMAGED_2), 0);
+    fw_gone(FW_DAMAGED);
+    fw_d2_end();
+}
+
+/* 1.6a S5-1 (B1, R-28; written first): no earlier copy is ever replaced:
+ * each damaged file, a different one at every boot, takes the next free
+ * name, a freed one too; the same bytes again make no new copy (a power cut
+ * between the copy and the save), but never by a copy a program has open. */
+static void fw_held_open(const char *path);     /* below */
+static void fw_held_close(void);
+
+static void test_s5_copies(void)
+{
+    static char text[10][200];
+    fw_d2_begin();
+    fw_gone(FW_DAMAGED);
+    for (int k = 1; k <= 9; k++) {
+        ksnprintf(text[k], sizeof(text[k]), "%snumber %u\n", FW_BROKEN, (unsigned)k);
+        fw_lay_boot(text[k], strlen(text[k]));
+        fw_drag_a(5, k % 2 ? 5 : 4);
+        CHECK(!files_app_dialog_open() && fw_klog_has("Files: desktop: the icon places saved ("));
+        CHECK_EQ(fw_copies(), k);
+        for (int i = 1; i <= k; i++)
+            CHECK(fw_same_file(fw_copy_name(i), text[i], strlen(text[i])));
+    }
+    /* The fifth again: nothing new, the places saved. */
+    fw_lay_boot(text[5], strlen(text[5]));
+    fw_drag_a(6, 5);
+    CHECK_EQ(fw_copies(), 9);
+    CHECK(fw_klog_has("Files: desktop: the damaged icon places file is kept already as " FW_DAMAGED "-5: "));
+    CHECK(!fw_klog_has("file copied to") && fw_klog_has("Files: desktop: the icon places saved ("));
+    CHECK(!fw_same_file(DESK_LAYOUT_FILE, text[5], strlen(text[5])) && !fw_exists(FW_DAMAGED_NEW));
+    /* A freed name is taken; as long as an earlier copy, other bytes. */
+    CHECK_EQ(vfs_unlink(&fw_vfs, fw_vfs.root, FW_DAMAGED "-3"), 0);
+    text[0][0] = '\0';
+    ksnprintf(text[0], sizeof(text[0]), "%snumber %u\n", FW_BROKEN, 0u);
+    fw_lay_boot(text[0], strlen(text[0]));
+    fw_drag_a(5, 5);
+    CHECK(fw_same_file(FW_DAMAGED "-3", text[0], strlen(text[0])) && fw_copies() == 9);
+    CHECK(fw_klog_has("Files: desktop: the damaged icon places file copied to " FW_DAMAGED "-3: "));
+    /* A copy with these bytes, open in a program, may still change: copied again. */
+    fw_gone(FW_DAMAGED);
+    fw_file(FW_DAMAGED, text[1]);
+    fw_lay_boot(text[1], strlen(text[1]));
+    fw_held_open(FW_DAMAGED);
+    fw_drag_a(6, 5);
+    CHECK_EQ(fw_copied(text[1], strlen(text[1])), 2);
+    fw_held_close();
+    fw_gone(FW_DAMAGED);
     fw_d2_end();
 }
 
@@ -6406,8 +6499,9 @@ static void test_s4c_set_waits(void)
  * writes, but Madire sends a whole save to the disk at once, so a cut
  * inside a save is judged here: the settings file is the old or the new
  * one; the damaged icon places file is whole under its name or in the
- * copy; the copy is the earlier one or the new one; the icon places file
- * is the damaged one or the new one: each whole, never missing. */
+ * copy; the earlier copy is never touched, the new one whole from its first
+ * moment (1.6a S5-1, R-28); the icon places file is the damaged one or the
+ * new one: each whole, never missing. */
 static bool fw_cut_on;
 static uint32_t fw_cut_n, fw_cut_bad[4];
 static char fw_cut_lay[8192], fw_cut_set[512];
@@ -6417,13 +6511,13 @@ static void fw_cut(void)
     if (!fw_cut_on)
         return;
     bool broken = fw_same_file(DESK_LAYOUT_FILE, FW_BROKEN, strlen(FW_BROKEN));
-    bool copied = fw_same_file(FW_DAMAGED, FW_BROKEN, strlen(FW_BROKEN));
+    bool copied = fw_same_file(FW_DAMAGED_2, FW_BROKEN, strlen(FW_BROKEN));
     fw_cut_n++;
     fw_cut_bad[0] += !fw_same_file(SETTINGS_FILE, FW_SET_TEXT("dark", "blue", "wallpaper", "medium"),
                                    strlen(FW_SET_TEXT("dark", "blue", "wallpaper", "medium"))) &&
                      !fw_same_file(SETTINGS_FILE, fw_cut_set, strlen(fw_cut_set));
     fw_cut_bad[1] += !broken && !copied;
-    fw_cut_bad[2] += !copied && !fw_same_file(FW_DAMAGED, "an earlier copy\n", 16);
+    fw_cut_bad[2] += !fw_same_file(FW_DAMAGED, "an earlier copy\n", 16) || (!copied && fw_copies() != 1);
     fw_cut_bad[3] += !broken && !fw_same_file(DESK_LAYOUT_FILE, fw_cut_lay, strlen(fw_cut_lay));
 }
 
@@ -6480,7 +6574,7 @@ static void test_s4c_cut(void)
         fw_drag_a(5, 5);
         fw_cut_on = false;
         fw_ops = was;
-        CHECK(!files_app_dialog_open() && fw_same_file(FW_DAMAGED, FW_BROKEN, strlen(FW_BROKEN)));
+        CHECK(!files_app_dialog_open() && fw_same_file(FW_DAMAGED_2, FW_BROKEN, strlen(FW_BROKEN)));
         if (k == 0) {
             CHECK(fw_cat(SETTINGS_FILE, fw_cut_set, sizeof(fw_cut_set)) > 0);
             CHECK(fw_cat(DESK_LAYOUT_FILE, fw_cut_lay, sizeof(fw_cut_lay)) > 0 && strstr(fw_cut_lay, "530 482 d2-a.txt\n"));
@@ -7041,7 +7135,8 @@ static void test_s4c_held(void)
             CHECK(fw_same_file(path, text, all));
             CHECK(set ? files_app_dialog_open() : end ? !files_app_dialog_open() : fw_dlg_says(FW_CHANGED));
         } else {                                    /* half a file: damaged, copied first */
-            CHECK(fw_same_file(FW_DAMAGED, text, all));
+            CHECK(fw_same_file(FW_DAMAGED_2, text, all));
+            CHECK(fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u));
             CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): ") && !files_app_dialog_open());
         }
         CHECK(!fa_set_wait && !fa_d->lay_wait);
@@ -7056,15 +7151,12 @@ static void test_s4c_held(void)
 /* R1: the file opened at the start of any hold of the file lock during a
  * save (0: Madire's own, 1: a damaged one, 2: the settings): never
  * replaced while it is open; closed, the save is made. 3: a later
- * version's file put in the place of the damaged one while it is copied:
- * an earlier copy is not replaced any more. */
-static bool fw_open_early;              /* the earlier copy was still there then */
-
+ * version's file put in the place of the damaged one while it is copied.
+ * 1.6a S5-1 (R-28): an earlier copy is never replaced, in any case. */
 static void fw_open_hook(void)
 {
     if (++fw_sw_n != fw_sw_at)
         return;
-    fw_open_early = fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
     if (fw_sw_text) {
         fw_gone(fw_sw_path);
         fw_file(fw_sw_path, fw_sw_text);
@@ -7092,7 +7184,6 @@ static void test_s4c_held_late(void)
             fa_d->lay_on = true;
             fa_d->lay_wait = false;
             fw_held = NULL;
-            fw_open_early = false;
             fw_sw_n = 0;
             fw_sw_at = at;
             fw_hold_hook = fw_open_hook;
@@ -7101,14 +7192,13 @@ static void test_s4c_held_late(void)
             else
                 CHECK_EQ(fa_lay_save("a test"), 0);
             fw_hold_hook = NULL;
-            bool early = fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
+            lost += !fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
+            lost += fw_copies() > 2 || (fw_copies() == 2 && !fw_same_file(FW_DAMAGED_2, FW_BROKEN, sizeof(FW_BROKEN) - 1u));
             if (p == 3) {
-                lost += fw_sw_n >= at && fw_open_early && !early;
                 fw_dlg_shut();
                 continue;
             }
             lost += fw_held && fw_held->nlink != 1;
-            CHECK(early || fw_same_file(FW_DAMAGED, FW_BROKEN, sizeof(FW_BROKEN) - 1u));
             waits += p == 2 ? fa_set_wait : fa_d->lay_wait;
             fw_held_close();
             fw_polls(3);
@@ -7444,7 +7534,7 @@ static void test_s4c_same_second(void)
                 files_app_settings_save(&teal, "a test");
             fw_hold_hook = NULL;
             if (fw_sw_n >= at && !fw_begins(fw_sw_path, fw_sw_text) &&
-                !((p == 1 || p == 3) && fw_begins(FW_DAMAGED, fw_sw_text)))
+                !((p == 1 || p == 3) && (fw_begins(FW_DAMAGED, fw_sw_text) || fw_begins(FW_DAMAGED_2, fw_sw_text))))
                 lost++;
             fw_dlg_shut();
         } while (fw_sw_n >= at && at < 200);
@@ -7517,7 +7607,8 @@ static void test_s4c_short_writes(void)
  * damaged file to copy first: the save waits for it, with nothing written
  * meanwhile (nor the old file even read: 0, 3, 4), and the open file is
  * never removed or replaced; then it closes the file: saved; or Shut down
- * comes first (end 1): not saved, the old file as it was. */
+ * comes first (end 1): not saved, the old file as it was. 1.6a S5-1 (R-28):
+ * for an earlier copy (2) nothing waits: the new one takes the next name. */
 static void test_s4c_new_open(void)
 {
     static const char *const path[5] = { DESK_LAYOUT_FILE_NEW, FW_DAMAGED_NEW, FW_DAMAGED, SETTINGS_FILE_NEW,
@@ -7544,9 +7635,17 @@ static void test_s4c_new_open(void)
             files_app_settings_save(&teal, "a test");
         else
             (void)fa_lay_save("a test");
+        if (k == 2) {
+            CHECK(fw_held->nlink == 1 && fw_same_file(path[k], "another program's\n", 18));
+            CHECK(fw_same_file(FW_DAMAGED_2, text, strlen(text)) && !fa_d->lay_wait && !files_app_dialog_open());
+            CHECK(fw_klog_has("Files: desktop: the icon places saved (a test): "));
+            fw_held_close();
+            fw_gone(FW_DAMAGED);
+            continue;
+        }
         fw_polls(5);
         CHECK_EQ(fw_writes, 0);
-        CHECK(k == 1 || k == 2 || fw_reads == 0);
+        CHECK(k == 1 || fw_reads == 0);
         CHECK(fw_held->nlink == 1 && fw_same_file(path[k], "another program's\n", 18));
         CHECK(fw_same_file(DESK_LAYOUT_FILE, text, strlen(text)) && fw_same_file(SETTINGS_FILE, old, strlen(old)));
         CHECK(k == 3 ? fa_set_wait : fa_d->lay_wait);
@@ -7651,6 +7750,179 @@ static void test_s4c_new_taken(void)
     fw_d2_end();
 }
 
+/* 1.6a S5-1 (B3; written first): at the start of any hold of a save another
+ * program writes into the save's own .new file (the same file: 0,
+ * desktop-layout.new; 1, desktop-layout.damaged.new; 2, settings.new),
+ * closed again (how 0), one that leaves it open (1) or only opens it (2),
+ * or one that only adds to its end and closes it (3):
+ * what it wrote never becomes Madire's file or a copy, no old file is lost,
+ * and the save is made in the end, with Madire's own bytes. */
+static int fw_sp_how;
+static bool fw_sp_done;
+
+static void fw_spoil_hook(void)
+{
+    struct vnode *n = NULL;
+    if (++fw_sw_n != fw_sw_at || vfs_lookup(&fw_vfs, fw_vfs.root, fw_sw_path, &n) != 0)
+        return;
+    fw_sp_done = true;
+    if (fw_sp_how != 2)
+        CHECK_EQ(vfs_write(&fw_vfs, n, fw_sp_how == 3 ? n->size : n->size > 9u ? n->size - 9u : 0, "spoiled!\n", 9), 9);
+    if (fw_sp_how == 1 || fw_sp_how == 2)
+        fw_held_open(fw_sw_path);
+}
+
+static bool fw_spoiled(const char *path)
+{
+    static char got[40960];
+    int64_t r = fw_cat(path, got, sizeof(got) - 1u);
+    got[r > 0 ? r : 0] = '\0';
+    return strstr(got, "spoil") != NULL;
+}
+
+static void test_s5_new_spoiled(void)
+{
+    static const char *const path[3] = { DESK_LAYOUT_FILE_NEW, FW_DAMAGED_NEW, SETTINGS_FILE_NEW };
+    const char *old = FW_SET_TEXT("dark", "rose", "sand", "medium"), *want = FW_SET_TEXT("light", "teal", "wallpaper", "medium");
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    for (int i = 0; i < 12; i++) {
+        int k = i / 4;
+        const char *text = k == 1 ? FW_BROKEN : FW_GOOD;
+        uint32_t at = 0, seen = 0, lost = 0, unsaved = 0;
+        fw_sp_how = i % 4;
+        do {
+            at++;
+            fw_gone(path[k]);
+            fw_gone(FW_DAMAGED);
+            fw_lay_boot(text, strlen(text));
+            (void)fw_set_boot(old);
+            fa_set_said = false;
+            fa_d->lay_on = true;
+            fw_held = NULL;
+            fw_sw_path = path[k];
+            fw_sw_n = 0;
+            fw_sw_at = at;
+            fw_sp_done = false;
+            fw_hold_hook = fw_spoil_hook;
+            if (k == 2)
+                files_app_settings_save(&teal, "a test");
+            else
+                (void)fa_lay_save("a test");
+            fw_hold_hook = NULL;
+            seen += fw_sp_done;
+            lost += fw_spoiled(DESK_LAYOUT_FILE) || fw_spoiled(SETTINGS_FILE) || (fw_copies() && fw_spoiled(FW_DAMAGED));
+            lost += k == 1 && !fw_same_file(DESK_LAYOUT_FILE, text, strlen(text)) && !fw_same_file(FW_DAMAGED, text, strlen(text));
+            /* a program that has it open: never Madire's file while it may still write */
+            lost += fw_held && fw_held->nlink != 0 && !fw_same_file(path[k], "", 0) && !fw_exists(path[k]);
+            fw_held_close();
+            fw_dlg_shut();
+            fw_polls(3);
+            if (k == 2)
+                files_app_settings_save(&teal, "a test");
+            else
+                (void)fa_lay_save("a test");
+            unsaved += k == 2 ? !fw_same_file(SETTINGS_FILE, want, strlen(want))
+                              : !fw_klog_has("Files: desktop: the icon places saved (a test): ");
+            unsaved += k == 1 && !fw_same_file(FW_DAMAGED, text, strlen(text));
+            unsaved += files_app_dialog_open();
+            fw_dlg_shut();
+        } while (fw_sw_n >= at && at < 200);
+        CHECK_EQ(lost, 0);
+        CHECK_EQ(unsaved, 0);
+        CHECK(at > 6 && at < 200 && seen >= 3);         /* T2: the holds with the file there were seen: written, read back, renamed */
+        if (lost || unsaved)
+            printf("  S5: B3: case %d: lost %u, unsaved %u, of %u holds\n", i, lost, unsaved, at - 1u);
+        fw_gone(path[k]);
+    }
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
+/* 1.6a S5-1 (B2; written first): a copy of a file named as the icon places'
+ * (k 0, 1) or the settings' file (2, 3) fails by itself, in a later piece (k
+ * 0, 2) or in its first one (1, 3), and its half-made file can't be removed
+ * either: logged, and that file is kept as Files' own half-made one, never
+ * judged damaged nor written over. B1: then a restart, after which it can
+ * only look damaged: the next save copies it, and the earlier copy, which
+ * it would have replaced, is still whole. */
+static void test_s5_copy_fails_left(void)
+{
+    struct settings teal = { true, SETTINGS_TEAL, SETTINGS_WALLPAPER, SETTINGS_MEDIUM };
+    fw_d2_begin();
+    fw_disk = true;
+    fw_dir("/home/user/hl");
+    for (int k = 0; k < 4; k++) {
+        int set = k / 2, first = k % 2;
+        const char *at = set ? SETTINGS_FILE : DESK_LAYOUT_FILE, *src = set ? "/home/user/hl/settings" : "/home/user/hl/desktop-layout";
+        memset(fa_left, 0, sizeof(fa_left));
+        fw_gone(FW_DAMAGED);
+        fw_file(FW_DAMAGED, FW_EARLIER);
+        fw_lay_boot(FW_GOOD, sizeof(FW_GOOD) - 1u);
+        (void)fw_set_boot(FW_SET_TEXT("dark", "rose", "sand", "medium"));
+        fa_set_said = false;
+        fw_files_fresh();
+        fw_bigfile(src, 16000);
+        fw_gone(at);
+        fw_go("/home/user/hl");
+        fw_ctrl('a');
+        fw_ctrl('c');
+        fw_go("/home/user/.config/madire");
+        fw_klog_clear();
+        fw_weio = first != 0;
+        fw_ops.remove = fw_busy_remove;
+        fw_ctrl('v');
+        if (!first) {
+            CHECK(fw_poll_paste_copying(60) && fw_exists(at));
+            fw_weio = true;
+        }
+        for (int i = 0; i < 200 && fa_job != FA_JOB_NONE; i++)
+            files_app_poll(++fw_now);
+        fw_weio = false;
+        fw_ops.remove = NULL;
+        CHECK(fa_job == FA_JOB_NONE && fw_exists(at) && fw_size(at) < 16000);
+        int64_t half = fw_size(at);
+        CHECK_EQ(fw_count("Files: the partial copy "), 1);
+        CHECK(fw_klog_has(" could not be removed (") && fa_left[set].kind == FILES_K_FILE);
+        fw_dlg_shut();
+        fw_files_close();
+        fw_desk_settle();
+        fw_klog_clear();
+        if (set)
+            files_app_settings_save(&teal, "the mode");
+        else
+            fw_drag_a(6, 5);
+        CHECK(fw_klog_has("a half-made copy is there") && fw_size(at) == half && fw_copies() == 1);
+        CHECK(fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u));
+        fw_dlg_shut();
+        if (!set) {                                 /* B1: the restart, then a move */
+            static char was[16384];
+            CHECK_EQ(fw_cat(at, was, sizeof(was)), half);
+            memset(fa_left, 0, sizeof(fa_left));
+            fa_d->lay_said = 0;
+            fa_d->lay_keep = FA_KEEP_NONE;
+            fw_klog_clear();
+            fw_lay_again();
+            fw_drag_a(5, 5);
+            CHECK(fw_klog_has("Files: desktop: the icon places saved (a move): "));
+            CHECK(fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u));
+            CHECK(fw_same_file(FW_DAMAGED_2, was, (uint64_t)half) && fw_copies() == 2);
+        }
+        fw_gone(at);
+        fw_gone(src);
+        fw_dlg_shut();
+    }
+    CHECK_EQ(vfs_rmdir(&fw_vfs, fw_vfs.root, "/home/user/hl"), 0);
+    memset(fa_left, 0, sizeof(fa_left));
+    fw_gone(FW_DAMAGED);
+    (void)fw_set_boot(0);
+    fw_disk = false;
+    fw_d2_end();
+}
+
 /* V7: a damaged file is another damaged one at the start of any hold of a
  * save: judged again in the same save: its text is at its path or in the
  * copy, the places are saved and nothing is said. Another one at every
@@ -7684,7 +7956,7 @@ static void test_s4c_judged_again(void)
         CHECK_EQ(fa_lay_save("a test"), 0);
         fw_hold_hook = NULL;
         bool here = fw_same_file(DESK_LAYOUT_FILE, other, sizeof(other) - 1u);
-        bool copy = fw_same_file(FW_DAMAGED, other, sizeof(other) - 1u);
+        bool copy = fw_copied(other, sizeof(other) - 1u) == 1;
         lost += fw_sw_n >= at && !here && !copy;
         copied += copy;
         unsaved += !fw_klog_has("Files: desktop: the icon places saved (a test): ") || files_app_dialog_open();
@@ -7705,6 +7977,48 @@ static void test_s4c_judged_again(void)
     CHECK(fw_begins(DESK_LAYOUT_FILE, FW_BROKEN "again 1"));
     CHECK(fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u) && !fw_exists(FW_DAMAGED_NEW));
     fw_dlg_shut();
+    fw_gone(FW_DAMAGED);
+    fw_d2_end();
+}
+
+/* 1.6a S5-1 (the fresh-eyes review; written first): another program removes
+ * the damaged layout file (only that) at the start of any hold of a save,
+ * with an earlier copy there (1; also compared with) or none (0): judged
+ * again at once, as V7: the places are saved and nothing is said of a file
+ * that is gone; the earlier copy stays. */
+static void fw_rm_hook(void)
+{
+    if (++fw_sw_n == fw_sw_at)
+        fw_gone(DESK_LAYOUT_FILE);
+}
+
+static void test_s5_removed(void)
+{
+    fw_d2_begin();
+    for (int k = 0; k < 2; k++) {
+        uint32_t at = 0, lost = 0, unsaved = 0, again = 0;
+        do {
+            at++;
+            fw_gone(FW_DAMAGED);
+            if (k)
+                fw_file(FW_DAMAGED, FW_EARLIER);
+            fw_lay_boot(FW_BROKEN, sizeof(FW_BROKEN) - 1u);
+            fa_d->lay_on = true;
+            fw_sw_n = 0;
+            fw_sw_at = at;
+            fw_klog_clear();
+            fw_hold_hook = fw_rm_hook;
+            int r = fa_lay_save("a test");
+            fw_hold_hook = NULL;
+            lost += k && !fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
+            unsaved += r != 0 || !fw_klog_has("Files: desktop: the icon places saved (a test): ") || files_app_dialog_open();
+            again += fw_copies() == k;      /* gone before a copy was made */
+            fw_dlg_shut();
+        } while (fw_sw_n >= at && at < 200);
+        CHECK_EQ(lost, 0);
+        CHECK_EQ(unsaved, 0);
+        CHECK(at > 8 && at < 200 && again > 4);
+    }
     fw_gone(FW_DAMAGED);
     fw_d2_end();
 }
@@ -7761,9 +8075,9 @@ static void test_s4c_opened_written(void)
                 CHECK_EQ(fa_lay_save("a test"), 0);
             fw_hold_hook = NULL;
             bool waits = p == 2 ? fa_set_wait : fa_d->lay_wait;
-            bool early = fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);
             lost += fw_held && fw_held->nlink != 1;
-            lost += !early && !fw_same_file(FW_DAMAGED, FW_BROKEN, sizeof(FW_BROKEN) - 1u);     /* never half a file */
+            lost += !fw_same_file(FW_DAMAGED, FW_EARLIER, sizeof(FW_EARLIER) - 1u);             /* R-28 */
+            lost += fw_copies() == 2 && !fw_same_file(FW_DAMAGED_2, FW_BROKEN, sizeof(FW_BROKEN) - 1u); /* never half a file */
             /* open and not replaced before: the change is not given up, it waits */
             lost += fw_held && !waits && !fw_klog_has(p == 2 ? "settings: saved: a test: "
                                                              : "Files: desktop: the icon places saved (a test): ");
@@ -8073,6 +8387,10 @@ int main(void)
     RUN(test_s4c_new_open);
     RUN(test_s4c_new_taken);
     RUN(test_s4c_judged_again);
+    RUN(test_s5_copies);
+    RUN(test_s5_new_spoiled);
+    RUN(test_s5_copy_fails_left);
+    RUN(test_s5_removed);
     RUN(test_s4c_opened_written);
     RUN(test_s4c_stop_others);
     RUN(test_s4c_worst);

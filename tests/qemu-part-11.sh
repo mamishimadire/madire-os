@@ -839,6 +839,7 @@ printf 'madire-desktop-layout 2\nsize=medium auto=0 align=1 show=1\n326 206 a.tx
 printf 'an older copy\n' > "$S4C_W/u5/user/.config/madire/desktop-layout.damaged"
 S4C_SHA5=$(sha256sum < "$S4C_W/u5/user/.config/madire/desktop-layout" | cut -d' ' -f1)
 S4C_N5=$(stat -c %s "$S4C_W/u5/user/.config/madire/desktop-layout")
+S4C_OLD5=$(sha256sum < "$S4C_W/u5/user/.config/madire/desktop-layout.damaged" | cut -d' ' -f1)
 s4c_mk u5 "$S4C_W/u5"
 S4C_L5=$(s4c_log 5)
 # A test boot's glass=subtle is on the screen, and never in the file.
@@ -864,14 +865,14 @@ else
     fail "[1.6] S4c: U5: a damaged settings file: $(s4c_lines "$S4C_L5") [$S4C_SET] $(s4b_bad "$S4C_O5")"
 fi
 if s4c_clean && d2_order "$S4C_L5" "Files: desktop: the icon places file was refused (a bad line): the icons arranged" \
-       "Files: desktop: the damaged icon places file copied to $S4C_CONF/desktop-layout.damaged: $S4C_N5 bytes" "$D2_SAVED (a move): 3 places, 98 bytes" "$D2_SAVED (a move): 3 places, 99 bytes" &&
-   [ "$(grep -c '^Files: desktop: the damaged icon places file copied' "$S4C_L5")" -eq 1 ] && [ "$(s4c_sha /user/.config/madire/desktop-layout.damaged)" = "$S4C_SHA5" ] &&
-   [ "$S4C_LS" = "desktop-layout desktop-layout.damaged settings " ] &&
+       "Files: desktop: the damaged icon places file copied to $S4C_CONF/desktop-layout.damaged-2: $S4C_N5 bytes" "$D2_SAVED (a move): 3 places, 98 bytes" "$D2_SAVED (a move): 3 places, 99 bytes" &&
+   [ "$(grep -cE '^Files: desktop: the damaged icon places file (copied|is kept)' "$S4C_L5")" -eq 1 ] && [ "$(s4c_sha /user/.config/madire/desktop-layout.damaged-2)" = "$S4C_SHA5" ] &&
+   [ "$(s4c_sha /user/.config/madire/desktop-layout.damaged)" = "$S4C_OLD5" ] && [ "$S4C_LS" = "desktop-layout desktop-layout.damaged desktop-layout.damaged-2 settings " ] &&
    [ "$S4C_LAY" = "madire-desktop-layout 2|size=medium auto=0 align=1 show=1|20 22 /trash|836 206 a.txt|836 298 b.txt|" ] &&
    ! grep -q '^files: dialog text' "$S4C_L5" && d2_ws 2 1024x768 "$S4C_O5" && d2_health "$S4C_L5" "$S4C_O5"; then
-    pass "[1.6] S4c: U5: a damaged icon places file is copied once to desktop-layout.damaged, byte for byte ($S4C_N5 bytes, the same SHA-256; the older copy replaced), before the first save replaces it; a second move copies nothing more; on the disk the new places, no .new left (the settings.new cut short removed), e2fsck -fn clean; no message; the screen pixel for pixel, the lines equal the model's, no panic"
+    pass "[1.6] S4c: U5: a damaged icon places file is copied once, byte for byte ($S4C_N5 bytes, the same SHA-256), to desktop-layout.damaged-2, the older copy in desktop-layout.damaged left as it was, before the first save replaces it; a second move copies nothing more; on the disk the new places, no .new left (the settings.new cut short removed), e2fsck -fn clean; no message; the screen pixel for pixel, the lines equal the model's, no panic"
 else
-    fail "[1.6] S4c: U5: the damaged icon places file: [$S4C_LS] [$S4C_LAY] copy $(s4c_sha /user/.config/madire/desktop-layout.damaged) (want $S4C_SHA5) e2fsck $S4C_FRC $S4C_FX $(s4c_lines "$S4C_L5") $(s4b_bad "$S4C_O5")"
+    fail "[1.6] S4c: U5: the damaged icon places file: [$S4C_LS] [$S4C_LAY] copies $(s4c_sha /user/.config/madire/desktop-layout.damaged) (want $S4C_OLD5) $(s4c_sha /user/.config/madire/desktop-layout.damaged-2) (want $S4C_SHA5) e2fsck $S4C_FRC $S4C_FX $(s4c_lines "$S4C_L5") $(s4b_bad "$S4C_O5")"
 fi
 # U6 and U7: 40,000 bytes: a good version line, then lines of places.
 s4c_tree u6

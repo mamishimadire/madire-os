@@ -529,7 +529,7 @@ grep -E "^(settings: [^s]|settings: saved|ext2: sync|Files: desktop: |Power: )" 
 python3 -I -B "$DISK_DIR/disklog_cut.py" "$S4S_W/start.img" "$S4S_W/writes.log" --offset 1048576 --work "$S4S_W/cuts" \
     --settings "$S4S_M/settings" "$S4S_W/settings-1" "$S4S_W/settings-2" \
     --layout "$S4S_M/desktop-layout" "$S4S_W/layout-1" "$S4S_W/layout-2" \
-    --copy "$S4S_M/desktop-layout.damaged" "$S4S_M/desktop-layout" \
+    --copy "$S4S_M/desktop-layout.damaged" --second "$S4S_M/desktop-layout" \
     --keep "/user/Desktop/a.txt=$S4S_U/Desktop/a.txt" --keep "/user/Desktop/b.txt=$S4S_U/Desktop/b.txt" > "$S4S_W/cuts.txt" 2>&1
 S4S_RC=$?
 head -n 60 "$S4S_W/cuts.txt" | cut -c1-240 | sed 's/^/      /'
@@ -542,7 +542,7 @@ else
     fail "[stress] settings save: the settings file at a power cut: $(grep -E '^CUT(BAD settings|LOG)' "$S4S_W/cuts.txt" | head -n 3 | tr '\n' ' ') (exit $S4S_RC; QEMU exited: $DT_EXITED; $S4S_W/cuts.txt)"
 fi
 if s4s_ok layout; then
-    pass "[stress] damaged icon places file: after any of the $S4S_N writes its bytes are whole in desktop-layout or in desktop-layout.damaged, and the copy is the earlier one or the new one, whole"
+    pass "[stress] damaged icon places file: after any of the $S4S_N writes its bytes are whole in desktop-layout or in desktop-layout.damaged-2; that copy is never there in part, and the earlier copy in desktop-layout.damaged never changes"
 else
     fail "[stress] damaged icon places file: at a power cut: $(grep -E '^CUT(BAD layout|LOG)' "$S4S_W/cuts.txt" | head -n 3 | tr '\n' ' ') (exit $S4S_RC; $S4S_W/cuts.txt)"
 fi
@@ -570,10 +570,10 @@ s4s_start() {
     # inodes with no name (the cut save's new files, or the files it replaced).
     S4S_FX=$(grep -vE '^(e2fsck [0-9]+\.[0-9]+.*|Pass [1-5]: .*|madire-test: [0-9]+/[0-9]+ files \(.*\), [0-9]+/[0-9]+ blocks|)$' <<< "$fsck" |
              grep -vE '^(Unattached (zero-length )?inode [0-9]+.*|Connect to /lost\+found\? no|(madire-test: )?\*+ WARNING: Filesystem still has errors \*+)$' | head -n 12 | tr '\n' ' ')
-    S4S_GOT="$(disk_debugfs "$part" "cat /user/.config/madire/settings" 2>/dev/null | tr '\n' '|') $(disk_debugfs "$part" "cat /user/.config/madire/desktop-layout.damaged" 2>/dev/null | sha256sum | cut -d' ' -f1) $(disk_debugfs "$part" "ls -p /user/.config/madire" 2>/dev/null | awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 }' | LC_ALL=C sort | tr '\n' ' ')"
+    S4S_GOT="$(disk_debugfs "$part" "cat /user/.config/madire/settings" 2>/dev/null | tr '\n' '|') $(disk_debugfs "$part" "cat /user/.config/madire/desktop-layout.damaged" 2>/dev/null | sha256sum | cut -d' ' -f1) $(disk_debugfs "$part" "cat /user/.config/madire/desktop-layout.damaged-2" 2>/dev/null | sha256sum | cut -d' ' -f1) $(disk_debugfs "$part" "ls -p /user/.config/madire" 2>/dev/null | awk -F/ 'NF >= 7 && $6 != "." && $6 != ".." { print $6 }' | LC_ALL=C sort | tr '\n' ' ')"
     echo "      started from cut-$1.img: [$S4S_GOT] e2fsck: [$S4S_FX] QEMU exited: $DT_EXITED"
 }
-S4S_WANT="madire-settings 1|mode=light|accent=purple|background=ocean|glass=strong| $(sha256sum < "$S4S_M/desktop-layout" | cut -d' ' -f1) desktop-layout desktop-layout.damaged settings "
+S4S_WANT="madire-settings 1|mode=light|accent=purple|background=ocean|glass=strong| $(sha256sum < "$S4S_M/desktop-layout.damaged" | cut -d' ' -f1) $(sha256sum < "$S4S_M/desktop-layout" | cut -d' ' -f1) desktop-layout desktop-layout.damaged desktop-layout.damaged-2 settings "
 S4S_I=1
 for s4s_k in before after; do
     S4S_I=$((S4S_I + 1))
@@ -584,8 +584,8 @@ for s4s_k in before after; do
     if [ "$DT_EXITED" = yes ] && [ "$S4S_GOT" = "$S4S_WANT" ] && [ -z "$S4S_FX" ] && ! grep -qE 'PANIC|FAILED' "$S4S_L" && grep -qE "$DC_RECOUNT" "$S4S_L" &&
        grep -qE "^settings: read from .*/settings: Light, $S4S_ACC, Ocean, Strong$" "$S4S_L" &&
        [ "$(grep -cxF "Files: desktop: the icon places file was refused (a bad line): the icons arranged" "$S4S_L")" -eq "$S4S_COPIES" ] &&
-       [ "$(grep -c '^Files: desktop: the damaged icon places file copied' "$S4S_L")" -eq "$S4S_COPIES" ]; then
-        pass "[stress] settings and icon places saves: Madire started on the disk cut after write $S4S_AT, just $s4s_k the files' names are replaced: the free counts recounted, $S4S_SAY; a new accent and a moved icon saved, the damaged bytes whole in the copy; e2fsck -fn reports only inodes without a name (1.4's allowed A8), no .new left, no panic"
+       [ "$(grep -cE '^Files: desktop: the damaged icon places file (copied|is kept)' "$S4S_L")" -eq "$S4S_COPIES" ]; then
+        pass "[stress] settings and icon places saves: Madire started on the disk cut after write $S4S_AT, just $s4s_k the files' names are replaced: the free counts recounted, $S4S_SAY; a new accent and a moved icon saved, the damaged bytes whole in the second copy, the earlier copy as it was; e2fsck -fn reports only inodes without a name (1.4's allowed A8), no .new left, no panic"
     else
         fail "[stress] settings and icon places saves: started on the disk cut after write ${S4S_AT:-?}: [$S4S_GOT] want [$S4S_WANT] e2fsck [$S4S_FX]; $(grep -E '^(settings: |PANIC)' "$S4S_L" | head -n 3 | tr '\n' ' ')"
     fi
