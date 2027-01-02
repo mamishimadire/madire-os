@@ -32,7 +32,9 @@
 #       [Trash Info], its Path, a DeletionDate of the form
 #       YYYY-MM-DDThh:mm:ss); the expected tree then holds the info file
 #       with that date (vbox-storage.py expected <dir> <date>), so the tree's
-#       comparison checks its bytes too.
+#       comparison checks its bytes too. 1.6a S5-2: KDISK_SETTINGS, the
+#       settings file the storage group's boot 1 saved (Light), its 75 bytes
+#       exactly (KDISK_SETTINGS_BAD otherwise).
 #       session only (docs/testing.md, step 4): VirtualBox's clock holds the
 #       host's local time, which Madire stores as UTC, so the superblock's
 #       last mount and write times can be ahead of Kali's UTC clock. e2fsck
@@ -314,6 +316,16 @@ check)
             ok=0
             tdate=""
         fi
+        # 1.6a S5-2: the settings file boot 1's Light choice saved, byte for byte.
+        printf 'madire-settings 1\nmode=light\naccent=blue\nbackground=wallpaper\nglass=medium\n' > settings.want
+        disk_debugfs part.img "cat /user/.config/madire/settings" > settings.got || true
+        if [ "$(stat -c %s settings.want)" -eq 75 ] && cmp -s settings.want settings.got; then
+            echo "KDISK_SETTINGS /user/.config/madire/settings holds exactly 75 bytes: madire-settings 1, mode=light, accent=blue, background=wallpaper, glass=medium: OK"
+        else
+            echo "KDISK_SETTINGS_BAD $(stat -c %s settings.got) bytes: $(head -c 300 settings.got | tr -c '[:print:]' '|')"
+            ok=0
+        fi
+        rm -f settings.want settings.got
     fi
     kdisk_tree part.img "$want" "$tdate" || { echo "KDISK_TREE_DIFFERS"; ok=0; }
     { python3 -I -B ext2_view.py blocks part.img | grep -E ' /(seed|user)/' || true; } | sed 's/^/KDISK_BLOCKMAP: /'

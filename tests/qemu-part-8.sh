@@ -208,6 +208,10 @@ fi
 # 1.6a R4-3 (CHANGED): 581 709 48 32 (was 560): the App grid button after
 # the tiles widens the centred bar by 42 dp, so its right end, and the
 # clock in it, moves 21 px right.
+# 1.6a S5-2 (CHANGED): 584 709 43 31 (was 581 709 48 32): the references are
+# drawn with the interface font, as the ISO draws (they were in the bitmap
+# font), so the clock's two lines are 43 px wide; the same box, measured with
+# the font the kernel uses. DESKTOP_FONT: tests/qemu-lib.sh exports it.
 VB=$OUT/vbox-desktop-ref
 rm -rf "$VB" && mkdir -p "$VB"
 SR=$(dirname "$0")/screen_ref.py
@@ -219,7 +223,7 @@ echo "      plan: $(grep -c '^MOUSE ' <<< "$VBP") mouse packets; $(grep -c '^REF
 VB_SHOTS=$(grep -c '^SHOT ' <<< "$VBP")
 VB_FILES=$(find "$VB" -name 'desktop-*.rgb' ! -name 'desktop-console.rgb' -size "$((1024 * 768 * 3))c" | wc -l)
 if [ "$VB_SHOTS" -gt 0 ] && [ "$VB_FILES" -eq "$VB_SHOTS" ] && ! grep -q "ERROR" <<< "$VBP$VBR$VBG" &&
-   grep -qxF "MASK 581 709 48 32 (the clock's cells)" <<< "$VBG" && cmp -s "$VB/desktop.rgb" "$VB/desktop-ready.rgb" &&
+   grep -qxF "MASK 584 709 43 31 (the clock's cells)" <<< "$VBG" && cmp -s "$VB/desktop.rgb" "$VB/desktop-ready.rgb" &&
    [ "$(stat -c%s "$VB/desktop-console.rgb")" -eq $((1024 * 768 * 3)) ]; then
     pass "[1.3] the VirtualBox desktop group's plan replays through desktop_ref.py's model ($VB_SHOTS shots), each shot's reference is rendered, and the graphics group's references are made (the desktop at System ready equal to the plan's first)"
 else

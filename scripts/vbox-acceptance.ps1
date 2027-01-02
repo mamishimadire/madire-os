@@ -76,6 +76,13 @@
 # shortened, the exit status; paths rewritten), also saved as
 # <Prefix>-paste.txt. The risk13 group also reports each boot's phase
 # splits from its boot-phase: lines (report only).
+#
+# 1.6a S5-2 (docs/plans/1.6.md, R-28): the references drawn with the
+# interface font out of the ISO under test; the desktop group's 12 and the
+# storage group's 5 new rows; a 300 ms pause between a mouse step and a key
+# (Key and TypeText, $script:Moused): Madire can handle a key pressed right
+# after a click before the click (finding B4, a 1.6b row in docs/backlog.md).
+# The step lists are replayed in QEMU by tests/vbox_replay.py beforehand.
 param(
     [string]$VM = "MadireOS-Test",
     [string]$VBoxManage = "",
@@ -94,8 +101,8 @@ param(
     [string]$KaliVM = "kali-linux-2026.2-virtualbox-amd64",  # must not be running (0.11)
     [string]$ViewVM = "MadireOS-View",  # 1.3 stage 8: must not be running (AGENTS.md section 6)
     [int]$MinFreeMB = 5500,             # 1.3 stage 8: the owner's threshold for this step (three samples)
-    [string]$RestoreIso = "",           # the resting medium; default: build\v1.4-release\madire-os.iso (1.5 stage 1)
-    [string]$RestoreSha256 = "628ec122a47b316b1d3766ab75f0a24722a0fa80b357fa3eca988bf5bd0cfd0b",
+    [string]$RestoreIso = "",           # the resting medium; default: the v1.5 release ISO, madire-os-x86_64.iso in the user's Downloads folder (1.6a S5-2; was v1.4's)
+    [string]$RestoreSha256 = "f43755c9f39ee8690683a095a166dea3d7e66f56b1f4b07a1001e7f4cd8b12a3",
     [string]$EmptyVdi = "",             # 1.4 stage 13: the pristine "empty" copy; default %USERPROFILE%\madire-vm-disks\MadireOS-Test-empty.vdi
     [string]$EmptySha256 = "",          # 1.4 stage 13: needed when the storage group runs
     [string]$MarkedVdi = "",            # 1.4 stage 13: the pristine "marked" copy; default %USERPROFILE%\madire-vm-disks\MadireOS-Test-marked.vdi
@@ -109,7 +116,7 @@ $build = Join-Path $root "build"
 if (-not $Iso) { $Iso = Join-Path $build "madire-os.iso" }
 if (-not $ModuleIso) { $ModuleIso = Join-Path $build "madire-os-module.iso" }
 if (-not $OutDir) { $OutDir = Join-Path $build ("vbox-acceptance-" + (Get-Date -Format "yyyyMMdd-HHmmss")) }
-if (-not $RestoreIso) { $RestoreIso = Join-Path $build "v1.4-release\madire-os.iso" }
+if (-not $RestoreIso) { $RestoreIso = Join-Path $env:USERPROFILE "Downloads\madire-os-x86_64.iso" }
 if (-not $EmptyVdi) { $EmptyVdi = Join-Path $env:USERPROFILE "madire-vm-disks\MadireOS-Test-empty.vdi" }
 if (-not $MarkedVdi) { $MarkedVdi = Join-Path $env:USERPROFILE "madire-vm-disks\MadireOS-Test-marked.vdi" }
 
@@ -223,7 +230,8 @@ foreach ($c in $ctls) {
 }
 # 1.2 stage 10b: the display and the pointing device, as the stage 3 probe
 # found them (docs/plans/1.2.md: VBoxSVGA, 128 MB VRAM; decision 11: the
-# USB tablet kept). Read only, like every check here.
+# USB tablet kept). Read only, like every check here. 1.6a S5-2 (the
+# owner's decision): VBoxSVGA stays; docs/testing.md says why.
 if ($info["graphicscontroller"] -ne "vboxsvga") { $problems += "graphics controller is '$($info['graphicscontroller'])' (expected vboxsvga)" }
 if ($info["vram"] -ne "128") { $problems += "video memory is $($info['vram']) MB (expected 128)" }
 if ($info["hidpointing"] -ne "usbtablet") { $problems += "pointing device is '$($info['hidpointing'])' (expected usbtablet)" }
@@ -355,15 +363,30 @@ if (($Only.Count -eq 0) -or ($Only -contains "graphics")) {
 # path), so the graphics and desktop groups compare with the desktop's
 # references (tests/screen_ref.py, from tests/desktop_ref.py), the clock's
 # cells masked (decision 12: its time is not known here).
-$Mask = $null
+# 1.6a S5-2: the references are drawn with the interface font, as the ISO
+# draws: this tree has no build, so the font is taken out of the ISO under
+# test and must have the pinned SHA-256 (tests/screen_ref.py font); without
+# it the run stops here, before any VM starts. And one clock mask for each
+# reference ($Masks, by the reference's file name): the taskbar is centred,
+# so a window with no pin (About) widens it and moves the clock.
+$Masks = @{}
+# Keeps a "SHOTMASK <name> x y w h" line's box for <prefix>-<name>.rgb; true for such a line.
+function Add-ShotMask([string]$prefix, [string]$line) {
+    if ($line -cnotmatch '^SHOTMASK (\S+) ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)$') { return $false }
+    $script:Masks["$prefix-$($Matches[1]).rgb"] = @([int]$Matches[2], [int]$Matches[3], [int]$Matches[4], [int]$Matches[5])
+    return $true
+}
 if (($Only.Count -eq 0) -or ($Only -contains "graphics") -or ($Only -contains "desktop") -or ($Only -contains "risk13") -or ($Only -contains "storage")) {
+    $fontFile = Join-Path $refDir "madire-ui.font"
+    foreach ($l in (Py -I (Join-Path $root "tests\screen_ref.py") font $Iso $fontFile)) { Note "reference (report only): $l" }
+    $env:DESKTOP_FONT = $fontFile       # read by tests\screen_ref.py and scripts\vbox-storage.py (its SHA-256 checked again)
     foreach ($kind in @("desktop", "desktop-console")) {
         foreach ($l in (Py -I (Join-Path $root "tests\screen_ref.py") $kind 1024 768 (Join-Path $refDir "$kind.rgb"))) {
             Note "reference (report only): $l"
-            if ($l -match '^MASK ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) ') { $Mask = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4]) }
+            if ($l -match '^MASK ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) ') { $Masks["$kind.rgb"] = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4]) }
         }
+        if (-not $Masks["$kind.rgb"]) { throw "tests\screen_ref.py gave no clock mask for $kind" }
     }
-    if (-not $Mask) { throw "tests\screen_ref.py gave no clock mask" }
 }
 
 # A screenshot's size, whether it is one colour, whether it shows the
@@ -441,8 +464,10 @@ public static class MadireShot {
 '@
 
 # ---- keys and screenshots ----
-function Key { VBox controlvm $VM keyboardputscancode @args | Out-Null; Start-Sleep -Milliseconds 150 }
-function TypeText([string]$s) { VBox controlvm $VM keyboardputstring $s | Out-Null; Start-Sleep -Milliseconds 400 }
+$script:Moused = $false                 # 1.6a S5-2: the last step sent was a mouse event
+function Wait-AfterMouse { if ($script:Moused) { Start-Sleep -Milliseconds 300; $script:Moused = $false } }
+function Key { Wait-AfterMouse; VBox controlvm $VM keyboardputscancode @args | Out-Null; Start-Sleep -Milliseconds 150 }
+function TypeText([string]$s) { Wait-AfterMouse; VBox controlvm $VM keyboardputstring $s | Out-Null; Start-Sleep -Milliseconds 400 }
 function Enter { Key 1c 9c; Start-Sleep -Milliseconds 400 }
 function Down { Key e0 50 e0 d0 }
 function HomeKey { Key e0 47 e0 c7 }
@@ -623,13 +648,15 @@ function Get-Ps2kLeds([string[]]$lines) {
 function Want([string]$group) { return ($Only.Count -eq 0) -or ($Only -contains $group) }
 
 # 1.3 stage 8: a kept screenshot <Prefix>-<shot>.png against a reference
-# in the ref folder, the clock's cells ($Mask) masked: @(outside, inside),
-# -1 for another size or a missing file.
+# in the ref folder, the clock's box masked (1.6a S5-2: that reference's
+# own, $Masks): @(outside, inside), -1 for another size, a missing file or
+# a reference with no mask.
 function Get-MaskedDiffer([string]$shot, [string]$ref) {
     $png = Join-Path $OutDir "$Prefix-$shot.png"
     $rgb = Join-Path $refDir $ref
-    if (-not (Test-Path $png) -or -not (Test-Path $rgb)) { return @(-1, -1) }
-    $r = [MadireShot]::DifferMasked($png, $rgb, 1024, 768, $Mask[0], $Mask[1], $Mask[2], $Mask[3]) -split ' '
+    $box = $Masks[$ref]
+    if (-not $box -or -not (Test-Path $png) -or -not (Test-Path $rgb)) { return @(-1, -1) }
+    $r = [MadireShot]::DifferMasked($png, $rgb, 1024, 768, $box[0], $box[1], $box[2], $box[3]) -split ' '
     return @([long]$r[0], [long]$r[1])
 }
 
@@ -914,6 +941,15 @@ if (Want "desktop") {
           @($planLines | Where-Object { $_ -match '^MOUSE ' }).Count, @($planLines | Where-Object { $_ -match '^KEYS ' }).Count,
           @($planLines | Where-Object { $_ -match '^TYPE ' }).Count, $shots.Count,
           @($planLines | Where-Object { $_ -match '^UNTIL ' }).Count)
+    # 1.6a S5-2: these shots have rows of their own (below), not "the screen '...' equals".
+    $own = @("desktop-two", "type-a", "type-a-again", "type-none", "enter-nothing", "undone", "console-again",
+             "settings", "settings-light", "settings-dark")
+    foreach ($s in $own) { if ($shots -cnotcontains $s) { throw "desktop: the plan has no shot '$s'" } }
+    # The waits up to Empty Trash belong to the row of 1.5 stage 16b.
+    $waits = @($planLines | Where-Object { $_ -match '^UNTIL ' })
+    $waitsToEmpty = 1 + [array]::IndexOf($waits, "UNTIL Files: the Trash emptied: 1 items deleted")
+    if ($waitsToEmpty -lt 1) { throw "desktop: the plan has no wait for Empty Trash" }
+    $waitN = 0; $missedToEmpty = 0
     Start-Run
     $ready = Wait-Serial "^Desktop: shown on " 60
     Start-Sleep -Seconds 2
@@ -928,7 +964,7 @@ if (Want "desktop") {
         foreach ($p in $planLines) {
             $f = $p -split ' ', 2
             switch ($f[0]) {
-                "MOUSE" { $v = @($f[1] -split ' ' | ForEach-Object { [int]$_ }); $mouse.PutMouseEvent($v[0], $v[1], 0, 0, $v[2]); Start-Sleep -Milliseconds 60 }
+                "MOUSE" { $v = @($f[1] -split ' ' | ForEach-Object { [int]$_ }); $mouse.PutMouseEvent($v[0], $v[1], 0, 0, $v[2]); $script:Moused = $true; Start-Sleep -Milliseconds 60 }
                 "KEYS" { Key @($f[1] -split ' '); Start-Sleep -Milliseconds 400 }
                 "TYPE" { TypeText $f[1] }
                 "SHOT" { Start-Sleep -Seconds 1; Shot ("desktop-" + $f[1]) }
@@ -944,7 +980,9 @@ if (Want "desktop") {
                         }
                         if ($hit -lt 0) { Start-Sleep -Milliseconds 300 }
                     } while ($hit -lt 0 -and (Get-Date) -lt $until)
-                    if ($hit -lt 0) { $untilMissed.Add($f[1]) } else { $untilFrom = $hit + 1 }
+                    $waitN++
+                    if ($hit -ge 0) { $untilFrom = $hit + 1 }
+                    else { $untilMissed.Add($f[1]); if ($waitN -le $waitsToEmpty) { $missedToEmpty++ } }
                     Start-Sleep -Milliseconds 500
                 }
                 "RESTART" {
@@ -1000,7 +1038,7 @@ if (Want "desktop") {
               $(if ($d4) { "OK" } else { "MISSING" }))
         $d5 = (& $inOrder @("^Files: the Trash's info files read: 1 items, 0 without a known original location$",
             "^Files: asks 'Empty the Trash\? 1 item will be deleted permanently\.' \(Empty Trash, Cancel\)$",
-            "^Files: the Trash emptied: 1 items deleted$")) -and $untilMissed.Count -eq 0
+            "^Files: the Trash emptied: 1 items deleted$")) -and $missedToEmpty -eq 0
         Note ("{0,-16} {1,-8} /Files' Trash place lists it and Empty Trash empties it: 'Files: the Trash's info files read: 1 items, 0 without a known original location', 'Files: asks 'Empty the Trash? 1 item will be deleted permanently.' (Empty Trash, Cancel)', 'Files: the Trash emptied: 1 items deleted'/" -f "desktop",
               $(if ($d5) { "OK" } else { "MISSING" }))
         # Slot 506 with the cache and the window surfaces (the first boot's lines).
@@ -1010,15 +1048,17 @@ if (Want "desktop") {
         $pt = @(Py -I (Join-Path $root "tests\pagetables.py") $one --label vbox-desktop)
         foreach ($l in $pt) { if ($l -match '^PAGETABLES_') { Note "desktop (report only): $l" } }
         $ptOk = @($pt | Where-Object { $_ -cmatch '^PAGETABLES_DESKTOP label=vbox-desktop cache=present computed=([0-9]+/[0-9]+) logged=\1 MATCH$' }).Count -eq 1 -and
-                @($pt | Where-Object { $_ -cmatch '^PAGETABLES_SURFACES label=vbox-desktop cache=present surfaces=Console,About computed=([0-9]+/[0-9]+) logged=\1 MATCH$' }).Count -eq 1
+                @($pt | Where-Object { $_ -cmatch '^PAGETABLES_SURFACES label=vbox-desktop cache=present surfaces=Console,Files,About,Settings computed=([0-9]+/[0-9]+) logged=\1 MATCH$' }).Count -eq 1
         Note ("{0,-16} {1,-8} /slot 506 with the background cache and the window surfaces as tests/pagetables.py models them/" -f "desktop",
               $(if ($ptOk) { "OK" } else { "MISSING" }))
         # The references, now that this boot's usable memory is known.
         $mb = $null
         foreach ($l in $first) { if ($l -cmatch '^Memory: [0-9]+ MB detected, ([0-9]+) MB usable below 4 GiB, ') { $mb = $Matches[1]; break } }
         if ($mb) {
-            foreach ($l in (Py -I (Join-Path $root "tests\screen_ref.py") desktop-render 1024 768 $refDir $mb)) { Note "reference (report only): $l" }
-            foreach ($s in @($shots + "after-restart")) {
+            foreach ($l in (Py -I (Join-Path $root "tests\screen_ref.py") desktop-render 1024 768 $refDir $mb)) {
+                if (-not (Add-ShotMask "desktop" $l)) { Note "reference (report only): $l" }
+            }
+            foreach ($s in @(@($shots | Where-Object { $own -cnotcontains $_ }) + "after-restart")) {
                 $ref = if ($s -eq "after-restart") { "desktop-ready.rgb" } else { "desktop-$s.rgb" }
                 $d = Get-MaskedDiffer "desktop-$s" $ref
                 Note ("{0,-16} {1,-8} /the screen '{2}' equals its reference rendering (tests/screen_ref.py, the clock's box masked): {3} pixels differ outside the clock's box/" -f "desktop",
@@ -1027,6 +1067,42 @@ if (Want "desktop") {
         } else {
             Note ("{0,-16} {1,-8} /the usable memory line (for the About window's reference)/" -f "desktop", "MISSING")
         }
+        # 1.6a S5-2 (docs/plans/1.6.md, R-28): the 12 rows of 1.6's keys, undo and Settings. Each
+        # picture here against its reference (-1: no picture, or no reference); $inOrder: the lines
+        # of the first boot, in this order. Without a wait's line the plan went on after 30 s, so
+        # the lines decide, not the waits (each one not met is noted above).
+        $off = @{}
+        foreach ($s in $own) { $off[$s] = (Get-MaskedDiffer "desktop-$s" "desktop-$s.rgb")[0] }
+        $row = { param([bool]$ok, [string]$text) Note ("{0,-16} {1,-8} /{2}/" -f "desktop", $(if ($ok) { "OK" } else { "MISSING" }), $text) }
+        $px = { param([string[]]$names) ($names | ForEach-Object { "'{0}' {1}" -f $_, $off[$_] }) -join ", " }
+        # The paste block shortens a row that is OK, so the ten figures have a line of their own.
+        Note ("desktop (report only): pixels differing outside the clock's box: " + (& $px $own))
+        & $row ($off["desktop-two"] -eq 0 -and $off["type-a"] -eq 0) ("a letter typed on the desktop selects the first icon whose name starts with it (the screen equals its reference): pixels differing outside the clock's box: " + (& $px "desktop-two", "type-a"))
+        & $row ($off["type-a-again"] -eq 0) ("the same letter again selects the next one: pixels differing: " + (& $px "type-a-again"))
+        & $row ($off["type-none"] -eq 0) ("a letter that no name starts with changes nothing: pixels differing: " + (& $px "type-none"))
+        $from = [array]::IndexOf($first, "Files: desktop: 'New Folder' renamed to 'avocado'")
+        $to = [array]::IndexOf($first, "Files: desktop: 'apple' renamed to 'apricot'")
+        $opened = -1
+        if ($from -ge 0 -and $to -gt $from) { $opened = @($first[$from..$to] | Where-Object { $_ -cmatch '^(Files: (desktop: .* opened$|opened at )|Desktop: .* (opened|showed) the Console window$)' }).Count }
+        & $row ($off["enter-nothing"] -eq 0 -and $opened -eq 0) ("Enter with nothing selected opens nothing (no `"opened`" line; the screen unchanged): lines: $opened; pixels differing: " + (& $px "enter-nothing"))
+        $keyOpened = @($first | Where-Object { $_ -ceq "Desktop: Ctrl+Alt+T opened the Console window" }).Count
+        $trashUndo = @("^Files: undo: Move to Trash of 1 items: 1 undone, 0 skipped$", "^Files: redo: Move to Trash of 1 items: 1 redone, 0 skipped$")
+        $showed = "^Desktop: Ctrl\+Alt\+T showed the Console window$"
+        $ok5 = $keyOpened -eq 1 -and (& $inOrder (@("^Desktop: Ctrl\+Alt\+T opened the Console window$") + $trashUndo + @($showed, "^Files: opened at /home/user: ")))
+        & $row ($ok5 -and $off["console-again"] -eq 0) ("Ctrl+Alt+T with no window open opens the Console window: 'Desktop: Ctrl+Alt+T opened the Console window' (times: $keyOpened), and after it was closed 'Desktop: Ctrl+Alt+T showed the Console window'; pixels differing: " + (& $px "console-again"))
+        & $row (& $inOrder ($trashUndo + @($showed, "^Files: opened at /home/user: ", $showed, "^Files: folder 'New Folder' made in /home/user$"))) "Ctrl+Alt+T with Files focused brings the Console window to the front: 'Desktop: Ctrl+Alt+T showed the Console window' after 'Files: opened at /home/user'"
+        $renameUndo = @("^Files: undo: Rename of 1 items: 1 undone, 0 skipped$", "^Files: redo: Rename of 1 items: 1 redone, 0 skipped$")
+        $newUndo = @("^Files: undo: New Folder of 1 items: 1 undone, 0 skipped$", "^Files: redo: New Folder of 1 items: 1 redone, 0 skipped$")
+        $ok7 = & $inOrder (@("^Files: desktop: 'apple' renamed to 'apricot'$") + $renameUndo + @("^Files: desktop: folder 'New Folder' made in /home/user/Desktop$") + $newUndo +
+                           @("^Files: 'avocado' moved to the Trash as 'avocado' \(info file first\)$") + $trashUndo + @($showed))
+        & $row ($ok7 -and $off["undone"] -eq 0) ("no window open: a rename, a New Folder and a Move to Trash, each undone and redone: 'Files: undo: Rename of 1 items: 1 undone, 0 skipped', 'Files: redo: Rename of 1 items: 1 redone, 0 skipped', and the same two lines for New Folder and Move to Trash; pixels differing: " + (& $px "undone"))
+        $ok8 = & $inOrder (@("^Files: 'New Folder' renamed to 'zebra' in /home/user$") + $renameUndo + @("^Files: folder 'New Folder' made in /home/user$") + $newUndo +
+                           @("^Files: 'zebra' moved to the Trash as 'zebra' \(info file first\)$") + $trashUndo)
+        & $row $ok8 "Files focused: the same three actions, undone and redone"
+        & $row ($off["settings"] -eq 0) ("Super+I opens Settings: pixels differing: " + (& $px "settings"))
+        & $row (($first -ccontains "Desktop: theme Light") -and $off["settings-light"] -eq 0) ("Light chosen: 'Desktop: theme Light', and the screen equals its Light reference: pixels differing: " + (& $px "settings-light"))
+        & $row (& $inOrder @("^settings: not saved \(the mode\): Live mode: kept until the power-off$", "^Desktop: theme Light$")) "Live mode says so: 'settings: not saved (the mode): Live mode: kept until the power-off'"
+        & $row ((& $inOrder @("^Desktop: theme Light$", "^Desktop: theme Dark$")) -and $off["settings-dark"] -eq 0) ("Dark again: 'Desktop: theme Dark', and the screen equals its Dark reference: pixels differing: " + (& $px "settings-dark"))
     }
     Absent "desktop" "PANIC|FAILED|events dropped|bytes dropped|Unexpected IRQ"
 }
@@ -1865,6 +1941,7 @@ if ($Risk13 -gt 0 -and (Want "risk13")) {
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $sec = { param($x) if ($null -eq $x) { "none" } else { ([double]$x).ToString("0.0", $inv) } }
     $deskRgb = Join-Path $refDir "desktop.rgb"
+    $deskBox = $Masks["desktop.rgb"]
     $r13 = New-Object System.Collections.Generic.List[object]
     # 1.5 stage 17 (docs/plans/1.5.md, C10 and note (18)): the boot's six
     # "boot-phase: <name> tsc=<n> ticks=<n>" lines, as the time from each
@@ -1900,7 +1977,7 @@ if ($Risk13 -gt 0 -and (Want "risk13")) {
                 }
             }
             if ($shownAt -and $s -and $s.W -eq 1024 -and $s.H -eq 768) {
-                $d = ([MadireShot]::DifferMasked($s.Path, $deskRgb, 1024, 768, $Mask[0], $Mask[1], $Mask[2], $Mask[3])) -split ' '
+                $d = ([MadireShot]::DifferMasked($s.Path, $deskRgb, 1024, 768, $deskBox[0], $deskBox[1], $deskBox[2], $deskBox[3])) -split ' '
                 if ([long]$d[0] -eq 0) { $frameAt = ((Get-Date) - $t0).TotalSeconds; break }
             }
             Start-Sleep -Milliseconds 250
@@ -2244,7 +2321,12 @@ if (Want "wheel") {
 # opens Files, its Trash place lists p-moved.txt (across the restart);
 # then the power dialog's Shut down: the save before power-off, and the VM
 # reaches poweroff by itself (the script never powers it off for that
-# row). Boot 3 (1.5 stage 16a, started by the script): the volume found
+# row). 1.6a S5-2: boot 1 also makes a file on the desktop, renames it
+# (undone), moves it to the Trash (undone) and undoes the New File too
+# (nothing of it left), and, after the
+# power dialog's picture and Cancel, chooses Light in Settings (saved); boot
+# 2 starts in Light (its references in Light) and Ctrl+Z finds nothing to
+# undo. Boot 3 (1.5 stage 16a, started by the script): the volume found
 # clean, poweroff -y: the VM powers itself off again. Boots 1 and 2 share
 # one serial log (Restart is the guest's own reset), boot 3 has its own.
 # The used disk is copied into the result folder (checked on Kali:
@@ -2381,7 +2463,7 @@ if (Want "storage") {
     $session = $client.Session
     $client.VirtualBox.FindMachine($VM).LockMachine($session, 1)    # LockType_Shared: the console only, no setting
     $restarted = $false
-    $bootFrom = 0                       # 1.5 stage 16a: UNTIL looks at this boot's lines only
+    $bootFrom = 0                       # 1.5 stage 16a: UNTIL looks at this boot's lines only (1.6a S5-2: after the last one found)
     $untilMissed = New-Object System.Collections.Generic.List[string]
     $offBy = $false; $offState = ""; $offSecs = -1
     try {
@@ -2391,7 +2473,7 @@ if (Want "storage") {
             foreach ($p in $plans[$b]) {
                 $f = $p -split ' ', 2
                 switch ($f[0]) {
-                    "MOUSE" { $v = @($f[1] -split ' ' | ForEach-Object { [int]$_ }); $mouse.PutMouseEvent($v[0], $v[1], 0, 0, $v[2]); Start-Sleep -Milliseconds 60 }
+                    "MOUSE" { $v = @($f[1] -split ' ' | ForEach-Object { [int]$_ }); $mouse.PutMouseEvent($v[0], $v[1], 0, 0, $v[2]); $script:Moused = $true; Start-Sleep -Milliseconds 60 }
                     "KEYS" { Key @($f[1] -split ' '); Start-Sleep -Milliseconds 400 }
                     "TYPE" { TypeText $f[1] }
                     "SHOT" { Start-Sleep -Seconds 1; Shot ("storage{0}-{1}" -f $b, $f[1]) }
@@ -2403,7 +2485,8 @@ if (Want "storage") {
                         do {
                             $ls = @(Get-Content -LiteralPath $serial -ErrorAction SilentlyContinue)
                             for ($i = $bootFrom; $i -lt $ls.Count; $i++) {
-                                if ($ls[$i].StartsWith($f[1], [StringComparison]::Ordinal)) { $hit = $true; break }
+                                # 1.6a S5-2: the next wait looks after this line (the same line can come twice).
+                                if ($ls[$i].StartsWith($f[1], [StringComparison]::Ordinal)) { $hit = $true; $bootFrom = $i + 1; break }
                             }
                             if (-not $hit) { Start-Sleep -Milliseconds 300 }
                         } while (-not $hit -and (Get-Date) -lt $until)
@@ -2575,7 +2658,9 @@ if (Want "storage") {
         foreach ($l in $lines) { if ($l -cmatch '^Memory: [0-9]+ MB detected, ([0-9]+) MB usable below 4 GiB, ') { $mb = $Matches[1]; break } }
         if ($mb) {
             foreach ($b in @(1, 2)) {
-                foreach ($l in (Py -I (Join-Path $root "scripts\vbox-storage.py") render 1024 768 $refDir $mb $b)) { Note "reference (report only): $l" }
+                foreach ($l in (Py -I (Join-Path $root "scripts\vbox-storage.py") render 1024 768 $refDir $mb $b)) {
+                    if (-not (Add-ShotMask "storage$b" $l)) { Note "reference (report only): $l" }
+                }
                 foreach ($s in $shotsOf[$b]) {
                     $d = Get-MaskedDiffer ("storage{0}-{1}" -f $b, $s) ("storage{0}-{1}.rgb" -f $b, $s)
                     Note ("{0,-16} {1,-8} /boot {2}: the screen '{3}' equals its Disk-mode reference (scripts/vbox-storage.py render, the clock's box masked): {4} pixels differ outside the clock's box/" -f "storage",
@@ -2585,6 +2670,25 @@ if (Want "storage") {
         } else {
             Note ("{0,-16} {1,-8} /the usable memory line (for the About window's reference)/" -f "storage", "MISSING")
         }
+        # 1.6a S5-2 (docs/plans/1.6.md, R-28): undo in Disk mode, and Light mode kept across Restart.
+        # $seq: the given lines all there, in this order.
+        $seq = {
+            param([string[]]$of, [string[]]$want)
+            $k = 0
+            foreach ($l in $of) { if ($k -lt $want.Count -and $l -ceq $want[$k]) { $k++ } }
+            return $k -eq $want.Count
+        }
+        $row = { param([bool]$ok, [string]$text) Note ("{0,-16} {1,-8} /{2}/" -f "storage", $(if ($ok) { "OK" } else { "MISSING" }), $text) }
+        & $row (& $seq $one @("Files: desktop: 'New File.txt' renamed to 'u.txt'", "Files: undo: Rename of 1 items: 1 undone, 0 skipped")) "boot 1: a rename undone: 'Files: undo: Rename of 1 items: 1 undone, 0 skipped'"
+        & $row (& $seq $one @("Files: 'New File.txt' moved to the Trash as 'New File.txt' (info file first)", "Files: undo: Move to Trash of 1 items: 1 undone, 0 skipped",
+                              "Files: undo: New File of 1 items: 1 undone, 0 skipped", "Files: 'p-moved.txt' moved to the Trash as 'p-moved.txt' (info file first)")) "boot 1: a Move to Trash undone: 'Files: undo: Move to Trash of 1 items: 1 undone, 0 skipped' (then its New File too: nothing of it left)"
+        $setSaved = "settings: saved: the mode: Light, Blue, Wallpaper, Medium"
+        & $row (& $seq $one @($setSaved, "Desktop: theme Light")) "boot 1: Light chosen and saved: '$setSaved'"
+        $setRead = "settings: read from /home/user/.config/madire/settings: Light, Blue, Wallpaper, Medium"
+        $light2 = (Get-MaskedDiffer "storage2-ready" "storage2-ready.rgb")[0]
+        & $row ((& $seq $twoL @($setRead, "Desktop: theme Light (saved)")) -and $light2 -eq 0) "boot 2: '$setRead', and the first desktop picture equals its Light reference: $light2 pixels differ outside the clock's box"
+        $undone2 = @($twoL | Where-Object { $_ -cmatch '^Files: undo: .* of [0-9]+ items: ' }).Count
+        & $row (($twoL -ccontains "Files: undo: nothing to undo") -and $undone2 -eq 0) "boot 2: Ctrl+Z does nothing after the restart (no 'Files: undo:' action line): 'Files: undo: nothing to undo'; action lines: $undone2"
         # Report only: every storage line; the VFS lock holds (the revised rule) and the saves.
         $sl = @($lines | Where-Object { $_ -cmatch '^(PCI|ahci|blk|part|guard|ext2|mount|home|Storage|sync|time): ' -or $_ -ceq "boot32: start" })
         $sl | Set-Content -Path (Join-Path $OutDir "$Prefix-storage-lines.txt") -Encoding ascii

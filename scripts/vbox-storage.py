@@ -29,7 +29,12 @@ Windows python -I).
                                     w h" (the clock's cells)
   vbox-storage.py render <w> <h> <outdir> <usable MB> <boot>
                                     each SHOT's reference screen in Disk
-                                    mode, <outdir>/storage<boot>-<name>.rgb
+                                    mode, <outdir>/storage<boot>-<name>.rgb,
+                                    and "SHOTMASK name x y w h", the clock's
+                                    box in it (1.6a S5-2)
+
+plan and render need the interface font (1.6a S5-2): DESKTOP_FONT, as
+tests/screen_ref.py's interface_font says.
 
 seed and expected refuse a folder that exists and is not empty; each
 prints one line per folder ("DIR <path>") and file ("FILE <path> <size>
@@ -82,9 +87,15 @@ HOME = ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"]
 # 1.5 stage 16a: then, on the desktop (STEPS[1]): Delete on p-moved.txt's
 # icon moves it to the Trash (files_app.c: the Trash's folders made when
 # first needed, the info file first; trash_core.c's trash_info_build).
+# 1.6a S5-2: before that, New File on the desktop's menu, named u.txt (the
+# rename undone), moved to the Trash (undone), and the New File undone:
+# nothing of it is left; after it, Light mode chosen in Settings: the
+# settings file.
 TRASH = "user/.local/share/Trash"
+SETTINGS = "user/.config/madire/settings"
 EXPECTED_DIRS = ["seed", "user"] + ["user/" + d for d in HOME] + ["user/Documents/work"] + \
-    ["user/.local", "user/.local/share", TRASH, TRASH + "/files", TRASH + "/info"]
+    ["user/.local", "user/.local/share", TRASH, TRASH + "/files", TRASH + "/info"] + \
+    ["user/.config", "user/.config/madire"]
 EXPECTED_FILES = {
     "seed/big.txt": BIG,
     "user/Documents/work/one.txt": b"first line\nsecond line\n",
@@ -92,6 +103,8 @@ EXPECTED_FILES = {
     "user/Documents/big2.txt": BIG + BIG,
     "user/Documents/notes.txt": NOTES,
     TRASH + "/files/p-moved.txt": b"picture\n",
+    # 1.6a S5-2: settings_core.c's settings_format, 75 bytes
+    SETTINGS: b"madire-settings 1\nmode=light\naccent=blue\nbackground=wallpaper\nglass=medium\n",
 }
 TRASH_INFO = TRASH + "/info/p-moved.txt.trashinfo"
 TRASH_PATH = "/home/user/Desktop/p-moved.txt"
@@ -118,6 +131,15 @@ def trash_info(date):
 #   p-moved.txt, Files closed; Power..., the power dialog, Shut down (the
 #   VM powers itself off; scripts/vbox-acceptance.ps1 then starts boot 3
 #   itself: poweroff -y, no plan).
+# 1.6a S5-2 (plan R-28):
+#   boot 1: after the session, New File on the desktop's menu, named u.txt;
+#   Ctrl+Z (the rename undone), Delete, Ctrl+Z (the Move to Trash undone),
+#   Ctrl+Z (the New File undone: nothing of it left); after the power
+#   dialog's picture, Cancel; Settings (Super+I), its Colours page, Light:
+#   the settings saved; then Power... and Restart;
+#   boot 2: in Light from its first picture (the settings read back), every
+#   reference in Light; Ctrl+Z on the desktop finds nothing to undo (the
+#   history is in memory only).
 # "desk:" names the desktop's icons from then on (DESKS): the model reads
 # no serial log here. "until:" waits for the kernel's line before the next
 # step (the desktop and Files read their folders in later passes).
@@ -130,14 +152,30 @@ BEGIN = [
 STEPS = {
     1: BEGIN + [
         "to:desktop", "click", "until:" + DESK_READ + "1 items (1 shown), the Trash empty", "desk:item",
+        # 1.6a S5-2: a rename, a Move to Trash and a New File undone
+        "to:desktop", "rpress", "rrelease", "to:row@New", "click", "to:row@Folder", "to:row@File", "click",
+        "until:Files: desktop: file 'New File.txt' made in /home/user/Desktop", "desk:newfile",
+        "type:u.txt", "key:ret", "until:Files: desktop: 'New File.txt' renamed to 'u.txt'", "desk:u",
+        "key:ctrl+z", "until:Files: undo: Rename of 1 items: 1 undone, 0 skipped", "desk:new",
+        "to:dicon@1", "click", "key:delete",
+        "until:Files: 'New File.txt' moved to the Trash as 'New File.txt' (info file first)",
+        "key:ctrl+z", "until:Files: undo: Move to Trash of 1 items: 1 undone, 0 skipped",
+        "key:ctrl+z", "until:Files: undo: New File of 1 items: 1 undone, 0 skipped",
+        "until:" + DESK_READ + "1 items (1 shown), the Trash empty", "desk:item",
         "to:dicon@1", "click", "key:delete",
         "until:Files: 'p-moved.txt' moved to the Trash as 'p-moved.txt' (info file first)",
         "until:" + DESK_READ + "0 items (0 shown), the Trash full", "desk:trash",
         "to:desktop", "click",
         "to:m", "click", "to:row@Power...", "click", "shot:restart-dialog",
+        # 1.6a S5-2: Light chosen and saved
+        "to:btn@Cancel", "click", "chord:meta_l+i", "to:set@nav-Colours", "click", "settings:page=1",
+        "to:set@mode-1", "click", "until:settings: saved: ", "until:Desktop: theme Light", "look:light",
+        "to:close@Settings", "click",
+        "to:m", "click", "to:row@Power...", "click",
         "to:btn@Restart", "click", "restart",
     ],
     2: ["desk:trash"] + BEGIN + [
+        "to:desktop", "click", "key:ctrl+z", "until:Files: undo: nothing to undo",        # 1.6a S5-2
         "chord:meta_l+e", "until:Files: opened at /home/user: ",
         "to:fplace@7", "click",
         "until:Files: read /home/user/.local/share/Trash/files: 1 entries in 1 holds of at most 16, 1 shown",
@@ -192,7 +230,13 @@ def desks(S, w, h):
     and the Desktop folder empty."""
     import qmp_desktop      # noqa: E402 (tests/ is on the path once screen_ref ran)
     D = S.desktop_mod()
-    return {"item": D.desk_view(w, h, [(b"p-moved.txt", qmp_desktop.desk_icon_of("F", b"p-moved.txt"))]),
+
+    def files(*names, **kw):            # 1.6a S5-2: as the desktop shows them, by name
+        return D.desk_view(w, h, [(n, qmp_desktop.desk_icon_of("F", n)) for n in names], **kw)
+    return {"item": files(b"p-moved.txt"),
+            "newfile": files(b"New File.txt", b"p-moved.txt", sel=(1,), cursor=1, renaming=1),
+            "u": files(b"p-moved.txt", b"u.txt", sel=(2,), cursor=2),
+            "new": files(b"New File.txt", b"p-moved.txt", sel=(1,), cursor=1),
             "trash": D.desk_view(w, h, [], trash=True)}
 
 
@@ -210,24 +254,27 @@ def main():
         if len(a) == 4 and a[0] == "plan" and a[3] in ("1", "2"):
             S = screen_ref(int(a[3]))
             w, h = int(a[1]), int(a[2])
-            for line in S.vbox_session(w, h, desks=desks(S, w, h)):
+            S.interface_font(w, h)
+            for line in S.vbox_session(w, h, desks=desks(S, w, h), light=int(a[3]) == 2):
                 print("SESSION" if line == "SHOT session" else line, flush=True)
             print("MASK %d %d %d %d (the clock's cells)" % S.clock_mask(w, h), flush=True)
             return 0
         if len(a) == 6 and a[0] == "render" and a[5] in ("1", "2"):
             S = screen_ref(int(a[5]))
             w, h, outdir, mb, boot = int(a[1]), int(a[2]), a[3], int(a[4]), int(a[5])
+            S.interface_font(w, h)
             S.desktop_mod().set_disk_mode("rw")      # the About Mode row and the Restart line of Disk mode (C10)
             about = (S.kernel_version(), S.limine_name(), b"%dx%dx32" % (w, h), b"%d MB" % mb)
 
-            def save(name, pix):
+            def save(name, pix, clock):
                 if name == "session":
                     return
                 with open(os.path.join(outdir, "storage%d-%s.rgb" % (boot, name)), "wb") as f:
                     f.write(pix)
                 print("REFERENCE storage%d-%s.rgb %dx%d (the storage group, boot %d, Disk mode; tests/desktop_ref.py)" %
                       (boot, name, w, h, boot), flush=True)
-            S.vbox_session(w, h, about, save, desks(S, w, h))
+                print("SHOTMASK %s %d %d %d %d" % ((name,) + tuple(clock)), flush=True)
+            S.vbox_session(w, h, about, save, desks(S, w, h), light=boot == 2)       # 1.6a S5-2: boot 2 in Light
             print("MASK %d %d %d %d (the clock's cells)" % S.clock_mask(w, h), flush=True)
             return 0
         print(__doc__)

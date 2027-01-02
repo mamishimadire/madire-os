@@ -54,6 +54,7 @@
 # KDISK_TRASHINFO_BAD) are noted with the other result lines; showvminfo's
 # changed settings are counted once each; and at the end the paste block
 # (every noted line, paths rewritten; also saved as kali-disk-paste.txt).
+# 1.6a S5-2: the settings file's line (KDISK_SETTINGS, KDISK_SETTINGS_BAD) too.
 param(
     [Parameter(Mandatory = $true)][ValidateSet("image", "check")][string]$Step,
     [string]$Vdi = "",                  # check: the disk file (a copy; never the attached disk)
@@ -250,7 +251,7 @@ try {
     $run = Ssh $shArgs -AllowFailure
     Write-Lf (Join-Path $OutDir "kali-disk.log") $run.Output
     foreach ($l in $run.Output) {
-        if ($l -match '^KDISK_(E2FSPROGS|QEMU_IMG|IMAGE_SHA256|FS_SHA256|IMAGE_SECTORS|VDI_SHA256|SERIAL_SHA256|COMPARE|REST_ZERO|HEAD |E2FSCK |E2FSCK_NOTICE|TIME |STATE|TREE_LINE: TREE|TRASH|DONE|CHECK_FAILED|BAD_ARGS|.*_FAILED|.*_MISSING|.*_DIFFERS|.*_NOT_CLEAN)') { Note $l }
+        if ($l -match '^KDISK_(E2FSPROGS|QEMU_IMG|IMAGE_SHA256|FS_SHA256|IMAGE_SECTORS|VDI_SHA256|SERIAL_SHA256|COMPARE|REST_ZERO|HEAD |E2FSCK |E2FSCK_NOTICE|TIME |STATE|TREE_LINE: TREE|TRASH|SETTINGS|DONE|CHECK_FAILED|BAD_ARGS|.*_FAILED|.*_MISSING|.*_DIFFERS|.*_NOT_CLEAN)') { Note $l }
     }
     if ($run.ExitCode -ne 0 -or -not ($run.Output -contains "KDISK_DONE")) { throw "kali-disk.sh $Step failed (exit $($run.ExitCode)); see kali-disk.log" }
     if ($Step -eq "image") {
