@@ -6,6 +6,8 @@ Madire OS is an operating system written from scratch: its own kernel and archit
 
 **Download:** [madire-os-x86_64.iso](https://github.com/mamishimadire/madire-os/releases/latest/download/madire-os-x86_64.iso), the latest release's ISO, with its SHA-256 in [SHA256SUMS.txt](https://github.com/mamishimadire/madire-os/releases/latest/download/SHA256SUMS.txt) (every release since v1.5 has these two file names; all releases are on the [Releases](https://github.com/mamishimadire/madire-os/releases) page). **Run it in a virtual machine** (VirtualBox or QEMU, with BIOS firmware), not on your everyday computer: Madire OS is in early development, and each release is tested in virtual machines only.
 
+**In development: 1.6.** Its first part, 1.6a, is finished and tested but not released: a new look with frosted glass, a floating taskbar, Light mode, Madire Settings, undo and redo, and desktop icons you can arrange. What it changes, and its known limitations: [the release-notes draft](docs/release-notes/1.6.md). The rest of this page describes the released version, 1.5.
+
 **Sponsor:** if you like the project, you can support it through [GitHub Sponsors](https://github.com/sponsors/mamishimadire).
 
 ![Madire OS v1.5: the desktop with its folders and Files](docs/images/v1.5-desktop.png)
@@ -236,7 +238,7 @@ A summary of [docs/roadmap.md](docs/roadmap.md); each step needs its own plan an
 - **1.3: the desktop, done** ([plan](docs/plans/1.3.md)): the Madire Design Guide v0.2, a compositor and Madire's own toolkit, the taskbar with the M button and a clock, the M menu and a right-click menu, the About and Console windows, the Restart dialog, the console keys Ctrl+L, Ctrl+A/E/K/U/W.
 - **1.4: storage, done** ([plan](docs/plans/1.4.md)): a PCI scan, an AHCI driver, MBR and GPT reading, a write guard, ext2 from its specification at `/home` on a marked virtual test disk (Disk mode), `sync` and `disk`; Madire's own filesystem later.
 - **1.5: the Files app and the desktop folders, done** ([plan](docs/plans/1.5.md)): the per-disk I/O lock, the ext2 tables at mount time, Shut down, the mouse wheel, window management, the Files app with the home folders, the Trash and This PC, the desktop's icons and menus, drag and drop, the text clipboard, the M panel and pins on the taskbar.
-- **Next, in the owner's order** ([docs/roadmap.md](docs/roadmap.md#after-15-the-owners-order)): **v1.6** the window interface for programs, Madire Settings with Light mode, Notepad and desktop refinements (a split into v1.6a, v1.6b and v1.6c is proposed); **v1.7** UEFI boot; **v1.8** the installer (virtual disks only); **v1.9** networking; **v2.0** users, login, Lock and permissions.
+- **Next, in the owner's order** ([docs/roadmap.md](docs/roadmap.md#after-15-the-owners-order)): **v1.6** in three parts and one release ([plan](docs/plans/1.6.md)): **1.6a, tested, not released** (undo and redo, the new look, Light mode, Madire Settings, movable desktop icons); 1.6b (several windows of an app, the window interface for programs, Notepad, Picture Viewer, Screenshot); 1.6c (the second part of the new look and of Settings, and desktop refinements); **v1.7** UEFI boot; **v1.8** the installer (virtual disks only); **v1.9** networking; **v2.0** users, login, Lock and permissions.
 - **The apps, in this order:** Notepad, Picture Viewer with Screenshot, the Madire Calculator, Music, Video, the Madire Browser; every library permissive and approved by the owner.
 - **Then, unscheduled and in this order:** an installer (virtual disks only at first), networking, the Linux-compatible foundation (system calls and a C library), TLS, audio and video, the Madire Browser, Linux apps, and in the long term Windows apps through Wine on top of the Linux layer.
 - **Alongside:** the modernisation track: UEFI, APIC, multi-core, USB, all RAM, Wi-Fi and Bluetooth; ARM64 later.
@@ -445,7 +447,7 @@ make clean
 
 In the console, try `run hello`, `run -b spin`, `ps`, then `kill <pid>` (it asks first) or `kill -y <pid>`, and `run lines 65636` followed by **Ctrl+C**. From 0.12: `help shell`, a typo such as `hlep`, `alias ll echo hi`, `set A=1`, `time sleep 1`. From 1.0: `help files`, `mkdir docs`, `cd docs`, `echo hello > a.txt`, `cat a.txt`, `ls -l`, `cp a.txt b.txt`, `df`. From 1.1: type `his` and press **Tab**, type `un` and press **Tab** twice, clear a line with **Esc** or **Ctrl+C**, and press Num Lock to turn the keypad into arrow keys. From 1.2: `display`. From 1.3: click the M button or press the Super key, open About, drag its window by the title bar, right-click the desktop, type a line and try Ctrl+A, Ctrl+E, Ctrl+W and Ctrl+L. From 1.4: `disk` (in Live mode it says which disks were found and why they aren't used) and `help files`.
 
-When the desktop appears, press a key: the Console window opens (that key only opens it; it isn't typed). In text mode the boot screen says `System ready. Press any key to open the console.` Type `help` for the list of commands. Esc while the splash shows brings back the text boot screen and the full-screen console. In `MadireOS-Test` the mouse doesn't move in the VM's window (its USB tablet; the acceptance script moves it through VirtualBox's mouse events); `MadireOS-View` has a PS/2 mouse.
+When the desktop appears, press a key: the Console window opens (that key only opens it; it isn't typed). In a build of `wip/1.6` press Ctrl+Alt+T instead. In text mode the boot screen says `System ready. Press any key to open the console.` Type `help` for the list of commands. Esc while the splash shows brings back the text boot screen and the full-screen console. In `MadireOS-Test` the mouse doesn't move in the VM's window (its USB tablet; the acceptance script moves it through VirtualBox's mouse events); `MadireOS-View` has a PS/2 mouse.
 
 The boot menu is hidden (since 1.1): press a key (for example **Home**) during the 2 s after the BIOS screen to show it. It has a **Diagnostics** directory (press **↓**, then **Enter** to open it):
 
@@ -515,7 +517,10 @@ Madire OS is designed and directed by Mamishi Tonny Madire. The code is written 
 - [AGENTS.md](AGENTS.md): the working rules for anyone, person or coding agent, changing the repository
 - [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES): the third-party software Madire OS ships (since 0.13: Limine); since 1.0 every ISO carries it at its root, with Madire's `LICENSE` and `NOTICE`
 - [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md): the third-party assets Madire OS ships (since 1.2: the Terminus font, SIL OFL 1.1, whose licence every ISO carries too)
-- [docs/design/design-guide.md](docs/design/design-guide.md): the Madire Design Guide (since 1.2; v0.2 since 1.3)
+- [docs/design/design-guide.md](docs/design/design-guide.md): the Madire Design Guide (since 1.2; v0.2 since 1.3; v0.3 in 1.6a)
+- [docs/shortcuts.md](docs/shortcuts.md): every keyboard shortcut
+- [docs/filesystem.md](docs/filesystem.md): where files live, and the settings files
+- [docs/release-notes/1.6.md](docs/release-notes/1.6.md): the draft of 1.6's release notes
 - [docs/plans/](docs/plans/): every approved milestone plan
 
 ## Licence

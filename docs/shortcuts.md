@@ -91,11 +91,10 @@ With no window focused, any other key on the desktop does nothing (since 1.6 S2;
 
 | Keys | What they will do | Milestone |
 |---|---|---|
-| Tab in the Console | also completes file and folder names | v1.6 |
+| Tab in the Console | also completes file and folder names | v1.6c |
 | Print Screen | Screenshot: the whole screen, one window or an area | v1.6b |
 | Super+Shift+S | Screenshot of an area | v1.6b |
 | Super+L | locks the screen (with users and login) | v2.0 |
-| Typing on the desktop | opens the M panel with a search box; the Console gets a shortcut of its own (its keys to be chosen) | with the full start menu (after v1.6) |
 | Ctrl+D on an empty Console line | leaves the shell, as `exit` | when the shell runs as a process |
 
 **The usual shortcuts of other desktops, with Madire names** (the owner, 2026-12-12; each gets its milestone when its feature is planned):

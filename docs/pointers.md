@@ -47,6 +47,6 @@
 
 | Setting | Where | Milestone |
 |---|---|---|
-| Pointer size and contrast | Settings → Accessibility | v1.6b |
+| Pointer size and contrast | Settings → Accessibility | v1.6c |
 | **Pointer choices** (other pointer schemes the user picks, each Madire's own drawings, every scheme with every pointer above and the same hot spots) | Settings → Personalization (the owner, 2026-12-12: "later") | later |
-| Pointer speed, double-click speed, swap buttons | Settings → Devices | v1.6b |
+| Pointer speed, double-click speed, swap buttons | Settings → Devices | v1.6c |
