@@ -4,11 +4,12 @@
 # under test, as part 1 makes its own: the test module, its limine.conf (the
 # module entry with "textmode: yes") and limine_iso are taken unchanged from
 # tests/qemu-part-1.sh and tests/qemu-lib.sh. Nothing is built: the kernel,
-# limine-bios.sys and the wallpaper are the ISO's own files, the kernel
-# checked against its expected SHA-256; limine-bios-cd.bin is the Limine
-# package's (the ISO's copy carries a boot info table), checked equal to the
-# ISO's outside that table. Run by scripts/kali-module-iso.ps1 (an owner-run
-# step, AGENTS.md section 6); every result line starts with MODISO_.
+# limine-bios.sys, the wallpaper and the interface font are the ISO's own
+# files, the kernel checked against its expected SHA-256; limine-bios-cd.bin
+# is the Limine package's (the ISO's copy carries a boot info table), checked
+# equal to the ISO's outside that table. Run by scripts/kali-module-iso.ps1
+# (an owner-run step, AGENTS.md section 6); every result line starts with
+# MODISO_.
 #
 # Usage: kali-module-iso.sh <work dir> <ISO SHA-256> <kernel SHA-256>
 # <work dir> holds madire-os.iso (the ISO under test), qemu-part-1.sh and
@@ -57,6 +58,9 @@ declare -F limine_iso limine_tree make_test_module >/dev/null || { echo "MODISO_
 mkdir -p "$OUT/isodir/boot/limine"
 cp "$OUT/iso/boot/limine/limine-bios.sys" "$OUT/iso/boot/limine/wallpaper.png" "$OUT/isodir/boot/limine/"
 cp "$LIMINE_DIR/limine-bios-cd.bin" "$OUT/isodir/boot/limine/"
+# 1.6a S6: limine_tree also takes the interface font (since 1.6a R2).
+[ -f "$OUT/iso/boot/madire-ui.font" ] || { echo "MODISO_FONT_MISSING (the ISO has no /boot/madire-ui.font)"; exit 12; }
+cp "$OUT/iso/boot/madire-ui.font" "$OUT/isodir/boot/"
 
 limine_tree "$OUT/isomod"
 make_test_module "$OUT/test-module.bin" 14000

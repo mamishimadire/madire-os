@@ -1219,7 +1219,7 @@ if (Want "commands") {
         "^Madire OS madire $VRe x86_64$", "^madire$",
         "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} \(RTC; time zone not set\)$",
         "^madire> dmesg 5$", "^ +[0-9]+  history$", "^  version  uptime  mem  cpu  uname  hostname  date  dmesg  reboot  poweroff$",
-        "^  display$",
+        "^  display  theme$",
         "^Restart Madire OS now\? Type 'yes' to confirm:$", "^yes/no> no$", "^Restart cancelled\.$")
     $log = Join-Path $OutDir "$Prefix-commands.serial.log"
     if (Test-Path $log) {
